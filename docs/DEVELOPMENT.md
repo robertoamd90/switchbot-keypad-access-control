@@ -22,7 +22,7 @@ The `4m-dev-v1` layout has separate nonsecret config NVS and dual OTA slots, eac
 scripts/test-host.sh
 ```
 
-Requires CMake and a C11 Clang/GCC toolchain. The tests use strict warnings, ASan and UBSan; CTest reports configuration and storage suites. Neither links IDF nor uses hardware. Assertions remain enabled even in optimized builds. Storage tests use an explicit atomic-per-key fake backend with injected failures; they do not establish physical NVS behavior.
+Requires CMake and a C11 Clang/GCC toolchain. The tests use strict warnings, ASan and UBSan; CTest reports configuration, storage, hardware, policy, executor and console suites. Neither links IDF nor uses hardware. Assertions remain enabled even in optimized builds. Storage tests use an explicit atomic-per-key fake backend with injected failures; they do not establish physical NVS behavior.
 
 ## Nonsecret configuration format v1
 

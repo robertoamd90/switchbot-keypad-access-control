@@ -7,7 +7,7 @@ Updated 2026-11-27. The maintainer authorized autonomous incremental implementat
 | Milestone | Status | Evidence / remaining scope |
 | --- | --- | --- |
 | M0 | Delivered | Private independent repository, specification, references/provenance, threat model, contracts and roadmap |
-| M1 | In progress | Native minimal ESP-IDF composition root, nonsecret config codec, recoverable marker/bank store, NVS adapter, isolated target builds, host tests and private CI configuration. Network/admin, diagnostics console, secret-store design and BLE role/coexistence spike remain |
+| M1 | In progress | Native minimal ESP-IDF composition root, nonsecret config codec, recoverable marker/bank store, NVS adapter, isolated target builds, host tests and private CI configuration. Fixed-code RAM diagnostics console added via audited BBB adaptation; network/admin, streaming, secret-store design and BLE role/coexistence spike remain |
 | M2 | In progress | Pure target reservation/module declaration validator and SDK capability adapter implemented; templates, persisted module declarations, GPIO application and physical validation remain |
 | M3 | Production gate blocked | Protocol authenticity/nonce/tag concerns and authorized evidence unresolved; no protocol implementation |
 | M4/M5 | In progress (synthetic core) | Scoped credential registry, validated revisioned RAM policies and deterministic side-effect-free plans. Generic provider executor is implemented/tested; learning, persistence, dispatcher, native providers and runtime integration remain |
@@ -55,3 +55,11 @@ Added complete plan prevalidation, consumed-plan sequence tracking, policy/hardw
 Actual host result: 5/5 CTest suites pass with ASan/UBSan/strict warnings. New fake-clock/provider cases cover offline ordering, no partial admission, deadlines/retrigger, stale/duplicate input, overflow, driver failures and recovery. Host linkage now links each test only to its own component to remove duplicate-library warnings. Final ESP32/C3 compilations pass with the executor component built; app images remain 131008/131104 bytes because no runtime owner invokes it yet. This is compile coverage, not physical/output integration. Physical GPIO/pulses/broker/outage and watchdog behavior remain NOT RUN. No executor is instantiated at boot.
 
 Hosted CI for the policy increment [46046871064](https://github.com/robertoamd90/switchbot-keypad-access-control/actions/runs/46046871064) passed host and both targets; PR #3 was integrated after those checks.
+
+## Audited BBB diagnostic ring adaptation
+
+Objective: reuse the licensed bounded console ring while removing an unsafe broad log-capture boundary. Source/header audit and notices are in THIRD_PARTY_NOTICES.md and P-012. Fixed-code messages with monotonic metadata cannot accept arbitrary secrets or raw protocol text; no global SDK vprintf hook is installed. Boot status now records reviewed diagnostic codes. RAM retention is 48 lines of 160 bytes; reads are capped at eight records per critical section, with uint64 sequence/gap handling. Access history and HTTP/SSE remain separate/unimplemented.
+
+Actual host result: 6/6 CTest suites pass with ASan/UBSan and strict warnings, including eviction/cursor and four-producer console tests. Final native builds pass: ESP32 app 0x202a0 bytes (131744), ESP32-C3 app 0x20180 bytes (131456). The diagnostic component is actually called for fixed boot status, unlike the still-uninvoked policy/executor components. Concurrent host execution is not a native timing/interrupt or complete race/privacy assessment. No hardware/SSE or network service was activated.
+
+Hosted CI for the executor increment [46047817073](https://github.com/robertoamd90/switchbot-keypad-access-control/actions/runs/46047817073) passed host and both targets; PR #4 was integrated after those checks.
