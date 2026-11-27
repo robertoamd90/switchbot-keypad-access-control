@@ -1,0 +1,7 @@
+{
+  "repository": "https://github.com/espressif/mbedtls.git",
+  "commit": "ce3f3485a121c100f58f36d700cb35b060f6e866",
+  "sdk_commit": "76f5dedd9950a3012fee8fb7d5586df21fc67802",
+  "source_subdir": "tf-psa-crypto",
+  "host_configuration": "tests/host/crypto_config.h"
+}

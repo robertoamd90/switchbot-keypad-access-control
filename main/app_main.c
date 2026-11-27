@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "esp_log.h"
+#include "bootloader_random.h"
+#include "skac_crypto.h"
 #include "esp_timer.h"
 #include "skac_console.h"
 #include "nvs_flash.h"
@@ -47,6 +49,19 @@ void app_main(void)
         ESP_LOGE("skac", "Hardware configuration unconfirmed or unsafe; outputs disabled");
         return;
     }
+    // Sole startup owner: no ADC, I2S, Wi-Fi or BLE has been initialized here.
+    // The temporary internal entropy source must be disabled before those users.
+    // This does NOT authorize later random calls after the source is disabled.
+    bootloader_random_enable();
+    skac_result_t crypto = skac_crypto_init();
+    if (crypto == SKAC_OK) crypto = skac_crypto_selftest();
+    bootloader_random_disable();
+    if (crypto != SKAC_OK) {
+        diagnostic(SKAC_DIAG_CRYPTO_CHECK_FAILED);
+        ESP_LOGE("skac", "Cryptographic startup check failed; service disabled");
+        return;
+    }
+    diagnostic(SKAC_DIAG_CRYPTO_CHECK_PASSED);
     diagnostic(SKAC_DIAG_FOUNDATION_READY);
     ESP_LOGI("skac", "Development foundation ready; all access outputs remain disabled");
 }

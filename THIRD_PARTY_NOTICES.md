@@ -21,3 +21,11 @@ Root LICENSE is the unmodified GNU GPL version 3 standard text, originally obtai
 ## External build inputs
 
 ESP-IDF and its exact submodules/tools are external build dependencies, pinned in config/toolchain.json. Their licenses are not replaced by SKAC's root GPL policy. No public firmware distribution is authorized; before distribution record the actual linked components, vendor libraries, notices, corresponding-source and build/install obligations. See docs/PROVENANCE.md and LICENSE_POLICY.md.
+
+## External Mbed TLS / TF-PSA-Crypto host and native build input
+
+Exact SDK submodule: espressif/mbedtls ce3f3485a121c100f58f36d700cb35b060f6e866, selected by ESP-IDF v6.0.3. Both its root LICENSE and tf-psa-crypto/LICENSE offer Apache-2.0 OR GPL-2.0-or-later; their per-file notices remain in the external unmodified checkout. SKAC uses the Apache-2.0 option for its dependency inventory. No third-party library source is vendored; scripts/prepare-host-crypto.py fetches/verifies a pinned build input. Linked-image notices and license/source obligations still need review before firmware distribution.
+
+## RFC7914 public PBKDF2 vector data
+
+components/skac_crypto/skac_crypto.c and tests/host/test_crypto.c use the first 32 bytes of the two PBKDF2-HMAC-SHA256 known-answer vectors in RFC7914 section 11. They contain no actual account credentials or protocol secrets. SKAC wrapper/test code is independently authored. The IETF vector-data notification is retained in each file, in accordance with the code-component notification mechanism in Section 6.d of the [IETF Trust legal provisions](https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5/). RFC7914's original notice calls this the Simplified BSD license; the Trust's corrected document identifies the unchanged license text as Revised BSD (BSD-3-Clause). No RFC implementation/pseudocode is copied.

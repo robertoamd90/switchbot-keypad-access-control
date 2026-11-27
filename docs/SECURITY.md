@@ -1,6 +1,6 @@
 # Preliminary security threat model
 
-Status: accepted security invariants plus proposed mitigations. No SKAC firmware/security assessment has been executed. This is not a certification. Production access-control release is blocked until the protocol's authenticity/replay basis is demonstrated and independently reviewed.
+Status: accepted security invariants plus proposed mitigations. No full firmware security assessment or hardware validation has been completed. Implemented host-tested boundaries and remaining scope are recorded in IMPLEMENTATION_STATUS.md. This is not a certification. Production access-control release is blocked until the protocol's authenticity/replay basis is demonstrated and independently reviewed.
 
 ## Assets, actors and trust boundaries
 
