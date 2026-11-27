@@ -2,6 +2,7 @@
 #include "esp_log.h"
 #include "bootloader_random.h"
 #include "skac_crypto.h"
+#include "skac_auth_worker.h"
 #include "skac_owner_nvs.h"
 #include "esp_timer.h"
 #include "skac_console.h"
@@ -71,6 +72,11 @@ void app_main(void)
     skac_crypto_zero(&owner, sizeof(owner));
     if (protected_store != SKAC_OK)
         ESP_LOGW("skac", "Protected owner state unavailable; administration remains closed");
+    // Creates an idle blocked worker only, no authentication service or job.
+    if (skac_auth_worker_start() != SKAC_OK) {
+        ESP_LOGE("skac", "Authentication worker unavailable; service disabled");
+        return;
+    }
     diagnostic(SKAC_DIAG_FOUNDATION_READY);
     ESP_LOGI("skac", "Development foundation ready; all access outputs remain disabled");
 }

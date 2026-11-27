@@ -7,7 +7,7 @@ Updated 2026-11-27. The maintainer authorized autonomous incremental implementat
 | Milestone | Status | Evidence / remaining scope |
 | --- | --- | --- |
 | M0 | Delivered | Private independent repository, specification, references/provenance, threat model, contracts and roadmap |
-| M1 | In progress | Native minimal ESP-IDF composition root, nonsecret config codec, recoverable marker/bank store, NVS adapter, isolated target builds, host tests and private CI configuration. Fixed-code RAM diagnostics console added via audited BBB adaptation; network/admin, streaming, secure provisioning/remaining secret schemas and BLE role/coexistence spike remain |
+| M1 | In progress | Native minimal ESP-IDF composition root, nonsecret config codec, recoverable marker/bank store, NVS adapter, isolated target builds, host tests and private CI configuration. Fixed-code RAM diagnostics console added via audited BBB adaptation; static single-slot authentication worker and internal owner/store coordination added; network/admin, streaming, secure provisioning/remaining secret schemas and BLE role/coexistence spike remain |
 | M2 | In progress | Pure target reservation/module declaration validator and SDK capability adapter implemented; templates, persisted module declarations, GPIO application and physical validation remain |
 | M3 | Production gate blocked | Protocol authenticity/nonce/tag concerns and authorized evidence unresolved; no protocol implementation |
 | M4/M5 | In progress (synthetic core) | Scoped credential registry, validated revisioned RAM policies and deterministic side-effect-free plans. Generic provider executor is implemented/tested; learning, persistence, dispatcher, native providers and runtime integration remain |
@@ -28,7 +28,7 @@ The final minimal builds were rerun after enabling ESP-IDF MINIMAL_BUILD; image 
 
 ## Limits
 
-No network listener, BLE stack, ownership provisioning or GPIO activation exists yet. An initial protected owner-store adapter now exists; generic unprotected devices cannot use it. The local policy planner is implemented separately and is not connected to runtime events or outputs. Startup reads nonsecret config, validates hardware and runs fixed diagnostics/primitive self-checks, leaving all outputs disabled; missing state uses an unassigned in-memory default, corrupt state refuses recovery-by-erase. Structural config validity is not electrical pin safety. Physical power-cut behavior, hardware support, timing/heap margins, radio compatibility and OTA recovery: NOT RUN. A serial device was observed but not identified, opened or flashed.
+No network listener, BLE stack, ownership provisioning or GPIO activation exists yet. An initial protected owner-store adapter now exists; generic unprotected devices cannot use it. The local policy planner is implemented separately and is not connected to runtime events or outputs. Startup reads nonsecret config, validates hardware, runs fixed diagnostics/primitive self-checks and creates an empty blocked auth worker, leaving all outputs disabled; missing state uses an unassigned in-memory default, corrupt state refuses recovery-by-erase. Structural config validity is not electrical pin safety. Physical power-cut behavior, hardware support, timing/heap margins, radio compatibility and OTA recovery: NOT RUN. A serial device was observed but not identified, opened or flashed.
 
 ## Hardware validation increment
 
@@ -105,3 +105,17 @@ Actual validation: 10/10 host CTest suites pass under ASan/UBSan/strict warnings
 Remaining: actual single KDF worker/queue, session-bound/expiring staged password records, trusted fresh commit request, native CSPRNG/HTTPS/ownership composition, physical crash and lock/timing tests. See ADR-017, P-016, R15. This is not an implemented end-to-end password-change interface.
 
 Hosted CI [46054899540](https://github.com/robertoamd90/switchbot-keypad-access-control/actions/runs/46054899540) passed host and both target jobs for storage commit `d2b0dc805b11316802fceb71a735626a6981668e`; PR #8 was integrated after those checks.
+
+Hosted CI [46055762128](https://github.com/robertoamd90/switchbot-keypad-access-control/actions/runs/46055762128) passed host and both target jobs for coordination head `1783e30fb957c50f60a8a88528f2c5f67ec07adb`; PR #9 was integrated after those checks.
+
+## Static native authentication worker
+
+Implemented a firmware-lifetime static FreeRTOS task with one request and one result item, exclusive owner admission through result collection, consumed caller/backing-buffer cleanup, actual existing KDF execution and nonblocking polling. Disconnect/timeout cannot cancel/free running work. Queue/startup failures and mismatched completion IDs close the adapter; cross-task fault reporting is atomic. Boot creates the worker blocked after the primitive check; no request, account/session, listener, flash write or GPIO action is added. See AUTH_WORKER.md/ADR-018.
+
+Resource evidence from native ELF symbols: 8192-byte task stack; request backing buffer 192 bytes; result backing buffer 56 bytes; two queue controls of 84 bytes each. Task control is 100 bytes on ESP32 and 96 on C3. Those named static buffers/controls total 8708/8704 bytes, excluding small handles/state/alignment and crypto-library resources. This is linked static size, not measured stack/heap high-water or a runtime latency result.
+
+Native scheduling, watchdog/priority behavior, KDF duration/crypto lock contention and real FreeRTOS execution remain NOT RUN. The host task/queue shim is test-only; native entropy, live owner polling/facade and session-bound password candidate workflow remain incomplete. No hardware was opened, flashed or provisioned. R16 records final-review items.
+
+Actual worker validation: scripts/test-host.sh passed 16/16 CTest cases under ASan/UBSan and strict warnings (about 88 seconds, including two real worker KDFs and the separate real-auth KDF tests). After clarifying start's error status for an already-faulted worker, the two queue-fault cases passed again with the rebuilt final adapter. Startup input/output/task creation failures, runtime queue faults, queued/uncollected admission, caller/consumed-buffer cleanup, independently computed public-fixture output, late revoked/timed-out completion and mismatched IDs are covered. The initial host build rejected a string-literal assertion under strict warnings; it was corrected without relaxing warnings.
+
+Final pinned ESP32/C3 builds pass with the worker start call linked: app images 0x35990 (219536) and 0x37cc0 (228544) bytes, each in a 0x1d0000 slot. Native compile/link and ELF size inspection are not evidence of executed startup, FreeRTOS scheduling or cryptographic performance. Markdown links, mandatory acknowledgement preservation and whitespace checks pass.
