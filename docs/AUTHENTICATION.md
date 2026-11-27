@@ -1,0 +1,37 @@
+# Bounded administrative authentication core
+
+Status: implemented internal owner/password/session state with actual PSA derivation and host tests. No account is created at device startup, no native CSPRNG provider or protected secret store is installed, and no HTTP/HTTPS/USB ownership endpoint or worker task exists yet. This is not a completed secure configuration interface.
+
+## Owner records and password handling
+
+`skac_auth` has one owner task; initialize once with a unique nonzero local boot ID and a reviewed CSPRNG callback. It supplies no default password, weak RNG adapter, optional-auth flag or network-claim permission. Initialization leaves authentication closed. Only trusted protected-storage/ownership code may load a verified owner record. Missing/corrupt storage must lock administration and enter explicit recovery, never erase state or infer a network takeover permission from `ready=false`.
+
+Record version 1 uses PBKDF2-HMAC-SHA256, a 32-byte random salt and 32-byte verifier. Creation uses 600000 iterations; loading/worker validation rejects lower costs, costs above the bounded 1200000 maximum and unknown versions. Salt/verifier all-zero records are rejected as uninitialized/damaged state, not as a proof of entropy quality. No secret record belongs in nonsecret config/ordinary exports. The current type is internal RAM, not a persistence format; protected serialization and migration remain unimplemented.
+
+Passwords are fixed 128-byte objects with explicit length. Validate strict UTF-8, at least 15 Unicode code points, at most 128 bytes, no ASCII control/NUL/DEL, no normalization or truncation. Reject malformed, overlong, surrogate and out-of-range sequences before derivation. Record creation and worker execution wipe their owned password objects on every return path. The future parser/transport must erase its original body/copies too; this component does not prove whole-process zeroization. No passwords, verifiers, tokens, CSRF nonces or derived values are logged.
+
+## Bounded derivation worker protocol
+
+Begin reserves exactly one worker slot, consumes an attempt and copies only salt/cost/version plus an internal job ID/generation. The worker receives **no expected verifier**. Compute runs outside the local access task and returns derived bytes, not a password-valid boolean; the owner compares them in constant time against the current protected record before issuing credentials. Jobs/passwords/results are wiped as they are consumed. This does not schedule an actual FreeRTOS task yet.
+
+Five attempts per 60-second global window, four RAM sessions and one worker reservation are fixed limits. Attempts include successful/canceled work and do not reset after login. The initial worker-result validity bound is 120 seconds, pending native measurements. Timeout marks a job expired but **does not release its reservation**. Revocation/record reload also invalidates the result without releasing the live worker. Only matching worker completion or acknowledged cancellation frees the slot; a client disconnect alone must never ACK it. This prevents abandoned requests from queuing unbounded KDF work. It does not forcibly interrupt the library derivation; native watchdog/priority/crypto-lock behavior still needs evidence.
+
+Finish rechecks job identity, generation, timeout/current owner and derived value. Stale/wrong results cannot cancel a newer job or create a session after password change. Even a canceled output path acknowledges a matching completed worker. Clock rollback revokes/locks administration. All deadlines/counters have overflow guards; no wall-clock time is trusted. The future owner must assign monotonic time locally, never deserialize it from a request.
+
+## Sessions, CSRF and delayed grants
+
+Fresh independent 256-bit bearer token and synchronizer CSRF nonce come only from the supplied CSPRNG. RAM retains a one-way bearer-token hash and the session-bound CSRF nonce; it never retains the reusable bearer token itself. Reject obvious zero, repeated and cross-role token/CSRF collisions as provider faults, revoke and close authentication. These limited checks are not a statistical entropy assessment. Return fresh credentials only to the trusted transport, which must set an HTTPS Secure/HttpOnly/SameSite cookie and wipe response buffers after use.
+
+An authenticated session-info operation can recover its non-bearer CSRF nonce after page reload without extending idle lifetime. The future facade must restrict that response to authenticated same-origin HTTPS with no-store caching; it is authentication protocol material, not a configuration-secret export. Stored Wi-Fi/account/key material and owner verifiers remain unreadable. Nonces must never appear in URLs, diagnostics, backup, telemetry or unrelated APIs. This follows the [OWASP synchronizer-token pattern](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html); origin/CORS/TLS/XSS/cookie protection still belongs to the not-yet-implemented central facade.
+
+Idle lifetime is 15 minutes and absolute lifetime one hour. Reads/status/SSE/session-info do not refresh idle lifetime; a valid CSRF-protected change can refresh it. Constant-time token/nonce comparison uses the library helper. Logout, owner reload, explicit revocation and reboot invalidate sessions. An explicit read grant cannot authorize a change; delayed internal operations use a maximum five-second grant and must revalidate boot, owner generation, active session serial, rights and expiry immediately before commit. Session serials prevent reuse after a slot is logged out/reallocated.
+
+Internal grants and structs are trusted C objects, not signed capabilities or protection against compromised firmware. They must never be serialized from client input, used as REST DTOs or persisted across boot. The facade must not expose record loading, worker ACK, plan injection, arbitrary pin writes or caller-selected rights as unauthenticated operations. HTTPS/origin/body/cookie validation is **not** supplied by this module.
+
+## Actual tests and remaining work
+
+Host tests create one synthetic owner record with actual 600000-iteration derivation and run actual correct/wrong-password worker derivations; no live account is provisioned. Separate session-state fixtures deliberately reuse an established expected derived value to isolate timing/rate/revocation behavior without repeating expensive KDFs for every case. These fixtures are not claimed as password/crypto validation. PSA primitive known-answer tests remain separate.
+
+Negative cases cover strict UTF-8/limits, low-cost/unknown/corrupt records, empty-owner default deny, worker cleanup, wrong password, CSRF absence/mismatch and reload recovery, read/change rights, short-grant/idle/absolute expiry, full sessions, rate windows at time zero, stuck/expired reservations, stale result and generation, canceled output, revocation, clock rollback, RNG failure/zero/collisions and overflow. Command/native results are in IMPLEMENTATION_STATUS.md.
+
+Still required: reviewed native entropy/CSPRNG lifecycle, actual owner worker and queue integration, protected persistent owner/key store, USB ownership proof, certificate identity/trust UX, mandatory HTTPS/origin/cookie/body wrappers, native KDF cost/watchdog/lock-contention measurements and end-to-end tests under local access load. No claim of native password performance, overall admin security, physical compatibility or production release readiness is made.
