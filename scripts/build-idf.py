@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -18,7 +19,10 @@ subprocess.run([sys.executable, str(root / "scripts/check-idf.py")], check=True)
 target = sys.argv[1]
 identity = hashlib.sha256(str(root).encode()).hexdigest()[:16]
 base = Path(os.environ.get("SKAC_BUILD_ROOT", str(Path(tempfile.gettempdir()) / "skac-builds")))
-work = base.resolve() / identity / target
+profile = pin["profile"]
+if not isinstance(profile, str) or not re.fullmatch(r"[a-z0-9_-]+", profile):
+    sys.exit("Invalid build profile")
+work = base.resolve() / identity / profile / target
 if any(ch.isspace() for ch in str(work)):
     sys.exit("SKAC_BUILD_ROOT must not contain whitespace (ESP-IDF constraint)")
 work.mkdir(parents=True, exist_ok=True)

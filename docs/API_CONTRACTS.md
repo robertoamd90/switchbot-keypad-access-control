@@ -52,3 +52,7 @@ Snapshot includes schema_version, generation, target/layout compatibility and no
 Network reset clears Wi-Fi/MQTT secrets and leaves local association/rules intact only if local configuration validates. Keypad unlink removes its pairing secrets and invalidates mappings/actions. Factory reset disables outputs and clears ownership, association, secrets, refs, rules/history and hardware assignments, then returns to reviewed ownership provisioning. Define flash sanitization limitations separately; logical deletion is not proof of physical erasure. No automatic reset/erase on NVS failure.
 
 History record: event ID, internal credential ID or unknown indicator, authorized label snapshot where appropriate, allow/deny reason, rule/config revision, action IDs/results, monotonic time, nullable wall-clock/time quality and loss marker. Default RAM capacity above implies record-count retention; persistent history and maximum age are pending measured storage/wear policy. Diagnostics and history are independent and best-effort, with no secrets and no blocking writes on the access task.
+
+## Implemented protected-owner boundary
+
+`skac_owner_store` is internal and must never be serialized as a REST or backup object. PROTECTED_STORAGE.md defines its 92-byte record, single-owner generation CAS, sensitive output lifetime, protection checks and ambiguous write-error reload requirement. Missing records never permit unauthenticated claiming; network/TLS/pairing secret schemas, ownership/reset and live auth/session coordination remain unimplemented.

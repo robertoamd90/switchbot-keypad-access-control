@@ -5,7 +5,7 @@
     "esp32",
     "esp32c3"
   ],
-  "profile": "4m-dev-v1",
+  "profile": "4m-dev-v2",
   "production_ready": false,
   "ci_image": "espressif/idf@sha256:54278f2c01e6e759502e2f04c9103589c17528923426f4d63193490c7a08f555"
 }

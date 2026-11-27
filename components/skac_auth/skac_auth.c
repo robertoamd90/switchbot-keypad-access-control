@@ -7,7 +7,7 @@ static bool nonzero(const uint8_t p[32])
     static const uint8_t zero[32] = {0};
     return !skac_crypto_equal32(p, zero);
 }
-static bool record_valid(const skac_auth_record_t *r)
+bool skac_auth_record_valid(const skac_auth_record_t *r)
 {
     return r && r->version == SKAC_AUTH_RECORD_VERSION &&
         r->iterations >= SKAC_AUTH_ITERATIONS && r->iterations <= SKAC_CRYPTO_ITERATIONS_MAX &&
@@ -63,7 +63,7 @@ skac_auth_status_t skac_auth_record_create(skac_auth_password_t *password,
         out->iterations = SKAC_AUTH_ITERATIONS;
         if (random(context, out->salt) == SKAC_OK && nonzero(out->salt) &&
             skac_crypto_pbkdf2_sha256(password->bytes, password->length, out->salt, 32,
-                out->iterations, out->verifier) == SKAC_OK && record_valid(out)) status = SKAC_AUTH_OK;
+                out->iterations, out->verifier) == SKAC_OK && skac_auth_record_valid(out)) status = SKAC_AUTH_OK;
         else status = SKAC_AUTH_UNAVAILABLE;
     }
     if (password) skac_crypto_zero(password, sizeof(*password));
@@ -97,7 +97,7 @@ void skac_auth_lock(skac_auth_t *a)
 }
 skac_auth_status_t skac_auth_load_record(skac_auth_t *a, const skac_auth_record_t *record)
 {
-    if (!a || !a->boot_id || !record_valid(record)) return SKAC_AUTH_INVALID;
+    if (!a || !a->boot_id || !skac_auth_record_valid(record)) return SKAC_AUTH_INVALID;
     if (a->generation == UINT64_MAX) { skac_auth_lock(a); return SKAC_AUTH_UNAVAILABLE; }
     skac_auth_revoke_all(a);
     a->owner = *record;

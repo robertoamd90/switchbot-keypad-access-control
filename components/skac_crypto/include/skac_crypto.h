@@ -17,6 +17,8 @@ skac_result_t skac_crypto_init(void);
 skac_result_t skac_crypto_sha256(const uint8_t *input, size_t length, uint8_t out[32]);
 skac_result_t skac_crypto_pbkdf2_sha256(const uint8_t *password, size_t password_length,
     const uint8_t *salt, size_t salt_length, uint32_t iterations, uint8_t out[32]);
+// Fixed-public-length constant-time library comparison, rejects zero/oversize.
+bool skac_crypto_equal(const uint8_t *a, const uint8_t *b, size_t length);
 bool skac_crypto_equal32(const uint8_t a[32], const uint8_t b[32]);
 void skac_crypto_zero(void *memory, size_t length);
 // Tests SHA256 and first 32 bytes of RFC7914 PBKDF2 vector c=1. Does not test

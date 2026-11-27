@@ -21,3 +21,5 @@ No automatic release or Pages deployment workflow during M0. Future CI should us
 ## Milestone closeout
 
 Each milestone records objective, ADRs, implementation scope, tests, builds, hardware evidence, resource budgets, known limitations and acceptance status. Mark partial work as partial. Preserve older decisions and results rather than rewriting history; add superseding evidence. Dependency upgrades repeat affected checks, not every unrelated test indiscriminately.
+
+Build snapshots are isolated by source identity, partition profile and SoC. The current development profile is 4m-dev-v2; profile transitions must use separate cached sdkconfig/output directories and have explicit OTA compatibility review. No existing v1 layout migration is supported.
