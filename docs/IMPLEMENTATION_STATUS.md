@@ -63,3 +63,9 @@ Objective: reuse the licensed bounded console ring while removing an unsafe broa
 Actual host result: 6/6 CTest suites pass with ASan/UBSan and strict warnings, including eviction/cursor and four-producer console tests. Final native builds pass: ESP32 app 0x202a0 bytes (131744), ESP32-C3 app 0x20180 bytes (131456). The diagnostic component is actually called for fixed boot status, unlike the still-uninvoked policy/executor components. Concurrent host execution is not a native timing/interrupt or complete race/privacy assessment. No hardware/SSE or network service was activated.
 
 Hosted CI for the executor increment [46047817073](https://github.com/robertoamd90/switchbot-keypad-access-control/actions/runs/46047817073) passed host and both targets; PR #4 was integrated after those checks.
+
+Hosted CI for the audited console increment [46048572338](https://github.com/robertoamd90/switchbot-keypad-access-control/actions/runs/46048572338) passed host and both targets; PR #5 was integrated after those checks.
+
+## Next M1 security scope
+
+ADMIN_SECURITY_DESIGN.md records a concrete proposed ownership/HTTPS/session/entropy design grounded in pinned SDK source and current primary OWASP/Espressif documentation. It creates no endpoint or secret. Next work is bounded session/rate/expiry/CSRF state and an actual reviewed crypto backend with known-answer tests; certificate trust UX, native timing/entropy, storage key protection and physical recovery remain final-review/validation items.
