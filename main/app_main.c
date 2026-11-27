@@ -2,6 +2,7 @@
 #include "esp_log.h"
 #include "nvs_flash.h"
 #include "skac_config.h"
+#include "skac_hardware.h"
 #include "skac_store_nvs.h"
 #include "sdkconfig.h"
 
@@ -28,6 +29,11 @@ void app_main(void)
         ESP_LOGI("skac", "Unconfigured device; ownership provisioning not implemented");
     } else if (result != SKAC_OK) {
         ESP_LOGE("skac", "Configuration rejected; serial recovery required; outputs disabled");
+        return;
+    }
+    const skac_hardware_policy_t policy = skac_hardware_native_policy(0, 0, false);
+    if (skac_hardware_validate(&config, &policy, NULL) != SKAC_OK) {
+        ESP_LOGE("skac", "Hardware configuration unconfirmed or unsafe; outputs disabled");
         return;
     }
     ESP_LOGI("skac", "Development foundation ready; all access outputs remain disabled");

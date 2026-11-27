@@ -36,6 +36,8 @@ Before public launch or production deployment: separate explicit approval plus r
 | --- | --- | --- |
 | R1 | Physical configuration/power-cut tests and module reservation policy | Open; host fault-injection passed, no physical hardware accessed |
 | R2 | Future schema migration and Unicode names | Open; v1 rejects unknown schema, names initially printable ASCII; no silent migration |
-| R3 | Hosted private CI result and developer build portability | CI configured with pinned action/image; local sanitizer and dual-target builds passed; hosted result pending push |
+| R3 | Hosted private CI result and developer build portability | Resolved for first foundation increment: hosted CI run 46045105484 passed host and both targets. Repeat affected checks on subsequent increments; hardware portability remains unproven |
 | R4 | Firmware distribution dependency/notices audit | Open before distribution; SDK remains external, no public binaries/releases |
 | R5 | Rollback boot-health and config compatibility policy | Open before OTA; rollback flag alone does not demonstrate recovery |
+
+| R6 | Conservative GPIO exclusions and persisted module metadata | Initial validator implemented and host-tested; no overrides. Review usability for built-in LEDs, input bias, module declarations and hardware recovery before enabling physical outputs. |
