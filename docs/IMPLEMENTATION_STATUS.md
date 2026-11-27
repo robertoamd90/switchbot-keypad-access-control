@@ -10,7 +10,7 @@ Updated 2026-11-27. The maintainer authorized autonomous incremental implementat
 | M1 | In progress | Native minimal ESP-IDF composition root, nonsecret config codec, recoverable marker/bank store, NVS adapter, isolated target builds, host tests and private CI configuration. Network/admin, diagnostics console, secret-store design and BLE role/coexistence spike remain |
 | M2 | In progress | Pure target reservation/module declaration validator and SDK capability adapter implemented; templates, persisted module declarations, GPIO application and physical validation remain |
 | M3 | Production gate blocked | Protocol authenticity/nonce/tag concerns and authorized evidence unresolved; no protocol implementation |
-| M4/M5 | In progress (synthetic core) | Scoped credential registry, validated revisioned RAM policies and deterministic side-effect-free plans. Learning, persistence, event dispatch and execution remain |
+| M4/M5 | In progress (synthetic core) | Scoped credential registry, validated revisioned RAM policies and deterministic side-effect-free plans. Generic provider executor is implemented/tested; learning, persistence, dispatcher, native providers and runtime integration remain |
 | M6–M9 | Not implemented | Planned in ROADMAP.md |
 
 ## First foundation increment
@@ -45,3 +45,13 @@ Objective: independent default-deny policy planning against synthetic internal v
 Actual host result: 4/4 CTest suites pass under ASan/UBSan and strict warnings; policy tests include negative evidence/freshness/reset/conflict cases, explicit Lock and maximum 128-action ordering. On host, core state is 12896 bytes and maximum plan is 2096 bytes; this is not an embedded runtime budget measurement. Final ESP32 and ESP32-C3 compilations pass with the skac_access component built. App images remain 131008/131104 bytes because no production event source invokes the planner yet; linker removal of unused code is not runtime integration evidence. No production protocol adapter can currently mint accepted verification envelopes. Policy persistence, learning, dispatcher, physical execution and authenticated UI remain unimplemented.
 
 Hosted CI for GPIO increment [46045773750](https://github.com/robertoamd90/switchbot-keypad-access-control/actions/runs/46045773750) passed host and both targets; PR #2 was integrated after those checks.
+
+## Generic action executor increment
+
+Objective: bounded GPIO-first execution semantics and independent MQTT enqueue through injected internal providers, with no native hardware/network adapter or runtime activation. See ACTION_EXECUTION.md and ADR-012.
+
+Added complete plan prevalidation, consumed-plan sequence tracking, policy/hardware generation checks, explicit arm/disarm, inactive initialization, non-extending pulses and periodic expiry. Ambiguous driver errors latch a fault, stop subsequent GPIO and attempt safe shutdown; later recovery does not re-arm automatically. Reconfiguration rejects stale policy revisions, decreasing hardware generations and changed hardware hidden under an unchanged generation. MQTT drops do not fault local execution.
+
+Actual host result: 5/5 CTest suites pass with ASan/UBSan/strict warnings. New fake-clock/provider cases cover offline ordering, no partial admission, deadlines/retrigger, stale/duplicate input, overflow, driver failures and recovery. Host linkage now links each test only to its own component to remove duplicate-library warnings. Final ESP32/C3 compilations pass with the executor component built; app images remain 131008/131104 bytes because no runtime owner invokes it yet. This is compile coverage, not physical/output integration. Physical GPIO/pulses/broker/outage and watchdog behavior remain NOT RUN. No executor is instantiated at boot.
+
+Hosted CI for the policy increment [46046871064](https://github.com/robertoamd90/switchbot-keypad-access-control/actions/runs/46046871064) passed host and both targets; PR #3 was integrated after those checks.

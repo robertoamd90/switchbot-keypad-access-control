@@ -1,6 +1,6 @@
 # Provisional contracts
 
-This document contains application contracts, not assertions about SwitchBot wire fields. The implemented pure policy subset and its exact limits/boundaries are documented in ACCESS_CORE.md; other contracts below remain proposed. M1–M5 must review sizes, serialization and ownership against measured resources. Do not generate public SDKs from this draft.
+This document contains application contracts, not assertions about SwitchBot wire fields. The implemented pure policy subset and provider executor are documented in ACCESS_CORE.md and ACTION_EXECUTION.md; other contracts below remain proposed. M1–M5 must review sizes, serialization and ownership against measured resources. Do not generate public SDKs from this draft.
 
 ## Normalized event and credential model
 
@@ -18,7 +18,7 @@ Process accepted event → resolve enabled credential (or separately authorized 
 
 Proposed semantics: one serialized event evaluation; matching enabled rules ordered by explicit priority then stable rule ID; actions within each rule ordered by configured index. One GPIO scheduler serializes commands in ingress/action order and owns all pin writes. Different outputs may remain active concurrently, with each pulse tracked by monotonic deadline. Reject contradictory same-event commands to the same output during config validation. Initial pulse retrigger default is ignore while active (no unbounded extension); another policy requires an explicit reviewed setting. Initial state changes are set-active/set-inactive, not ambiguous toggle. Restart never resumes a pending action. Queued actions for deleted/reconfigured outputs are cancelled with an outcome; config revision recheck must prevent stale pin writes.
 
-GPIO failures record outcomes and do not undo already executed physical effects. Prevalidate/reserve capacity for each event's GPIO plan before its first write; if reservation fails, reject that GPIO plan rather than partially enqueue it. Once execution starts, report partial failure accurately; no rollback claim for a physical effect. MQTT failures never delay, cancel or roll back successful GPIO actions. MQTT runs asynchronously; record queued/dropped/published/failed separately. No implicit network retry of physical actions. MQTT messages should carry internal event IDs for consumer deduplication; QoS/retry policy is not exactly-once delivery.
+GPIO failures record outcomes and do not undo already executed physical effects. Prevalidate/reserve capacity for each event's GPIO plan before its first write; if reservation fails, reject that GPIO plan rather than partially enqueue it. Once execution starts, report partial failure accurately; no rollback claim for a physical effect. MQTT failures never delay, cancel or roll back successful GPIO actions. The implemented executor dispatches the entire local GPIO phase before any MQTT enqueue, preserving relative order within each phase (ACTION_EXECUTION.md). MQTT runs asynchronously; record queued/dropped/published/failed separately. No implicit network retry of physical actions. MQTT messages should carry internal event IDs for consumer deduplication; QoS/retry policy is not exactly-once delivery.
 
 ## Proposed resource/timing budgets for validation
 
