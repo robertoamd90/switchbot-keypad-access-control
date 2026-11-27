@@ -1,6 +1,6 @@
 # Provisional contracts
 
-All contracts below are proposed application designs, not implemented APIs or assertions about SwitchBot wire fields. M1–M5 must review sizes, serialization and ownership against measured resources. Do not generate public SDKs from this draft.
+This document contains application contracts, not assertions about SwitchBot wire fields. The implemented pure policy subset and its exact limits/boundaries are documented in ACCESS_CORE.md; other contracts below remain proposed. M1–M5 must review sizes, serialization and ownership against measured resources. Do not generate public SDKs from this draft.
 
 ## Normalized event and credential model
 

@@ -101,3 +101,13 @@ Accepted requirements originate in the maintainer's Phase 0 specification. Propo
 - **Rationale:** Keep recoverability without silently rolling back authorization. Avoid padding/ABI dependency and partial in-memory application.
 - **Evidence:** Independent config/store implementation and host fault-injection tests. ESP-IDF 6.0.3 docs/en/api-reference/storage/nvs_flash.rst describes power-loss behavior, including the new key-value pair caveat and unstable-power limitations.
 - **Consequences:** Single configuration owner; backend must atomically replace and durably commit each individual key. No secrets in this format, CRC is not authenticity, no schema migration beyond rejecting unsupported versions yet. No physical NVS crash guarantee inferred from host fake storage. Hardware capability validation remains separate from structural config validation.
+
+## ADR-011 — Pure bounded access planning and internal evidence boundary
+
+- **Status:** Implemented policy foundation with synthetic evidence; no production protocol/output integration.
+- **Context:** M3's physical authentication gate is unresolved, but the independent local registry/rule engine can be implemented/tested against synthetic inputs. Untrusted administration must never set a `valid=true` event or remap an old GPIO index after configuration changes.
+- **Alternatives:** Protocol directly actuates; externally writable validation flag; pure planner with opaque internal evidence and version-bound plans.
+- **Decision:** Fixed-memory single-owner policy core, scoped credential keys, explicit Lock selector, default-deny zero state, high-water ingress ordering, revision-checked policy copies and hardware-generation-bound plans. Sort rules by priority/ID, actions by index; reject overlapping GPIO commands across matching rules. Keep envelope construction private and reject limited-native assurance.
+- **Rationale:** Test authorization independently without treating synthetic tests or native compatibility as cryptographic proof. A consumed denied event cannot become authorized after a policy edit. Configuration changes cannot silently retarget a future executor's stale plan.
+- **Evidence:** Independent skac_access implementation and test_access host sanitizer tests; build results in IMPLEMENTATION_STATUS.md. No wire constants or unlicensed fixtures imported.
+- **Consequences:** No runtime verifier currently issues accepted envelopes. Opaque typing is not a cryptographic defense against compromised firmware. Registry/rules remain RAM-only, no learning/admin/output path yet. Future dispatcher/provider/config integration must validate associations, provider references and both generations; M3 acceptance still precedes real physical authorization.

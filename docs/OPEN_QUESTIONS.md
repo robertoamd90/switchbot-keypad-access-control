@@ -39,5 +39,6 @@ Before public launch or production deployment: separate explicit approval plus r
 | R3 | Hosted private CI result and developer build portability | Resolved for first foundation increment: hosted CI run 46045105484 passed host and both targets. Repeat affected checks on subsequent increments; hardware portability remains unproven |
 | R4 | Firmware distribution dependency/notices audit | Open before distribution; SDK remains external, no public binaries/releases |
 | R5 | Rollback boot-health and config compatibility policy | Open before OTA; rollback flag alone does not demonstrate recovery |
-
 | R6 | Conservative GPIO exclusions and persisted module metadata | Initial validator implemented and host-tested; no overrides. Review usability for built-in LEDs, input bias, module declarations and hardware recovery before enabling physical outputs. |
+| R7 | Policy persistence and atomic hardware/policy integration | Planner binds hardware generation and policy revision; unified durable application configuration, provider reference validation, slot lifecycle and stale-plan rejection in executor remain implementation work. |
+| R8 | Trusted event minting and local ingress IDs | Public events have no validation flag; no production verifier exists. Final review must establish real authenticity/freshness evidence, unique boot ID generation and dispatcher ownership before physical authorization. |
