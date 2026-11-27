@@ -1,6 +1,6 @@
 # Universal hardware configuration
 
-Accepted: chip-specific, board-agnostic, runtime-configurable. Initial validation proposals are ESP32 and ESP32-C3. ESP32-S3/C6 are future candidates, not supported devices. No SKAC hardware has been tested. ESP32-S2 is not a BLE keypad candidate because it lacks integrated Bluetooth; any additional SoC requires verified BLE, memory and IDF dependency review.
+Accepted: chip-specific, board-agnostic, runtime-configurable. Initial validation proposals are ESP32 and ESP32-C3. ESP32-S3/C6 are future candidates, not supported devices. No SKAC hardware has been tested. The pure validator and native capability adapter are now implemented; see IMPLEMENTATION_STATUS.md for results. ESP32-S2 is not a BLE keypad candidate because it lacks integrated Bluetooth; any additional SoC requires verified BLE, memory and IDF dependency review.
 
 ## Firmware and templates
 
@@ -32,3 +32,11 @@ Proposed recovery: reject invalid snapshot, keep outputs disabled, expose only p
 ## Required validation record
 
 Record SoC/revision, module, flash/PSRAM, board wiring, relay/power circuit, target/layout, firmware SHA, template/schema revision, measured startup/reset waveforms and all power/network failure results. Compilation alone never marks a board supported. Runtime templates need schema migration and compatibility tests across OTA.
+
+## Implemented conservative validation policy (development)
+
+`skac_hardware` combines SDK-provided valid/output masks with mandatory target reservations and an explicit module-declared mask. Reservations cannot be overridden by a template/caller declaration. A completely unassigned configuration is valid without a module declaration; any assigned peripheral/output requires confirmed module eligibility. Extra runtime-peripheral reservations can only remove pins. The current boot supplies no module declaration, so it cannot accept assigned GPIO for application; no GPIO writer exists yet.
+
+ESP32 policy reserves GPIO6–11 and 16–17 for memory, GPIO0/2/5/12/15 for strapping, GPIO12–15 for JTAG and GPIO1/3 for UART console. ESP32-C3 policy reserves GPIO11 (VDD_SPI) and 12–17 for memory, GPIO2/8/9 for straps, GPIO4–7 and 18–19 for pad/USB JTAG and GPIO20/21 for console. This intentionally conservative development policy has no expert override. GPIO existence/output capability still comes from the selected SDK, not a board whitelist. Input-only pads may be eligible for a recovery input but never an LED/relay output, subject to module/peripheral reservations. This is not a statement that all remaining pads are electrically safe on an unknown board.
+
+Evidence: ESP-IDF v6.0.3 commit `76f5dedd9950a3012fee8fb7d5586df21fc67802`, docs/en/api-reference/peripherals/gpio/esp32.inc and esp32c3.inc; components/soc/<target>/include/soc/soc_caps.h and components/soc/<target>/register/soc/io_mux_reg.h. These SDK facts were independently summarized into policy, not derived from the unlicensed bridge. GPIO application, persisted module/template metadata, recovery UI and physical boot measurements remain unimplemented.

@@ -8,7 +8,7 @@ Updated 2026-11-27. The maintainer authorized autonomous incremental implementat
 | --- | --- | --- |
 | M0 | Delivered | Private independent repository, specification, references/provenance, threat model, contracts and roadmap |
 | M1 | In progress | Native minimal ESP-IDF composition root, nonsecret config codec, recoverable marker/bank store, NVS adapter, isolated target builds, host tests and private CI configuration. Network/admin, diagnostics console, secret-store design and BLE role/coexistence spike remain |
-| M2 | Not implemented | Structural pin/name conflicts are checked in config; electrical SoC/module validation, templates and outputs are not implemented |
+| M2 | In progress | Pure target reservation/module declaration validator and SDK capability adapter implemented; templates, persisted module declarations, GPIO application and physical validation remain |
 | M3 | Production gate blocked | Protocol authenticity/nonce/tag concerns and authorized evidence unresolved; no protocol implementation |
 | M4–M9 | Not implemented | Planned in ROADMAP.md; independent synthetic work may proceed where dependencies permit |
 
@@ -23,8 +23,14 @@ Actual validation on macOS arm64:
 - Same SDK, `scripts/build.sh esp32c3`: PASS, app image `0x1fdb0` bytes (130480), same development app slot.
 - SDK checkout verified at `76f5dedd9950a3012fee8fb7d5586df21fc67802`; compiler family esp-15.2.0_20251204. Missing official OpenOCD/ROM tool versions were installed without removing existing tools. The build configurator required sandbox escalation for a process-table read; no source workaround weakened checks.
 
-The final minimal builds were rerun after enabling ESP-IDF MINIMAL_BUILD; image sizes above refer to that final configuration. No unrelated reruns were used to imply broader coverage. CI is configured; its hosted result must be checked after push and recorded separately.
+The final minimal builds were rerun after enabling ESP-IDF MINIMAL_BUILD; image sizes above refer to that final configuration. No unrelated reruns were used to imply broader coverage. Hosted private CI run [46045105484](https://github.com/robertoamd90/switchbot-keypad-access-control/actions/runs/46045105484) passed all three jobs: host sanitizer tests and ESP32/C3 builds for commit `369d20660947c029881f6f16e150b440b5075787`.
 
 ## Limits
 
 No network listener, BLE stack, ownership provisioning, protected secret persistence, GPIO activation or access policy exists yet. Startup only loads nonsecret config and leaves all outputs disabled; missing state uses an unassigned in-memory default, corrupt state refuses recovery-by-erase. Structural config validity is not electrical pin safety. Physical power-cut behavior, hardware support, timing/heap margins, radio compatibility and OTA recovery: NOT RUN. A serial device was observed but not identified, opened or flashed.
+
+## Hardware validation increment
+
+Objective: reject unsafe assignments before any GPIO writer exists. Added skac_hardware with mandatory conservative target reservations, input/output capability checks, optional LED/button handling, module-confirmation gate and extra peripheral reservations. Native masks come from the selected IDF SoC; no board firmware profiles or arbitrary first-boot assignments. Startup refuses assigned hardware until a module declaration is available; a generic unassigned config remains valid.
+
+Host sanitizer validation now passes 3/3 suites (config/store/hardware), including module uncertainty, memory/strap/debug/USB/console conflicts, input-only output rejection, target mismatch and invalid policy. Final native builds passed after the include correction: ESP32 app `0x1ffc0` bytes (131008), ESP32-C3 app `0x20020` bytes (131104). Physical measurements remain NOT RUN. An initial ESP32 compilation exposed a missing esp_bit_defs.h dependency of SDK capability macros; the explicit include was corrected, with no hard-coded replacement capability mask.
