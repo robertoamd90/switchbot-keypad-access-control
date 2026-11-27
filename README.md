@@ -14,6 +14,8 @@ Planned capabilities include browser installation, authenticated web provisionin
 
 ## Start here
 
+- [Phase 0 delivery report](docs/PHASE0_REPORT.md).
+
 - [Project specification](docs/PROJECT_SPEC.md), [architecture](docs/ARCHITECTURE.md) and [decisions](docs/DECISIONS.md).
 - [Pinned reference analysis](docs/REFERENCE_ANALYSIS.md), [provenance](docs/PROVENANCE.md) and [protocol research](docs/PROTOCOL_RESEARCH.md).
 - [Security and release blockers](docs/SECURITY.md), [hardware](docs/HARDWARE.md) and [open questions](docs/OPEN_QUESTIONS.md).
