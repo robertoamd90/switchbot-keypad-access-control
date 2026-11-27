@@ -6,15 +6,16 @@ Open-source standalone access control firmware for SwitchBot Keypad, powered by 
 
 ## Status
 
-**Phase 0: research and architecture. No SKAC firmware is implemented or released.** This independent repository contains foundational documentation only. Hardware compatibility and protocol security have not been demonstrated by SKAC. Do not use it on a production access system.
+**Development: platform foundation in progress. No interoperable access-control firmware is released.** This independent repository contains architecture documentation and an initial native ESP-IDF configuration/storage foundation. Hardware compatibility and protocol security have not been demonstrated by SKAC. Do not use it on a production access system.
 
 The accepted direction is a native ESP-IDF appliance with initial SwitchBot Keypad Touch scope. After provisioning, local authorization and physical relay actions must work without Wi-Fi, a router, internet, MQTT, Home Assistant or web clients. Provisioning may require a SwitchBot account/internet; cloud-free provisioning is unverified.
 
-Planned capabilities include browser installation, authenticated web provisioning, named PIN/fingerprint/NFC credential references, local rules, runtime GPIO configuration, optional MQTT, bounded access history/diagnostics and OTA without recompilation. None is currently implemented. Home Assistant integration is deferred to M9.
+Planned capabilities include browser installation, authenticated web provisioning, named PIN/fingerprint/NFC credential references, local rules, runtime GPIO configuration, optional MQTT, bounded access history/diagnostics and OTA without recompilation. The current firmware only reads nonsecret configuration and leaves every output disabled. Keypad, network administration and access actions are not implemented. Home Assistant integration is deferred to M9.
 
 ## Start here
 
-- [Phase 0 delivery report](docs/PHASE0_REPORT.md).
+- [Development and build instructions](docs/DEVELOPMENT.md), [implementation status](docs/IMPLEMENTATION_STATUS.md) and [final-review register](docs/OPEN_QUESTIONS.md).
+- [Historical Phase 0 delivery report](docs/PHASE0_REPORT.md).
 
 - [Project specification](docs/PROJECT_SPEC.md), [architecture](docs/ARCHITECTURE.md) and [decisions](docs/DECISIONS.md).
 - [Pinned reference analysis](docs/REFERENCE_ANALYSIS.md), [provenance](docs/PROVENANCE.md) and [protocol research](docs/PROTOCOL_RESEARCH.md).

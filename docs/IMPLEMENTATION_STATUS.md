@@ -1,0 +1,30 @@
+# Implementation status and evidence
+
+Updated 2026-11-27. The maintainer authorized autonomous incremental implementation after M0. This is the current record; PHASE0_REPORT.md remains a historical snapshot. Final review items are consolidated in OPEN_QUESTIONS.md.
+
+## Milestone status
+
+| Milestone | Status | Evidence / remaining scope |
+| --- | --- | --- |
+| M0 | Delivered | Private independent repository, specification, references/provenance, threat model, contracts and roadmap |
+| M1 | In progress | Native minimal ESP-IDF composition root, nonsecret config codec, recoverable marker/bank store, NVS adapter, isolated target builds, host tests and private CI configuration. Network/admin, diagnostics console, secret-store design and BLE role/coexistence spike remain |
+| M2 | Not implemented | Structural pin/name conflicts are checked in config; electrical SoC/module validation, templates and outputs are not implemented |
+| M3 | Production gate blocked | Protocol authenticity/nonce/tag concerns and authorized evidence unresolved; no protocol implementation |
+| M4–M9 | Not implemented | Planned in ROADMAP.md; independent synthetic work may proceed where dependencies permit |
+
+## First foundation increment
+
+Objective: reproducible development SDK/SoC builds and safe nonsecret persistence with no actuation. New code is independent GPL-3.0-only material, documented in PROVENANCE.md. ADR-009/010 describe scope/baseline and persistence semantics.
+
+Actual validation on macOS arm64:
+
+- `scripts/test-host.sh`: PASS, 2/2 CTest suites using AppleClang 21, strict warning-as-error checks, AddressSanitizer and UndefinedBehaviorSanitizer. Includes all truncated input lengths for the sample, one-byte corruption at each position, version/target mismatch, canonical fields and bounds, pin/name conflicts, both staged write failure boundaries, post-commit error, readback corruption, stale generation and refusal to revive damaged committed data.
+- `. /private/tmp/skac-idf-v6.0.3/export.sh` then `scripts/build.sh esp32`: PASS, minimal dependency build, app image `0x1fd60` bytes (130400), development app slot `0x1e0000` bytes.
+- Same SDK, `scripts/build.sh esp32c3`: PASS, app image `0x1fdb0` bytes (130480), same development app slot.
+- SDK checkout verified at `76f5dedd9950a3012fee8fb7d5586df21fc67802`; compiler family esp-15.2.0_20251204. Missing official OpenOCD/ROM tool versions were installed without removing existing tools. The build configurator required sandbox escalation for a process-table read; no source workaround weakened checks.
+
+The final minimal builds were rerun after enabling ESP-IDF MINIMAL_BUILD; image sizes above refer to that final configuration. No unrelated reruns were used to imply broader coverage. CI is configured; its hosted result must be checked after push and recorded separately.
+
+## Limits
+
+No network listener, BLE stack, ownership provisioning, protected secret persistence, GPIO activation or access policy exists yet. Startup only loads nonsecret config and leaves all outputs disabled; missing state uses an unassigned in-memory default, corrupt state refuses recovery-by-erase. Structural config validity is not electrical pin safety. Physical power-cut behavior, hardware support, timing/heap margins, radio compatibility and OTA recovery: NOT RUN. A serial device was observed but not identified, opened or flashed.

@@ -1,6 +1,6 @@
 # Open questions and gate register
 
-All unresolved at Phase 0 unless noted. A blocker applies to the specified gate, not automatically to all independent work. Owner “maintainer” means a decision/evidence source is needed; no external messages have been sent.
+Consolidated final-review register. Implementation proceeds under the maintainer’s subsequent authorization; routine engineering decisions are documented as they are resolved. All original questions were unresolved at Phase 0 unless noted. A blocker applies to the specified gate, not automatically to all independent work. Owner “maintainer” means a decision/evidence source is needed; no external messages have been sent.
 
 | ID | Question / next evidence | Owner | Gate/status |
 | --- | --- | --- | --- |
@@ -11,7 +11,7 @@ All unresolved at Phase 0 unless noted. A blocker applies to the specified gate,
 | P3 | Exact Touch hardware/firmware, authorized test device, reset/association state and optional genuine-lock/capture availability? | Maintainer | Before physical M3 research; no production access test |
 | P4 | Provisioning cloud/account dependency, key generation/rotation and GCM provisioning compatibility? | Protocol research | Before provisioning claim/M3 |
 | P5 | Credential identifier lifecycle after delete/re-enroll/re-pair/reset; Lock/battery semantics? | Protocol research | Before M4 real identity mappings and feature claims |
-| T1 | IDF 6.0 candidate plus supported patch/security status; required NimBLE roles/coexistence and crypto backend APIs fit ESP32/C3? | M1 implementer | Baseline freeze blocked on builds/lab evidence, v5.5 fallback candidate |
+| T1 | IDF v6.0.3 development baseline selected (ADR-009); both target builds passed. Required NimBLE roles/coexistence and crypto backend suitability still need evidence | M1 implementer | Partially resolved: build baseline verified, radio/hardware validation open |
 | H1 | Flash minimum, OTA/history/security partitions and measured RAM/task budgets? | M1/M2/M7 | Before binary compatibility promise; 4 MB is hypothesis |
 | H2 | Module-specific flash/PSRAM/USB/JTAG/strap reservations and unknown-board declarations? | Hardware engineer | Before accepting templates/output profiles |
 | H3 | External relay bias/driver and safe boot/power/reset behavior; wiring/recovery without button? | Hardware engineer + maintainer | Before hardware compatibility/physical access use |
@@ -24,8 +24,18 @@ All unresolved at Phase 0 unless noted. A blocker applies to the specified gate,
 
 ## Decisions needed before the next authorized scope
 
-Before M1: approve the bounded first implementation PR, IDF candidate/patch-validation plan, ownership/admin transport design before exposure, and exact BBB imports with license notices. No need to reconsider accepted native/local/board-agnostic decisions without a concrete blocker.
+M1 implementation is authorized. Development SDK v6.0.3 is selected and builds on both initial targets. Ownership/admin transport must be established before exposure; exact BBB imports still require documented file/license audit. No need to reconsider accepted native/local/board-agnostic decisions without a concrete blocker.
 
 Before M3: confirm branch/capture authority, hardware authorization and evidence handling, rights for any material beyond technical facts, independent protocol design and security review scope. Adequacy cannot be inferred from a branch name or waived by calling the feature experimental on a production access system. If protocol security cannot meet requirements, keep production release blocked and decide separately whether to pursue isolated non-actuating research.
 
 Before public launch or production deployment: separate explicit approval plus resolved licensing/security/hardware prerequisites, private reporting channel, update trust/recovery and accurate supported-device claims. This task authorizes none of those actions.
+
+## Review additions during implementation
+
+| ID | Item | Status / evidence |
+| --- | --- | --- |
+| R1 | Physical configuration/power-cut tests and module reservation policy | Open; host fault-injection passed, no physical hardware accessed |
+| R2 | Future schema migration and Unicode names | Open; v1 rejects unknown schema, names initially printable ASCII; no silent migration |
+| R3 | Hosted private CI result and developer build portability | CI configured with pinned action/image; local sanitizer and dual-target builds passed; hosted result pending push |
+| R4 | Firmware distribution dependency/notices audit | Open before distribution; SDK remains external, no public binaries/releases |
+| R5 | Rollback boot-health and config compatibility policy | Open before OTA; rollback flag alone does not demonstrate recovery |

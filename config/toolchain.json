@@ -1,0 +1,11 @@
+{
+  "version": "v6.0.3",
+  "commit": "76f5dedd9950a3012fee8fb7d5586df21fc67802",
+  "targets": [
+    "esp32",
+    "esp32c3"
+  ],
+  "profile": "4m-dev-v1",
+  "production_ready": false,
+  "ci_image": "espressif/idf@sha256:54278f2c01e6e759502e2f04c9103589c17528923426f4d63193490c7a08f555"
+}

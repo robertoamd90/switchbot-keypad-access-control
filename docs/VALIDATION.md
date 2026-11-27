@@ -1,6 +1,6 @@
 # Validation strategy and execution record
 
-No firmware exists in Phase 0. No builds, protocol tests, crypto backend tests or hardware tests have been run for SKAC. Reference test source inspection and upstream-reported results must not be presented as this project's passing tests.
+Phase 0 had no firmware. Subsequent platform host tests and ESP32/C3 builds are recorded in IMPLEMENTATION_STATUS.md. No protocol, crypto backend or hardware tests have been run for SKAC. Reference test source inspection and upstream-reported results must not be presented as this project's passing tests.
 
 ## Layered plan
 

@@ -1,6 +1,6 @@
 # Architecture
 
-Accepted direction: native ESP-IDF, standalone, local-first and board-agnostic. Component grouping, budgets and interfaces below are **proposed**, not implemented or frozen. BBB evidence is in REFERENCE_ANALYSIS.md.
+Accepted direction: native ESP-IDF, standalone, local-first and board-agnostic. Initial config/store components are implemented; see IMPLEMENTATION_STATUS.md. Component grouping, budgets and interfaces below are **proposed**, not implemented or frozen. BBB evidence is in REFERENCE_ANALYSIS.md.
 
 ## Component boundaries
 
@@ -48,8 +48,10 @@ Proposed config_store: versioned serialized snapshots with generation, schema ve
 
 Access history: RAM ring first; evaluate optional dedicated persistent journal/ring with batching, wear budget and recoverable records. Do not reuse diagnostic text as audit records. Device boot ID plus monotonic time is authoritative for local ordering; wall-clock is nullable with quality metadata. Persistence failures cannot block or change authorization. History is best-effort, not a tamper-proof forensic log.
 
-## Baseline recommendation
+## Baseline recommendation (Phase 0; superseded for development by ADR-009)
 
 Recommend ESP-IDF v6.0 (`662a3be354759d9487bf4b1a629fadb766cb1800`) for the M1 compatibility spike because BBB lockfiles and configs already target 6.0.0, not because it is newest. NimBLE is the proposed BLE host. BBB enables central/observer roles; keypad runtime needs peripheral/GATT server and advertising, with central role potentially needed for provisioning. Prove role coexistence, callback/memory behavior and crypto APIs on both targets before freezing the baseline. v5.5 (`8c750b088c7cd857d079c0eeb495da199b359461`) is a fallback candidate with porting costs; no SKAC build has tested either. Use minimal reviewed defaults, not BBB's full generated sdkconfigs.
 
 Reference: [ESP-IDF 6.0 NimBLE APIs](https://docs.espressif.com/projects/esp-idf/en/v6.0/esp32/api-reference/bluetooth/nimble/index.html) and [5.5 NimBLE APIs](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32/api-reference/bluetooth/nimble/index.html). Final patch/support/security status must be checked at M1 selection time.
+
+Current development SDK is the v6.0.3 patch at `76f5dedd9950a3012fee8fb7d5586df21fc67802`; config/toolchain.json is authoritative. Hardware and BLE validation remain open.
