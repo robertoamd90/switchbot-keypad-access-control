@@ -1,6 +1,6 @@
 # Development foundation
 
-Current scope/next task: V1_RECOVERY_PLAN.md and ADR-019. Current capabilities and historical evidence are in IMPLEMENTATION_STATUS.md. Advanced auth/owner/worker below describes existing research code, not a mandatory V1 startup design. This firmware does not implement keypad interoperability or access control. Do not flash it onto a production system. No hardware was flashed during development validation.
+Current scope/next task: V1_RECOVERY_PLAN.md and ADR-019. Current capabilities and historical evidence are in IMPLEMENTATION_STATUS.md. Advanced auth/owner/worker below describes existing research code, not a mandatory V1 startup design. This firmware does not implement keypad interoperability or access control. Do not flash it onto a production system. The explicitly authorized C3 SuperMini has now been flashed for lab boot/AP tests; see IMPLEMENTATION_STATUS.md. Other hardware/protocol results remain unverified.
 
 ## SDK and isolated builds
 
@@ -34,8 +34,16 @@ Store namespace `skac` in partition `config` contains `bank0`, `bank1` and `acti
 
 ## CI and provenance
 
-Private validation runs host sanitizer tests and ESP32/C3 builds. Checkout is pinned by commit, SDK image by digest, permissions are read-only, credential persistence disabled, and no release/deployment/upload job exists. External SDK components remain upstream-licensed build dependencies; review actual linked licenses/notices before distributing binaries. All current SKAC implementation/tests are independently authored; no unlicensed reference code or fixtures have been imported.
+Private validation runs host sanitizer tests and ESP32/C3 builds. Checkout is pinned by commit, SDK image by digest, permissions are read-only, credential persistence disabled, and no release/deployment/upload job exists. External SDK components remain upstream-licensed build dependencies; review actual linked licenses/notices before distributing binaries. SKAC-authored code/tests are independent; authorized BBB adaptations are explicitly attributed in THIRD_PARTY_NOTICES.md and P-012/P-019. No unlicensed bridge code or fixtures have been imported.
 
 Crypto wrapper/startup evidence and host/native differences are documented in CRYPTO_BACKEND.md. The lightweight startup check does not generate owner credentials or expose a listener. Preserve its sole-owner entropy/peripheral ordering when adding radios.
 
 The native auth worker is created statically at boot but starts blocked without jobs or a live account/service. Host worker tests use the actual adapter with a pthread shim and actual public-fixture derivations, adding runtime to the sanitizer suite. AUTH_WORKER.md distinguishes this from native scheduling and hardware validation.
+
+## Current V1-A prototype
+
+The running composition uses adapted BBB wifi_manager/auth_manager and six setup/status/Wi-Fi HTTP routes, not the advanced auth worker/owner store. On the lab C3, AP SKAC-C1E085 starts at 192.168.4.1; the documented shared factory AP password is for isolated setup only. Use a separate client while the maintainer's Mac network remains unchanged. Existing malformed auth settings require explicit lab cleanup/recovery; firmware never auto-erases them. No backup of board flash is to be made under the maintainer's instruction.
+
+Host tests verify the exact external cJSON registry source with config/json-source.json; native dependency locks live in config/locks. scripts/test-host.sh fetches/caches missing external inputs or accepts SKAC_CJSON_SOURCE after hash verification. These are required build inputs, not generated firmware committed to source. Native SDK pin/layout remain unchanged.
+
+For the isolated device HTTP regression only, use a separate build root and scripts/build.sh esp32c3 -DSKAC_DEVICE_HTTP_TEST=ON build. The test image uses public synthetic credentials and reboots to check actual optional-auth persistence, then removes its account. It is for an explicitly authorized clean lab board, not a configured deployment. Normal builds default OFF; confirm SKAC_DEVICE_HTTP_TEST:BOOL=OFF and install normal firmware after testing. Do not reuse a lab build directory for a normal image. The maintainer explicitly forbids flash backups and changes to the Mac's Wi-Fi/VPN.

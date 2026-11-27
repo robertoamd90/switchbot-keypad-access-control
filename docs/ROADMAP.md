@@ -6,7 +6,7 @@ ADR-019 supersedes the prior M0–M9 execution order. Existing completed code/te
 
 Adapt BBB Wi-Fi/AP/NVS helpers, HTTP server, embedded Wi-Fi/setup page and authentication. Keep outputs disabled and remove unrelated BBB device/board routes. Ordinary NVS and local HTTP are supported; no TLS/USB/eFuse prerequisites.
 
-Acceptance: ESP32/C3 compile; on named authorized lab hardware boot exposes configuration AP, page loads on mobile/desktop, admin setup and Wi-Fi save/reconnect work across reboot, failed STA credentials retain/recover configuration access. Configured admin requests without valid authentication deny. No stored secret echo/export; no arbitrary GPIO. Local AP operation requires no internet. These physical results are not yet obtained.
+Acceptance: ESP32/C3 compile; on named authorized lab hardware boot exposes configuration AP, page loads on mobile/desktop, admin setup and Wi-Fi save/reconnect work across reboot, failed STA credentials retain/recover configuration access. Default-off authentication permits configuration without credentials; when explicitly enabled, invalid/missing credentials deny. Password confirmation mismatch must not save; enable/login/reboot/disable/reboot must work without a factory reset. No stored secret echo/export; no arbitrary GPIO. Local AP operation requires no internet. These physical results are not yet obtained.
 
 ## V1-B — Earliest useful Touch prototype
 

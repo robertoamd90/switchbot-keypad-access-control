@@ -6,11 +6,15 @@ Open-source standalone access control firmware for SwitchBot Keypad, powered by 
 
 ## Status
 
-**Development: platform foundation in progress. No interoperable access-control firmware is released.** This independent repository contains architecture documentation and native ESP-IDF configuration, GPIO validation, diagnostics and local policy/execution components. Hardware compatibility and protocol security have not been demonstrated by SKAC. Do not use it on a production access system.
+**Development prototype: BBB-derived configuration AP and local HTTP setup are implemented. No interoperable access-control release yet.**
 
-The accepted direction is a native ESP-IDF appliance with initial SwitchBot Keypad Touch scope. After provisioning, local authorization and physical relay actions must work without Wi-Fi, a router, internet, MQTT, Home Assistant or web clients. Provisioning may require a SwitchBot account/internet; cloud-free provisioning is unverified.
+The native ESP-IDF firmware now reuses BBB Wi-Fi/AP, authentication and HTTP/UI infrastructure. It supports first-use administrator setup, Wi-Fi settings and recovery AP behavior, with stored secrets omitted from exports. Authentication is optional and disabled by default, matching BBB; configuring Wi-Fi does not require an account. Local HTTP requires a trusted network and provides no transport confidentiality.
 
-Planned capabilities include browser installation, authenticated web provisioning, named PIN/fingerprint/NFC credential references, local rules, runtime GPIO configuration, optional MQTT, bounded access history/diagnostics and OTA without recompilation. The current runtime reads nonsecret configuration and leaves every output disabled. Local planning/execution components are tested with synthetic events and providers; an internal owner/password/session core is tested but not activated; a static authentication worker is created blocked without jobs; a protected owner-store adapter remains closed on unprovisioned devices; fixed boot diagnostics use an audited BBB ring adaptation. Keypad interoperability, network administration and physical output integration are not implemented. Home Assistant integration is deferred. Current V1 priorities are configuration AP and BBB-derived local HTTP UI, then Touch association/event display; advanced authentication/owner/worker code is deferred.
+Actual evidence: ESP32/C3 builds and 14 host test cases pass. An authorized ESP32-C3 SuperMini (rev v0.4, 4 MB) has been flashed; serial boot confirms AP/DHCP/server startup, and an isolated real HTTP test passed optional-auth enable/login/reboot/disable/reboot checks. External-client Wi-Fi provisioning/recovery and Touch association remain pending; the maintainer reached the first page from a separate client. This is not a general board-compatibility or production-safety claim.
+
+For this lab prototype, connect to `SKAC-<AP MAC suffix>` (the connected device uses `SKAC-C1E085`) with the shared factory AP password `12345678`, then open `http://192.168.4.1`. Wi-Fi setup is immediately available. HTTP authentication can be explicitly enabled in its settings section; new passwords must be entered twice and can be shown before saving. The shared AP default is for trusted isolated setup and is not a per-device secret. AP password editing is not exposed by this first small UI yet.
+
+After provisioning, the intended local credential/rule/relay path must work without Wi-Fi, router, internet, MQTT, HA or web clients. Existing hardware validation, registry/planner/executor and diagnostics are retained for integration after the Touch event prototype. No configured relay is driven by this firmware. Touch protocol, learning/actions, MQTT, history, OTA and installer remain planned. Home Assistant and advanced custom auth/owner/worker/security provisioning remain deferred. No certificate or custom USB ownership is required for V1; cloud-free Touch provisioning is unverified.
 
 ## Start here
 
@@ -27,7 +31,7 @@ Planned capabilities include browser installation, authenticated web provisionin
 
 ## License and contributions
 
-SKAC-authored material is GPL-3.0-only; see [LICENSE](LICENSE) and [licensing policy](LICENSE_POLICY.md). This does not license third-party material with unresolved rights. The diagnostic ring adapts selected GPL-licensed BBB source with [notices](THIRD_PARTY_NOTICES.md); no unlicensed bridge source or fixtures are imported. Contributions must document ownership and compatible licensing. This is an **independent implementation with documented provenance**, not a formally separated clean-room process. The repository remains private during bootstrap; public distribution and releases need separate approval and security/licensing gates.
+SKAC-authored material is GPL-3.0-only; see [LICENSE](LICENSE) and [licensing policy](LICENSE_POLICY.md). This does not license third-party material with unresolved rights. Wi-Fi/AP/authentication, HTTP helpers/UI styling and the diagnostic ring adapt GPL-licensed BBB source with [notices](THIRD_PARTY_NOTICES.md); no unlicensed bridge source or fixtures are imported. Contributions must document ownership and compatible licensing. This is an **independent implementation with documented provenance**, not a formally separated clean-room process. The repository remains private during bootstrap; public distribution and releases need separate approval and security/licensing gates.
 
 ### Project Origins & Acknowledgements
 

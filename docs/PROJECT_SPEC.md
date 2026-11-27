@@ -4,11 +4,11 @@ Accepted maintainer correction, superseding conflicting pre-recovery requirement
 
 SKAC is a practical standalone ESP32 controller for SwitchBot Keypad Touch. Native ESP-IDF, no ESPHome or Home Assistant dependency. The keypad recognizes credentials; SKAC identifies their supported references, authorizes local rules and drives configured relays. MQTT is an optional action channel. Home Assistant is deferred.
 
-The normal journey is flash → configuration AP → local web page → configure admin/Wi-Fi/device → associate Touch → recognize and name credential references → configure runtime outputs/rules → monitor/update. No certificate installation, custom USB ownership, advanced hardware security provisioning, YAML or custom compilation is required for normal use. Browser installer comes after the first working prototype.
+The normal journey is flash → configuration AP → local web page → configure Wi-Fi/device and optional authentication → associate Touch → recognize and name credential references → configure runtime outputs/rules → monitor/update. No certificate installation, custom USB ownership, advanced hardware security provisioning, YAML or custom compilation is required for normal use. Browser installer comes after the first working prototype.
 
 ## Required V1 capabilities
 
-- BBB-based Wi-Fi, configuration/recovery AP, authenticated local HTTP and mobile/desktop embedded UI.
+- BBB-based Wi-Fi, configuration/recovery AP, local HTTP with optional BBB-style authentication and mobile/desktop embedded UI.
 - Independent Touch protocol interoperability and available cryptographic verification, with method/reference display. PIN/fingerprint/NFC, Lock and battery are supported only where verified; store no raw PIN/biometric/NFC secrets without demonstrated need and separate review.
 - Local credential learning/labels/enabling, deterministic rules, direct GPIO pulse/state actions, optional MQTT actions.
 - Chip-specific, board-agnostic runtime pins/polarity, optional LED/button, safe initialization and capability/conflict checks. ESP32/C3 initial validation targets; no untested hardware claims.
@@ -19,6 +19,6 @@ After provisioning, credential processing and relay actions must work with Wi-Fi
 
 ## Practical security and provenance
 
-Local HTTP assumes a trusted LAN/AP and offers no transport confidentiality. Configured administration requires authentication; first-use password setup is restricted to configuration AP, with LAN administration unavailable until configured. No direct internet exposure. Preserve supported verification without insecure fallbacks; intrinsic manufacturer limitations are documented separately from SKAC bugs and deployment risks, and do not halt isolated interoperability development.
+Local HTTP assumes a trusted LAN/AP and offers no transport confidentiality. Authentication is optional and off by default, as in BBB; Wi-Fi setup never requires a username/password. Explicit enablement protects administration; password changes require confirmation and a show-password control. No direct internet exposure. Preserve supported verification without insecure fallbacks; intrinsic manufacturer limitations are documented separately from SKAC bugs and deployment risks, and do not halt isolated interoperability development.
 
 GPL-3.0-only for SKAC-authored/authorized compatible material. Extensive audited BBB adaptation is preferred. Bridge references supply interoperability facts, not unlicensed code to copy. Preserve acknowledgement and independent implementation with documented provenance; do not claim a formally separated clean room. Keep repository private; public distribution and production deployment require separate authorization.

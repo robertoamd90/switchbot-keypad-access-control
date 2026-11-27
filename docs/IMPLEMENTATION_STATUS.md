@@ -1,21 +1,51 @@
 # Implementation status and evidence
 
-## Current scope correction
+## Current correction — optional authentication (2026-11-28)
 
-ADR-019 and V1_RECOVERY_PLAN.md govern new work. Earlier sections below preserve actual historical code/test/build evidence, not current priority or mandatory V1 prerequisites. AP/web/Touch functionality is still missing. Custom auth/owner/encrypted storage/worker are deferred; PR #10 was verified open/unmerged during recovery. No firmware changed or tests/builds rerun for this documentation correction. The latest continuation authorizes subsequent incremental BBB-based implementation/private Git work; it does not authorize publication or hardware flashing.
+The first V1-A upload incorrectly required account creation and lacked confirmation/reveal controls. The maintainer rejected that unrequested deviation from BBB and reported inability to log in. ADR-021 supersedes all mandatory-auth/first-use STA gating in the initial record below. This was not an accepted product requirement.
 
-Updated 2026-11-27. The maintainer authorized autonomous incremental implementation after M0. This is the current record; PHASE0_REPORT.md remains a historical snapshot. Final review items are consolidated in OPEN_QUESTIONS.md.
+Current source/normal image: optional HTTP authentication off by default, Wi-Fi usable without an account, GET/POST /api/auth/config settings, password+confirmation and show/hide controls. Mismatches reject before saving on both frontend and firmware. Disabled hidden auth fields cannot block saving after a mismatch; enable/login/disable works without factory reset. The Basic challenge declares UTF-8. No advanced owner/session/worker/TLS requirement is added.
 
-## Milestone status
+Actual evidence: 14/14 host cases passed after the optional-auth change; four changed HTTP/BBB-auth cases passed again after final request-validation edits. A real isolated Chrome UI test checked default-off state, visible Wi-Fi, matching-field requirement, mismatch causing zero requests, show/hide for both fields, disable-after-mismatch and a 390px layout with no horizontal overflow. Its backend is explicitly synthetic; these are frontend tests, not radio provisioning proof. The integrated automation runtime was unavailable; a separate temporary headless profile was used and closed without touching the maintainer's browser/network.
 
-| Milestone | Status | Evidence / remaining scope |
-| --- | --- | --- |
-| M0 | Delivered | Private independent repository, specification, references/provenance, threat model, contracts and roadmap |
-| M1 | In progress | Native minimal ESP-IDF composition root, nonsecret config codec, recoverable marker/bank store, NVS adapter, isolated target builds, host tests and private CI configuration. Fixed-code RAM diagnostics console added via audited BBB adaptation; static single-slot authentication worker and internal owner/store coordination added; network/admin, streaming, secure provisioning/remaining secret schemas and BLE role/coexistence spike remain |
-| M2 | In progress | Pure target reservation/module declaration validator and SDK capability adapter implemented; templates, persisted module declarations, GPIO application and physical validation remain |
-| M3 | Production gate blocked | Protocol authenticity/nonce/tag concerns and authorized evidence unresolved; no protocol implementation |
-| M4/M5 | In progress (synthetic core) | Scoped credential registry, validated revisioned RAM policies and deterministic side-effect-free plans. Generic provider executor is implemented/tested; learning, persistence, dispatcher, native providers and runtime integration remain |
-| M6–M9 | Not implemented | Planned in ROADMAP.md |
+An isolated developer image tested actual HTTP over loopback, real native Basic decoding/SHA256/NVS and two software reboots on the SuperMini. All functional checks passed: anonymous access with auth off, mismatched confirmation rejected without enabling auth, explicit enable, anonymous denial while enabled, correct UTF-8 login, enabled state/login after reboot, explicit disable, anonymous access restored, disabled state/access after reboot. The public synthetic test account was then removed. An earlier run was disrupted by opening a serial monitor/reset during the test; its state-marker failure was not valid product-persistence evidence. The controlled run flashed without auto-start, used one reset and kept serial open; both intentional reboot stages reported software reset and passed.
+
+Normal firmware excludes main/lab_http_test.c (SKAC_DEVICE_HTTP_TEST=OFF) and was installed after regression, with no test account. The lab image uses a separate SKAC_BUILD_ROOT and is never a distribution artifact. Source/build identity and final sizes are recorded in the follow-up validation record; no board backups, eFuse or Mac Wi-Fi/VPN changes. Ordinary HTTP trust limitations remain explicit. Touch integration is the next product priority, not more auth infrastructure.
+
+## Current V1 status — BBB AP/web increment
+
+ADR-019 and V1_RECOVERY_PLAN.md govern current work. Previous M0–M9 ordering/security prerequisites are historical; later sections retain earlier actual test evidence only. The maintainer authorized the connected USB SuperMini for isolated installation/testing and explicitly requested no backups. No production deployment or public distribution is authorized.
+
+| Revised milestone | Actual state |
+| --- | --- |
+| V1-A | Wi-Fi/AP and local HTTP code implemented by BBB adaptation; builds/host tests pass; C3 lab boot/AP/DHCP/server startup observed. Live browser/setup/STA/reboot/recovery tests pending |
+| V1-B | No Touch association/protocol/event implementation yet; Touch hardware/firmware and authoritative GCM branch still need clarification |
+| V1-C | Existing hardware validator, credential registry/planner/executor retained; not wired to actual credentials or outputs |
+| V1-D | MQTT/history/OTA/installer integration not implemented; audited console ring retained |
+
+### Implemented and reused
+
+Pinned BBB wifi_manager/auth_manager source and headers, selected web_manager helpers/route structure and index CSS were reused with GPL notices (P-019). Removed AP→BLE scanning and board/button dependencies. The initial prototype forced SoftAP-only admin setup before STA; this was rejected and replaced by optional/default-off BBB authentication in ADR-021. When enabled, administration uses HTTP Basic, with JSON/origin/body checks; no TLS/certificates/USB ownership/secure-store gate. Bad/partial existing auth records stay closed; no auto erase. The Wi-Fi worker starts recovery AP on reconnect attempts, independently of BLE. Settings persist in ordinary NVS; stored passwords/verifiers are removed from export paths. Main leaves all configured GPIO outputs unused and no longer initializes advanced owner/worker services.
+
+Initial routes included forced /api/auth/setup; current six routes are GET /, /api/status, /api/wifi/config, /api/auth/config and POST /api/auth/config, /api/wifi/connect. Static embedded page covers administrator and Wi-Fi setup; further dashboard/keypad/rule/AP-settings UI remains future work. Shared factory AP password is the BBB lab default, documented in README; AP password editing is not yet exposed.
+
+### Actual automated validation
+
+- 14/14 host CTest cases pass with ASan/UBSan, including real adapted BBB auth with actual SHA256/cJSON, mocked NVS/semaphore tests for first setup, correct/wrong password, disabled-auth rejection, partial-record closure, write failure and verifier-export redaction. HTTP handler tests run the real route source/cJSON with SDK/network/auth doubles and check setup/AP gating, configured auth, JSON/origin/body rejection and no secret response. Mocked Basic decoding is not a wire/SDK base64 test.
+- Pinned ESP-IDF v6.0.3 builds pass: ESP32 app 774608 bytes (0xbd1d0), ESP32-C3 810608 bytes (0xc5e70), each within the 0x1d0000 slot. Same source/config snapshot was verified before installation. CJSON is pinned to espressif/cjson 1.7.19~2 with target locks; host files are checked against the exact registry archive, not a nominal upstream tag.
+- Embedded JavaScript passes node --check. Existing acknowledgement remains verbatim. Initial duplicate CJSON_NESTING_LIMIT macro failure was corrected using the managed component's Kconfig; no warning policy was weakened. Upstream cJSON emits macOS sprintf deprecation warnings; its source is unchanged and sanitizer tests pass.
+
+### Actual lab installation and boot
+
+Maintainer-identified USB SuperMini, ROM detected ESP32-C3 QFN32 rev v0.4, embedded XMC 4 MB, 40 MHz crystal, USB Serial/JTAG, /dev/cu.usbmodem3101. Secure Boot/flash encryption were read as disabled; no eFuse modified. Application SHA256: 21d8eed79bbd126d459d0babe0165dad9e9587f46e7aaea2d08eff6c153fe951.
+
+A first standard flash preserved stale BBB settings and the auth loader correctly rejected the incompatible record. Full erase was initially rejected by automatic approval; after citing the maintainer's explicit wipe instruction and observed stale-state error, it was approved and executed. Clean reinstallation hashes were verified by esptool. No flash backup remains; an earlier task-created backup was canceled/deleted on instruction, and no further backup was made.
+
+Clean serial boot observed SoftAP mode, DHCP 192.168.4.1, AP SKAC-C1E085 and successful local HTTP server start with no auth-load error. This proves boot/startup only, not browser reachability or a provisioning roundtrip. No relay pin was assigned/activated by application code. The Mac Wi-Fi/VPN was not changed, per maintainer instruction; direct HTTP/browser tests require a separate client. No actual keypad event, BLE coexistence, standalone relay outage, electrical safety, power-cut, OTA or soak result is claimed.
+
+## Historical foundation evidence (pre-recovery)
+
+The following records describe their original increments/branches. Their old next-step/gate statements are superseded by ADR-019 and the current status above. PR #10 remains deferred/unmerged; its branch/code are preserved, not included in this main-based V1 branch.
 
 ## First foundation increment
 
@@ -123,3 +153,5 @@ Native scheduling, watchdog/priority behavior, KDF duration/crypto lock contenti
 Actual worker validation: scripts/test-host.sh passed 16/16 CTest cases under ASan/UBSan and strict warnings (about 88 seconds, including two real worker KDFs and the separate real-auth KDF tests). After clarifying start's error status for an already-faulted worker, the two queue-fault cases passed again with the rebuilt final adapter. Startup input/output/task creation failures, runtime queue faults, queued/uncollected admission, caller/consumed-buffer cleanup, independently computed public-fixture output, late revoked/timed-out completion and mismatched IDs are covered. The initial host build rejected a string-literal assertion under strict warnings; it was corrected without relaxing warnings.
 
 Final pinned ESP32/C3 builds pass with the worker start call linked: app images 0x35990 (219536) and 0x37cc0 (228544) bytes, each in a 0x1d0000 slot. Native compile/link and ELF size inspection are not evidence of executed startup, FreeRTOS scheduling or cryptographic performance. Markdown links, mandatory acknowledgement preservation and whitespace checks pass.
+
+Final corrected normal builds (lab code OFF): esp32: 777936 bytes, SHA256 438eaede002839103c11583cc34b3ee28b4e3678a951ae4561c078fd5c25747b; esp32c3: 813936 bytes, SHA256 7e44ac9e3c5803425fe2fd9c3a48b5330c6a22803ee5605bf609913e7f3112ff. The ESP32-C3 image was installed on the authorized SuperMini after removal of the synthetic test account. These hashes supersede the first forced-auth upload; no new firmware release is published.

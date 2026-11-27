@@ -7,7 +7,7 @@ Accepted direction: KISS, BBB-based native ESP-IDF, standalone and board-agnosti
 | Area | Implementation direction |
 | --- | --- |
 | Wi-Fi/AP | Adapt BBB wifi_manager, its provisioning/handoff/recovery UI and NVS helpers; remove hard BLE scanning stop/start and board-button coupling |
-| Local administration | Adapt BBB web_manager/index.html/auth_manager over HTTP, retaining useful handlers/layout; remove BBB button-device routes, board assumptions and secret exports; authenticated configured-device access |
+| Local administration | Adapt BBB web_manager/index.html/auth_manager over HTTP, retaining useful handlers/layout; remove BBB button-device routes, board assumptions and secret exports; optional BBB authentication, off by default |
 | Touch interoperability | Independent ESP-IDF BLE/protocol code from documented fork/GCM research facts; transport/parsing/verification separate from local actions, without a generic protocol framework |
 | Configuration/hardware | Retain existing skac_config/skac_store and skac_hardware where useful; adapt BBB per-component settings persistence for Wi-Fi/admin/MQTT; ordinary NVS permitted |
 | Local access | Integrate existing skac_access registry/planner and skac_executor; one local output owner, runtime validated pins, unknown credentials denied |
@@ -18,9 +18,9 @@ No mandatory custom owner service, certificate subsystem, entropy framework or e
 
 ## First use and failures
 
-Flash → configuration AP → local HTTP setup → administrator/Wi-Fi settings → Touch association/events. Initial admin setup is restricted to the configuration AP; configured administration remains authenticated on AP/LAN. Recovery AP does not erase ownership/settings after a storage error. AP credential defaults and recovery details need a small BBB adaptation decision, not a custom USB trust protocol. Document trusted-network assumptions and HTTP interception risks.
+Flash → configuration AP → local HTTP setup → administrator/Wi-Fi settings → Touch association/events. Configuration and Wi-Fi are available without an account by default. A visible optional-auth switch follows BBB; enabling it requires confirmed credentials, and subsequent requests are checked until explicitly disabled. Recovery AP does not erase ownership/settings after a storage error. AP credential defaults and recovery details need a small BBB adaptation decision, not a custom USB trust protocol. Document trusted-network assumptions and HTTP interception risks.
 
-Missing/unconfirmed hardware configuration leaves outputs disabled while AP/web diagnostics remain available. Provisioning must not depend on advanced security fuses or encryption keys. Main currently still contains earlier protected-store/crypto/worker startup paths on the worker branch; simplifying that composition is future code work, not claimed completed here.
+Missing/unconfirmed hardware configuration leaves outputs disabled while AP/web diagnostics remain available. Provisioning must not depend on advanced security fuses or encryption keys. The V1-A composition now starts BBB auth, Wi-Fi/AP and HTTP without the old protected-store/worker/primitive-KAT gates. Advanced component sources/history remain retained outside the live V1 startup path.
 
 BLE delivers normalized events to local credential/rule processing and GPIO execution; MQTT/history/UI observe through bounded work. Network loss or AP activation must not stop Touch handling. In particular, remove BBB wifi_manager's direct ble_access_scan_stop/start calls instead of reproducing their coupling. Do not hold network/storage locks during local access or sleep for relay pulses.
 
