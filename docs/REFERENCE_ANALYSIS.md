@@ -1,6 +1,6 @@
 # Pinned reference analysis — Phase 0
 
-Inspected 2026-11-27. Findings describe static source/metadata inspection, not SKAC execution, hardware compatibility or a complete upstream audit. All repository paths below refer to these exact pins. No reference source or tests are imported.
+Inspected 2026-11-27. Findings describe static source/metadata inspection, not SKAC execution, hardware compatibility or a complete upstream audit. All repository paths below refer to these exact pins. No reference source or tests were imported in Phase 0. Subsequent audited BBB console adaptation is recorded in PROVENANCE.md and THIRD_PARTY_NOTICES.md.
 
 ## Immutable inventory
 

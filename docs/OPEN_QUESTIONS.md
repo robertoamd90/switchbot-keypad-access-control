@@ -5,7 +5,7 @@ Consolidated final-review register. Implementation proceeds under the maintainer
 | ID | Question / next evidence | Owner | Gate/status |
 | --- | --- | --- | --- |
 | L1 | Can original/fork contributors explicitly grant compatible reuse rights? Which separable patches are owned by whom and derivative of what? | Maintainer/rights holders | Blocker to affected reuse; independent implementation continues |
-| L2 | Audit exact BBB files, managed packages and web assets/notices before import | Implementer + maintainer | Before any BBB code/assets reuse; none imported |
+| L2 | Audit exact BBB files, managed packages and web assets/notices before import | Implementer + maintainer | Console source/header audit completed (P-012); all other candidates still require per-file/transitive audit |
 | P1 | Which GCM branch and private capture set is authoritative? Focused branch is a research candidate only | Maintainer | Before M3 design freeze |
 | P2 | Can compatible protocol/link protections demonstrate adequate authenticity/integrity/replay defense despite 16-bit tags and request/reply nonce reuse? | Security reviewer + maintainer | **Production access-control release blocker**; no weakened verification |
 | P3 | Exact Touch hardware/firmware, authorized test device, reset/association state and optional genuine-lock/capture availability? | Maintainer | Before physical M3 research; no production access test |
@@ -43,3 +43,4 @@ Before public launch or production deployment: separate explicit approval plus r
 | R7 | Policy persistence and atomic hardware/policy integration | Planner binds hardware generation and policy revision; unified durable application configuration, provider reference validation, slot lifecycle and stale-plan rejection in executor remain implementation work. |
 | R8 | Trusted event minting and local ingress IDs | Public events have no validation flag; no production verifier exists. Final review must establish real authenticity/freshness evidence, unique boot ID generation and dispatcher ownership before physical authorization. |
 | R9 | Runtime action integration and tick/watchdog bounds | Generic executor passes fake-provider tests; native GPIO/provider handles, bounded MQTT worker, dispatcher task, tick interval/jitter, authenticated fault acknowledgment and physical safety remain implementation/validation work. No real actuation enabled. |
+| R10 | Diagnostic streaming privacy and native concurrency | Audited BBB ring now accepts fixed messages only; authenticated SSE/backpressure/boot cursors, native critical-section timing and end-to-end SDK log redaction remain integration/validation work. |

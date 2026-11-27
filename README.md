@@ -6,11 +6,11 @@ Open-source standalone access control firmware for SwitchBot Keypad, powered by 
 
 ## Status
 
-**Development: platform foundation in progress. No interoperable access-control firmware is released.** This independent repository contains architecture documentation and an initial native ESP-IDF configuration/storage foundation. Hardware compatibility and protocol security have not been demonstrated by SKAC. Do not use it on a production access system.
+**Development: platform foundation in progress. No interoperable access-control firmware is released.** This independent repository contains architecture documentation and native ESP-IDF configuration, GPIO validation, diagnostics and local policy/execution components. Hardware compatibility and protocol security have not been demonstrated by SKAC. Do not use it on a production access system.
 
 The accepted direction is a native ESP-IDF appliance with initial SwitchBot Keypad Touch scope. After provisioning, local authorization and physical relay actions must work without Wi-Fi, a router, internet, MQTT, Home Assistant or web clients. Provisioning may require a SwitchBot account/internet; cloud-free provisioning is unverified.
 
-Planned capabilities include browser installation, authenticated web provisioning, named PIN/fingerprint/NFC credential references, local rules, runtime GPIO configuration, optional MQTT, bounded access history/diagnostics and OTA without recompilation. The current runtime reads nonsecret configuration and leaves every output disabled. A separate local credential/rule planner is implemented and tested with synthetic events. Keypad, network administration and access actions are not implemented. Home Assistant integration is deferred to M9.
+Planned capabilities include browser installation, authenticated web provisioning, named PIN/fingerprint/NFC credential references, local rules, runtime GPIO configuration, optional MQTT, bounded access history/diagnostics and OTA without recompilation. The current runtime reads nonsecret configuration and leaves every output disabled. Local planning/execution components are tested with synthetic events and providers; fixed boot diagnostics use an audited BBB ring adaptation. Keypad interoperability, network administration and physical output integration are not implemented. Home Assistant integration is deferred to M9.
 
 ## Start here
 
@@ -25,7 +25,7 @@ Planned capabilities include browser installation, authenticated web provisionin
 
 ## License and contributions
 
-SKAC-authored material is GPL-3.0-only; see [LICENSE](LICENSE) and [licensing policy](LICENSE_POLICY.md). This does not license third-party material with unresolved rights. No reference source code has been imported. Contributions must document ownership and compatible licensing. This is an **independent implementation with documented provenance**, not a formally separated clean-room process. The repository remains private during bootstrap; public distribution and releases need separate approval and security/licensing gates.
+SKAC-authored material is GPL-3.0-only; see [LICENSE](LICENSE) and [licensing policy](LICENSE_POLICY.md). This does not license third-party material with unresolved rights. The diagnostic ring adapts selected GPL-licensed BBB source with [notices](THIRD_PARTY_NOTICES.md); no unlicensed bridge source or fixtures are imported. Contributions must document ownership and compatible licensing. This is an **independent implementation with documented provenance**, not a formally separated clean-room process. The repository remains private during bootstrap; public distribution and releases need separate approval and security/licensing gates.
 
 ### Project Origins & Acknowledgements
 

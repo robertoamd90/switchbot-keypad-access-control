@@ -9,3 +9,5 @@ No third-party implementation, tests, web assets or protocol constants were inco
 The original bridge and the contributor fork have no explicit repository license detected at the Phase 0 pins. They are research-only references. A maintainer's own separable contribution may become reusable only after authorship, rights, any derivative upstream material and an explicit compatible grant are established. Do not assume the fork as a whole is owned or licensed by its account holder.
 
 Contributions must identify authorship, prior sources, permission and license compatibility in the PR. No CLA or DCO enforcement is currently established; adoption is an open governance choice. Keep docs/PROVENANCE.md current. Unresolved rights block incorporation of the affected material, not unrelated independent work. Do not describe this review as a legal guarantee.
+
+Subsequent scoped incorporation: the BBB diagnostic console ring is adapted under GPL v3, with exact paths, source pin, modifications and dependency audit in THIRD_PARTY_NOTICES.md. All other reference reuse requires its own inventory entry; this does not change the research-only boundary for A/A2.

@@ -121,3 +121,13 @@ Accepted requirements originate in the maintainer's Phase 0 specification. Propo
 - **Rationale:** Broker failure cannot delay local actuation; malformed late actions cannot partially admit. Driver errors cannot silently leave a trusted-active state or cause automatic retries. Physical effects already made are not reversible transactions.
 - **Evidence:** Independent skac_executor implementation and fake-driver/fake-clock tests. No real GPIO, broker, timing or physical safety result is claimed.
 - **Consequences:** Refines provisional mixed action ordering into two deterministic phases. Callbacks must be bounded/nonblocking and called only by the owner task. No native GPIO/MQTT adapter or runtime owner exists yet; admin authorization, watchdog/maintenance behavior and hardware measurements remain required. Generic execution is not an authentication boundary and must never be exposed as plan injection.
+
+## ADR-013 — Audited BBB ring reuse with a fixed-message boundary
+
+- **Status:** Implemented and wired to boot diagnostics; streaming/native timing not validated.
+- **Context:** BBB's small GPL console ring is reusable, but global vprintf capture could export sensitive third-party/application output into a future web stream.
+- **Alternatives:** Rewrite an equivalent ring unnecessarily; reuse the global log hook; adapt the licensed ring with explicit fixed-code input.
+- **Decision:** Adapt the pinned BBB source/header with notices and retain bounded RAM/cursor logic. Remove global log interception and formatting; expose only reviewed constant-message codes and monotonic metadata. Bound reads to eight records per lock, upgrade sequence width and report lost/future cursor gaps.
+- **Rationale:** Reuse the proven small infrastructure component while making sensitive arbitrary text impossible at this sink's public boundary. Keep diagnostics separate from authorization and access history.
+- **Evidence:** BBB source/header/root README and LICENSE at bf5822b2f4822e2722da7d9a2818482e5dfdd87b; scoped audit in THIRD_PARTY_NOTICES.md/P-012; host/native results in IMPLEMENTATION_STATUS.md.
+- **Consequences:** Third-party attribution and modification record are mandatory. This is explicit licensed adaptation, not independent new ring code. Future SDK serial logging still needs a privacy audit; fixed codes do not prove system-wide redaction. SSE authentication, boot cursor binding and backpressure remain unimplemented. No confidential frame/credential string input is added.
