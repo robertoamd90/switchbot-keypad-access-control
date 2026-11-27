@@ -45,3 +45,5 @@ M3 production gate: evidence-backed acceptable authenticity/integrity/freshness,
 M8 gate adds licensing clearance, admin/storage/update review, reset/recovery, outage/power/long-run evidence and documented residual risks. Public releases/visibility still require separate maintainer authorization.
 
 No public vulnerability reporting service is established while this repository is private. Avoid posting secrets, traces or exploit-sensitive details in public issues. Maintainer must establish a private reporting channel before public distribution; SECURITY.md does not claim one already exists.
+
+Initial owner persistence now rejects unprotected native flash and uses explicitly opened encrypted NVS with existing protected keys (ADR-016/PROTECTED_STORAGE.md). No keys/eFuses are generated, no plaintext fallback or automatic claiming exists. Host corruption/failure fixtures do not establish native encryption, physical integrity or rollback resistance; XTS and CRC are not authenticated storage. Password changes must coordinate durable state and session revocation in the future authorized facade. All other sensitive schemas and secure provisioning remain open.

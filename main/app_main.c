@@ -2,6 +2,7 @@
 #include "esp_log.h"
 #include "bootloader_random.h"
 #include "skac_crypto.h"
+#include "skac_owner_nvs.h"
 #include "esp_timer.h"
 #include "skac_console.h"
 #include "nvs_flash.h"
@@ -17,7 +18,7 @@ static void diagnostic(skac_diagnostic_code_t code)
 
 void app_main(void)
 {
-    // Deliberately no GPIO, BLE, network listener or secret storage initialization.
+    // Deliberately no GPIO, BLE, network listener or secret creation.
     // A missing/corrupt store never causes automatic erasure or output activation.
     const esp_err_t err = nvs_flash_init_partition("config");
     if (err != ESP_OK) {
@@ -62,6 +63,14 @@ void app_main(void)
         return;
     }
     diagnostic(SKAC_DIAG_CRYPTO_CHECK_PASSED);
+    // Guarded read-only probe. Missing/corrupt/unprotected storage NEVER opens
+    // claiming, and no auth service is started. Generic dev flash stays closed.
+    skac_owner_snapshot_t owner = {0};
+    skac_result_t protected_store = skac_owner_nvs_init();
+    if (protected_store == SKAC_OK) protected_store = skac_owner_nvs_load(&owner);
+    skac_crypto_zero(&owner, sizeof(owner));
+    if (protected_store != SKAC_OK)
+        ESP_LOGW("skac", "Protected owner state unavailable; administration remains closed");
     diagnostic(SKAC_DIAG_FOUNDATION_READY);
     ESP_LOGI("skac", "Development foundation ready; all access outputs remain disabled");
 }

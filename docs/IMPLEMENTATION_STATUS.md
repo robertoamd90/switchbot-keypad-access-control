@@ -7,7 +7,7 @@ Updated 2026-11-27. The maintainer authorized autonomous incremental implementat
 | Milestone | Status | Evidence / remaining scope |
 | --- | --- | --- |
 | M0 | Delivered | Private independent repository, specification, references/provenance, threat model, contracts and roadmap |
-| M1 | In progress | Native minimal ESP-IDF composition root, nonsecret config codec, recoverable marker/bank store, NVS adapter, isolated target builds, host tests and private CI configuration. Fixed-code RAM diagnostics console added via audited BBB adaptation; network/admin, streaming, secret-store design and BLE role/coexistence spike remain |
+| M1 | In progress | Native minimal ESP-IDF composition root, nonsecret config codec, recoverable marker/bank store, NVS adapter, isolated target builds, host tests and private CI configuration. Fixed-code RAM diagnostics console added via audited BBB adaptation; network/admin, streaming, secure provisioning/remaining secret schemas and BLE role/coexistence spike remain |
 | M2 | In progress | Pure target reservation/module declaration validator and SDK capability adapter implemented; templates, persisted module declarations, GPIO application and physical validation remain |
 | M3 | Production gate blocked | Protocol authenticity/nonce/tag concerns and authorized evidence unresolved; no protocol implementation |
 | M4/M5 | In progress (synthetic core) | Scoped credential registry, validated revisioned RAM policies and deterministic side-effect-free plans. Generic provider executor is implemented/tested; learning, persistence, dispatcher, native providers and runtime integration remain |
@@ -28,7 +28,7 @@ The final minimal builds were rerun after enabling ESP-IDF MINIMAL_BUILD; image 
 
 ## Limits
 
-No network listener, BLE stack, ownership provisioning, protected secret persistence or GPIO activation exists yet. The local policy planner is implemented separately and is not connected to runtime events or outputs. Startup reads nonsecret config, validates hardware and runs fixed diagnostics/primitive self-checks, leaving all outputs disabled; missing state uses an unassigned in-memory default, corrupt state refuses recovery-by-erase. Structural config validity is not electrical pin safety. Physical power-cut behavior, hardware support, timing/heap margins, radio compatibility and OTA recovery: NOT RUN. A serial device was observed but not identified, opened or flashed.
+No network listener, BLE stack, ownership provisioning or GPIO activation exists yet. An initial protected owner-store adapter now exists; generic unprotected devices cannot use it. The local policy planner is implemented separately and is not connected to runtime events or outputs. Startup reads nonsecret config, validates hardware and runs fixed diagnostics/primitive self-checks, leaving all outputs disabled; missing state uses an unassigned in-memory default, corrupt state refuses recovery-by-erase. Structural config validity is not electrical pin safety. Physical power-cut behavior, hardware support, timing/heap margins, radio compatibility and OTA recovery: NOT RUN. A serial device was observed but not identified, opened or flashed.
 
 ## Hardware validation increment
 
@@ -83,3 +83,15 @@ Implemented skac_auth with closed initialization, strict bounded UTF-8 password 
 Actual initial host validation passes 8/8 CTest suites with ASan/UBSan and strict warnings. Auth tests include actual record creation and actual correct/wrong worker derivations at 600000 iterations; session-state fixtures reuse a known derived result explicitly and are not crypto tests. Final reload/zero/collision/worker-ACK cases pass: 8/8 host suites (auth suite about 51 seconds with instrumented real KDFs). ESP32/C3 compilations pass with skac_auth built; app images remain 215024/223888 bytes because session/worker APIs are not initialized or invoked at boot. This is compile coverage, not runtime admin integration. No HTTP/HTTPS endpoint, protected persistence, native CSPRNG adapter or worker task is implemented by this increment. Native timing/entropy/lock/physical tests remain NOT RUN. See AUTHENTICATION.md and ADR-015.
 
 Hosted CI [46051167518](https://github.com/robertoamd90/switchbot-keypad-access-control/actions/runs/46051167518) passed the PSA backend host/ESP32/C3 jobs; PR #6 was integrated after those checks.
+
+Hosted CI [46053313369](https://github.com/robertoamd90/switchbot-keypad-access-control/actions/runs/46053313369) passed all host/ESP32/C3 jobs for owner/session commit `0675307`; PR #7 was integrated after those checks.
+
+## Protected owner persistence increment
+
+Objective: retain a typed owner record only behind an explicit protection boundary; distinguish absent/corrupt state without reopening ownership. Added skac_owner_store canonical single-blob encoding, KDF/version checks, generation CAS, constant-time library readback comparison, failure cleanup and pre-IO protection checks. Native startup requires existing flash encryption/protected NVS keys and exclusively opens the secrets partition securely; it generates no keys, erases nothing and programs no eFuses. The boot path only loads/wipes a record and keeps administration closed. Other secrets and the authorized ownership/auth coordinator are not implemented.
+
+Actual host result: 9/9 CTest suites pass with ASan/UBSan and strict warnings. New tests exercise every truncated length/changed byte, valid-CRC invalid canonical/KDF fields, zero sensitive fields, missing/unprotected state, stale generations, pre/post-commit faults, lost protection and readback mismatch. Protection/storage providers are fakes, not native crypto or power-cut evidence. Actual KDF/auth tests remain enabled (about 63 seconds while both cold native builds ran concurrently).
+
+Final pinned ESP32/C3 builds pass on the new 4m-dev-v2 profile: app images 0x35410 (218128) and 0x375f0 (226800) bytes, each fitting a 0x1d0000 app slot. The native guarded probe is called and the SDK encrypted partition/key-read APIs link with the unchanged non-provisioning development security defaults. The build wrapper now isolates cached sdkconfig by profile to avoid retaining an obsolete partition path. Layout v1 cannot OTA to v2; no hardware was flashed and no existing deployment was migrated.
+
+Native encrypted reads/writes, key loss, physical power cuts/GC/full NVS, entropy/key provisioning, session-revocation/crash coordination, hardware security profile and physical rollback threats remain NOT RUN/unresolved. See PROTECTED_STORAGE.md, ADR-016 and R14. No network/admin service or runtime access action is enabled by this increment.

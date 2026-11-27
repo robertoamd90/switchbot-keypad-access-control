@@ -1,6 +1,6 @@
 # Validation strategy and execution record
 
-Phase 0 had no firmware. Subsequent platform host tests and ESP32/C3 builds are recorded in IMPLEMENTATION_STATUS.md. No protocol, crypto backend or hardware tests have been run for SKAC. Reference test source inspection and upstream-reported results must not be presented as this project's passing tests.
+Phase 0 had no firmware. Subsequent platform host tests and ESP32/C3 builds are recorded in IMPLEMENTATION_STATUS.md. Actual crypto/backend and internal authentication host tests have run; no protocol or hardware execution tests have run for SKAC. Reference test source inspection and upstream-reported results must not be presented as this project's passing tests.
 
 ## Layered plan
 
@@ -32,3 +32,5 @@ The bootstrap verification must check required file presence, local Markdown lin
 ## Implementation change evidence template
 
 Record objective and acceptance criteria; source/SDK/dependency commits; host commands/results; build commands/results; hardware setup and firmware; negative no-action cases; measured memory/timing; failures/limitations; provenance review; updated docs. Write NOT RUN when not executed, never PASS from expectation or upstream reports. Any unresolved failure must be addressed or clearly scoped before acceptance.
+
+Protected-owner tests use synthetic protection/atomic storage, checking every truncated length and changed byte, valid-CRC invalid schema/KDF/generation fields, zero secret fields, protection loss, stale CAS, pre/post-commit faults and readback mismatch. They do not prove NVS power-loss behavior or encryption. Native compile/link and hardware execution must be reported separately. See PROTECTED_STORAGE.md for remaining physical cases.

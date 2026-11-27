@@ -16,9 +16,14 @@ void skac_crypto_zero(void *memory, size_t length)
 {
     if (memory && length) mbedtls_platform_zeroize(memory, length);
 }
+bool skac_crypto_equal(const uint8_t *a, const uint8_t *b, size_t length)
+{
+    return a && b && length && length <= SKAC_CRYPTO_SPAN_MAX &&
+        mbedtls_ct_memcmp(a, b, length) == 0;
+}
 bool skac_crypto_equal32(const uint8_t a[32], const uint8_t b[32])
 {
-    return a && b && mbedtls_ct_memcmp(a, b, 32) == 0;
+    return skac_crypto_equal(a, b, 32);
 }
 skac_result_t skac_crypto_init(void)
 {

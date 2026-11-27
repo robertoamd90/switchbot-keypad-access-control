@@ -65,6 +65,8 @@ skac_auth_status_t skac_auth_init(skac_auth_t *auth, uint64_t boot_id,
 // Strict UTF-8, 15 code points minimum, 128 bytes maximum, no control/NUL ASCII.
 // Clears output on failure; input/output must not overlap.
 skac_auth_status_t skac_auth_password_set(skac_auth_password_t *out, const uint8_t *text, size_t length);
+// Validate internal protected records without loading/installing an owner.
+bool skac_auth_record_valid(const skac_auth_record_t *record);
 // Creates a SENSITIVE owner record, always wiping the fixed password object.
 // No account is installed/persisted by this function.
 skac_auth_status_t skac_auth_record_create(skac_auth_password_t *password,
