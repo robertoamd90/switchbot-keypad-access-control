@@ -1,5 +1,7 @@
 # Protected owner persistence
 
+> Deferred optional protected-store documentation under ADR-019. Native guards described below remain actual code behavior, not V1 requirements. Ordinary NVS is permitted; mandatory encryption/key/eFuse provisioning and USB ownership are superseded. Do not make AP/web depend on this component.
+
 Status: initial typed owner store implemented; no device was flashed or provisioned. This is an internal storage boundary, not an ownership service, credential export, reset utility or general secret vault. See ADR-016 and IMPLEMENTATION_STATUS.md for validation results and limits.
 
 ## Ownership and failure semantics

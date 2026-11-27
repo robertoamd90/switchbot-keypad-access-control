@@ -1,5 +1,7 @@
 # Pinned PSA cryptographic backend
 
+> Scope correction: existing primitive/code/test evidence is retained. ADR-019 removes advanced auth/TLS/general RNG infrastructure from the V1 critical path. Use crypto needed for supported device verification correctly; the former blanket M3 security-development gate is superseded. Native entropy prerequisites remain facts when random material is actually needed.
+
 Status: implemented SHA256/PBKDF2 utilities and a startup known-answer check; no admin account/session/secret store, random-byte adapter or network endpoint. This is infrastructure for the proposed ADMIN_SECURITY_DESIGN.md, not proof of protocol security or completed administration.
 
 ## Dependency and feature scope

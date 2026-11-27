@@ -1,6 +1,6 @@
 # Development foundation
 
-Current capabilities and evidence are in IMPLEMENTATION_STATUS.md. This firmware does not implement keypad interoperability or access control. Do not flash it onto a production system. No hardware was flashed during development validation.
+Current scope/next task: V1_RECOVERY_PLAN.md and ADR-019. Current capabilities and historical evidence are in IMPLEMENTATION_STATUS.md. Advanced auth/owner/worker below describes existing research code, not a mandatory V1 startup design. This firmware does not implement keypad interoperability or access control. Do not flash it onto a production system. No hardware was flashed during development validation.
 
 ## SDK and isolated builds
 
@@ -37,3 +37,5 @@ Store namespace `skac` in partition `config` contains `bank0`, `bank1` and `acti
 Private validation runs host sanitizer tests and ESP32/C3 builds. Checkout is pinned by commit, SDK image by digest, permissions are read-only, credential persistence disabled, and no release/deployment/upload job exists. External SDK components remain upstream-licensed build dependencies; review actual linked licenses/notices before distributing binaries. All current SKAC implementation/tests are independently authored; no unlicensed reference code or fixtures have been imported.
 
 Crypto wrapper/startup evidence and host/native differences are documented in CRYPTO_BACKEND.md. The lightweight startup check does not generate owner credentials or expose a listener. Preserve its sole-owner entropy/peripheral ordering when adding radios.
+
+The native auth worker is created statically at boot but starts blocked without jobs or a live account/service. Host worker tests use the actual adapter with a pthread shim and actual public-fixture derivations, adding runtime to the sanitizer suite. AUTH_WORKER.md distinguishes this from native scheduling and hardware validation.
