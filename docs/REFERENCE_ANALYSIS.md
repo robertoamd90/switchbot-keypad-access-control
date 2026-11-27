@@ -1,5 +1,7 @@
 # Pinned reference analysis — Phase 0
 
+This is the pinned Phase 0 analysis, retained without repeating its research. Actual later reuse now includes Wi-Fi/AP/auth and HTTP helpers/CSS (P-019); current scope and implementation evidence live in V1_RECOVERY_PLAN.md and IMPLEMENTATION_STATUS.md. Earlier import recommendations are historical evaluations, not a bar to the current BBB baseline.
+
 Inspected 2026-11-27. Findings describe static source/metadata inspection, not SKAC execution, hardware compatibility or a complete upstream audit. All repository paths below refer to these exact pins. No reference source or tests were imported in Phase 0. Subsequent audited BBB console adaptation is recorded in PROVENANCE.md and THIRD_PARTY_NOTICES.md.
 
 ## Immutable inventory

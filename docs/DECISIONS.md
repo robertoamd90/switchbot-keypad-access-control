@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Accepted requirements originate in the maintainer's Phase 0 specification. Proposed implementation choices remain subject to measured validation; none implies firmware is implemented. Every future significant decision must include the fields used here and preserve prior history when superseded.
+Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control its applicability. Existing tests do not prove product completion.
 
 ## ADR-001 — Native local appliance
 
@@ -34,7 +34,7 @@ Accepted requirements originate in the maintainer's Phase 0 specification. Propo
 
 ## ADR-004 — Default deny and protocol security gate
 
-- **Status:** Accepted security requirement; adequacy unresolved and production-blocking.
+- **Status:** Superseded in development gating by ADR-019. Default deny and correct available verification remain; intrinsic manufacturer limits do not block isolated interoperability development. Production risk decisions are separate.
 - **Context:** CTR is unauthenticated; focused GCM branch uses 16-bit tag and same request/reply nonce.
 - **Alternatives:** Decrypt-only acceptance, assume GCM security, require demonstrated compatible guarantees.
 - **Decision:** Invalid/unknown/ambiguous/unauthenticated events cannot authorize outputs. No verification downgrade. Block production release without adequate demonstrated security.
@@ -44,7 +44,7 @@ Accepted requirements originate in the maintainer's Phase 0 specification. Propo
 
 ## ADR-005 — Selective infrastructure reuse and licensing
 
-- **Status:** Accepted.
+- **Status:** Clarified/superseded in reuse priority by ADR-019. BBB is the practical infrastructure baseline; licensing/notices boundaries remain accepted.
 - **Context:** BBB offers native appliance infrastructure but includes target coupling and different security defaults.
 - **Alternatives:** Wholesale copy, rewrite every facility, selective audited adaptation.
 - **Decision:** GPL-3.0-only for SKAC-authored material; selective BBB reuse with notices/provenance; no purported relicensing of unresolved third-party material.
@@ -74,7 +74,7 @@ Accepted requirements originate in the maintainer's Phase 0 specification. Propo
 
 ## ADR-008 — Private bootstrap and staged publication
 
-- **Status:** Accepted.
+- **Status:** Historical authorization; current workflow is ADR-019. Private/main and separate publication/production approval remain accepted.
 - **Context:** New project has unresolved protocol rights/security and no firmware validation.
 - **Alternatives:** Public launch/releases during bootstrap; private research and explicit later gates.
 - **Decision:** Independent private repository/main; authorized documentation commit/push only. No releases, Pages deployment or production flashing without separate approval.
@@ -84,7 +84,7 @@ Accepted requirements originate in the maintainer's Phase 0 specification. Propo
 
 ## ADR-009 — Autonomous implementation and SDK patch baseline
 
-- **Status:** Accepted development scope from the maintainer; SDK v6.0.3 selected for development validation, not hardware certification.
+- **Status:** Autonomous priorities superseded by ADR-019; SDK v6.0.3 pin retained. Latest maintainer continuation authorizes revised incremental implementation, not the obsolete roadmap.
 - **Context:** After Phase 0 the maintainer explicitly requested a goal through project completion with open points retained for final review. SDK v6.0.3 is a bugfix patch in BBB's existing 6.0 family.
 - **Alternatives:** Stop at Phase 0; use unpatched 6.0; move to a newer major/minor without dependency evidence; use the 6.0.3 patch.
 - **Decision:** Proceed autonomously in small tested increments, private commits/pushes, with a consolidated final-review register. Pin SDK v6.0.3 commit `76f5dedd9950a3012fee8fb7d5586df21fc67802` and CI image digest in config/toolchain.json. Preserve all evidence/security/licensing gates and separate public-release/production authorization.
@@ -134,7 +134,7 @@ Accepted requirements originate in the maintainer's Phase 0 specification. Propo
 
 ## ADR-014 — Pinned PSA backend and fail-closed startup primitive check
 
-- **Status:** Implemented helpers/startup path; physical execution, entropy quality and native KDF cost pending.
+- **Status:** Implemented evidence retained; optional helper/startup choices are not prerequisites to V1 AP/web. No new general RNG/security framework is required by ADR-019.
 - **Context:** Administrative verification needs real cryptographic primitives; mock session tests cannot establish them. IDF v6.0.3 uses current PSA APIs and external native RNG conditions. A wrapper compiled but removed by the linker would not prove native API linkage.
 - **Alternatives:** Substitute unrelated system crypto in host tests; mock all crypto; vendor a second library; build the pinned SDK submodule and use PSA consistently.
 - **Decision:** Pin/fetch the exact external Mbed TLS/TF-PSA source, test actual SHA256/PBKDF2 with an explicit host symmetric configuration, and use the same wrapper APIs natively. Execute the lightweight public known-answer check during a documented startup entropy window before peripheral/radio use; fail closed on error and always close the window. Do not supply an unreviewed random-byte adapter or expose administration yet.
@@ -144,7 +144,7 @@ Accepted requirements originate in the maintainer's Phase 0 specification. Propo
 
 ## ADR-015 — Closed owner/session core with completion-owned worker reservations
 
-- **Status:** Implemented internal state/password core; native worker/store/transport integration pending.
+- **Status:** Deferred optional design under ADR-019; custom owner/session/KDF policy is not mandatory V1 administration. Historical code/tests retained.
 - **Context:** Optional auth, unsalted verifiers, bearer-token exports and abandoned expensive login work violate secure appliance requirements. Page reload needs CSRF recovery without exposing stored configuration secrets or keeping an idle session alive.
 - **Alternatives:** Reuse BBB's optional Basic/SHA256 model; perform KDF in the access task; free job slots on client timeout; bounded owner state plus isolated derivation and a synchronizer nonce.
 - **Decision:** Closed default owner state; versioned salted PBKDF2 record with minimum 600000 iterations; strict bounded UTF-8 password objects; one salt-only worker reservation released only on completion/ack, not timeout/revoke; compare derived bytes against the current owner. Four RAM sessions retain bearer hashes and per-session CSRF nonce, with protected read recovery, no idle refresh from reads and short rights/generation-bound internal grants. Revoke on corruption/provider failure/clock anomalies; no automatic claim/reset.
@@ -154,7 +154,7 @@ Accepted requirements originate in the maintainer's Phase 0 specification. Propo
 
 ## ADR-016 — Explicit protected owner storage without automatic provisioning
 
-- **Status:** Implemented initial boundary/native adapter; native encryption, provisioning and power-cut evidence pending.
+- **Status:** Deferred optional protected-store design under ADR-019. Flash encryption/provisioned NVS keys are not V1 prerequisites; existing layout/history preserved.
 - **Context:** Persisting an owner verifier in ordinary config or treating storage failure as a new-device claim breaks the closed administration model. SDK default initialization may create keys, and secure-open success alone does not prove a previously opened partition was encrypted.
 - **Alternatives:** Plain NVS verifier; auto-enable security/eFuses; custom application cryptography; explicitly guarded SDK encrypted NVS with preprovisioned protected keys.
 - **Decision:** Typed single-owner authoritative blob, canonical encoding/generation CAS, library readback comparison and no older-record fallback. Require protection before each IO stage. Native startup requires existing flash encryption/protected NVS keys, closes the exclusively owned partition before secure open and never generates keys/erases/programs fuses. Keep missing/corrupt/unprotected administration closed. Introduce incompatible development layout 4m-dev-v2 and isolate build caches by layout.
@@ -164,10 +164,50 @@ Accepted requirements originate in the maintainer's Phase 0 specification. Propo
 
 ## ADR-017 — Revoke before owner persistence and reconcile explicitly
 
-- **Status:** Implemented internal coordination; native worker/transport/ownership integration pending.
+- **Status:** Deferred optional owner/session coordination under ADR-019; not a V1 implementation gate.
 - **Context:** A write error can follow durable commit; leaving old sessions/verifiers usable or automatically retrying can contradict the stored owner. The short delayed grant is unsuitable for carrying authorization through an expensive KDF.
 - **Alternatives:** Save then revoke; silently reload/retry after any error; revoke before IO with a fresh commit authorization and explicit recovery.
 - **Decision:** One internal coordinator privately tracks the durable generation. Reload first revokes and keeps auth closed on any storage failure. Replace requires a valid trusted-worker record and freshly revalidated CHANGE grant; revoke/expire existing sessions/jobs before CAS save. Install the verified candidate only on success, otherwise stay locked until trusted explicit reload/reboot. Always wipe the transferred candidate. Do not reset rate windows or ACK live workers on recovery.
 - **Rationale:** Prevent old credentials/grants and late worker results from surviving ambiguous updates. A fresh authorization after derivation avoids extending five-second grants to cover expensive crypto. Do not treat absence as a claim permission.
 - **Evidence:** Independent coordinator, actual auth/store components and synthetic fault/session tests in test_owner_admin; results and limits in IMPLEMENTATION_STATUS.md/AUTHENTICATION.md.
 - **Consequences:** Successful password change signs out all sessions; storage failure may require recovery and re-login with whichever record actually committed. Trusted scheduling must bind staged records to their originating session; no public verifier/grant DTO is permitted. No native owner service or password endpoint is enabled, and physical rollback/power-cut behavior remains unproven.
+
+## ADR-018 — Static completion-owned native authentication worker
+
+- **Status:** Deferred/excluded from default V1 under ADR-019. PR #10 open/unmerged at review; do not merge without a concrete V1 need.
+- **Context:** A synchronous KDF in an access or web callback can delay local decisions. Queue length alone does not bound abandoned work if running and uncollected requests free admission slots. FreeRTOS queues retain copied sensitive bytes after receive.
+- **Alternatives:** Per-request task; KDF in HTTP/access task; unbounded worker queue; one static task with a slot spanning enqueue through result collection.
+- **Decision:** A firmware-lifetime static idle-priority worker with one request/result item each, exclusive admin-owner admission, no cancellation/respawn, explicit caller/consumed-item wiping and nonblocking owner polling. Keep reservation through timeout/disconnect and let only actual completion release it. Unexpected queue failure or mismatched result closes the adapter. Boot starts an empty blocked worker after crypto checks, with no owner/session/listener/job.
+- **Rationale:** Bound expensive work and secret copies independently of client lifetime while preserving current-generation verification in the owner. Use time slicing without disabling watchdogs; task priority is not a substitute for measured crypto contention.
+- **Evidence:** Pinned SDK static-task/queue API/config source, actual native worker source with pthread shim/real PSA derivation tests, native builds and resource evidence in IMPLEMENTATION_STATUS.md/AUTH_WORKER.md.
+- **Consequences:** 8192-byte stack plus static controls/messages is an initial development budget. Native scheduling, stack/heap/watchdog and radio/crypto contention need hardware evidence. A single internal caller is required; the future HTTPS facade must enqueue owner operations rather than call worker/auth directly from concurrent handlers. Password-change staging/entropy/ownership/TLS remain open.
+
+## ADR-019 — Practical V1 recovery and BBB baseline
+
+- **Status:** Accepted explicit maintainer correction; replaces conflicting earlier scope/gating. Subsequent continuation supersedes the temporary stop-after-review instruction.
+- **Context:** Advanced authentication/protected storage/worker design preceded any AP, web or Touch demonstration; BBB reuse was too limited. Manufacturer-controlled limits were being treated as broad development gates.
+- **Alternatives:** Continue the security-first roadmap; discard all work; retain useful work and implement a small BBB-based end-to-end prototype first.
+- **Decision:** KISS, extensive authorized BBB reuse/minimal adaptation; Wi-Fi/AP and embedded authenticated local HTTP first, then independent Touch interoperability/available GCM checks and diagnostic credential display, then existing learning/GPIO/rules/executor, MQTT, logs/history, OTA/installer and final validation. No mandatory HTTPS/certificates/trust installation/custom USB ownership/encrypted-store/eFuse provisioning. Ordinary NVS is allowed with documented physical risks. Hold PR #10; defer custom auth/owner/worker frameworks. Preserve hardware independence, licenses/acknowledgement and supported verification; no wire redesign or invalid-tag acceptance. Intrinsic protocol limitations do not block isolated development; production risk remains separate.
+- **Rationale:** Demonstrate usable functionality and reuse existing investment without losing concrete safety/provenance requirements. Complexity needs an actual requirement or demonstrated problem.
+- **Evidence:** Maintainer's Mandatory Architecture and Scope Correction and follow-up autonomous continuation authorization; current worktree/PR metadata and pinned BBB source inventory in V1_RECOVERY_PLAN.md. No new hardware results or firmware implementation claimed by this review.
+- **Consequences:** Current requirements live in updated AGENTS/spec/architecture/roadmap/security/register; older advanced design pages are historical/deferred. Continue incremental tests/private commits/pushes/PRs after recovery, no routine approval requests. Missing hardware/rights/permissions/quota block dependent tasks only. No public release, visibility change, production deployment or unauthorized flashing. The obsolete goal was paused; do not resume obsolete priorities.
+
+## ADR-020 — BBB configuration AP and authenticated local HTTP first
+
+- **Status:** Mandatory-auth/STA gating superseded by ADR-021; those unrequested choices caused the maintainer-reported regression. Historical evidence: Implemented V1-A source; both builds/14 host cases pass, authorized C3 clean boot/AP/server start observed. Live browser/STA/recovery acceptance remains pending.
+- **Context:** The corrected roadmap requires usable configuration before Touch integration, without per-device TLS/USB/encrypted-owner prerequisites. BBB already implements Wi-Fi/AP, settings and local Basic authentication but its AP lifecycle stops BLE and its web component includes unrelated board/button services.
+- **Alternatives:** Import all BBB services/boards unchanged; rewrite Wi-Fi/auth/web; adapt the existing managers and a small route/UI subset.
+- **Decision:** Reuse BBB wifi_manager/auth_manager and selected HTTP helpers/CSS with notices. Remove BLE/button/board coupling, start first-use AP without STA, require configured Basic auth, reject partial stored auth and never auto-erase. Keep ordinary NVS; redact password/verifier exports, bound JSON/HTTP and check write origin/content type. Main no longer calls advanced auth/owner/worker gates. Retain the existing SDK/layout; pin only required cJSON. Shared factory AP default remains an explicitly documented isolated-lab bootstrap choice; editing it in the UI is still pending.
+- **Rationale:** Deliver the first actual AP/web runtime with direct infrastructure reuse, minimal new routes and no replacement security platform. HTTP/trusted-network and physical-storage risks stay explicit rather than being claimed solved.
+- **Evidence:** Exact BBB paths/license audit in THIRD_PARTY_NOTICES.md/P-019, immutable cJSON registry/files, actual builds/tests and authorized SuperMini installation/boot record in IMPLEMENTATION_STATUS.md. Main-based branch excludes PR #10. No Mac network changes or eFuse programming.
+- **Consequences:** The prototype exposes setup/status/Wi-Fi only, leaves relays unassigned and has no Touch handling yet. Hardware browser/STA/provisioning/recovery tests and missing Touch identity/reference input remain immediate work; production release/compatibility is not implied.
+
+## ADR-021 — Restore optional BBB authentication and verify credential UX
+
+- **Status:** Explicit maintainer correction implemented; real SuperMini HTTP/login/two-reboot and isolated browser UX checks passed.
+- **Context:** The first AP/web prototype forced account creation, omitted password confirmation/show controls and left the maintainer unable to log in. These were unrequested changes to BBB behavior and inadequate validation, not accepted V1 requirements.
+- **Alternatives:** Keep forced account/STA gating; remove authentication entirely; restore BBB's optional/default-off auth with complete settings UX.
+- **Decision:** Configuration/Wi-Fi work without an account by default. Users may enable or disable HTTP Basic authentication. When enabling/changing a password, show two fields and a reveal toggle; reject mismatches in UI and firmware before persistence. Allow retaining an existing password through empty unchanged fields. Check actual login and enabled/disabled persistence across real device reboots; never ask for or log the maintainer's password. No TLS/custom owner/KDF-worker requirement.
+- **Rationale:** Preserve BBB semantics and avoid preventable lockouts. A compiled/mock-tested flow is insufficient evidence for credential persistence and real browser/native decoding.
+- **Evidence:** Maintainer feedback and actual on-device regression records in IMPLEMENTATION_STATUS.md. Tests use public synthetic credentials only; genuine failures remain failures until corrected.
+- **Consequences:** Prior mandatory-auth/first-use STA restrictions are superseded, not silently retained. HTTP with auth off permits LAN/AP peers to administer the device, requiring trusted-network deployment. The connected lab board is explicitly authorized for wipe/reinstall without backup; the Mac network must not change.

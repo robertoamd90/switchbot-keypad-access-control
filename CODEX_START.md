@@ -1,12 +1,10 @@
 # Agent entry point
 
-1. Read AGENTS.md before editing, then docs/PROJECT_SPEC.md and docs/DECISIONS.md.
-2. Check git status, repository-local identity, current branch and remote. Preserve unrelated work.
-3. Read docs/PROVENANCE.md and docs/REFERENCE_ANALYSIS.md before consulting or reusing references. Source snapshots belong outside this repository.
-4. Read docs/SECURITY.md and docs/OPEN_QUESTIONS.md before changing security, protocol, storage, GPIO or administration behavior.
-5. Select only the authorized milestone from docs/ROADMAP.md. The maintainer subsequently authorized autonomous incremental implementation through completion; keep unresolved evidence and final-review items in docs/OPEN_QUESTIONS.md. Review contracts and validation before implementation.
-6. State objective, evidence, acceptance criteria and limitations; make small commits, validate and update documents together.
+1. Read AGENTS.md and docs/V1_RECOVERY_PLAN.md. The maintainer's scope correction and subsequent continuation authorization supersede the old security-first roadmap and stop-after-review instruction.
+2. Inspect worktree/branch/PR state; preserve unrelated changes and local robertoamd90/noreply identity. PR #10 is deferred pending a demonstrated V1 need, not the default next merge.
+3. Read current PROJECT_SPEC.md, ARCHITECTURE.md, ROADMAP.md and ADR-019 in DECISIONS.md. Continue with the exact next task in V1_RECOVERY_PLAN.md once documentation recovery is complete.
+4. Before reuse consult PROVENANCE.md, pinned REFERENCE_ANALYSIS.md and the BBB file inventory. No unlicensed bridge code/tests/assets; no repeat Phase 0 research.
+5. Follow SECURITY.md and OPEN_QUESTIONS.md. V1 is authenticated local HTTP; TLS/certificates/custom USB ownership/eFuse/encrypted-store prerequisites are superseded. Preserve supported protocol checks and hardware independence.
+6. Implement small BBB-based increments with focused evidence. No builds for documentation-only edits. Continue independent tasks around genuine blockers; report missing hardware/rights/quota honestly. No public release, production deployment or unauthorized flashing.
 
-The first foundation PR has been implemented and integrated; consult docs/IMPLEMENTATION_STATUS.md and current PR state before choosing the next increment. Reference branch names are mutable; use the full SHA inventory, never silently follow a branch tip. No reference is a substitute for authorized hardware evidence.
-
-Status vocabulary: **Accepted** = maintainer requirement; **Proposed** = design awaiting validation; **Verified** = evidence inspected at a pinned source; **Assumption** = explicit unverified premise; **Open** = unresolved question; **Blocker** = condition preventing a specified gate. Code inspection findings are not hardware results.
+Status vocabulary: Accepted = maintainer decision; Proposed = unvalidated design; Verified = inspected evidence at a pinned source; Open = unresolved; Blocker = prevents a named task, not all development. IMPLEMENTATION_STATUS.md preserves actual historical results. Documents marked historical/deferred do not impose V1 requirements.

@@ -4,7 +4,7 @@ Accepted: chip-specific, board-agnostic, runtime-configurable. Initial validatio
 
 ## Firmware and templates
 
-Firmware identity is `(SoC, flash minimum, partition-layout ID, security/memory profile)`; board LED/relay pin differences never justify separate binaries. A 4 MB dual-slot profile is a hypothesis inherited from BBB packaging constraints, not yet an accepted SKAC minimum. Measure firmware, TLS/BLE heaps, config and history needs before selecting layouts. C3 single-core behavior is a mandatory scheduling test case.
+Firmware identity is `(SoC, flash minimum, partition-layout ID, security/memory profile)`; board LED/relay pin differences never justify separate binaries. A 4 MB dual-slot profile is a hypothesis inherited from BBB packaging constraints, not yet an accepted SKAC minimum. Measure firmware/BLE/web heaps, config and history needs before selecting layouts. C3 single-core behavior is a mandatory scheduling test case.
 
 Proposed versioned template data: schema_version, template_id/revision, declared target/module constraints, optional LED GPIO/polarity, optional recovery button GPIO/polarity, named outputs with GPIO/polarity/mode/pulse duration/inactive startup policy, reservation declarations and explanatory wiring notes. GPIOs are nullable for absent peripherals. Schema limits and exact representation are provisional. Import/export/edit uses ordinary validated configuration; no template executes code. Community templates need source/license, known module revision and validation evidence; treat all as untrusted input.
 

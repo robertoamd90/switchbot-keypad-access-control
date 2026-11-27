@@ -1,5 +1,7 @@
 # Validation strategy and execution record
 
+Current V1 ordering and acceptance: ROADMAP.md/V1_RECOVERY_PLAN.md. Advanced auth/TLS/secure-storage cases below apply only to retained optional components, not AP/web prerequisites. Existing physical safety/verification tests remain relevant. No firmware tests/builds were run for the documentation recovery.
+
 Phase 0 had no firmware. Subsequent platform host tests and ESP32/C3 builds are recorded in IMPLEMENTATION_STATUS.md. Actual crypto/backend and internal authentication host tests have run; no protocol or hardware execution tests have run for SKAC. Reference test source inspection and upstream-reported results must not be presented as this project's passing tests.
 
 ## Layered plan
@@ -36,3 +38,11 @@ Record objective and acceptance criteria; source/SDK/dependency commits; host co
 Protected-owner tests use synthetic protection/atomic storage, checking every truncated length and changed byte, valid-CRC invalid schema/KDF/generation fields, zero secret fields, protection loss, stale CAS, pre/post-commit faults and readback mismatch. They do not prove NVS power-loss behavior or encryption. Native compile/link and hardware execution must be reported separately. See PROTECTED_STORAGE.md for remaining physical cases.
 
 Owner/admin coordination tests assert revocation before the first backend write, stale/read/missing/expired grant rejection with no writes, candidate wiping, late worker rejection with completion-owned reservation, pre/post-commit failures, post-write protection loss/readback corruption, CAS conflict, explicit reload and closed missing/corrupt/unprotected recovery without rate-limit reset. Worker completions and storage are synthetic; actual KDF tests remain separate.
+
+Native auth-worker control-flow tests build the actual adapter against a minimal pthread queue/task shim, use real PSA KDFs and feed current/stale completions into the real auth core. The shim deliberately retains queue bytes to check explicit consumption cleanup. It is not a FreeRTOS scheduler/hardware test. Static creation failures, queue faults, single-slot admission and malformed completion IDs are exercised independently of actual KDF vector/state tests; native timing/stack/crypto contention remain unvalidated.
+
+## V1-A actual lab scope
+
+14 host tests and both native builds pass; read current results in IMPLEMENTATION_STATUS.md. The authorized C3 SuperMini was cleaned/reflashed without a retained backup; serial boot confirms SoftAP/DHCP and successful HTTP start. Old BBB NVS initially produced a correctly closed auth error, resolved by the explicitly authorized full erase, not an automatic firmware reset. No Mac network changes were made. Live browser/admin/STA/reboot/recovery, Touch and GPIO tests remain unrun; startup logs alone do not prove them.
+
+ADR-021 regression: optional/default-off auth, password-confirmation rejection, real UTF-8 Basic login, enabled/disabled persistence across two real software reboots and test-account cleanup passed on the C3. Browser tests independently verified both confirmation/reveal controls, no request on mismatch, disable-after-mismatch and 390px layout. Browser backend was mocked; native device HTTP used loopback rather than changing the Mac network. Initial monitor-induced reset invalidated an earlier run; controlled collection fixed the harness and produced passing software-reset stages. Normal firmware was installed afterward with lab code off.

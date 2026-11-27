@@ -1,6 +1,6 @@
 # Provisional contracts
 
-This document contains application contracts, not assertions about SwitchBot wire fields. The implemented pure policy subset and provider executor are documented in ACCESS_CORE.md and ACTION_EXECUTION.md; other contracts below remain proposed. M1–M5 must review sizes, serialization and ownership against measured resources. Do not generate public SDKs from this draft.
+Current scope: ADR-019/V1_RECOVERY_PLAN.md; advanced owner/session/store/worker sections are deferred component records, not V1 prerequisites. This document contains application contracts, not assertions about SwitchBot wire fields. The implemented pure policy subset and provider executor are documented in ACCESS_CORE.md and ACTION_EXECUTION.md; other contracts below remain proposed. M1–M5 must review sizes, serialization and ownership against measured resources. Do not generate public SDKs from this draft.
 
 ## Normalized event and credential model
 
@@ -28,7 +28,7 @@ Proposed local deadline target: <=100 ms from receipt of a complete verifiable a
 
 ## Administrative REST candidate
 
-Version prefix `/api/v1`. Exact routes/error shapes require M1/M6 review. All reads of sensitive/admin state and every mutation require authorization, except minimal captive/ownership bootstrap resources reviewed for the isolated provisioning flow. Use encrypted authenticated administration suitable for the chosen deployment; no unauthenticated LAN fallback.
+Implemented V1-A uses BBB-style `/api` routes: GET `/api/status`, `/api/wifi/config`; GET/POST `/api/auth/config`, `/api/wifi/connect`; GET `/` serves the embedded setup page. Other resources below remain proposals. When optional HTTP authentication is enabled, administration requests require valid credentials. It is off by default as in BBB; configuration/Wi-Fi do not require first-use account creation. Use authenticated local HTTP on a trusted LAN/AP. HTTP has no confidentiality. Authentication is optional and off by default; no custom USB ownership is required.
 
 | Resource | Candidate operations | Safety boundary |
 | --- | --- | --- |
@@ -53,8 +53,12 @@ Network reset clears Wi-Fi/MQTT secrets and leaves local association/rules intac
 
 History record: event ID, internal credential ID or unknown indicator, authorized label snapshot where appropriate, allow/deny reason, rule/config revision, action IDs/results, monotonic time, nullable wall-clock/time quality and loss marker. Default RAM capacity above implies record-count retention; persistent history and maximum age are pending measured storage/wear policy. Diagnostics and history are independent and best-effort, with no secrets and no blocking writes on the access task.
 
-## Implemented protected-owner boundary
+## Deferred optional protected-owner boundary
 
 `skac_owner_store` is internal and must never be serialized as a REST or backup object. PROTECTED_STORAGE.md defines its 92-byte record, single-owner generation CAS, sensitive output lifetime, protection checks and ambiguous write-error reload requirement. Missing records never permit unauthenticated claiming; network/TLS/pairing secret schemas, ownership/reset and live auth/session coordination remain unimplemented.
 
-`skac_owner_admin` now coordinates protected reload/replacement and auth revocation (AUTHENTICATION.md/ADR-017). Its candidate/grant/generation are internal, never client DTOs. Replacement requires a fresh CHANGE grant after expensive derivation, revokes before IO, wipes the candidate and keeps admin closed on ambiguous write/readback/CAS failure until trusted recovery. No HTTP password-change or ownership endpoint exists yet. SKAC_DENIED was appended to internal result values for rejected commit authorization; existing numeric result values remain stable.
+`skac_owner_admin` now coordinates protected reload/replacement and auth revocation (AUTHENTICATION.md/ADR-017). Its candidate/grant/generation are internal, never client DTOs. Replacement requires a fresh CHANGE grant after expensive derivation, revokes before IO, wipes the candidate and keeps admin closed on ambiguous write/readback/CAS failure until trusted recovery. No HTTP password-change endpoint exists yet; any fresh HTTPS requirement in this deferred design is superseded for V1 by BBB-style optional local HTTP authentication. SKAC_DENIED was appended to internal result values for rejected commit authorization; existing numeric result values remain stable.
+
+The native skac_auth_worker API accepts one internal salt/job/password transfer and returns one sensitive derived result. Only the admin owner calls submit/take; HTTP/access callbacks cannot bypass it. Admission spans queued/running/uncollected states and survives timeout/disconnect. No cancellation/reset, client-chosen metadata or direct session minting is provided. AUTH_WORKER.md specifies cleanup/error ownership and native validation limits.
+
+V1-A actual bounds: 512-byte request buffer (511 content bytes maximum), JSON nesting limit 16, four HTTP sockets, 8192-byte server task stack and five-second socket timeouts. Current route count is six; optional authentication defaults off. Password writes require matching password_confirmation before persistence. Wi-Fi works independently of optional authentication; existing malformed auth never reopens setup. HTTP Basic/provisioning rely on trusted local networks, not transport secrecy. The live prototype has no user-settable event verification or output execution endpoint. Wi-Fi save reports persistence errors. AP and admin backups expose presence flags, never stored passwords or hashes.

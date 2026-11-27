@@ -39,6 +39,9 @@ with (work / "build.lock").open("w") as lock:
             shutil.copytree(src, source / name, ignore=shutil.ignore_patterns("__pycache__"))
         else:
             shutil.copy2(src, source / name)
+    dependency_lock = root / "config" / "locks" / (target + ".lock")
+    if dependency_lock.exists():
+        shutil.copy2(dependency_lock, source / "dependencies.lock")
     build = work / "build"
     print(f"Isolated {target} source: {source}\nBuild/artifacts: {build}", flush=True)
     sdk = Path(os.environ["IDF_PATH"])

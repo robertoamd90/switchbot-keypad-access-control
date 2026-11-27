@@ -1,0 +1,12 @@
+{
+  "component": "espressif/cjson",
+  "version": "1.7.19~2",
+  "component_hash": "e788323270d90738662d66fffa910bfe1fba019bba087f01557e70c40485b469",
+  "files": {
+    "cJSON/cJSON.c": "607e756460fa0de37d20a7a9181f2de29c97bfb7ce5a0e6c2f548243836cd852",
+    "cJSON/cJSON.h": "25b0145150d500498e4d209cec69c18c42cf818bffcc54690be3b895a2a16dee",
+    "LICENSE": "a36dda207c36db5818729c54e7ad4e8b0c6fba847491ba64f372c1a2037b6d5c"
+  },
+  "repository_commit": "1387cec28a9b40654be7892114bd7d26fcd3869c",
+  "archive_url": "https://components.espressif.com/api/downloads/?object_id=6abd1ce4-76b5-434f-b3c2-e0d51f6734f3&object_type=component"
+}

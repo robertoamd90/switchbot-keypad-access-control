@@ -1,5 +1,7 @@
 # Phase 0 report — 2026-11-27
 
+> Historical Phase 0 report. Later implementation evidence is in IMPLEMENTATION_STATUS.md; current scope is ADR-019/V1_RECOVERY_PLAN.md. Earlier security prerequisites and milestone ordering are not current instructions.
+
 ## Delivery and repository
 
 - Repository: [robertoamd90/switchbot-keypad-access-control](https://github.com/robertoamd90/switchbot-keypad-access-control).

@@ -1,6 +1,8 @@
 # Bounded administrative authentication core
 
-Status: implemented internal owner/password/session state with actual PSA derivation and host tests. No account is created at device startup, no native CSPRNG provider or live ownership/auth service is installed, and no HTTP/HTTPS/USB ownership endpoint or worker task exists yet. This is not a completed secure configuration interface.
+> Deferred optional component documentation under ADR-019. The implementation/tests below are retained evidence; custom sessions/grants/KDF/HTTPS/USB requirements are not mandatory V1. Adapt BBB local HTTP authentication first. No advanced auth work without demonstrated V1 need.
+
+Status: implemented internal owner/password/session state with actual PSA derivation and host tests. No account is created at device startup, no native CSPRNG provider or live ownership/auth service is installed, and no HTTP/HTTPS/USB ownership endpoint exists yet; a static worker adapter now exists (AUTH_WORKER.md). This is not a completed secure configuration interface.
 
 ## Owner records and password handling
 
@@ -12,7 +14,7 @@ Passwords are fixed 128-byte objects with explicit length. Validate strict UTF-8
 
 ## Bounded derivation worker protocol
 
-Begin reserves exactly one worker slot, consumes an attempt and copies only salt/cost/version plus an internal job ID/generation. The worker receives **no expected verifier**. Compute runs outside the local access task and returns derived bytes, not a password-valid boolean; the owner compares them in constant time against the current protected record before issuing credentials. Jobs/passwords/results are wiped as they are consumed. This does not schedule an actual FreeRTOS task yet.
+Begin reserves exactly one worker slot, consumes an attempt and copies only salt/cost/version plus an internal job ID/generation. The worker receives **no expected verifier**. Compute runs outside the local access task and returns derived bytes, not a password-valid boolean; the owner compares them in constant time against the current protected record before issuing credentials. Jobs/passwords/results are wiped as they are consumed. AUTH_WORKER.md now supplies a static FreeRTOS adapter; the live owner/HTTPS integration is still pending.
 
 Five attempts per 60-second global window, four RAM sessions and one worker reservation are fixed limits. Attempts include successful/canceled work and do not reset after login. The initial worker-result validity bound is 120 seconds, pending native measurements. Timeout marks a job expired but **does not release its reservation**. Revocation/record reload also invalidates the result without releasing the live worker. Only matching worker completion or acknowledged cancellation frees the slot; a client disconnect alone must never ACK it. This prevents abandoned requests from queuing unbounded KDF work. It does not forcibly interrupt the library derivation; native watchdog/priority/crypto-lock behavior still needs evidence.
 
@@ -34,7 +36,7 @@ Host tests create one synthetic owner record with actual 600000-iteration deriva
 
 Negative cases cover strict UTF-8/limits, low-cost/unknown/corrupt records, empty-owner default deny, worker cleanup, wrong password, CSRF absence/mismatch and reload recovery, read/change rights, short-grant/idle/absolute expiry, full sessions, rate windows at time zero, stuck/expired reservations, stale result and generation, canceled output, revocation, clock rollback, RNG failure/zero/collisions and overflow. Command/native results are in IMPLEMENTATION_STATUS.md.
 
-Still required: reviewed native entropy/CSPRNG lifecycle, actual owner worker and queue integration, protected persistent owner/key store, USB ownership proof, certificate identity/trust UX, mandatory HTTPS/origin/cookie/body wrappers, native KDF cost/watchdog/lock-contention measurements and end-to-end tests under local access load. No claim of native password performance, overall admin security, physical compatibility or production release readiness is made.
+Still required: reviewed native entropy/CSPRNG lifecycle, live owner/worker event-loop integration, secure key/ownership provisioning, USB ownership proof, certificate identity/trust UX, mandatory HTTPS/origin/cookie/body wrappers, native KDF cost/watchdog/lock-contention measurements and end-to-end tests under local access load. No claim of native password performance, overall admin security, physical compatibility or production release readiness is made.
 
 ## Protected owner/session coordination
 
@@ -44,4 +46,4 @@ For password change, derive the new record outside the local access/owner task u
 
 Replace validates the record and rechecks the grant before IO, revokes all sessions and expires outstanding auth work, then saves using the privately tracked durable generation. Every return wipes the transferred candidate record. Successful save installs the readback-verified record and requires a new login; it returns no new token. Before/after-commit failures, protection loss, readback damage and CAS conflicts keep auth locked with no old-record fallback. Only an explicit trusted reload/reboot reconciles the authoritative record. A process/power loss starts with no RAM sessions and startup must load only the current authoritative blob. This is not protection against adversarial flash rollback.
 
-No runtime coordinator is initialized at boot yet. This change establishes tested coordination semantics, not a password-change endpoint, native worker, certificate UX or ownership bootstrap. Core APIs/structs are trusted internal objects and cannot protect against compromised firmware bypassing their single-owner contract.
+No runtime owner coordinator is initialized at boot yet; the static worker starts blocked without jobs. This change establishes tested coordination semantics, not a password-change endpoint, native worker, certificate UX or ownership bootstrap. Core APIs/structs are trusted internal objects and cannot protect against compromised firmware bypassing their single-owner contract.
