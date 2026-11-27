@@ -57,3 +57,5 @@ Reference: [ESP-IDF 6.0 NimBLE APIs](https://docs.espressif.com/projects/esp-idf
 Current development SDK is the v6.0.3 patch at `76f5dedd9950a3012fee8fb7d5586df21fc67802`; config/toolchain.json is authoritative. Hardware and BLE validation remain open.
 
 Protected owner persistence now has a separate typed component/native adapter; PROTECTED_STORAGE.md and ADR-016 define exclusive partition ownership and closed failure behavior. Nonsecret hardware config and protected owner records remain separate schemas. Storage work never belongs to the access task. The development layout is 4m-dev-v2; initial ownership, other secrets, native security provisioning and integration remain open.
+
+The owner/session coordinator lives inside skac_owner_store, sharing its single persistence owner rather than introducing another task or abstraction framework. It owns the auth state and durable generation together; authorized replacement revokes before storage IO. No live owner instance is composed at boot yet. See AUTHENTICATION.md/ADR-017.
