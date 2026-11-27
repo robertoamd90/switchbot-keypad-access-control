@@ -10,7 +10,7 @@ Open-source standalone access control firmware for SwitchBot Keypad, powered by 
 
 The accepted direction is a native ESP-IDF appliance with initial SwitchBot Keypad Touch scope. After provisioning, local authorization and physical relay actions must work without Wi-Fi, a router, internet, MQTT, Home Assistant or web clients. Provisioning may require a SwitchBot account/internet; cloud-free provisioning is unverified.
 
-Planned capabilities include browser installation, authenticated web provisioning, named PIN/fingerprint/NFC credential references, local rules, runtime GPIO configuration, optional MQTT, bounded access history/diagnostics and OTA without recompilation. The current firmware only reads nonsecret configuration and leaves every output disabled. Keypad, network administration and access actions are not implemented. Home Assistant integration is deferred to M9.
+Planned capabilities include browser installation, authenticated web provisioning, named PIN/fingerprint/NFC credential references, local rules, runtime GPIO configuration, optional MQTT, bounded access history/diagnostics and OTA without recompilation. The current runtime reads nonsecret configuration and leaves every output disabled. A separate local credential/rule planner is implemented and tested with synthetic events. Keypad, network administration and access actions are not implemented. Home Assistant integration is deferred to M9.
 
 ## Start here
 

@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "skac_access.h"
+#include "skac_event_internal.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static skac_access_policy_t base_policy(void)
+{
+    skac_access_policy_t p = {0};
+    p.hardware_generation = 5;
+    p.output_count = 2;
+    p.output_modes[0] = SKAC_OUTPUT_PULSE;
+    p.output_modes[1] = SKAC_OUTPUT_STATE;
+    p.credential_count = 1;
+    p.credentials[0] = (skac_credential_t){.id=11,
+        .key={.keypad=7,.pairing_generation=3,.method=SKAC_METHOD_FINGERPRINT,.device_reference=0},
+        .enabled=true};
+    strcpy(p.credentials[0].label,"Owner");
+    p.action_count = 3;
+    p.actions[0] = (skac_action_t){.id=10,.kind=SKAC_ACTION_PULSE,.output_index=0};
+    p.actions[1] = (skac_action_t){.id=20,.kind=SKAC_ACTION_MQTT,.mqtt_reference=4};
+    p.actions[2] = (skac_action_t){.id=30,.kind=SKAC_ACTION_SET_INACTIVE,.output_index=1};
+    p.rule_count = 2;
+    // Deliberately stored out of priority order.
+    p.rules[0] = (skac_rule_t){.id=2,.priority=20,.enabled=true,
+        .event_kind=SKAC_EVENT_CREDENTIAL,.credential_id=11,.action_count=1,.action_ids={20}};
+    p.rules[1] = (skac_rule_t){.id=3,.priority=10,.enabled=true,
+        .event_kind=SKAC_EVENT_CREDENTIAL,.credential_id=11,.action_count=1,.action_ids={10}};
+    return p;
+}
+static skac_verified_event_t event_at(uint64_t sequence)
+{
+    return (skac_verified_event_t){.data={.id={.boot=99,.sequence=sequence},
+        .credential={.keypad=7,.pairing_generation=3,.method=SKAC_METHOD_FINGERPRINT,.device_reference=0},
+        .kind=SKAC_EVENT_CREDENTIAL,.session_generation=1,.monotonic_ms=100+sequence},
+        .assurance=SKAC_INTERNAL_AUTHENTICATED_FRESH};
+}
+static void setup(skac_access_t *core, const skac_access_policy_t *p)
+{
+    assert(skac_access_init(core,99,7,3)==SKAC_OK);
+    assert(skac_access_apply(core,p,0)==SKAC_OK);
+}
+static void denied(skac_access_t *core, skac_verified_event_t *e, skac_decision_t reason)
+{
+    skac_action_plan_t plan;
+    memset(&plan,0xa5,sizeof(plan));
+    assert(skac_access_evaluate(core,e,&plan)==reason);
+    assert(plan.decision==reason && plan.count==0);
+    // A reused output buffer cannot retain a previously authorized action.
+    for (size_t i=0; i<SKAC_PLAN_ACTIONS; ++i) assert(plan.actions[i].action.id==0);
+}
+static void test_event_gates(void)
+{
+    skac_access_t core;
+    skac_access_policy_t p=base_policy();
+    setup(&core,&p);
+    skac_verified_event_t e=event_at(1);
+    for (int assurance=SKAC_INTERNAL_UNVERIFIED; assurance<=SKAC_INTERNAL_LIMITED_NATIVE; ++assurance) {
+        e.assurance=(skac_internal_assurance_t)assurance;
+        e.data.id.sequence=UINT64_MAX;
+        denied(&core,&e,SKAC_DENY_UNVERIFIED);
+        assert(core.last_sequence==0);
+    }
+    e=event_at(1); e.data.credential.keypad=8;
+    denied(&core,&e,SKAC_DENY_WRONG_DEVICE);
+    e=event_at(1); e.data.credential.pairing_generation=2;
+    denied(&core,&e,SKAC_DENY_WRONG_DEVICE);
+    e=event_at(1); e.data.id.boot=98;
+    denied(&core,&e,SKAC_DENY_STALE_EVENT);
+    e=event_at(1); e.data.session_generation=0;
+    denied(&core,&e,SKAC_DENY_INVALID);
+    e=event_at(1); e.data.credential.method=SKAC_METHOD_NONE;
+    denied(&core,&e,SKAC_DENY_INVALID);
+    e=event_at(0);
+    denied(&core,&e,SKAC_DENY_INVALID);
+    e=event_at(1);
+    skac_action_plan_t plan;
+    assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DECISION_ALLOW);
+    assert(plan.count==2 && plan.credential_id==11 && plan.policy_revision==1 && plan.hardware_generation==5);
+    assert(plan.actions[0].action.id==10 && plan.actions[0].rule_id==3);
+    assert(plan.actions[1].action.id==20 && plan.actions[1].rule_id==2);
+    denied(&core,&e,SKAC_DENY_STALE_EVENT);
+    e=event_at(2); e.data.monotonic_ms=100;
+    denied(&core,&e,SKAC_DENY_STALE_EVENT);
+    e=event_at(2); e.data.credential.method=SKAC_METHOD_PIN; // same slot != same credential
+    denied(&core,&e,SKAC_DENY_UNKNOWN_CREDENTIAL);
+    assert(core.last_sequence==2);
+    p.credentials[0].enabled=false;
+    assert(skac_access_apply(&core,&p,1)==SKAC_OK);
+    e=event_at(3);
+    denied(&core,&e,SKAC_DENY_DISABLED_CREDENTIAL);
+    p.credentials[0].enabled=true;
+    assert(skac_access_apply(&core,&p,2)==SKAC_OK);
+    denied(&core,&e,SKAC_DENY_STALE_EVENT); // enabling cannot replay the denial
+    p.rules[0].enabled=false; p.rules[1].enabled=false;
+    assert(skac_access_apply(&core,&p,3)==SKAC_OK);
+    e=event_at(4);
+    denied(&core,&e,SKAC_DENY_NO_RULE);
+    assert(core.last_sequence==4);
+    assert(skac_access_apply(&core,&p,0)==SKAC_CONFLICT);
+    p.credentials[0].key.pairing_generation=2;
+    assert(skac_access_apply(&core,&p,4)==SKAC_CONFLICT && core.revision==4);
+    assert(skac_access_rebind(&core,7,3,4)==SKAC_CONFLICT);
+    assert(skac_access_rebind(&core,7,4,4)==SKAC_OK);
+    assert(core.policy.credential_count==0 && core.policy.rule_count==0 && core.last_sequence==4);
+    e=event_at(5);
+    denied(&core,&e,SKAC_DENY_WRONG_DEVICE);
+    e.data.credential.pairing_generation=4;
+    denied(&core,&e,SKAC_DENY_UNKNOWN_CREDENTIAL);
+}
+static void test_validation(void)
+{
+    skac_access_policy_t p=base_policy();
+    assert(skac_access_policy_validate(&p)==SKAC_OK);
+    p.hardware_generation=0;
+    assert(skac_access_policy_validate(&p)==SKAC_INVALID);
+    p=base_policy(); p.credential_count=129;
+    assert(skac_access_policy_validate(&p)==SKAC_INVALID);
+    p=base_policy(); p.credentials[0].label[0]='\n';
+    assert(skac_access_policy_validate(&p)==SKAC_INVALID);
+    p=base_policy(); memset(p.credentials[0].label,'x',sizeof(p.credentials[0].label));
+    assert(skac_access_policy_validate(&p)==SKAC_INVALID);
+    p=base_policy(); p.credential_count=2; p.credentials[1]=p.credentials[0]; p.credentials[1].id=12;
+    assert(skac_access_policy_validate(&p)==SKAC_CONFLICT);
+    p.credentials[1].key.method=SKAC_METHOD_PIN; // separate reference/method
+    assert(skac_access_policy_validate(&p)==SKAC_OK);
+    p=base_policy(); p.actions[0].output_index=2;
+    assert(skac_access_policy_validate(&p)==SKAC_INVALID);
+    p=base_policy(); p.actions[0].kind=SKAC_ACTION_SET_ACTIVE;
+    assert(skac_access_policy_validate(&p)==SKAC_CONFLICT);
+    p=base_policy(); p.actions[1].mqtt_reference=0;
+    assert(skac_access_policy_validate(&p)==SKAC_INVALID);
+    p=base_policy(); p.actions[1].output_index=1;
+    assert(skac_access_policy_validate(&p)==SKAC_INVALID);
+    p=base_policy(); p.rules[0].action_ids[0]=999;
+    assert(skac_access_policy_validate(&p)==SKAC_INVALID);
+    p=base_policy(); p.rules[0].credential_id=999;
+    assert(skac_access_policy_validate(&p)==SKAC_INVALID);
+    p=base_policy(); p.rules[0].action_count=5;
+    assert(skac_access_policy_validate(&p)==SKAC_INVALID);
+    p=base_policy(); p.rules[0].action_ids[0]=10;
+    assert(skac_access_policy_validate(&p)==SKAC_CONFLICT); // same-event overlapping GPIO
+    p.rules[0].enabled=false;
+    assert(skac_access_policy_validate(&p)==SKAC_OK);
+    p=base_policy(); p.rules[0].action_count=2; p.rules[0].action_ids[1]=20;
+    assert(skac_access_policy_validate(&p)==SKAC_CONFLICT); // duplicate within rule
+    skac_access_t core; p=base_policy(); setup(&core,&p);
+    skac_access_t before=core; p.rule_count=33;
+    assert(skac_access_apply(&core,&p,1)==SKAC_INVALID);
+    assert(memcmp(&before,&core,sizeof(core))==0);
+}
+static void test_lock_and_tie_order(void)
+{
+    skac_access_policy_t p=base_policy();
+    p.rules[0].priority=10; p.rules[1].priority=10;
+    p.rule_count=3;
+    p.rules[2]=(skac_rule_t){.id=1,.enabled=true,.event_kind=SKAC_EVENT_LOCK,
+        .action_count=1,.action_ids={30}};
+    skac_access_t core; setup(&core,&p);
+    skac_verified_event_t e=event_at(1);
+    skac_action_plan_t plan;
+    assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DECISION_ALLOW);
+    assert(plan.actions[0].rule_id==2 && plan.actions[1].rule_id==3);
+    e=event_at(2); e.data.kind=SKAC_EVENT_LOCK; e.data.credential.method=SKAC_METHOD_NONE;
+    assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DECISION_ALLOW);
+    assert(plan.count==1 && plan.credential_id==0 && plan.actions[0].action.id==30);
+    e=event_at(3); e.data.kind=SKAC_EVENT_LOCK; // malformed credential-bearing Lock
+    denied(&core,&e,SKAC_DENY_INVALID);
+    e.data.credential.method=SKAC_METHOD_NONE; e.data.credential.device_reference=1;
+    denied(&core,&e,SKAC_DENY_INVALID);
+    p.rules[2].credential_id=11;
+    assert(skac_access_policy_validate(&p)==SKAC_INVALID);
+}
+static void test_maximum_plan(void)
+{
+    skac_access_policy_t p=base_policy();
+    p.rule_count=SKAC_MAX_RULES; p.action_count=4;
+    for (size_t a=0; a<4; ++a)
+        p.actions[a]=(skac_action_t){.id=(uint32_t)(a+1),.kind=SKAC_ACTION_MQTT,.mqtt_reference=(uint16_t)(a+1)};
+    for (size_t i=0; i<SKAC_MAX_RULES; ++i)
+        p.rules[i]=(skac_rule_t){.id=(uint32_t)(32-i),.priority=1,.enabled=true,
+            .event_kind=SKAC_EVENT_CREDENTIAL,.credential_id=11,.action_count=4,.action_ids={1,2,3,4}};
+    skac_access_t core; setup(&core,&p);
+    skac_verified_event_t e=event_at(1);
+    skac_action_plan_t plan;
+    assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DECISION_ALLOW);
+    assert(plan.count==SKAC_PLAN_ACTIONS);
+    for (size_t i=0; i<SKAC_PLAN_ACTIONS; ++i) {
+        assert(plan.actions[i].rule_id==i/4+1);
+        assert(plan.actions[i].action.id==i%4+1);
+    }
+    printf("Fixed access state=%zu bytes, maximum plan=%zu bytes\n",sizeof(core),sizeof(plan));
+}
+int main(void)
+{
+    skac_action_plan_t zero = {0};
+    assert(zero.decision == SKAC_DENY_INVALID);
+    test_validation(); test_event_gates(); test_lock_and_tie_order(); test_maximum_plan();
+    puts("PASS access: default deny, identity scope, freshness, policy revisions, deterministic plans and limits");
+    return 0;
+}
