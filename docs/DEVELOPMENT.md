@@ -22,7 +22,7 @@ The `4m-dev-v1` layout has separate nonsecret config NVS and dual OTA slots, eac
 scripts/test-host.sh
 ```
 
-Requires CMake and a C11 Clang/GCC toolchain. The tests use strict warnings, ASan and UBSan; CTest reports configuration, storage, hardware, policy, executor and console suites. Neither links IDF nor uses hardware. Assertions remain enabled even in optimized builds. Storage tests use an explicit atomic-per-key fake backend with injected failures; they do not establish physical NVS behavior.
+Requires CMake, Git, Python 3 and a C11 Clang/GCC toolchain. The script verifies IDF_PATH/SKAC_MBEDTLS_SOURCE or fetches the exact SDK crypto submodule into an external temporary cache; first use therefore needs network access unless a verified source is supplied. The tests use strict warnings, ASan and UBSan; CTest reports configuration, storage, hardware, policy, executor, console and real-crypto suites. Neither links IDF nor uses hardware. Assertions remain enabled even in optimized builds. Storage tests use an explicit atomic-per-key fake backend with injected failures; they do not establish physical NVS behavior.
 
 ## Nonsecret configuration format v1
 
@@ -35,3 +35,5 @@ Store namespace `skac` in partition `config` contains `bank0`, `bank1` and `acti
 ## CI and provenance
 
 Private validation runs host sanitizer tests and ESP32/C3 builds. Checkout is pinned by commit, SDK image by digest, permissions are read-only, credential persistence disabled, and no release/deployment/upload job exists. External SDK components remain upstream-licensed build dependencies; review actual linked licenses/notices before distributing binaries. All current SKAC implementation/tests are independently authored; no unlicensed reference code or fixtures have been imported.
+
+Crypto wrapper/startup evidence and host/native differences are documented in CRYPTO_BACKEND.md. The lightweight startup check does not generate owner credentials or expose a listener. Preserve its sole-owner entropy/peripheral ordering when adding radios.

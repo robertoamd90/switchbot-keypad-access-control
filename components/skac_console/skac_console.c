@@ -33,7 +33,9 @@ static const char *const messages[SKAC_DIAG_COUNT] = {
     "Output provider fault; executor disarmed",
     "Input rejected by validation policy",
     "Network unavailable",
-    "Optional MQTT notification dropped"
+    "Optional MQTT notification dropped",
+    "Cryptographic startup check failed; service disabled",
+    "Cryptographic primitive startup check completed"
 };
 
 bool skac_console_emit(skac_diagnostic_code_t code, uint64_t now)
