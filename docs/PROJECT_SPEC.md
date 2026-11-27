@@ -1,6 +1,6 @@
 # Project specification
 
-Status: accepted product requirements; implementation absent. Designs and numeric budgets elsewhere are provisional unless explicitly marked accepted. Vocabulary is defined in CODEX_START.md.
+Status: accepted product requirements; platform foundation in progress (see IMPLEMENTATION_STATUS.md for actual implementation evidence). Designs and numeric budgets elsewhere are provisional unless explicitly marked accepted. Vocabulary is defined in CODEX_START.md.
 
 ## Scope and success
 

@@ -6,7 +6,7 @@
 4. Implement only the scoped increment with bounded resources and explicit ownership. Never couple local authorization to MQTT/network/web/storage availability. No arbitrary pin activation or unsafe cryptographic bypass.
 5. Run appropriate meaningful host/build/integration checks; hardware-sensitive claims require actual authorized isolated hardware. Record exact commands/results and NOT RUN limitations. Use clean per-target build outputs, no secrets in command lines or logs.
 6. Update specification/contracts/ADRs/provenance/open questions/roadmap as affected. Review staged diff, notices, links and secret redaction. Commit only reviewed source/docs, no generated firmware or confidential fixtures.
-7. Open a focused PR describing problem/result, validation and material limitations. Do not merge, publish firmware, change visibility or deploy production systems without the relevant authorization. Bootstrap documentation commit/push is explicitly authorized; it does not authorize subsequent firmware work.
+7. Open a focused PR describing problem/result, validation and material limitations. Do not merge, publish firmware, change visibility or deploy production systems without the relevant authorization. The maintainer subsequently authorized autonomous incremental implementation and private commits/pushes through completion; retain all open evidence/approval items for final review. No public distribution or production deployment is authorized.
 
 Maintain repository-local `user.name=robertoamd90` and the configured GitHub noreply address. Default branch main. Keep independent history; do not merge upstream reference history. Reference snapshots remain outside the working tree; immutable links belong in docs.
 

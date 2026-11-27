@@ -1,0 +1,37 @@
+# Development foundation
+
+Current capabilities and evidence are in IMPLEMENTATION_STATUS.md. This firmware does not implement keypad interoperability or access control. Do not flash it onto a production system. No hardware was flashed during development validation.
+
+## SDK and isolated builds
+
+Use the official recursive ESP-IDF v6.0.3 checkout at `76f5dedd9950a3012fee8fb7d5586df21fc67802`. Install its ESP32/ESP32-C3 tools and Python environment using the SDK's documented installation process, then activate it:
+
+```sh
+. /path/to/esp-idf-v6.0.3/export.sh
+scripts/build.sh esp32
+scripts/build.sh esp32c3
+```
+
+config/toolchain.json pins the SDK source, target set, profile and official CI image digest. scripts/check-idf.py rejects a wrong source SHA or tracked SDK modifications. scripts/build.sh takes an isolated snapshot of the required sources under the system temporary directory, one directory/lock per repository/target. This handles ESP-IDF's prohibition on whitespace in source paths, including this project's current workspace path. Build/artifact paths are printed. Override SKAC_BUILD_ROOT with an absolute whitespace-free directory if needed. No generated binary/sdkconfig is committed. Build commands default to compilation, not flashing.
+
+The `4m-dev-v1` layout has separate nonsecret config NVS and dual OTA slots, each 0x1e0000 bytes. It is an explicit **development** profile, not a final production minimum/security/history design. Rollback is configured, but no update workflow/rollback hardware validation is implemented yet. There are no compiled board pin profiles or initial GPIO assignments. The runtime configuration is not applied to physical outputs in this increment.
+
+## Host validation
+
+```sh
+scripts/test-host.sh
+```
+
+Requires CMake and a C11 Clang/GCC toolchain. The tests use strict warnings, ASan and UBSan; CTest reports configuration and storage suites. Neither links IDF nor uses hardware. Assertions remain enabled even in optimized builds. Storage tests use an explicit atomic-per-key fake backend with injected failures; they do not establish physical NVS behavior.
+
+## Nonsecret configuration format v1
+
+Independent explicit little-endian encoding, maximum 352 bytes: 20-byte header (`SKCF`, uint16 schema, target byte, zero flags, uint64 generation, uint16 total length, zero reserved bytes), 8-byte hardware prefix (optional LED pin/polarity, optional button pin/polarity, count and three zero reserved bytes), zero to eight 40-byte named output entries, then CRC32/IEEE. Each output has pin, boolean polarity, mode, zero reserved byte, uint32 pulse milliseconds and a zero-padded 32-byte name. Unassigned optional pins encode as 255; other pins must be <64 structurally. Target/module electrical validation is a separate required layer. Names are initially 1–31 printable ASCII bytes; Unicode label support is a later schema/UI decision. Pulses are 1–60000 ms; state mode has no pulse duration. No arbitrary start-active field exists.
+
+Decoder rejects malformed lengths, checksum, target/schema, reserved fields, booleans, duplicate pins/names and invalid mode/duration. It leaves its output unchanged on failure. CRC detects damage, not forgery. This format contains **no secrets**; it must not be extended with pairing/admin/network secrets without a reviewed protected-store design and schema migration. Unknown schema versions are rejected; migration is not yet implemented.
+
+Store namespace `skac` in partition `config` contains `bank0`, `bank1` and `active`. The commit marker identifies the sole authoritative bank/generation. Save validates/stages/commits/readbacks before marker replacement. Load never revives an old bank when committed data is damaged. Generation compare-and-save detects stale edits; the store API has one configuration owner and must never run on the access/BLE path. A write error can occur after durable commit, so reload before retry/application. NVS startup error never triggers erase. Factory recovery, secret storage, hardware capability validation and live application remain future work.
+
+## CI and provenance
+
+Private validation runs host sanitizer tests and ESP32/C3 builds. Checkout is pinned by commit, SDK image by digest, permissions are read-only, credential persistence disabled, and no release/deployment/upload job exists. External SDK components remain upstream-licensed build dependencies; review actual linked licenses/notices before distributing binaries. All current SKAC implementation/tests are independently authored; no unlicensed reference code or fixtures have been imported.

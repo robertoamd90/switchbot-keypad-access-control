@@ -13,10 +13,16 @@ Full immutable source links and branch metadata are in [REFERENCE_ANALYSIS.md](R
 | P-005 | FSF GNU GPL v3 text, BBB LICENSE at P-002 | Verbatim standard license document in root LICENSE | License text's permission to reproduce retained; no BBB implementation imported |
 | P-006 | Espressif versioned SDK documentation linked in ARCHITECTURE/SECURITY; v6.0 commit `662a3be354759d9487bf4b1a629fadb766cb1800`; v5.5 `8c750b088c7cd857d079c0eeb495da199b359461` | SDK/security design research | Links and independent summaries only; no SDK source imported |
 
-No SwitchBot constants, wire fixtures, confidential captures, implementation code or third-party web assets are shipped. References were cloned outside the SKAC working tree under a temporary research directory. This repository has independent Git history.
+Phase 0 shipped no SwitchBot constants, wire fixtures, confidential captures, implementation code or third-party web assets. Subsequent independently authored platform code is inventoried below. References were cloned outside the SKAC working tree under a temporary research directory. This repository has independent Git history.
 
 ## Incorporation procedure
 
 Before reuse record: source URL/full SHA/path, original author/copyright and exact grant, third-party dependencies/assets and licenses, intended destination, nature of modifications, retained notices, corresponding-source obligations, tests and reviewer. Review whether an apparently maintainer-authored patch depends on unlicensed upstream expression. Until rights are established, mark it research-only and implement independent abstractions from documented interoperability facts and authorized observations; do not mechanically translate or cosmetically restructure protected code.
 
 License clarification is an open maintainer action. This session does not contact upstream authors or contributors. Acknowledgement is transparent credit, not a substitute for permission. Source availability, a GitHub fork or an account-owner contribution does not grant rights over an entire repository.
+
+## Implementation inventory
+
+P-007: components/skac_config, components/skac_store, main, tests/host, scripts/build*, scripts/check-idf.py, scripts/test-host.sh, configs, partitions, config/toolchain.json and .github/workflows/validate.yml are independently authored SKAC platform/build/test material, GPL-3.0-only. No A/A2 implementation, tests or fixtures were used as source. Config codec and commit-marker store are new because BBB's native-struct/non-transactional configuration patterns do not satisfy ADR-010; this is not a needless rewrite of a compatible proven component. No BBB implementation has been imported yet; planned selective reuse remains subject to the per-file audit.
+
+P-008: ESP-IDF v6.0.3 commit `76f5dedd9950a3012fee8fb7d5586df21fc67802` and its exact submodules are external build inputs, not vendored. Official SDK tool manifests select compiler/debug tools; the official CI image is pinned by digest in config/toolchain.json. Source headers and documentation were consulted for public NVS APIs and build integration. SDK component licenses/notices remain upstream's; before firmware distribution inventory the actual linked SDK/transitive/binary library licenses and satisfy applicable source/notice obligations. No distribution is authorized yet.

@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "esp_log.h"
+#include "nvs_flash.h"
+#include "skac_config.h"
+#include "skac_store_nvs.h"
+#include "sdkconfig.h"
+
+void app_main(void)
+{
+    // Deliberately no GPIO, BLE, network listener or secret storage initialization.
+    // A missing/corrupt store never causes automatic erasure or output activation.
+    const esp_err_t err = nvs_flash_init_partition("config");
+    if (err != ESP_OK) {
+        ESP_LOGE("skac", "Configuration storage unavailable; outputs remain disabled");
+        return;
+    }
+#if CONFIG_IDF_TARGET_ESP32
+    const skac_target_t target = SKAC_TARGET_ESP32;
+#elif CONFIG_IDF_TARGET_ESP32C3
+    const skac_target_t target = SKAC_TARGET_ESP32C3;
+#else
+#error "SKAC currently compiles only for the initial ESP32/ESP32-C3 targets"
+#endif
+    skac_config_t config;
+    const skac_result_t result = skac_store_nvs_load(target, &config);
+    if (result == SKAC_NOT_FOUND) {
+        skac_config_defaults(target, &config);
+        ESP_LOGI("skac", "Unconfigured device; ownership provisioning not implemented");
+    } else if (result != SKAC_OK) {
+        ESP_LOGE("skac", "Configuration rejected; serial recovery required; outputs disabled");
+        return;
+    }
+    ESP_LOGI("skac", "Development foundation ready; all access outputs remain disabled");
+}

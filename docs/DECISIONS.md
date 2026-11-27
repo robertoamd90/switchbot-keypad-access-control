@@ -54,7 +54,7 @@ Accepted requirements originate in the maintainer's Phase 0 specification. Propo
 
 ## ADR-006 — ESP-IDF/NimBLE candidate baseline
 
-- **Status:** Proposed; freeze only after M1 evidence and maintainer review.
+- **Status:** Phase 0 proposal; development SDK selection superseded by ADR-009, hardware/role evidence still open.
 - **Context:** BBB lockfiles use IDF 6.0.0; loose manifests do not prove older-version support. Keypad server roles differ from BBB scanner.
 - **Alternatives:** v6.0 at `662a3be354759d9487bf4b1a629fadb766cb1800`; v5.5 at `8c750b088c7cd857d079c0eeb495da199b359461`; automatic latest SDK.
 - **Decision:** Recommend v6.0/NimBLE compatibility spike and reviewed current patch selection; v5.5 fallback only for a concrete blocker.
@@ -81,3 +81,23 @@ Accepted requirements originate in the maintainer's Phase 0 specification. Propo
 - **Rationale:** Match scope and avoid presenting planned functionality as a product.
 - **Evidence:** Explicit maintainer Phase 0 authorization.
 - **Consequences:** No publishing workflows in bootstrap; first implementation and M3 require scope/gate review.
+
+## ADR-009 — Autonomous implementation and SDK patch baseline
+
+- **Status:** Accepted development scope from the maintainer; SDK v6.0.3 selected for development validation, not hardware certification.
+- **Context:** After Phase 0 the maintainer explicitly requested a goal through project completion with open points retained for final review. SDK v6.0.3 is a bugfix patch in BBB's existing 6.0 family.
+- **Alternatives:** Stop at Phase 0; use unpatched 6.0; move to a newer major/minor without dependency evidence; use the 6.0.3 patch.
+- **Decision:** Proceed autonomously in small tested increments, private commits/pushes, with a consolidated final-review register. Pin SDK v6.0.3 commit `76f5dedd9950a3012fee8fb7d5586df21fc67802` and CI image digest in config/toolchain.json. Preserve all evidence/security/licensing gates and separate public-release/production authorization.
+- **Rationale:** Avoid repeated routine approvals while retaining reviewable decisions; use family-compatible fixes, including the official HTTP request-length fix, before exposing networking.
+- **Evidence:** Maintainer's follow-up instruction; [official 6.0.3 release](https://github.com/espressif/esp-idf/releases/tag/v6.0.3); exact checked-out commit and tool manifest. Build/test results live in IMPLEMENTATION_STATUS.md.
+- **Consequences:** Phase 0 authorization language is historical, not a bar to implementation. No hardware flashed. BLE roles/coexistence and final production SDK support remain evidence-dependent. SDK compiler tools are esp-15.2.0_20251204 for Xtensa/RISC-V; CI uses a digest-pinned official image and a source-SHA check.
+
+## ADR-010 — Explicit configuration authority, no silent fallback
+
+- **Status:** Implemented initial nonsecret hardware configuration persistence; physical power-cut validation pending.
+- **Context:** Blindly loading the highest surviving valid snapshot can revive a revoked policy after damage to a newer configuration. NVS does not provide cross-key application transactions.
+- **Alternatives:** Raw native-struct blob; dual-bank newest-valid fallback; versioned canonical encoding plus authoritative commit marker.
+- **Decision:** Explicit little-endian versioned bounded wire format with CRC32 corruption detection; stage inactive bank, commit/read back, then atomically update a separate authoritative generation/bank marker. Load only the referenced generation. Corrupt/incompatible committed state enters recovery rather than reviving the old bank. A failed save requires reload because backend failure may have happened after commit.
+- **Rationale:** Keep recoverability without silently rolling back authorization. Avoid padding/ABI dependency and partial in-memory application.
+- **Evidence:** Independent config/store implementation and host fault-injection tests. ESP-IDF 6.0.3 docs/en/api-reference/storage/nvs_flash.rst describes power-loss behavior, including the new key-value pair caveat and unstable-power limitations.
+- **Consequences:** Single configuration owner; backend must atomically replace and durably commit each individual key. No secrets in this format, CRC is not authenticity, no schema migration beyond rejecting unsupported versions yet. No physical NVS crash guarantee inferred from host fake storage. Hardware capability validation remains separate from structural config validation.

@@ -1,10 +1,10 @@
 # Implementation roadmap
 
-Phase 0 delivers research and documentation only. No firmware milestones are completed. Acceptance evidence must distinguish actual results from planned checks. Milestones are incremental review scopes, not permission to implement or publish automatically.
+Phase 0 delivered research and documentation only. The maintainer subsequently authorized autonomous incremental implementation through completion. M1 is in progress; no firmware milestone is fully accepted yet. See IMPLEMENTATION_STATUS.md. Acceptance evidence must distinguish actual results from planned checks. Milestones are incremental review scopes. Implementation and private commits/pushes are authorized; publication/production use and evidence-dependent gates remain separate.
 
 ## Dependency order
 
-M0 → M1 → M2. M3 evidence gathering can proceed alongside M1/M2 after separate scope authorization, but physical authorization integration is gated by security adequacy. M4/M5 may develop against synthetic events after M1/M2 without claiming protocol support; M3 acceptance is required before connecting real keypad events to access actions. M6 UI evolves during M1–M5, completed after M4/M5. M7 packaging design starts in M1; release-ready packaging depends on M6 and validated layout. M8 is a cross-cutting validation discipline with final sign-off after M3–M7. M9 follows accepted standalone core; HA never blocks it.
+M0 → M1 → M2. M3 evidence gathering can proceed alongside M1/M2 within the subsequently authorized development scope, but physical authorization integration is gated by security adequacy. M4/M5 may develop against synthetic events after M1/M2 without claiming protocol support; M3 acceptance is required before connecting real keypad events to access actions. M6 UI evolves during M1–M5, completed after M4/M5. M7 packaging design starts in M1; release-ready packaging depends on M6 and validated layout. M8 is a cross-cutting validation discipline with final sign-off after M3–M7. M9 follows accepted standalone core; HA never blocks it.
 
 ## M0 — Research and Architecture
 
@@ -20,7 +20,7 @@ Objective: reproducible minimal native platform with safe configuration, diagnos
 - Implement Wi-Fi/AP lifecycle and basic status/admin server only with reviewed ownership/authentication/transport defaults. Verify unauthenticated mutation is denied and no stored secrets/verifiers are returned. If transport/bootstrap design is unresolved, keep admin functionality disabled rather than expose an insecure interim service.
 - Add CI build/host checks with read-only permissions, no releases/deployment, isolated outputs and pinned tool dependencies.
 
-Exit: both target builds pass, targeted host tests pass, named lab smoke-test evidence exists for BLE roles/coexistence or the blocker is explicit; baseline ADR finalized, no arbitrary pins initialized. Maintainer approval required for M1 scope, candidate baseline/patch, ownership/transport plan and any precise BBB file imports before implementation.
+Exit: both target builds pass, targeted host tests pass, named lab smoke-test evidence exists for BLE roles/coexistence or the blocker is explicit; baseline ADR finalized, no arbitrary pins initialized. Implementation scope is now authorized. Resolve routine baseline/import choices with documented evidence and record final-review items; ownership/transport security must be established before exposing administration.
 
 ## M2 — Universal Hardware
 
@@ -74,4 +74,4 @@ Acceptance: MQTT Discovery/availability, battery if supported, diagnostic/last-e
 
 Title: `M1: establish reproducible ESP-IDF foundation and safe configuration boundaries`.
 
-Keep the first PR small: minimal main/composition root with no GPIO assignments, reviewed v6.0 SDK pin and ESP32/C3 build profiles by SoC, dependency/provenance inventory, versioned configuration validation skeleton with actual meaningful host tests, redacted boot diagnostics and private build CI. Do not bundle the protocol, relays, installer or complete UI. Include a reproducible follow-up BLE-role/coexistence experiment plan; basic networking/protected admin can follow in the next M1 PR after its ADR review. Exit evidence: clean multi-target compilation, invalid/unsupported config tests, no output setup, no secrets/imports outside audited scope, updated ADR/resource baseline and explicit remaining M1 work. This PR is proposed, not created or implemented.
+Keep the first PR small: minimal main/composition root with no GPIO assignments, reviewed v6.0 SDK pin and ESP32/C3 build profiles by SoC, dependency/provenance inventory, versioned configuration validation skeleton with actual meaningful host tests, redacted boot diagnostics and private build CI. Do not bundle the protocol, relays, installer or complete UI. Include a reproducible follow-up BLE-role/coexistence experiment plan; basic networking/protected admin can follow in the next M1 PR after its ADR review. Exit evidence: clean multi-target compilation, invalid/unsupported config tests, no output setup, no secrets/imports outside audited scope, updated ADR/resource baseline and explicit remaining M1 work. The foundation scope is now being implemented; current results and remaining M1 work are tracked in IMPLEMENTATION_STATUS.md.
