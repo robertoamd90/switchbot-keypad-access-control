@@ -68,7 +68,7 @@ Hosted CI for the audited console increment [46048572338](https://github.com/rob
 
 ## Next M1 security scope
 
-ADMIN_SECURITY_DESIGN.md records a concrete proposed ownership/HTTPS/session/entropy design grounded in pinned SDK source and current primary OWASP/Espressif documentation. It creates no endpoint or secret. Next work is bounded session/rate/expiry/CSRF state and an actual reviewed crypto backend with known-answer tests; certificate trust UX, native timing/entropy, storage key protection and physical recovery remain final-review/validation items.
+ADMIN_SECURITY_DESIGN.md records a concrete proposed ownership/HTTPS/session/entropy design grounded in pinned SDK source and current primary OWASP/Espressif documentation. It creates no endpoint or secret. Those state/crypto boundaries and initial protected owner coordination are now implemented; next work is native worker/entropy and authenticated transport integration; certificate trust UX, native timing/entropy, storage key protection and physical recovery remain final-review/validation items.
 
 ## Real pinned cryptographic primitives
 
@@ -95,3 +95,13 @@ Actual host result: 9/9 CTest suites pass with ASan/UBSan and strict warnings. N
 Final pinned ESP32/C3 builds pass on the new 4m-dev-v2 profile: app images 0x35410 (218128) and 0x375f0 (226800) bytes, each fitting a 0x1d0000 app slot. The native guarded probe is called and the SDK encrypted partition/key-read APIs link with the unchanged non-provisioning development security defaults. The build wrapper now isolates cached sdkconfig by profile to avoid retaining an obsolete partition path. Layout v1 cannot OTA to v2; no hardware was flashed and no existing deployment was migrated.
 
 Native encrypted reads/writes, key loss, physical power cuts/GC/full NVS, entropy/key provisioning, session-revocation/crash coordination, hardware security profile and physical rollback threats remain NOT RUN/unresolved. See PROTECTED_STORAGE.md, ADR-016 and R14. No network/admin service or runtime access action is enabled by this increment.
+
+## Owner/session persistence coordination
+
+Implemented skac_owner_admin inside the existing store component: one internal auth/store owner, explicit revoke-before-reload, privately tracked durable generation, fresh CHANGE-grant revalidation before replacement, revoke-before-IO, candidate wiping and closed ambiguous failures. Success installs the checked record with all sessions revoked; an existing worker remains reserved/expired until its actual completion. Missing state never authorizes claiming. No runtime coordinator is initialized at boot.
+
+Actual validation: 10/10 host CTest suites pass under ASan/UBSan/strict warnings (auth suite about 51 seconds); added owner_admin cases pass again after adding post-write protection/readback fault cases. Tests combine the real auth/store code with synthetic records, completion and atomic storage; they do not repeat/claim derivation, native encryption or power-cut evidence. Host coordinator state is 608 bytes. Pinned native ESP32/C3 compilations pass, app images remain 218128/226800 bytes because the coordinator is compiled but not instantiated by main. No additional runtime task/heap allocation or hardware operation is introduced.
+
+Remaining: actual single KDF worker/queue, session-bound/expiring staged password records, trusted fresh commit request, native CSPRNG/HTTPS/ownership composition, physical crash and lock/timing tests. See ADR-017, P-016, R15. This is not an implemented end-to-end password-change interface.
+
+Hosted CI [46054899540](https://github.com/robertoamd90/switchbot-keypad-access-control/actions/runs/46054899540) passed host and both target jobs for storage commit `d2b0dc805b11316802fceb71a735626a6981668e`; PR #8 was integrated after those checks.
