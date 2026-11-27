@@ -1,0 +1,34 @@
+# Validation strategy and execution record
+
+No firmware exists in Phase 0. No builds, protocol tests, crypto backend tests or hardware tests have been run for SKAC. Reference test source inspection and upstream-reported results must not be presented as this project's passing tests.
+
+## Layered plan
+
+| Layer | Required cases | Evidence |
+| --- | --- | --- |
+| Host unit | Schema/bounds/migrations, registry identity generations, rules/order/admission, GPIO capability policy | Deterministic tests with rejection/no-action assertions; fail malformed numeric/string inputs |
+| Synthetic events | Supported/unsupported methods, unknown/disabled refs, duplicate IDs, overflow/stale config | Independent synthetic fixtures with ownership/license record and dummy sinks |
+| Protocol parser | Length/truncation, wrong role/device/slot/key, malformed fields, incomplete/reordered messages | Authorized independent fixtures and fuzzing with bounded memory/time |
+| Crypto primitives | Public known-answer vectors, bad tags/ciphertext/key/nonce, backend error cleanup | Actual selected backend; session crypto doubles clearly separated |
+| Sessions/replay | Duplicate/reorder, stale generation, reconnect/reboot, counter wrap, timeout, rate limits | State tests plus physical observations; no false exactly-once/replay guarantees |
+| Rules/output | Multiple rules/actions, concurrency, pulses/retrigger/deadline/jitter, queue full/failure | Fake clock/provider tests and physical isolated-load measurements |
+| Multi-target build | ESP32/C3 initially; locked dependency and partition profiles | Exact SDK/toolchain/source SHA, commands, build size and outputs |
+| Integration/UI | Admin auth/ownership, secret redaction, origin/CSRF, escaping, learning, restore/reset | API/browser regression and redacted evidence |
+| Failure/offline | HA, broker, internet, AP/router, web clients unavailable individually and together | Real keypad/local GPIO timing and counters under concurrent load |
+| Persistence/power | Cut writes/migration/restore/provisioning, corruption/full NVS, reboot | Recovery state, no guessed pins, no lost auth boundary or accidental actuation |
+| OTA | Wrong target/layout, invalid signature, interrupted transfer, bad boot and rollback/config compatibility | Isolated-device recovery evidence and image metadata |
+| Stability | RF/network churn, SSE/MQTT flood, bounded logs/history, flash wear | At least proposed 72h per initial target; heap/task/latency/loss records |
+
+Keep all real captures/secrets outside Git, synthetic fixtures inside only after provenance review. Use non-production devices and isolated outputs. Pin inputs and record exact model/revision/keypad firmware/wiring. Compilation does not prove hardware compatibility; simulation does not prove protocol compatibility; pairing does not prove cryptographic security; relay activation does not prove safe access control.
+
+## Performance and retention acceptance
+
+API_CONTRACTS.md has provisional resource/deadline hypotheses. Measure verification, session completion, dispatch, action queue and actual pin transition separately so a short scheduling interval cannot hide an unbounded handshake. Stress network/UI/storage independently of the local path. Record worst-case/percentile latencies with test conditions; document supported bounds before making product claims. History retention/wear budgets require record size, peak event rate, batch policy, erase cycles and power-loss allowance; no persistent ring claim without measurements.
+
+## Phase 0 checks
+
+The bootstrap verification must check required file presence, local Markdown links, mandatory acknowledgement, pin length/cross-document consistency, standard LICENSE integrity, whitespace, repository-local identity, staged contents and obvious credential/generated-file exclusions. After pushing verify remote main SHA, private visibility and independent repository metadata. Results and limitations are recorded in PHASE0_REPORT.md. No test suite was added merely to mirror this documentation.
+
+## Implementation change evidence template
+
+Record objective and acceptance criteria; source/SDK/dependency commits; host commands/results; build commands/results; hardware setup and firmware; negative no-action cases; measured memory/timing; failures/limitations; provenance review; updated docs. Write NOT RUN when not executed, never PASS from expectation or upstream reports. Any unresolved failure must be addressed or clearly scoped before acceptance.

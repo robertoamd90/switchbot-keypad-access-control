@@ -1,0 +1,32 @@
+# Local workstation files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
+# ESP-IDF and tooling outputs
+build/
+build-*/
+managed_components/
+sdkconfig
+sdkconfig.old
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+coverage/
+# Local secrets and authorized private evidence
+.env
+.env.*
+!.env.example
+secrets/
+secrets.*
+*.key
+*.pem
+*.p12
+*.pfx
+private-captures/
+*.pcap
+*.pcapng
+# Keep reviewed source defaults and per-target dependency locks when introduced.

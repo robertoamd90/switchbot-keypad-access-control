@@ -1,0 +1,31 @@
+# Open questions and gate register
+
+All unresolved at Phase 0 unless noted. A blocker applies to the specified gate, not automatically to all independent work. Owner “maintainer” means a decision/evidence source is needed; no external messages have been sent.
+
+| ID | Question / next evidence | Owner | Gate/status |
+| --- | --- | --- | --- |
+| L1 | Can original/fork contributors explicitly grant compatible reuse rights? Which separable patches are owned by whom and derivative of what? | Maintainer/rights holders | Blocker to affected reuse; independent implementation continues |
+| L2 | Audit exact BBB files, managed packages and web assets/notices before import | Implementer + maintainer | Before any BBB code/assets reuse; none imported |
+| P1 | Which GCM branch and private capture set is authoritative? Focused branch is a research candidate only | Maintainer | Before M3 design freeze |
+| P2 | Can compatible protocol/link protections demonstrate adequate authenticity/integrity/replay defense despite 16-bit tags and request/reply nonce reuse? | Security reviewer + maintainer | **Production access-control release blocker**; no weakened verification |
+| P3 | Exact Touch hardware/firmware, authorized test device, reset/association state and optional genuine-lock/capture availability? | Maintainer | Before physical M3 research; no production access test |
+| P4 | Provisioning cloud/account dependency, key generation/rotation and GCM provisioning compatibility? | Protocol research | Before provisioning claim/M3 |
+| P5 | Credential identifier lifecycle after delete/re-enroll/re-pair/reset; Lock/battery semantics? | Protocol research | Before M4 real identity mappings and feature claims |
+| T1 | IDF 6.0 candidate plus supported patch/security status; required NimBLE roles/coexistence and crypto backend APIs fit ESP32/C3? | M1 implementer | Baseline freeze blocked on builds/lab evidence, v5.5 fallback candidate |
+| H1 | Flash minimum, OTA/history/security partitions and measured RAM/task budgets? | M1/M2/M7 | Before binary compatibility promise; 4 MB is hypothesis |
+| H2 | Module-specific flash/PSRAM/USB/JTAG/strap reservations and unknown-board declarations? | Hardware engineer | Before accepting templates/output profiles |
+| H3 | External relay bias/driver and safe boot/power/reset behavior; wiring/recovery without button? | Hardware engineer + maintainer | Before hardware compatibility/physical access use |
+| S1 | Ownership bootstrap, mandatory authentication, encrypted admin transport, browser certificate UX, KDF/session/CSRF policy? | Security/UI implementer | Before exposed admin functionality in M1 |
+| S2 | Secret-store protection, signed-update trust, eFuse/security profiles, physical threat scope and recovery policy? | Security maintainer | ADRs before affected M1/M7 features; production gate M8 |
+| S3 | Private vulnerability reporting and support/maintenance ownership? | Maintainer | Before public distribution |
+| A1 | Final capacities, pulse/retrigger policy, max local/session latency and overload guarantees? | M2/M5 implementer | Proposed values in API_CONTRACTS.md; measure before acceptance |
+| D1 | Persistent history retention, flash wear/loss policy and privacy-aware export? | M6 implementer | Before persistent history claim; bounded RAM first proposed |
+| G1 | Contributor sign-off policy (DCO/CLA), versioned docs/support policy? | Maintainer | Governance before public contribution intake |
+
+## Decisions needed before the next authorized scope
+
+Before M1: approve the bounded first implementation PR, IDF candidate/patch-validation plan, ownership/admin transport design before exposure, and exact BBB imports with license notices. No need to reconsider accepted native/local/board-agnostic decisions without a concrete blocker.
+
+Before M3: confirm branch/capture authority, hardware authorization and evidence handling, rights for any material beyond technical facts, independent protocol design and security review scope. Adequacy cannot be inferred from a branch name or waived by calling the feature experimental on a production access system. If protocol security cannot meet requirements, keep production release blocked and decide separately whether to pursue isolated non-actuating research.
+
+Before public launch or production deployment: separate explicit approval plus resolved licensing/security/hardware prerequisites, private reporting channel, update trust/recovery and accurate supported-device claims. This task authorizes none of those actions.

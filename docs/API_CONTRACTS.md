@@ -1,0 +1,54 @@
+# Provisional contracts
+
+All contracts below are proposed application designs, not implemented APIs or assertions about SwitchBot wire fields. M1–M5 must review sizes, serialization and ownership against measured resources. Do not generate public SDKs from this draft.
+
+## Normalized event and credential model
+
+An application event contains: schema_version; internal event_id `(boot_id, ingress_sequence)`; keypad_id; pairing_generation; session_generation; event_type (credential recognition or Lock, extensible); credential_method (PIN/fingerprint/NFC/none); nullable credential_ref; validation verdict with evidence class; monotonic receive time; nullable wall-clock time and time quality. Protocol IDs/timestamps exist only if verified. Event identity is internal and is not a substitute for wire freshness/authenticity.
+
+Protocol security owns the verdict; callers cannot set an arbitrary `valid=true` to bypass it. Public/UI events are redacted projections, not objects accepted into access_core. Unknown/unsupported/ambiguous/unauthenticated verdicts go only to bounded diagnostics/history and cannot authorize actions. Accepted events are immutable; the dispatcher owns queue copies. Monotonic ingress sequence defines local processing order; device causal ordering remains unknown until proven.
+
+Credential record: internal ID, keypad/pairing generation, method + device-provided reference, label, enabled flag, optional logical person ID and rule associations. Unique lookup key includes keypad, generation and method; never reference alone. Labels/person groupings are mutable metadata, not authenticity. Disable invalidates future decisions. Pairing reset invalidates all associated mappings and rules until explicitly reviewed. Deletion/replacement may reuse a slot; no automatic transfer of identity.
+
+Learning session: admin-owned bounded duration, selected keypad, maximum one pending observation, explicit confirm/cancel. A validated recognized reference is proposed for naming; it is disabled and has no enabled rule by default. Learning never grants access. Whether existing authorized rules continue during learning must be explicit; proposed default pauses actuation for the learning session and requires visible admin confirmation. Timeout closes learning and discards pending data. No raw credentials are collected.
+
+## Policy and actions
+
+Process accepted event → resolve enabled credential (or separately authorized Lock policy) → immutable rule/config revision → deterministic ordered action plan. Unknown credentials deny. Lock has a distinct, explicit rule and is eligible only with a demonstrated security basis; it is not a wildcard credential. No time-based rules requiring wall-clock correctness in the initial engine.
+
+Proposed semantics: one serialized event evaluation; matching enabled rules ordered by explicit priority then stable rule ID; actions within each rule ordered by configured index. One GPIO scheduler serializes commands in ingress/action order and owns all pin writes. Different outputs may remain active concurrently, with each pulse tracked by monotonic deadline. Reject contradictory same-event commands to the same output during config validation. Initial pulse retrigger default is ignore while active (no unbounded extension); another policy requires an explicit reviewed setting. Initial state changes are set-active/set-inactive, not ambiguous toggle. Restart never resumes a pending action. Queued actions for deleted/reconfigured outputs are cancelled with an outcome; config revision recheck must prevent stale pin writes.
+
+GPIO failures record outcomes and do not undo already executed physical effects. Prevalidate/reserve capacity for each event's GPIO plan before its first write; if reservation fails, reject that GPIO plan rather than partially enqueue it. Once execution starts, report partial failure accurately; no rollback claim for a physical effect. MQTT failures never delay, cancel or roll back successful GPIO actions. MQTT runs asynchronously; record queued/dropped/published/failed separately. No implicit network retry of physical actions. MQTT messages should carry internal event IDs for consumer deduplication; QoS/retry policy is not exactly-once delivery.
+
+## Proposed resource/timing budgets for validation
+
+Initial test hypotheses, not measured limits: 1 associated keypad, 128 credential records, 32 rules, 4 actions per rule, 8 relay outputs, 16 pending access events, 32 queued MQTT messages capped at 512 bytes each, 2 SSE clients, 4 KiB administrative JSON bodies, 256 RAM history records and 64 diagnostic lines capped at 160 bytes. Every limit must be checked before allocation/enqueue; tune in M1–M6 with an ADR. Larger imports use a separate bounded streaming/staging design, not an unbounded body exception.
+
+Proposed local deadline target: <=100 ms from receipt of a complete verifiable action message to GPIO scheduling under specified lab load; this excludes keypad recognition, BLE session completion and any required protocol poll/disconnect. Measure the latter separately. This is not a current guarantee and does not excuse an unbounded session delay. M3/M5 must set end-to-end and scheduler jitter bounds before acceptance. Queue full rejects new work, increments a counter and produces no new physical action; diagnostics/history may drop oldest records and mark sequence gaps. MQTT/history backlog must not consume access queue capacity.
+
+## Administrative REST candidate
+
+Version prefix `/api/v1`. Exact routes/error shapes require M1/M6 review. All reads of sensitive/admin state and every mutation require authorization, except minimal captive/ownership bootstrap resources reviewed for the isolated provisioning flow. Use encrypted authenticated administration suitable for the chosen deployment; no unauthenticated LAN fallback.
+
+| Resource | Candidate operations | Safety boundary |
+| --- | --- | --- |
+| status/capabilities | GET | Redacted state, target/layout/features, truthful support and validation status |
+| hardware/templates | GET; validate candidate; apply/import/export | Target/capability/conflict checks; explicit apply; no secret/raw pin test activation |
+| keypad/provisioning | Start/status/cancel; authorized unlink | Limited ownership lifecycle, no account password response/storage |
+| credentials/learning | CRUD refs; start/confirm/cancel | Auth required; new record disabled; no automatic authorization |
+| rules/actions | CRUD + validate | Atomic config revision; deterministic conflicts rejected |
+| wifi/mqtt | Read redacted status; update secrets as write-only | Expose only secret-present flags; no raw secret backup |
+| history | Cursor-filtered GET | Authorized bounded page, retention/time-quality and loss markers |
+| diagnostics/events | Authorized SSE | Client cap/backpressure, redaction, sequence cursor and gap marker |
+| system/config | Redacted export; staged restore | Schema/target validation, secrets omitted, explicit missing-secret handling |
+| system/update/reset | Begin/status/cancel where safe; explicit reset scope | Admin auth, compatibility/trust checks and destructive-operation confirmation |
+
+Candidate errors: validation_error (field/reason), unauthorized, forbidden, conflict (revision/state), capacity_exceeded, unsupported, storage_error, temporarily_unavailable. No raw input echo or secrets. Use optimistic revision/ETag for updates, complete-candidate validation, bounded request timeouts, origin/CSRF controls and escaped UI labels. Secret writes are separate from ordinary configuration views; response redaction alone does not secure transport. SSE disconnection must not affect service.
+
+## Configuration, reset and history
+
+Snapshot includes schema_version, generation, target/layout compatibility and nonsecret hardware/keypad refs/credentials/rules/settings. Secret records separate. Stage/validate → persist recoverably → apply known revision; retain compatible recovery state. Atomicity across multiple NVS keys/namespaces cannot be assumed. Restore with omitted secrets leaves affected integrations disabled/pending re-entry rather than silently importing defaults. Unsafe GPIO migration never auto-applies. Configuration rollback across OTA must be compatible with the previous firmware schema.
+
+Network reset clears Wi-Fi/MQTT secrets and leaves local association/rules intact only if local configuration validates. Keypad unlink removes its pairing secrets and invalidates mappings/actions. Factory reset disables outputs and clears ownership, association, secrets, refs, rules/history and hardware assignments, then returns to reviewed ownership provisioning. Define flash sanitization limitations separately; logical deletion is not proof of physical erasure. No automatic reset/erase on NVS failure.
+
+History record: event ID, internal credential ID or unknown indicator, authorized label snapshot where appropriate, allow/deny reason, rule/config revision, action IDs/results, monotonic time, nullable wall-clock/time quality and loss marker. Default RAM capacity above implies record-count retention; persistent history and maximum age are pending measured storage/wear policy. Diagnostics and history are independent and best-effort, with no secrets and no blocking writes on the access task.
