@@ -1,0 +1,20 @@
+model = "gpt-6.1-sol"
+model_reasoning_effort = "high"
+[agents]
+enabled = true
+max_concurrent_threads_per_session = 3
+max_depth = 1
+default_subagent_model = "gpt-6-luna"
+default_subagent_reasoning_effort = "high"
+[agents.implementation]
+description = "Implement a narrow assigned change with focused regression coverage; no recursive delegation."
+config_file = "agents/luna.toml"
+[agents.explorer]
+description = "Read assigned code and return concise evidence; no edits or recursive delegation."
+config_file = "agents/luna.toml"
+[agents.tester]
+description = "Run focused regressions for an assigned change; no duplicate full builds or recursive delegation."
+config_file = "agents/luna.toml"
+[agents.reviewer]
+description = "Independent requirements, functional lifecycle and architecture review of a significant increment."
+config_file = "agents/reviewer.toml"
