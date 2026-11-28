@@ -7,10 +7,14 @@
 #include "wifi_manager.h"
 #include "auth_manager.h"
 #include "web_manager.h"
+#include "touch_manager.h"
 #include "sdkconfig.h"
 
 #ifdef SKAC_DEVICE_HTTP_TEST
 void skac_lab_http_test_start(void);
+#endif
+#ifdef SKAC_DEVICE_BLE_TEST
+void skac_lab_ble_test_start(void);
 #endif
 
 void app_main(void)
@@ -39,12 +43,17 @@ void app_main(void)
         ESP_LOGW("skac","Hardware settings unavailable or unconfirmed; configure before enabling outputs");
     // Match BBB: authentication is optional and does not gate Wi-Fi setup.
     wifi_init(false);
+    err=touch_manager_start();
+    if (err!=ESP_OK) ESP_LOGE("skac","Touch BLE unavailable; local configuration remains available");
     err=web_manager_start();
     if (err!=ESP_OK) ESP_LOGE("skac","Local HTTP server unavailable");
     else {
-        ESP_LOGI("skac","Local configuration started; Touch and relay integration pending");
+        ESP_LOGI("skac","Local configuration started; no physical outputs enabled");
 #ifdef SKAC_DEVICE_HTTP_TEST
         skac_lab_http_test_start();
+#endif
+#ifdef SKAC_DEVICE_BLE_TEST
+        skac_lab_ble_test_start();
 #endif
     }
 }

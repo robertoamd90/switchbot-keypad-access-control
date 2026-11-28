@@ -13,8 +13,11 @@
 #include "auth_manager.h"
 #include "wifi_manager.h"
 #include "web_manager.h"
+#include "touch_manager.h"
 extern const uint8_t index_html_start[] asm("_binary_index_html_start");
 extern const uint8_t index_html_end[] asm("_binary_index_html_end");
+extern const uint8_t handoff_html_start[] asm("_binary_wifi_handoff_html_start");
+extern const uint8_t handoff_html_end[] asm("_binary_wifi_handoff_html_end");
 static bool send_auth_challenge(httpd_req_t *req)
 {
     httpd_resp_set_status(req, "401 Unauthorized");
@@ -134,6 +137,10 @@ static esp_err_t handle(httpd_req_t *req)
         httpd_resp_set_type(req,"text/html");
         return httpd_resp_send(req,(const char *)index_html_start,index_html_end-index_html_start);
     }
+    if (req->method==HTTP_GET && !strcmp(req->uri,"/wifi-handoff")) {
+        httpd_resp_set_type(req,"text/html");
+        return httpd_resp_send(req,(const char *)handoff_html_start,handoff_html_end-handoff_html_start);
+    }
     if (req->method==HTTP_GET && !strcmp(req->uri,"/api/status")) {
         cJSON *o=cJSON_CreateObject();
         if (!o) return ESP_ERR_NO_MEM;
@@ -153,6 +160,11 @@ static esp_err_t handle(httpd_req_t *req)
         if (!o) return send_error(req,"Authentication settings unavailable");
         send_cjson(req,o); return ESP_OK;
     }
+    if (req->method==HTTP_GET && !strcmp(req->uri,"/api/keypad")) {
+        cJSON *o=touch_manager_export();
+        if (!o) return ESP_ERR_NO_MEM;
+        send_cjson(req,o); return ESP_OK;
+    }
     if (req->method!=HTTP_POST || !valid_write(req)) return send_error(req,"Invalid request");
     char body[512]={0};
     if (read_body(req,body,sizeof(body))!=ESP_OK) {
@@ -161,7 +173,25 @@ static esp_err_t handle(httpd_req_t *req)
     cJSON *o=cJSON_Parse(body); mbedtls_platform_zeroize(body,sizeof(body));
     if (!cJSON_IsObject(o)) { wipe_json(o); return send_error(req,"Invalid JSON object"); }
     esp_err_t result=ESP_ERR_INVALID_ARG;
-    if (!strcmp(req->uri,"/api/auth/config")) {
+    bool handoff=false;
+    if (!strcmp(req->uri,"/api/ap/handoff/complete")) {
+        wifi_complete_ap_handoff(); result=ESP_OK;
+    } else if (!strcmp(req->uri,"/api/keypad/pair")) {
+        cJSON *address=cJSON_GetObjectItemCaseSensitive(o,"address"),
+              *email=cJSON_GetObjectItemCaseSensitive(o,"email"),
+              *password=cJSON_GetObjectItemCaseSensitive(o,"password"),
+              *confirmed=cJSON_GetObjectItemCaseSensitive(o,"confirmed_touch");
+        if (!cJSON_IsTrue(confirmed) || !cJSON_IsString(address) ||
+            !cJSON_IsString(email) || !cJSON_IsString(password)) {
+            wipe_json(o); return send_error(req,"Select your own Keypad Touch and confirm its model");
+        }
+        result=touch_manager_pair(address->valuestring,email->valuestring,password->valuestring);
+        if (result!=ESP_OK) {
+            wipe_json(o); return send_error(req,"Connect Wi-Fi, finish a fresh scan and select your nearby Touch; association may already be running");
+        }
+    } else if (!strcmp(req->uri,"/api/keypad/scan")) {
+        result=touch_manager_scan();
+    } else if (!strcmp(req->uri,"/api/auth/config")) {
         cJSON *on=cJSON_GetObjectItemCaseSensitive(o,"enabled");
         cJSON *pass=cJSON_GetObjectItemCaseSensitive(o,"password");
         cJSON *confirm=cJSON_GetObjectItemCaseSensitive(o,"password_confirmation");
@@ -184,22 +214,23 @@ static esp_err_t handle(httpd_req_t *req)
         cJSON *ssid=cJSON_GetObjectItemCaseSensitive(o,"ssid"), *pass=cJSON_GetObjectItemCaseSensitive(o,"password");
         if (cJSON_IsString(ssid) && strlen(ssid->valuestring)>0 && strlen(ssid->valuestring)<=32 &&
             (!pass || (cJSON_IsString(pass) && strlen(pass->valuestring)<=64))) {
-            wifi_arm_ap_handoff();
+            handoff=wifi_arm_ap_handoff();
             result=wifi_connect_api(ssid->valuestring,pass ? pass->valuestring : "",pass!=NULL);
         }
     }
     wipe_json(o);
     if (result!=ESP_OK) return send_error(req,"Settings rejected or storage unavailable");
-    send_json(req,"{\"ok\":true}"); return ESP_OK;
+    send_json(req,handoff ? "{\"ok\":true,\"handoff\":true}" : "{\"ok\":true}"); return ESP_OK;
 }
 esp_err_t web_manager_start(void)
 {
     httpd_handle_t server=NULL;
     httpd_config_t config=HTTPD_DEFAULT_CONFIG(); config.stack_size=8192;
     config.max_open_sockets=4; config.recv_wait_timeout=5; config.send_wait_timeout=5;
+    config.max_uri_handlers=12;
     esp_err_t err=httpd_start(&server,&config); if (err!=ESP_OK) return err;
-    static const char *get[]={"/","/api/status","/api/wifi/config","/api/auth/config"};
-    static const char *post[]={"/api/auth/config","/api/wifi/connect"};
+    static const char *get[]={"/","/wifi-handoff","/api/status","/api/wifi/config","/api/auth/config","/api/keypad"};
+    static const char *post[]={"/api/auth/config","/api/wifi/connect","/api/keypad/scan","/api/keypad/pair","/api/ap/handoff/complete"};
     for (size_t i=0;i<sizeof(get)/sizeof(get[0]);++i) {
         httpd_uri_t route={.uri=get[i],.method=HTTP_GET,.handler=handle};
         err=httpd_register_uri_handler(server,&route); if (err!=ESP_OK) break;

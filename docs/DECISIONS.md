@@ -211,3 +211,14 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 - **Rationale:** Preserve BBB semantics and avoid preventable lockouts. A compiled/mock-tested flow is insufficient evidence for credential persistence and real browser/native decoding.
 - **Evidence:** Maintainer feedback and actual on-device regression records in IMPLEMENTATION_STATUS.md. Tests use public synthetic credentials only; genuine failures remain failures until corrected.
 - **Consequences:** Prior mandatory-auth/first-use STA restrictions are superseded, not silently retained. HTTP with auth off permits LAN/AP peers to administer the device, requiring trusted-network deployment. The connected lab board is explicitly authorized for wipe/reinstall without backup; the Mac network must not change.
+
+
+## ADR-022 — Bounded native Touch diagnostic path
+
+- **Status:** Accepted implementation direction under maintainer KISS/interoperability scope; physical compatibility provisional.
+- **Context:** AP/web foundation works; first useful prototype needs Touch event display, not additional administration infrastructure. The provisional focused GCM reference has no detected software license.
+- **Alternatives:** Copy/port reference code (excluded by rights); redesign the wire protocol (excluded by scope); omit supported tag verification (excluded); independently implement facts with existing SDK primitives (selected).
+- **Decision:** One bounded C protocol context per connection, native NimBLE service/active discovery, normalized diagnostic method/raw reference only, no physical action provider. Keep a 15-second session deadline, eight-poll budget, exact last-request dedup and bounded twelve-event RAM history. These limits are SKAC choices pending hardware observations. Use the exact pinned library's narrow private GCM API to calculate/verify the manufacturer's two-byte prefix; never expose unverified plaintext. BLE-only interface address override preserves Wi-Fi identity.
+- **Rationale:** BBB BLE handles different devices; this protocol component must be new independent code. Actual BBB AP/web/auth remain reused. Native short-tag limitation is documented, not a demand to redesign the keypad or a blanket development blocker.
+- **Evidence:** P-020 and PROTOCOL_RESEARCH.md pinned fact list; real external GCM known-answer self-tests plus independently authored synthetic negative/session cases. Physical pairing/events not yet observed.
+- **Consequences:** No claim of strong AEAD/freshness or production authorization. Current access planner assurance remains unchanged until explicit local-action integration. SDK upgrades must revalidate the localized private API. No extra classes, ownership bootstrap, mandatory TLS or general protocol framework.

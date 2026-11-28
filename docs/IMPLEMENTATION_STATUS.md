@@ -1,5 +1,16 @@
 # Implementation status and evidence
 
+## Current Touch diagnostic increment (2026-11-28)
+
+Independent `skac_touch` now implements bounded Touch runtime framing, actual library GCM prefix verification, supported method/raw-reference decoding, immediate diagnostic events and exact retry dedup. `touch_manager` adds native NimBLE discovery/GATT, a transient account/provisioning worker and versioned ordinary-NVS pairing records/generation. The local UI selects a discovered candidate, requires physical Touch/ownership confirmation and reports configuration sent pending real credential verification. Account data/keys/frames are not returned/logged. Local events do not depend on cloud/network calls; no GPIO provider is connected.
+
+Actual evidence: both ESP32 and ESP32-C3 normal builds pass. All 22 host cases pass with ASan/UBSan; new cases use the real pinned external GCM known-answer self-tests and independently authored synthetic protocol/HTTP/cloud fixtures. Cloud transport is mocked, not real TLS/account evidence. On authorized C3 SuperMini: native BLE + web boot, real native GCM roundtrip and bad-tag cleanup, active scan start and completion all PASS. The opt-in lab BLE image makes no pairing/account/relay calls; normal image disables both lab options. Isolated Chrome tests of the exact embedded HTML pass optional-auth/confirmation/show controls, no horizontal mobile overflow, required Touch confirmation, clearing the transient password, preserving selection, saved Wi-Fi-password omission and BBB IP handoff. The fixture server is mocked, not radio/hardware UI proof.
+
+Still unverified: real SwitchBot account endpoint compatibility/MFA, manufacturer provisioning acknowledgements, an identified authorized Touch's association/credential events/reconnect, real STA provisioning/recovery, offline local-access/relay behavior and ESP32 physical hardware. Do not call V1-B accepted until a real supported credential is repeatedly displayed. PR #10 remains deferred; PR #11's BBB AP/web CI passed and was merged preserving history. No public release/distribution or production deployment.
+
+The following earlier records preserve chronology and scoped evidence; current implementation above and ADR-021/022 govern.
+
+
 ## Current correction — optional authentication (2026-11-28)
 
 The first V1-A upload incorrectly required account creation and lacked confirmation/reveal controls. The maintainer rejected that unrequested deviation from BBB and reported inability to log in. ADR-021 supersedes all mandatory-auth/first-use STA gating in the initial record below. This was not an accepted product requirement.
@@ -155,3 +166,6 @@ Actual worker validation: scripts/test-host.sh passed 16/16 CTest cases under AS
 Final pinned ESP32/C3 builds pass with the worker start call linked: app images 0x35990 (219536) and 0x37cc0 (228544) bytes, each in a 0x1d0000 slot. Native compile/link and ELF size inspection are not evidence of executed startup, FreeRTOS scheduling or cryptographic performance. Markdown links, mandatory acknowledgement preservation and whitespace checks pass.
 
 Final corrected normal builds (lab code OFF): esp32: 777936 bytes, SHA256 438eaede002839103c11583cc34b3ee28b4e3678a951ae4561c078fd5c25747b; esp32c3: 813936 bytes, SHA256 7e44ac9e3c5803425fe2fd9c3a48b5330c6a22803ee5605bf609913e7f3112ff. The ESP32-C3 image was installed on the authorized SuperMini after removal of the synthetic test account. These hashes supersede the first forced-auth upload; no new firmware release is published.
+
+
+Final normal images for the Touch diagnostic increment: C3 `1263520` bytes, SHA256 `11007b5c34d022b81c1a1df72d2e6fb8aa58eedd3bdce7750a60c5783bbb709b`; ESP32 `1184976` bytes, SHA256 `0c89573906d3ce1df0e047e426713240dd3300d9bd571cfca7439222c4e192f2`. Both built without warnings/errors and with HTTP/BLE lab options OFF. C3 component source snapshot matched local files before flashing; esptool verified normal image writes without backups or settings erase. Final normal serial boot confirmed BLE/web ready, no lab test execution and no observed boot fault during the short observation. This is not long-run/hardware pairing/STA/relay proof.

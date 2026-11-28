@@ -4,7 +4,7 @@
 2. Inspect worktree/branch/PR state; preserve unrelated changes and local robertoamd90/noreply identity. PR #10 is deferred pending a demonstrated V1 need, not the default next merge.
 3. Read current PROJECT_SPEC.md, ARCHITECTURE.md, ROADMAP.md and ADR-019 in DECISIONS.md. Continue with the exact next task in V1_RECOVERY_PLAN.md once documentation recovery is complete.
 4. Before reuse consult PROVENANCE.md, pinned REFERENCE_ANALYSIS.md and the BBB file inventory. No unlicensed bridge code/tests/assets; no repeat Phase 0 research.
-5. Follow SECURITY.md and OPEN_QUESTIONS.md. V1 is authenticated local HTTP; TLS/certificates/custom USB ownership/eFuse/encrypted-store prerequisites are superseded. Preserve supported protocol checks and hardware independence.
+5. Follow SECURITY.md and OPEN_QUESTIONS.md. V1 is local HTTP with optional, default-off authentication; TLS/certificates/custom USB ownership/eFuse/encrypted-store prerequisites are superseded. Preserve supported protocol checks and hardware independence.
 6. Implement small BBB-based increments with focused evidence. No builds for documentation-only edits. Continue independent tasks around genuine blockers; report missing hardware/rights/quota honestly. No public release, production deployment or unauthorized flashing.
 
 Status vocabulary: Accepted = maintainer decision; Proposed = unvalidated design; Verified = inspected evidence at a pinned source; Open = unresolved; Blocker = prevents a named task, not all development. IMPLEMENTATION_STATUS.md preserves actual historical results. Documents marked historical/deferred do not impose V1 requirements.

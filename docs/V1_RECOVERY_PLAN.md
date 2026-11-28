@@ -46,8 +46,8 @@ A full rewrite is not planned for any BBB service. Necessary new code is the ind
 
 ## Short path and acceptance
 
-1. **V1-A: BBB AP/web/Wi-Fi/auth.** Boot to configuration AP, open a small embedded page, set admin/Wi-Fi, persist/reconnect after reboot and recover from bad STA credentials. Configured unauthenticated requests deny; no secret echo; no outputs. Compile ESP32/C3, then demonstrate on authorized named lab hardware.
-2. **V1-B: Touch diagnostic prototype.** Independent association/available GCM checks; repeatably display a supported method/reference in authenticated UI, reconnect and reject bad authentication/malformed frames. Diagnostic sink only. This completes the earliest useful end-to-end prototype; no finished relay platform required first.
+1. **V1-A: BBB AP/web/Wi-Fi/auth.** Boot to configuration AP, open a small embedded page, set Wi-Fi and optional authentication, persist/reconnect after reboot and recover from bad STA credentials. Configured unauthenticated requests deny; no secret echo; no outputs. Compile ESP32/C3, then demonstrate on authorized named lab hardware.
+2. **V1-B: Touch diagnostic prototype.** Independent association/available GCM checks; repeatably display a supported method/reference in the local UI with configured optional authentication enforced, reconnect and reject bad authentication/malformed frames. Diagnostic sink only. This completes the earliest useful end-to-end prototype; no finished relay platform required first.
 3. **V1-C: local access.** Learning/names, runtime validated GPIO/polarity and existing rules/executor. Unknown/disabled/invalid inputs deny. Verify isolated relay pulses and operation with all network services absent; explicitly handle native verification assurance before actuation.
 4. **V1-D: appliance finish.** MQTT → diagnostics/history → OTA/browser installer → final hardware/outage/power/upgrade checks. Existing ROADMAP.md gives measurable exits. HA deferred; public distribution/production remain separate decisions.
 
@@ -67,3 +67,6 @@ Create a focused V1-A increment from main: adapt the pinned BBB wifi_manager and
 ## Implementation follow-through
 
 The subsequent V1-A increment implements the selected BBB AP/web/auth subset; main no longer depends on advanced security services. ESP32/C3 builds, 14 host cases and C3 clean boot/AP/DHCP/server startup pass (IMPLEMENTATION_STATUS.md). No Mac Wi-Fi/VPN change is permitted. Remaining immediate validation is live browser/admin/Wi-Fi persistence/recovery from a separate client; next product code is the independent Touch diagnostic prototype, with hardware/branch uncertainty kept explicit. The earlier review's clean-tree/no-firmware statements describe that review point, not a claim that development stopped there.
+
+
+Current follow-through: V1-B source is implemented provisionally (ADR-022); real GCM/scan checks pass on the C3 and synthetic account/protocol/UI tests pass. The BBB handoff page is now directly reused. The exact next acceptance task is real Touch association and recognized credential display using BETA_QUICKSTART.md; no physical compatibility claim yet. V1-C remains after this diagnostic proof.

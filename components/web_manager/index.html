@@ -126,15 +126,17 @@ BBB CSS adapted at bf5822b2f4822e2722da7d9a2818482e5dfdd87b; SKAC setup markup/s
       .action-buttons .btn { width: 100%; }
     }
 
-main{max-width:680px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input{display:block;width:100%;box-sizing:border-box}button{padding:.8rem}section{margin:1rem 0;padding:1rem;border:1px solid #888;border-radius:12px}</style>
+main{max-width:680px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input,select{display:block;width:100%;box-sizing:border-box}button{padding:.8rem}section{margin:1rem 0;padding:1rem;border:1px solid #888;border-radius:12px}</style>
+<style>button,select{min-height:44px}input:not([type="checkbox"]),select{font-size:16px}</style>
 <main><h1>SKAC</h1><p>Your keypad. Your rules.</p>
 <p id="status" role="status">Loading device status…</p>
 <section id="network"><h2>Wi-Fi</h2>
 <form id="wifi"><label>Network name<input type="text" name="ssid" required maxlength="32" autocomplete="off"></label>
 <label>Password<input name="password" type="password" maxlength="64" autocomplete="off"></label>
 <label class="check"><input type="checkbox" data-show="wifi">Show Wi-Fi password</label>
+<label class="check"><input name="open_network" type="checkbox">Open network (no password)</label>
 <button class="btn btn-primary">Save Wi-Fi and connect</button></form>
-<p>Blank password configures an open network. The temporary AP may close after connection; use the device's router-assigned address.</p></section>
+<p>Leave the password blank to keep it for the saved network. For a new network enter its password, or explicitly choose Open network. Setup shows the new device address before the temporary AP closes.</p></section>
 <section id="access"><h2>HTTP authentication <span id="auth-state"></span></h2>
 <p>Optional, as in BluButtonBridge. It is off by default and is not needed to configure Wi-Fi.</p>
 <form id="admin"><label class="check"><input name="enabled" type="checkbox">Enable authentication</label>
@@ -144,18 +146,37 @@ main{max-width:680px;margin:2rem auto;padding:1rem}label{display:block;margin:1r
 <label class="check"><input type="checkbox" data-show="admin">Show passwords</label>
 <p id="password-help">Enter and confirm a password when enabling authentication. To keep an existing password, leave both fields empty.</p></div>
 <p id="auth-message" role="status" aria-live="polite"></p><button class="btn btn-primary">Save authentication settings</button></form></section>
-<p>Local HTTP has no transport encryption. Use a trusted network. Touch association and relay actions are not implemented yet; no configured GPIO output is enabled.</p>
+<section><h2>Keypad Touch</h2><p id="keypad-state" role="status">Checking BLE…</p>
+<button class="btn btn-primary" id="scan-keypads" type="button">Find nearby keypads</button>
+<p>Wake your Keypad Touch and keep it nearby. Discovery also detects the original Keypad; confirm the physical Touch model before association.</p>
+<div id="keypad-devices"></div>
+<form id="pair-keypad"><label>Nearby keypad<select name="address" required><option value="">Run a scan first</option></select></label>
+<label class="check"><input name="confirmed_touch" type="checkbox" required>I own this Keypad Touch and authorize associating it with SKAC.</label>
+<p>The Touch must already be in your SwitchBot account. Wi-Fi/internet are required for this setup step. Account details are used temporarily and are not saved.</p>
+<label>SwitchBot account email<input name="email" type="email" maxlength="128" autocomplete="username" required></label>
+<label>SwitchBot account password<input name="password" type="password" maxlength="128" autocomplete="current-password" required></label>
+<label class="check"><input type="checkbox" data-show="pair-keypad">Show password</label>
+<p>Use an isolated trusted configuration network: this local HTTP page does not encrypt entered data. Association changes the keypad's configured lock target.</p>
+<button class="btn btn-primary" id="pair-button">Associate selected Touch</button><p id="pair-status" role="status" aria-live="polite"></p></form>
+<h3>Recognized events</h3><div id="keypad-events">No events yet.</div></section>
+<p>Diagnostic prototype: native protocol verification has documented limitations. No physical outputs are enabled.</p>
 </main><style>.check{display:flex;gap:.5rem;align-items:center}.check input{width:auto}#auth-message:empty{display:none}[hidden]{display:none!important}#auth-message[data-state="error"]{color:#a22121;font-weight:600}label input:not([type="checkbox"]){min-height:42px}</style>
 <script>
 const status=document.querySelector('#status'), admin=document.querySelector('#admin');
-let storedPassword=false;
+let storedPassword=false,storedSSID='',storedWifiPassword=false;
 async function api(path,data){const options={cache:'no-store'};if(data!==undefined){options.method='POST';options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(data);}const response=await fetch(path,options);if(response.status===401)throw Error('Authentication required. Reload and enter the username and password you configured.');const result=await response.json();if(!response.ok||result.ok===false)throw Error(result.error||'Settings were not saved');return result;}
 function authFields(){const on=admin.elements.enabled.checked;admin.elements.password_confirmation.setCustomValidity('');for(const name of ['username','password','password_confirmation'])admin.elements[name].disabled=!on;document.querySelector('#auth-fields').hidden=!on;admin.elements.username.required=on;admin.elements.password.required=on&&!storedPassword;admin.elements.password_confirmation.required=on&&!storedPassword;}
 admin.elements.enabled.onchange=authFields;
 for(const toggle of document.querySelectorAll('[data-show]'))toggle.onchange=()=>{const form=document.getElementById(toggle.dataset.show);for(const name of ['password','password_confirmation'])if(form.elements[name])form.elements[name].type=toggle.checked?'text':'password';};
 for(const field of [admin.elements.password,admin.elements.password_confirmation])field.oninput=()=>{admin.elements.password_confirmation.setCustomValidity('');document.querySelector('#auth-message').textContent='';};
-async function refresh(){try{const [s,a,w]=await Promise.all([api('/api/status'),api('/api/auth/config'),api('/api/wifi/config')]);storedPassword=a.password_set;admin.elements.enabled.checked=a.enabled;admin.elements.username.value=a.username||'';document.querySelector('#auth-state').textContent=a.enabled?'on':'off';authFields();document.querySelector('#wifi').elements.ssid.value=w.ssid||'';status.textContent='Wi-Fi: '+s.wifi+(s.ip?' · '+s.ip:'');}catch(e){status.textContent=e.message;}}
+async function refresh(){try{const [s,a,w]=await Promise.all([api('/api/status'),api('/api/auth/config'),api('/api/wifi/config')]);storedPassword=a.password_set;admin.elements.enabled.checked=a.enabled;admin.elements.username.value=a.username||'';document.querySelector('#auth-state').textContent=a.enabled?'on':'off';authFields();storedSSID=w.ssid||'';storedWifiPassword=!!w.password_set;document.querySelector('#wifi').elements.ssid.value=storedSSID;wifiFields();status.textContent='Wi-Fi: '+s.wifi+(s.ip?' · '+s.ip:'');}catch(e){status.textContent=e.message;}}
 admin.onsubmit=async e=>{e.preventDefault();const on=admin.elements.enabled.checked,p=admin.elements.password.value,c=admin.elements.password_confirmation.value,message=document.querySelector('#auth-message');if(on&&(p||c)&&p!==c){admin.elements.password_confirmation.setCustomValidity('Passwords do not match');admin.elements.password_confirmation.reportValidity();message.dataset.state='error';message.textContent='Passwords do not match. Nothing was saved.';return;}if(!admin.reportValidity())return;const data={enabled:on};if(on){data.username=admin.elements.username.value;if(p){data.password=p;data.password_confirmation=c;}}try{await api('/api/auth/config',data);admin.elements.password.value='';admin.elements.password_confirmation.value='';message.dataset.state='success';message.textContent=on?'Authentication enabled. The browser will request your credentials.':'Authentication disabled. No login is required.';if(on)location.reload();else await refresh();}catch(err){message.dataset.state='error';message.textContent=err.message;}};
-document.querySelector('#wifi').onsubmit=async e=>{e.preventDefault();const form=e.target,data={ssid:form.elements.ssid.value,password:form.elements.password.value};try{await api('/api/wifi/connect',data);form.elements.password.value='';status.textContent='Wi-Fi settings saved. Connecting…';setTimeout(refresh,2000);}catch(err){status.textContent=err.message;}};
-refresh();
+const wifiForm=document.querySelector('#wifi');
+function wifiFields(){const f=wifiForm.elements;f.password.disabled=f.open_network.checked;f.password.required=!f.open_network.checked&&!(f.ssid.value===storedSSID&&storedWifiPassword);}
+wifiForm.elements.ssid.oninput=wifiFields;wifiForm.elements.open_network.onchange=wifiFields;
+wifiForm.onsubmit=async e=>{e.preventDefault();const form=e.target,data={ssid:form.elements.ssid.value};if(form.elements.open_network.checked)data.password='';else if(form.elements.password.value)data.password=form.elements.password.value;try{const result=await api('/api/wifi/connect',data);form.elements.password.value='';if(result.handoff){location.assign('/wifi-handoff');return;}status.textContent='Wi-Fi settings saved. Connecting…';setTimeout(refresh,2000);}catch(err){status.textContent=err.message;}};
+async function refreshKeypad(){try{const k=await api('/api/keypad');document.querySelector('#keypad-state').textContent=!k.ready?'BLE unavailable':k.scanning?'Scanning…':k.paired?(k.connected?'Keypad connected':'Waiting for keypad'):'No associated keypad';document.querySelector('#pair-status').textContent=k.pair_status||'';document.querySelector('#pair-button').disabled=!!k.pairing;document.querySelector('#scan-keypads').disabled=!!k.pairing||!!k.scanning;const select=document.querySelector('#pair-keypad').elements.address,selected=select.value;select.replaceChildren(new Option('Select your Keypad Touch',''));const devices=document.querySelector('#keypad-devices');devices.replaceChildren();for(const d of k.nearby||[]){select.append(new Option(d.address,d.address));const p=document.createElement('p');p.textContent=d.address+' · '+d.rssi+' dBm'+(d.battery>=0?' · '+d.battery+'% battery':'');devices.append(p);}select.value=selected;const events=document.querySelector('#keypad-events');events.replaceChildren();for(const ev of k.events||[]){const p=document.createElement('p');p.textContent=ev.method+(ev.method==='Lock'?'':' · reference '+ev.reference)+' · uptime '+Math.floor(ev.uptime_ms/1000)+'s · native verification';events.append(p);}if(!k.events?.length)events.textContent='No events yet.';}catch(e){document.querySelector('#keypad-state').textContent=e.message;}}
+document.querySelector('#pair-keypad').onsubmit=async e=>{e.preventDefault();const form=e.target;if(!form.reportValidity())return;const button=document.querySelector('#pair-button'),message=document.querySelector('#pair-status');button.disabled=true;const data={address:form.elements.address.value,email:form.elements.email.value,password:form.elements.password.value,confirmed_touch:form.elements.confirmed_touch.checked};form.elements.password.value='';try{await api('/api/keypad/pair',data);data.password='';message.textContent='Association started. Keep the Touch awake and nearby.';}catch(err){message.textContent=err.message;button.disabled=false;}finally{data.password='';}};
+document.querySelector('#scan-keypads').onclick=async()=>{try{await api('/api/keypad/scan',{});await refreshKeypad();setTimeout(refreshKeypad,5500);}catch(e){document.querySelector('#keypad-state').textContent=e.message;}};
+refresh();refreshKeypad();setInterval(refreshKeypad,3000);
 </script></html>

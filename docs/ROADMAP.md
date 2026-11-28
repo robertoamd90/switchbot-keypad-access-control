@@ -6,11 +6,11 @@ ADR-019 supersedes the prior M0–M9 execution order. Existing completed code/te
 
 Adapt BBB Wi-Fi/AP/NVS helpers, HTTP server, embedded Wi-Fi/setup page and authentication. Keep outputs disabled and remove unrelated BBB device/board routes. Ordinary NVS and local HTTP are supported; no TLS/USB/eFuse prerequisites.
 
-Acceptance: ESP32/C3 compile; on named authorized lab hardware boot exposes configuration AP, page loads on mobile/desktop, admin setup and Wi-Fi save/reconnect work across reboot, failed STA credentials retain/recover configuration access. Default-off authentication permits configuration without credentials; when explicitly enabled, invalid/missing credentials deny. Password confirmation mismatch must not save; enable/login/reboot/disable/reboot must work without a factory reset. No stored secret echo/export; no arbitrary GPIO. Local AP operation requires no internet. These physical results are not yet obtained.
+Acceptance: ESP32/C3 compile; on named authorized lab hardware boot exposes configuration AP, page loads on mobile/desktop, admin setup and Wi-Fi save/reconnect work across reboot, failed STA credentials retain/recover configuration access. Default-off authentication permits configuration without credentials; when explicitly enabled, invalid/missing credentials deny. Password confirmation mismatch must not save; enable/login/reboot/disable/reboot must work without a factory reset. No stored secret echo/export; no arbitrary GPIO. Local AP operation requires no internet. C3 AP/web boot and optional-auth enable/login/two-reboot/disable results are obtained; external STA save/recovery/outage results remain pending.
 
 ## V1-B — Earliest useful Touch prototype
 
-Independently implement association, BLE lifecycle and supported GCM verification from existing fork research; use diagnostic sinks. Display supported credential method/reference in the authenticated UI. No relay authorization required to prove this milestone.
+Independently implement association, BLE lifecycle and supported GCM verification from existing fork research; use diagnostic sinks. Display supported credential method/reference in the local UI, enforcing authentication when enabled. No relay authorization required to prove this milestone.
 
 Acceptance: authorized named Touch model/firmware associates, at least one actually available credential method/reference is repeatedly displayed, failed verification/malformed messages produce no eligible access action, disconnect/reconnect works, and Wi-Fi/AP failure does not disable local event receipt. Record observed vs inferred fields and protocol limitations. Extend PIN/fingerprint/NFC/Lock only with evidence, no invented values. Branch authority and hardware/captures are scoped evidence needs, not a requirement to fix the manufacturer's protocol.
 
@@ -26,6 +26,6 @@ In order: adapt BBB MQTT actions → diagnostics/SSE and bounded access history 
 
 Acceptance: broker failure cannot delay GPIO; authenticated bounded console/history omits secrets and reports time/loss honestly; OTA/installer reject incompatible SoC/layout and recover from failed updates; labels/settings work on mobile/desktop; exact hardware/revision and measured limitations documented. No automatic public publication or production installation. Production residual-risk and distribution decisions are separate from the development prototype.
 
-## Exact next implementation increment
+## Exact next increment
 
-BBB-derived configuration AP + small HTTP setup/Wi-Fi page and practical authentication (V1_RECOVERY_PLAN.md). No protocol, relay, advanced auth or dependency-upgrade bundle. Existing licensing/provenance notices accompany copied authorized files; focused tests/builds only for the actual code changed.
+V1-A BBB AP/web is implemented; V1-B independent diagnostic/provisioning code now compiles with synthetic/native validation. Next: use a named authorized physical Keypad Touch and local UI account entry to validate scan → association → repeated supported method/raw-reference display, then reconnect and Wi-Fi-loss behavior. Do not ask for passwords in chat or change the Mac network. Missing Touch/account evidence blocks that physical acceptance, not source work. Once diagnostic proof is recorded, integrate existing learning/registry and runtime GPIO/rules/executor as V1-C; do not revive PR #10 or mandatory HTTPS/USB ownership.
