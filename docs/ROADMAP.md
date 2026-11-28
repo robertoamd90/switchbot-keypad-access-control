@@ -22,7 +22,7 @@ Acceptance: synthetic interleaved sessions cannot cross-accept messages or affec
 
 ## V1-C — Local learning and physical access
 
-Integrate existing registry, runtime hardware validation, planner and executor. Learning creates a named disabled reference; explicit enable/rules configure GPIO pulse/state actions. Optional hardware templates follow basic pin editing.
+Implement the accepted per-keypad UX in UX_FLOWS.md while integrating the existing registry, runtime hardware validation, planner and executor. Keypad status belongs to its own card; dedicated credential pages provide stable eight-second live identification, names and multiple action assignments. Hardware association is a separate page with explicit login loading/error states. The enhanced warning belongs beside fingerprint/action configuration. Learning creates a named disabled reference; explicit enable/rules configure GPIO pulse/state actions. Optional hardware templates follow basic pin editing.
 
 Acceptance: known enabled credential executes its configured isolated relay action; unknown/disabled/invalid input never does. Validate GPIO capability/conflicts/module reservations/polarity; no first-boot activation. Pulses, retriggers, reboot and reused/reset credential mappings behave deterministically. Local processing/relays continue with HA, broker, Wi-Fi, router, internet and web clients absent individually/together. Resolve the native-verification-to-planner assurance adapter explicitly without weakening checks. Actual relay wiring/boot safety evidence required.
 
@@ -38,4 +38,4 @@ Plan the useful device-management functions documented by opensb: list supported
 
 ## Exact next increment
 
-V1-A's functional BBB UI and V1-B's first real fingerprint events are observed on the authorized C3 setup. Complete V1-B2 source/tests and second-device validation when hardware is available, then integrate the existing local learning registry and GPIO/rules/executor as V1-C. Keep method/reference tests and Wi-Fi-loss/reconnect acceptance open where unmeasured. Do not revive PR #10 or mandatory HTTPS/USB ownership. GPIO/MQTT are not yet delivered in the live UI.
+V1-C and the core V1-D services are now integrated in the development prototype: device-scoped naming/assignments, runtime outputs/shared actions, optional MQTT, diagnostics/history, access configuration recovery and manual OTA. A private multi-chip installer bundle is generated; no public distribution occurs. Actual software/native/browser evidence is in IMPLEMENTATION_STATUS.md. Next, validate fresh credential recognition → saved mapping → isolated physical relay/MQTT outcomes, disconnection/outage/reboot behavior, two Touch devices and realistic configuration/memory loads. A second Touch and relay wiring/load evidence are scoped hardware needs; they do not justify reintroducing advanced auth/HTTPS or a protocol redesign. Optional physical credential maintenance follows this usable local baseline.

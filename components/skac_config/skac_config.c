@@ -46,6 +46,24 @@ void skac_config_defaults(skac_target_t target, skac_config_t *out)
     out->led_gpio = SKAC_GPIO_UNUSED;
     out->button_gpio = SKAC_GPIO_UNUSED;
 }
+bool skac_label_valid(const char *text,size_t capacity)
+{
+    if(!text)return false;
+    const unsigned char *p=(const unsigned char *)text,*end=memchr(text,0,capacity);
+    if(!end||p==end)return false;
+    while(p<end){
+        unsigned value=*p++,count=0,minimum=0;
+        if(value<0x80){if(value<32||value==127)return false;continue;}
+        if(value>=0xc2&&value<=0xdf){count=1;value&=31;minimum=0x80;}
+        else if(value>=0xe0&&value<=0xef){count=2;value&=15;minimum=0x800;}
+        else if(value>=0xf0&&value<=0xf4){count=3;value&=7;minimum=0x10000;}
+        else return false;
+        if((size_t)(end-p)<count)return false;
+        for(unsigned i=0;i<count;i++){if((*p&0xc0)!=0x80)return false;value=(value<<6)|(*p++&63);}
+        if(value<minimum||value>0x10ffff||(value>=0xd800&&value<=0xdfff)||(value>=0x80&&value<0xa0))return false;
+    }
+    return true;
+}
 skac_result_t skac_config_validate(const skac_config_t *c)
 {
     if (!c) return SKAC_INVALID;
@@ -70,10 +88,7 @@ skac_result_t skac_config_validate(const skac_config_t *c)
             return SKAC_UNSUPPORTED;
         if ((o->mode == SKAC_OUTPUT_PULSE && (!o->pulse_ms || o->pulse_ms > SKAC_PULSE_MAX_MS)) ||
             (o->mode == SKAC_OUTPUT_STATE && o->pulse_ms)) return SKAC_INVALID;
-        const char *end = memchr(o->name, 0, sizeof(o->name));
-        if (!end || end == o->name) return SKAC_INVALID;
-        for (const char *p = o->name; p < end; ++p)
-            if ((unsigned char)*p < 32 || (unsigned char)*p > 126) return SKAC_INVALID;
+        if(!skac_label_valid(o->name,sizeof(o->name)))return SKAC_INVALID;
         for (size_t j = 0; j < i; ++j)
             if (strcmp(o->name, c->outputs[j].name) == 0) return SKAC_CONFLICT;
     }

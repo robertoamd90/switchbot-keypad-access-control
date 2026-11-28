@@ -2,13 +2,15 @@
 #include "esp_log.h"
 #include "nvs_flash.h"
 #include "skac_config.h"
-#include "skac_store_nvs.h"
-#include "skac_hardware.h"
 #include "wifi_manager.h"
 #include "auth_manager.h"
 #include "web_manager.h"
 #include "touch_manager.h"
+#include "access_manager.h"
 #include "sdkconfig.h"
+#include "esp_ota_ops.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #ifdef SKAC_DEVICE_HTTP_TEST
 void skac_lab_http_test_start(void);
@@ -16,6 +18,26 @@ void skac_lab_http_test_start(void);
 #ifdef SKAC_DEVICE_BLE_TEST
 void skac_lab_ble_test_start(void);
 #endif
+
+// The existing bootloader enables rollback: confirm only after essential local
+// services are healthy. Network/broker/cloud availability is not a boot gate.
+static void confirm_boot(void *argument)
+{
+    (void)argument;const esp_partition_t *running=esp_ota_get_running_partition();
+    esp_ota_img_states_t state=ESP_OTA_IMG_UNDEFINED;
+    if(running&&esp_ota_get_state_partition(running,&state)==ESP_OK&&state==ESP_OTA_IMG_PENDING_VERIFY){
+        for(unsigned attempt=0;attempt<50;attempt++){
+            if(auth_manager_status()==ESP_OK&&access_manager_healthy()&&touch_manager_healthy()){
+                if(esp_ota_mark_app_valid_cancel_rollback()!=ESP_OK)ESP_LOGE("skac","Firmware boot confirmation failed");
+                else ESP_LOGI("skac","Firmware boot confirmed after local service startup");
+                vTaskDelete(NULL);return;
+            }
+            vTaskDelay(pdMS_TO_TICKS(200));
+        }
+        ESP_LOGE("skac","Local startup unhealthy; firmware remains unconfirmed for rollback");
+    }
+    vTaskDelete(NULL);
+}
 
 void app_main(void)
 {
@@ -33,22 +55,21 @@ void app_main(void)
 #else
 #error "Initial SKAC targets are ESP32 and ESP32-C3"
 #endif
-    skac_config_t config;
+    // Runtime hardware and local rules share one versioned access profile.
+    // Legacy hardware-store code remains tested but is not a second live source.
     err=nvs_flash_init_partition("config");
-    skac_result_t result=err==ESP_OK ? skac_store_nvs_load(target,&config) : SKAC_STORAGE_ERROR;
-    if (result==SKAC_NOT_FOUND) skac_config_defaults(target,&config);
-    const skac_hardware_policy_t policy=skac_hardware_native_policy(0,0,false);
-    if ((result!=SKAC_OK && result!=SKAC_NOT_FOUND) ||
-        skac_hardware_validate(&config,&policy,NULL)!=SKAC_OK)
-        ESP_LOGW("skac","Hardware settings unavailable or unconfirmed; configure before enabling outputs");
+    if(err!=ESP_OK)ESP_LOGE("skac","Access settings unavailable; outputs remain unconfigured");
     // Match BBB: authentication is optional and does not gate Wi-Fi setup.
     wifi_init(false);
+    err=access_manager_start(target);
+    if(err!=ESP_OK)ESP_LOGE("skac","Local action service unavailable; outputs remain inactive or faulted");
     err=touch_manager_start();
     if (err!=ESP_OK) ESP_LOGE("skac","Touch BLE unavailable; local configuration remains available");
     err=web_manager_start();
     if (err!=ESP_OK) ESP_LOGE("skac","Local HTTP server unavailable");
     else {
-        ESP_LOGI("skac","Local configuration started; no physical outputs enabled");
+        ESP_LOGI("skac","Local configuration and access services started");
+        if(xTaskCreate(confirm_boot,"confirm-boot",2048,NULL,3,NULL)!=pdPASS)ESP_LOGE("skac","Could not start firmware boot confirmation");
 #ifdef SKAC_DEVICE_HTTP_TEST
         skac_lab_http_test_start();
 #endif

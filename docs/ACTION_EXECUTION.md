@@ -1,5 +1,8 @@
 # Local action execution
 
+Current native composition is implemented in access_manager (ADR-025); see IMPLEMENTATION_STATUS.md for actual evidence. The strict public policy API still rejects LIMITED_NATIVE, while the private native entry point explicitly retains limited manufacturer verification without claiming AUTHENTICATED_FRESH. Native GPIO and separately queued MQTT providers are integrated; physical relay/timing/outage acceptance remains pending. This document's pure-core/provider semantics remain relevant.
+
+
 Status: bounded provider-based executor implemented and tested with a synthetic driver; no native GPIO/MQTT provider is installed or invoked at firmware startup. This is not hardware validation or a production access path. M3's security gate remains binding.
 
 ## Lifecycle and authority

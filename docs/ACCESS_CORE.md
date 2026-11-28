@@ -1,5 +1,8 @@
 # Local access policy core
 
+Current native composition is implemented in access_manager (ADR-025); see IMPLEMENTATION_STATUS.md for actual evidence. The strict public policy API still rejects LIMITED_NATIVE, while the private native entry point explicitly retains limited manufacturer verification without claiming AUTHENTICATED_FRESH. Native GPIO and separately queued MQTT providers are integrated; physical relay/timing/outage acceptance remains pending. This document's pure-core/provider semantics remain relevant.
+
+
 Status: independently implemented, host-tested and compiled for both initial SoCs; not connected to keypad events or physical outputs. This advances the synthetic M4/M5 work allowed by ROADMAP.md; M3's protocol production gate is unchanged. No cryptographic or hardware compatibility claim follows.
 
 ## Ownership and event boundary

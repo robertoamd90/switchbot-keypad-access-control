@@ -1,0 +1,35 @@
+# Keypad configuration UX
+
+Accepted maintainer requirements. This governs the implemented prototype flow; current validation and remaining physical acceptance are recorded in IMPLEMENTATION_STATUS.md. Persistent credential names and action assignments are now integrated.
+
+## Keypads overview
+
+Each registered keypad has one self-contained card: friendly name, model/MAC, its own connection/readiness state, battery and reading age, last detected event, and an Open keypad action. Add keypad opens a dedicated association page. Do not show a singleton keypad status or battery-refresh control outside a device card. Controller Wi-Fi/AP status may remain global.
+
+## Individual keypad page
+
+Show a back link, the selected keypad name/MAC/status, and its credentials/events only. Persisted known credentials remain listed across reloads. Newly observed supported references appear as unconfigured entries; observing one never grants access. Discovery here means presenting a credential to the keypad, not assuming BLE can enumerate every stored fingerprint/PIN/NFC entry.
+
+A credential row shows method, native reference, user-assigned name, configured actions and last detection. Include Lock as a separate event. Use a stable device/generation/method/reference key; repeated polling must not recreate input fields or discard unsaved edits. Support multiple explicitly selected actions, each shown by meaningful name and type.
+
+On a new event for this keypad, highlight its matching row for eight seconds and show a text badge, "Just detected", not color alone. Refresh the duration on another detection. Highlight concerns recognition, not permission or successful relay activation. Do not replay old history as a live detection on load, highlight other keypads, steal keyboard focus, or scroll away from an active edit. Retain the last detected label after the highlight fades.
+
+Select a row to name it and assign one or more actions in an editor on this same device page. Use an explicit Save and show persistent success/error without clearing unsaved edits on failure. Unsaved edits require a navigation warning. Unknown/unconfigured credentials have no actions by default. Learning and editing are protected when local administration is enabled. Available actions must come from actual configured providers, not decorative or simulated controls; GPIO/MQTT providers are integrated; physical relay/MQTT outcomes still require hardware validation.
+
+Put the enhanced-fingerprint warning beside fingerprint-to-action assignment: "With enhanced fingerprint recognition, one finger can produce two IDs. Detect both IDs and assign them to the same action or actions." This belongs to credential/action configuration, not the keypad association wizard or a generic Activity notice. No mandatory grouping or extra cloud metadata integration.
+
+## Dedicated association page
+
+Account → select an account-matched nearby keypad → association progress → real event test → open the new keypad's page. Show friendly name plus secondary MAC. Keep the existing account membership checks and available cryptographic verification. This wizard associates hardware; it does not assign credential actions.
+
+During account login show a prominent spinner and "Connecting to your SwitchBot account…" with a disabled/busy submission state. Replace the form with this explicit loading panel while the asynchronous worker runs, rather than clearing the password and leaving an apparently idle form. Never store the password in browser persistence. Keep the email on recoverable failure, clear the password and return to an enabled form with an inline error and retry. Distinguish network failure from rejected credentials using actual available backend results. Do not invent percentage progress or auto-retry key-changing association.
+
+## Acceptance for implementation
+
+- Two synthetic keypad cards have independent status; each opens an isolated detail page. Browser back/forward and direct navigation work.
+- Same numeric reference on two devices highlights only the selected source; Lock and credential methods remain distinct. Repeated polling cannot prolong a highlight without a new event or overwrite editing.
+- A new event highlights for eight seconds with text feedback; stale history/page reload does not simulate activity.
+- Names and multi-action mappings save to the controller and survive reboot; unknown events do not activate outputs. Empty action configuration is explained honestly.
+- Enhanced warning is visible at fingerprint/action assignment and absent from hardware association.
+- Account login has an immediately visible busy state, no duplicate submissions, and recoverable errors; password fields never appear blank and idle during an ongoing request.
+- Verify mobile/desktop, keyboard access, escaped user labels, authentication when enabled, and bounded device resources. Preserve Wi-Fi/settings during any authorized application-only update.

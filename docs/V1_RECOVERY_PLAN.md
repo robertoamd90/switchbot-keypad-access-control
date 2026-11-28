@@ -1,5 +1,7 @@
 # V1 recovery plan
 
+This is the preserved recovery/reuse record. ADR-025/026, IMPLEMENTATION_STATUS.md and ROADMAP.md describe the current integrated prototype and next acceptance work; do not restart the historical first implementation task below.
+
 Current maintainer correction and subsequent continuation authorization govern this plan (ADR-019). Documentation recovery first; then small autonomous implementation increments, private commits/pushes/PRs. No public release, visibility change or production deployment. No firmware was changed during the documentation review.
 
 ## Evidence and what went wrong

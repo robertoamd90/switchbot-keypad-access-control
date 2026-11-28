@@ -13,4 +13,5 @@ esp_err_t touch_manager_pair(const char *address);
 // Snapshots expose device names/MAC, status and normalized references,
 // never communication keys, nonces, frames, account passwords or tokens.
 cJSON *touch_manager_export(void);
+bool touch_manager_healthy(void);
 #endif

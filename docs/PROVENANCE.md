@@ -72,3 +72,13 @@ P-026: Research-only reference MyrikLD/opensb `82febe1d71b8aaf646337a823bc46e7c0
 ### P-027 — Bounded multi-keypad composition
 
 Independently authored `touch_store.c/.h`, native manager per-peer state, shared-policy bindings/Lock source fields, UI device cards and synthetic tests. No reference source/tests/assets imported. Feasibility facts checked in already-pinned ESP-IDF v6.0.3 `components/bt/host/nimble/Kconfig.in` and target controller Kconfig (three default controller links on ESP32; six default activities on C3). No new dependency, SDK upgrade, wire protocol change or library implementation reuse. Device metadata/key storage remains ordinary private NVS; CRC is integrity-against-corruption only. Existing BBB notices/README acknowledgements preserved.
+
+### P-028 — V1 access facade and actual infrastructure reuse
+
+Independently authored access_manager/access_settings, native GPIO composition, JSON schema, per-device UI, hardware template and source-scoped local event integration reuse existing SKAC config/hardware/access/executor components; no unlicensed bridge implementation/tests/assets imported. Native evidence is explicitly LIMITED_NATIVE and existing GCM checks are unchanged. Schema/negative/executor/roundtrip/allocation-failure tests use public synthetic data only. New BBB source paths, exact upload/SSE subsets, MQTT modifications and dependency/license audit are recorded in THIRD_PARTY_NOTICES.md at the existing `bf5822b2f4822e2722da7d9a2818482e5dfdd87b` pin.
+
+### P-029 — Private multi-chip installer
+
+BBB `site/styles.css` and its documented ESP Web Tools integration inform the local installer; the SKAC manifest packager is independently authored. ESP Web Tools package 10.5.2 is pinned after resolving BBB's v10 reference; package metadata declares Apache-2.0. Official manifest documentation: https://esphome.github.io/esp-web-tools/ (chip selection, secure-context/erase behavior, parts/header preparation). Reviewed native bootloader headers already match DIO/4MB and their exact 40/80 MHz build settings; packaging checks this before including separate parts. No firmware board read/backup, public host, release or deployment was performed. Generated binaries remain ignored/private build artifacts. Transitive browser/linked-image notices and real browser USB-flash acceptance remain distribution gates, not a new platform-development research program.
+
+P-028 boot follow-through: the pinned SDK's standard OTA boot confirmation is invoked after healthy auth/access/BLE startup to support the already-enabled rollback bootloader. No network availability, custom ownership protocol or eFuse provisioning is introduced. Actual repeated update and fallback evidence is in IMPLEMENTATION_STATUS.md.

@@ -36,6 +36,8 @@ typedef struct {
     skac_output_t outputs[SKAC_MAX_OUTPUTS];
 } skac_config_t;
 
+// Bounded printable UTF-8 labels; rejects controls, malformed encodings and empty text.
+bool skac_label_valid(const char *text,size_t capacity);
 // Structural validation only: target/module capability checks are separate.
 void skac_config_defaults(skac_target_t target, skac_config_t *out);
 skac_result_t skac_config_validate(const skac_config_t *config);

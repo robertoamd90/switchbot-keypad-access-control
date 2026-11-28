@@ -5,6 +5,8 @@
 #include "touch_pair.h"
 #include "touch_cloud.h"
 #include "touch_store.h"
+#include "access_manager.h"
+#include "skac_console.h"
 #include "wifi_manager.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -130,11 +132,14 @@ static int access_frame(uint16_t connection, uint16_t attribute,
     const skac_result_t result=keypad && keypad->subscribed ?
         skac_touch_receive(&keypad->session,frame,length,now_ms(),&reply) : SKAC_DENIED;
     if(result!=SKAC_OK) {
+        skac_console_emit(SKAC_DIAG_INPUT_REJECTED,now_ms());
         ++state.rejected;if(keypad)++keypad->rejected;
         xSemaphoreGive(state.mutex);skac_crypto_zero(frame,sizeof(frame));
         ble_gap_terminate(connection,BLE_ERR_REM_USER_CONN_TERM);return BLE_ATT_ERR_UNLIKELY;
     }
     if(reply.recognized) {
+        skac_console_emit(SKAC_DIAG_KEYPAD_EVENT_RECEIVED,now_ms());
+        access_manager_event(keypad->record.mac,keypad->record.generation,(unsigned)reply.event.method,reply.event.reference);
         if(!memcmp(state.pair_mac,keypad->record.mac,6))state.event_seen=true;
         keypad->event_seen=true;
         event_t item={.sequence=++state.sequence,.generation=keypad->record.generation,.uptime=now_ms(),.event=reply.event};
@@ -437,7 +442,7 @@ static void pair_worker(void *argument)
         xSemaphoreTake(state.mutex,portMAX_DELAY);
         skac_crypto_zero(&state.keypads[request->slot],sizeof(keypad_t));state.keypads[request->slot].record=*record;
         if(record->battery>=0)state.keypads[request->slot].battery_seen_ms=now_ms();
-        state.keypad_count=updated.count;state.storage_error=false;
+        state.keypad_count=updated.count;state.storage_error=false;skac_console_emit(SKAC_DIAG_KEYPAD_ASSOCIATED,now_ms());
         xSemaphoreGive(state.mutex);
     }
     skac_crypto_zero(&updated,sizeof(updated));if(result!=ESP_OK)goto done;
@@ -536,4 +541,10 @@ cJSON *touch_manager_export(void)
         cJSON_AddStringToObject(item,"verification","native-16-bit-prefix");
     }
     return root;
+}
+
+bool touch_manager_healthy(void)
+{
+    if(!state.mutex)return false;
+    xSemaphoreTake(state.mutex,portMAX_DELAY);const bool healthy=state.ready&&!state.storage_error;xSemaphoreGive(state.mutex);return healthy;
 }

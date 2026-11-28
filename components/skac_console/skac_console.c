@@ -25,17 +25,23 @@ static size_t s_count = 0;
 static uint64_t s_next_seq = 1;
 static const char *const messages[SKAC_DIAG_COUNT] = {
     NULL,
-    "Configuration missing; ownership provisioning required",
+    "No saved access configuration",
     "Configuration rejected; outputs disabled",
     "Configuration storage unavailable; outputs disabled",
     "Hardware unconfirmed or unsafe; outputs disabled",
-    "Development foundation ready; access outputs disabled",
+    "Local access services ready",
     "Output provider fault; executor disarmed",
     "Input rejected by validation policy",
     "Network unavailable",
     "Optional MQTT notification dropped",
     "Cryptographic startup check failed; service disabled",
-    "Cryptographic primitive startup check completed"
+    "Cryptographic primitive startup check completed",
+    "Access configuration saved",
+    "Keypad association saved",
+    "Verified keypad event received",
+    "Firmware update started; outputs inactive",
+    "Firmware update failed; current image retained",
+    "Firmware update staged"
 };
 
 bool skac_console_emit(skac_diagnostic_code_t code, uint64_t now)

@@ -24,7 +24,7 @@ int main(void)
     assert(skac_console_emit(SKAC_DIAG_CONFIG_MISSING,42));
     assert(skac_console_get_since(&cursor,rows,8,&dropped)==1 && !dropped);
     assert(rows[0].seq==1 && rows[0].monotonic_ms==42 && rows[0].code==SKAC_DIAG_CONFIG_MISSING);
-    assert(strstr(rows[0].text,"Configuration missing") && cursor==2);
+    assert(strstr(rows[0].text,"No saved access configuration") && cursor==2);
     for (unsigned i=0; i<SKAC_CONSOLE_MAX_LINES+3; ++i)
         assert(skac_console_emit(SKAC_DIAG_INPUT_REJECTED,100+i));
     cursor=1;

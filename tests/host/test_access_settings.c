@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Public synthetic identities/configuration only. No device captures or secrets.
+#include "access_settings.h"
+#include "skac_event_internal.h"
+#include "skac_executor.h"
+#include <assert.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+static access_settings_t settings, copy;
+static skac_access_t core;
+static unsigned writes, publishes;
+static bool level;
+static bool output(void *p, uint8_t index, bool active)
+{
+    (void)p;
+    assert(index == 0);
+    ++writes;
+    level = active;
+    return true;
+}
+static bool publish(void *p, uint16_t ref, skac_event_id_t event, uint64_t rev)
+{
+    (void)p;
+    (void)event;
+    (void)rev;
+    assert(ref == 2);
+    ++publishes;
+    return false;
+}
+static skac_result_t edit(const char *body)
+{
+    cJSON *json = cJSON_Parse(body);
+    assert(json);
+    const char *error = NULL;
+    skac_result_t result = access_settings_edit(&settings, json, &error);
+    assert(error);
+    cJSON_Delete(json);
+    return result;
+}
+static void roundtrip(void)
+{
+    cJSON *json = access_settings_export(&settings);
+    assert(json);
+    char *wire = cJSON_PrintUnformatted(json);
+    cJSON_Delete(json);
+    assert(wire && strlen(wire) < ACCESS_STATE_MAX);
+    json = cJSON_Parse(wire);
+    assert(access_settings_restore(json, SKAC_TARGET_ESP32C3, &copy) == SKAC_OK);
+    assert(copy.revision == settings.revision &&
+           copy.hardware.generation == settings.hardware.generation);
+    assert(copy.core.policy.credential_count == settings.core.policy.credential_count &&
+           copy.core.policy.rule_count == settings.core.policy.rule_count);
+    assert(!memcmp(copy.actions, settings.actions, sizeof(copy.actions)));
+    cJSON_Delete(json);
+    cJSON_free(wire);
+}
+static size_t allocation_count, allocation_failure;
+static void *fail_allocation(size_t size)
+{
+    if (++allocation_count == allocation_failure)
+        return NULL;
+    return malloc(size);
+}
+static void test_export_allocation_failure(void)
+{
+    bool finished = false;
+    for (size_t failure = 1; failure < 2000; failure++) {
+        allocation_count = 0;
+        allocation_failure = failure;
+        cJSON_Hooks hooks = {.malloc_fn = fail_allocation, .free_fn = free};
+        cJSON_InitHooks(&hooks);
+        cJSON *json = access_settings_export(&settings);
+        if (allocation_count < failure) {
+            assert(json);
+            cJSON_Delete(json);
+            finished = true;
+            cJSON_InitHooks(NULL);
+            break;
+        }
+        assert(!json);
+        cJSON_InitHooks(NULL);
+    }
+    assert(finished);
+}
+int main(void)
+{
+    assert(skac_label_valid("José — NFC", 48));
+    assert(!skac_label_valid("\xc0\xaf", 3) && !skac_label_valid("\xed\xa0\x80", 4));
+    access_settings_init(&settings, SKAC_TARGET_ESP32C3);
+    settings.device_count = 2;
+    settings.devices[0] = (access_device_t){.id = UINT64_C(0xc00000000001), .generation = 1};
+    settings.devices[1] = (access_device_t){.id = UINT64_C(0xc00000000002), .generation = 2};
+    assert(edit("{\"op\":\"output\",\"index\":0,\"name\":\"Test "
+                "relay\",\"gpio\":3,\"mode\":\"pulse\",\"active_low\":true,\"pulse_ms\":1000}") ==
+           SKAC_OK);
+    assert(edit("{\"op\":\"action\",\"id\":0,\"name\":\"Open test "
+                "gate\",\"kind\":\"pulse\",\"output\":0}") == SKAC_OK);
+    assert(edit("{\"op\":\"action\",\"id\":0,\"name\":\"Notify\",\"kind\":\"mqtt\",\"topic\":"
+                "\"public/test/access\",\"payload\":\"recognized\"}") == SKAC_OK);
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,"
+                "\"method\":\"Fingerprint\",\"reference\":4,\"name\":\"Public "
+                "finger\",\"enabled\":true,\"actions\":[1,2]}") == SKAC_OK);
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:02\",\"generation\":2,"
+                "\"method\":\"Fingerprint\",\"reference\":4,\"name\":\"Other "
+                "person\",\"enabled\":false,\"actions\":[1]}") == SKAC_OK);
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,"
+                "\"method\":\"Lock\",\"reference\":0,\"name\":\"Test lock "
+                "button\",\"enabled\":true,\"actions\":[1]}") == SKAC_OK);
+    roundtrip();
+    test_export_allocation_failure();
+    assert(skac_access_init(&core, 1, settings.devices[0].id, 1) == SKAC_OK);
+    assert(skac_access_bind_keypad(&core, settings.devices[1].id, 2, 0) == SKAC_OK);
+    assert(skac_access_apply(&core, &settings.core.policy, 1) == SKAC_OK);
+    skac_executor_t executor;
+    assert(skac_executor_init(&executor, 1) == SKAC_OK);
+    const skac_hardware_policy_t hardware = {.target = SKAC_TARGET_ESP32C3,
+                                             .valid_gpio_mask = UINT64_C(0x3fffff),
+                                             .output_gpio_mask = UINT64_C(0x3fffff),
+                                             .module_declared_mask = 8,
+                                             .module_confirmed = true};
+    const skac_action_providers_t providers = {.write_output = output, .enqueue_mqtt = publish};
+    assert(skac_executor_configure(&executor, &settings.hardware, &hardware, core.revision,
+                                   &providers) == SKAC_OK &&
+           !level && writes == 1);
+    assert(skac_executor_arm(&executor) == SKAC_OK);
+    skac_verified_event_t event = {
+        .data = {.id = {1, 1},
+                 .credential = {settings.devices[0].id, 1, SKAC_METHOD_FINGERPRINT, 4},
+                 .kind = SKAC_EVENT_CREDENTIAL,
+                 .session_generation = 1,
+                 .monotonic_ms = 100},
+        .assurance = SKAC_INTERNAL_LIMITED_NATIVE};
+    skac_action_plan_t plan;
+    assert(skac_access_evaluate(&core, &event, &plan) == SKAC_DENY_UNVERIFIED && plan.count == 0);
+    event.assurance = SKAC_INTERNAL_REJECTED;
+    assert(skac_access_evaluate_native(&core, &event, &plan) == SKAC_DENY_UNVERIFIED &&
+           plan.count == 0);
+    event.assurance = SKAC_INTERNAL_UNVERIFIED;
+    assert(skac_access_evaluate_native(&core, &event, &plan) == SKAC_DENY_UNVERIFIED &&
+           plan.count == 0);
+    event.assurance = SKAC_INTERNAL_LIMITED_NATIVE;
+    assert(skac_access_evaluate_native(&core, &event, &plan) == SKAC_DECISION_ALLOW &&
+           plan.count == 2);
+    skac_execution_report_t report;
+    assert(skac_executor_submit(&executor, &plan, 100, &report) == SKAC_OK && level &&
+           publishes == 1 && report.outcomes[1] == SKAC_ACTION_MQTT_DROPPED);
+    assert(skac_access_evaluate_native(&core, &event, &plan) == SKAC_DENY_STALE_EVENT &&
+           plan.count == 0);
+    assert(skac_executor_tick(&executor, 1099) == SKAC_OK && level);
+    assert(skac_executor_tick(&executor, 1100) == SKAC_OK && !level);
+    const unsigned effects = writes;
+    event.data.id.sequence = 2;
+    event.data.monotonic_ms = 1101;
+    event.data.credential.keypad = settings.devices[1].id;
+    event.data.credential.pairing_generation = 2;
+    assert(skac_access_evaluate_native(&core, &event, &plan) == SKAC_DENY_DISABLED_CREDENTIAL &&
+           plan.count == 0 && writes == effects);
+    event.data.id.sequence = 3;
+    event.data.credential.device_reference = 99;
+    assert(skac_access_evaluate_native(&core, &event, &plan) == SKAC_DENY_UNKNOWN_CREDENTIAL &&
+           plan.count == 0 && writes == effects);
+    copy = settings;
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:03\",\"generation\":1,"
+                "\"method\":\"Fingerprint\",\"reference\":4,\"name\":\"Unknown\",\"enabled\":true,"
+                "\"actions\":[1]}") == SKAC_INVALID);
+    settings = copy;
+    assert(edit("{\"op\":\"output\",\"index\":1,\"name\":\"Duplicate\",\"gpio\":3,\"mode\":"
+                "\"pulse\",\"active_low\":false,\"pulse_ms\":1000}") == SKAC_INVALID);
+    settings = copy;
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,"
+                "\"method\":\"Fingerprint\",\"reference\":4,\"name\":\"Bad "
+                "actions\",\"enabled\":true,\"actions\":[1,1]}") == SKAC_CONFLICT);
+    settings = copy;
+    assert(edit("{\"op\":\"action\",\"id\":0,\"name\":\"Invalid "
+                "topic\",\"kind\":\"mqtt\",\"topic\":\"public/#\",\"payload\":\"fixture\"}") ==
+           SKAC_INVALID);
+    settings = copy;
+    assert(edit("{\"op\":\"action\",\"id\":0,\"name\":\"Invalid "
+                "mode\",\"kind\":\"on\",\"output\":0}") == SKAC_CONFLICT);
+    settings = copy;
+    assert(edit("{\"op\":\"delete_action\",\"id\":1}") == SKAC_CONFLICT);
+    settings = copy;
+    assert(edit("{\"op\":\"template\",\"schema\":1,\"target\":\"esp32\",\"outputs\":[]}") ==
+           SKAC_INVALID);
+    settings = copy;
+    assert(edit("{\"op\":\"template\",\"schema\":1,\"target\":\"esp32c3\",\"outputs\":[{\"name\":"
+                "\"Imported "
+                "relay\",\"gpio\":3,\"mode\":\"pulse\",\"active_low\":true,\"pulse_ms\":500}]}") ==
+           SKAC_OK);
+    roundtrip();
+    cJSON *saved = access_settings_export(&settings);
+    assert(saved);
+    const uint32_t previous_revision = settings.revision;
+    assert(edit("{\"op\":\"reset\"}") == SKAC_OK);
+    assert(settings.device_count == 2 && settings.hardware.output_count == 0 &&
+           settings.core.policy.credential_count == 0 && settings.core.policy.action_count == 0 &&
+           settings.revision == previous_revision + 1);
+    cJSON *restore = cJSON_CreateObject();
+    cJSON_AddStringToObject(restore, "op", "restore");
+    cJSON_AddItemToObject(restore, "snapshot", saved);
+    const char *restore_error = NULL;
+    assert(access_settings_edit(&settings, restore, &restore_error) == SKAC_OK);
+    assert(settings.hardware.output_count == 1 && settings.core.policy.credential_count == 2 &&
+           settings.core.policy.action_count == 2 && !settings.core.policy.credentials[0].enabled);
+    cJSON_Delete(restore);
+    roundtrip();
+    cJSON *json = access_settings_export(&settings);
+    cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(json, "schema"), 99);
+    assert(access_settings_restore(json, SKAC_TARGET_ESP32C3, &copy) == SKAC_CORRUPT);
+    cJSON_Delete(json);
+    puts("PASS persistent local settings, scoped credentials/Lock, multiple actions, explicit "
+         "native admission, denied inputs without effects, MQTT failure independent of pulse "
+         "deadline");
+    return 0;
+}

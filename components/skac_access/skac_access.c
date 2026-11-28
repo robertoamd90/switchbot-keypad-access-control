@@ -12,14 +12,7 @@ static bool key_equal(const skac_credential_key_t *a, const skac_credential_key_
     return a->keypad == b->keypad && a->pairing_generation == b->pairing_generation &&
            a->method == b->method && a->device_reference == b->device_reference;
 }
-static bool label_valid(const char *text, size_t cap)
-{
-    const char *end = memchr(text, 0, cap);
-    if (!end || end == text) return false;
-    for (const char *p = text; p < end; ++p)
-        if ((unsigned char)*p < 32 || (unsigned char)*p > 126) return false;
-    return true;
-}
+static bool label_valid(const char *text,size_t cap){return skac_label_valid(text,cap);}
 static const skac_credential_t *credential_by_id(const skac_access_policy_t *p, uint32_t id)
 {
     for (size_t i = 0; i < p->credential_count; ++i)
@@ -192,8 +185,8 @@ static skac_decision_t deny(skac_action_plan_t *out, skac_decision_t reason)
     if (out) out->decision = reason;
     return reason;
 }
-skac_decision_t skac_access_evaluate(skac_access_t *c, const skac_verified_event_t *envelope,
-                                    skac_action_plan_t *out)
+static skac_decision_t evaluate(skac_access_t *c, const skac_verified_event_t *envelope,
+                                    skac_action_plan_t *out, bool native)
 {
     if (!out) return SKAC_DENY_INVALID;
     memset(out, 0, sizeof(*out));
@@ -203,7 +196,8 @@ skac_decision_t skac_access_evaluate(skac_access_t *c, const skac_verified_event
     out->event_id = e->id;
     out->policy_revision = c->revision;
     out->hardware_generation = c->policy.hardware_generation;
-    if (envelope->assurance != SKAC_INTERNAL_AUTHENTICATED_FRESH)
+    if (envelope->assurance != SKAC_INTERNAL_AUTHENTICATED_FRESH &&
+        !(native && envelope->assurance == SKAC_INTERNAL_LIMITED_NATIVE))
         return deny(out, SKAC_DENY_UNVERIFIED);
     if (!e->id.boot || !e->id.sequence || !e->session_generation ||
         (e->kind != SKAC_EVENT_CREDENTIAL && e->kind != SKAC_EVENT_LOCK) ||
@@ -258,3 +252,8 @@ skac_decision_t skac_access_evaluate(skac_access_t *c, const skac_verified_event
     }
     return deny(out, out->count ? SKAC_DECISION_ALLOW : SKAC_DENY_NO_RULE);
 }
+
+skac_decision_t skac_access_evaluate(skac_access_t *c,const skac_verified_event_t *event,skac_action_plan_t *out)
+{return evaluate(c,event,out,false);}
+skac_decision_t skac_access_evaluate_native(skac_access_t *c,const skac_verified_event_t *event,skac_action_plan_t *out)
+{return evaluate(c,event,out,true);}
