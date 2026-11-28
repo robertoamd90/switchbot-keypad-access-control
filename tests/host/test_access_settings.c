@@ -209,6 +209,41 @@ int main(void)
     cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(json, "schema"), 99);
     assert(access_settings_restore(json, SKAC_TARGET_ESP32C3, &copy) == SKAC_CORRUPT);
     cJSON_Delete(json);
+    // Native removal is source-scoped, frees capacity, preserves shared outputs/actions,
+    // and does not allow an old access export to restore a removed association.
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:02\",\"generation\":2,\"method\":\"Lock\",\"reference\":0,\"name\":\"Other lock button\",\"enabled\":true,\"actions\":[2]}")==SKAC_OK);
+    copy=settings;
+    const uint32_t before_forget=settings.revision;
+    assert(access_settings_forget(&settings,UINT64_C(0xc00000000001))==SKAC_OK);
+    assert(settings.revision==before_forget+1 && settings.device_count==1);
+    assert(settings.devices[0].id==UINT64_C(0xc00000000002));
+    assert(settings.hardware.output_count==copy.hardware.output_count);
+    assert(settings.core.policy.action_count==copy.core.policy.action_count);
+    assert(!memcmp(settings.actions,copy.actions,sizeof(settings.actions)));
+    for(size_t i=0;i<settings.core.policy.credential_count;i++)assert(settings.core.policy.credentials[i].key.keypad!=UINT64_C(0xc00000000001));
+    for(size_t i=0;i<settings.core.policy.rule_count;i++)assert(settings.core.policy.rules[i].keypad!=UINT64_C(0xc00000000001));
+    assert(access_settings_validate(&settings)==SKAC_OK);
+    cJSON *remaining=access_settings_export(&settings);assert(remaining);
+    const cJSON *entries=cJSON_GetObjectItemCaseSensitive(remaining,"credentials"),*entry=NULL;
+    bool kept_lock=false;
+    cJSON_ArrayForEach(entry,entries)if(!strcmp(cJSON_GetObjectItemCaseSensitive(entry,"method")->valuestring,"Lock")) {
+        assert(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(entry,"enabled")));
+        assert(!strcmp(cJSON_GetObjectItemCaseSensitive(entry,"name")->valuestring,"Other lock button"));
+        assert(cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(entry,"actions"),0)->valuedouble==2);kept_lock=true;
+    }
+    assert(kept_lock);cJSON_Delete(remaining);
+
+    cJSON *old=access_settings_export(&copy),*request=cJSON_CreateObject();
+    cJSON_AddStringToObject(request,"op","restore");cJSON_AddItemToObject(request,"snapshot",old);
+    const char *error=NULL;assert(access_settings_edit(&settings,request,&error)!=SKAC_OK);cJSON_Delete(request);
+    settings=copy;
+    assert(access_settings_forget(&settings,UINT64_C(0xc00000000002))==SKAC_OK);
+    assert(settings.device_count==1 && settings.devices[0].id==UINT64_C(0xc00000000001));
+    assert(settings.core.policy.credential_count>=1 && settings.core.policy.rule_count>=1);
+    roundtrip();
+    assert(access_settings_forget(&settings,UINT64_C(0xc00000000001))==SKAC_OK);
+    assert(settings.device_count==0 && settings.core.policy.credential_count==0 && settings.core.policy.rule_count==0);
+    roundtrip();
     puts("PASS persistent local settings, scoped credentials/Lock, multiple actions, explicit "
          "native admission, denied inputs without effects, MQTT failure independent of pulse "
          "deadline");

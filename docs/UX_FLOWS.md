@@ -18,6 +18,14 @@ Select a row to name it and assign one or more actions in an editor on this same
 
 Put the enhanced-fingerprint warning beside fingerprint-to-action assignment: "With enhanced fingerprint recognition, one finger can produce two IDs. Detect both IDs and assign them to the same action or actions." This belongs to credential/action configuration, not the keypad association wizard or a generic Activity notice. No mandatory grouping or extra cloud metadata integration.
 
+## Hardware template
+
+Actions → Hardware template is a multiline editable JSON text field. Users can paste, modify, load current settings and copy the text. Apply validates schema, target, capabilities and conflicts; it does not read files. Invalid input and revision conflicts retain the draft. Successful application stops outputs and disables affected GPIO assignments for review. Do not claim Tasmota schema compatibility.
+
+## Removing a keypad
+
+The individual keypad page offers Remove keypad with confirmation naming the device and MAC. Remove only the controller association, its local names/credential and Lock mappings, and its RAM history. Shared actions, GPIO definitions, other keypads, network settings and physical keypad credentials/account membership remain. Stop active relay outputs before committing the mapping change. A failed multi-store change reports an error and supports retry; mappings may already have been revoked. Reassociation uses a persisted increasing generation, including after removal of the last keypad.
+
 ## Dedicated association page
 
 Account → select an account-matched nearby keypad → association progress → real event test → open the new keypad's page. Show friendly name plus secondary MAC. Keep the existing account membership checks and available cryptographic verification. This wizard associates hardware; it does not assign credential actions.

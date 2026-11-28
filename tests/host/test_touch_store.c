@@ -28,6 +28,13 @@ int main(void)
     assert(touch_devices_encode(&decoded,wire,sizeof(wire),&length)==SKAC_OK);
     assert(touch_devices_decode(wire,length,&source)==SKAC_OK&&!memcmp(source.records[0].key,legacy+8,16));
     legacy[24]=0;assert(touch_devices_legacy(legacy,28,NULL,&decoded)==SKAC_CORRUPT&&decoded.count==0);
+    // Removing the last association still writes an authoritative new-format
+    // empty table, rather than making the loader fall back to a legacy key.
+    memset(&source,0,sizeof(source));
+    assert(touch_devices_encode(&source,wire,sizeof(wire),&length)==SKAC_OK && length==12);
+    memset(&decoded,0xa5,sizeof(decoded));
+    assert(touch_devices_decode(wire,length,&decoded)==SKAC_OK && decoded.count==0);
+    for(size_t i=0;i<sizeof(decoded.records);i++)assert(((const unsigned char*)decoded.records)[i]==0);
     puts("PASS multi-keypad private settings: independent keys, legacy preservation, CRC/bounds/duplicates, no real data");
     return 0;
 }

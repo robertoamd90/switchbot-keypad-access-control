@@ -10,6 +10,8 @@ esp_err_t touch_manager_scan(void);
 esp_err_t touch_manager_login(const char *email, const char *password);
 esp_err_t touch_manager_logout(void);
 esp_err_t touch_manager_pair(const char *address);
+// Remove this controller's association only; does not erase physical credentials.
+esp_err_t touch_manager_remove(const char *address, uint32_t generation);
 // Snapshots expose device names/MAC, status and normalized references,
 // never communication keys, nonces, frames, account passwords or tokens.
 cJSON *touch_manager_export(void);

@@ -429,6 +429,18 @@ static esp_err_t handle(httpd_req_t *req)
         }
     } else if (!strcmp(req->uri,"/api/keypad/logout")) {
         result=touch_manager_logout();
+    } else if (!strcmp(req->uri,"/api/keypad/remove")) {
+        const cJSON *address=cJSON_GetObjectItemCaseSensitive(o,"device_id"),
+                    *generation=cJSON_GetObjectItemCaseSensitive(o,"generation");
+        if(!cJSON_IsString(address) || !cJSON_IsNumber(generation) ||
+           generation->valuedouble<1 || generation->valuedouble>UINT32_MAX ||
+           generation->valuedouble!=(double)(uint32_t)generation->valuedouble) {
+            wipe_json(o);return send_error(req,"Choose an associated keypad and refresh its current details");
+        }
+        result=touch_manager_remove(address->valuestring,(uint32_t)generation->valuedouble);
+        if(result!=ESP_OK) {
+            wipe_json(o);return send_error(req,"Could not finish removing this keypad. Refresh and retry after setup or firmware update finishes; its action assignments may already have been cleared.");
+        }
     } else if (!strcmp(req->uri,"/api/ap/config")) {
         cJSON *on=cJSON_GetObjectItemCaseSensitive(o,"enabled"), *ssid=cJSON_GetObjectItemCaseSensitive(o,"ssid"),
               *pass=cJSON_GetObjectItemCaseSensitive(o,"password"), *confirm=cJSON_GetObjectItemCaseSensitive(o,"password_confirmation");
@@ -518,10 +530,10 @@ esp_err_t web_manager_start(void)
     httpd_handle_t server=NULL;
     httpd_config_t config=HTTPD_DEFAULT_CONFIG(); config.stack_size=8192;
     config.max_open_sockets=4; config.recv_wait_timeout=5; config.send_wait_timeout=5;
-    config.max_uri_handlers=28;
+    config.max_uri_handlers=32;
     esp_err_t err=httpd_start(&server,&config); if (err!=ESP_OK) return err;
     static const char *get[]={"/","/wifi-handoff","/api/status","/api/wifi/config","/api/wifi/scan","/api/ap/config","/api/auth/config","/api/keypad","/api/access","/api/mqtt/config","/api/system","/api/console/stream","/api/access/config"};
-    static const char *post[]={"/api/system/update","/api/access","/api/mqtt/config","/api/auth/config","/api/wifi/connect","/api/wifi/clear","/api/keypad/scan","/api/keypad/pair","/api/keypad/account","/api/keypad/logout","/api/ap/handoff/complete","/api/ap/config","/api/ap/start","/api/ap/stop"};
+    static const char *post[]={"/api/system/update","/api/access","/api/mqtt/config","/api/auth/config","/api/wifi/connect","/api/wifi/clear","/api/keypad/scan","/api/keypad/pair","/api/keypad/account","/api/keypad/logout","/api/keypad/remove","/api/ap/handoff/complete","/api/ap/config","/api/ap/start","/api/ap/stop"};
     for (size_t i=0;i<sizeof(get)/sizeof(get[0]);++i) {
         httpd_uri_t route={.uri=get[i],.method=HTTP_GET,.handler=handle};
         err=httpd_register_uri_handler(server,&route); if (err!=ESP_OK) break;

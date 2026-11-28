@@ -162,6 +162,12 @@ static esp_err_t persist(const access_settings_t *settings)
 static void process(input_t input)
 {
     xSemaphoreTake(app.mutex, portMAX_DELAY);
+    // Reject queued pre-edit/pre-removal events before they can recreate a binding.
+    if (input.revision != app.settings.revision) {
+        __atomic_fetch_add(&app.dropped, 1, __ATOMIC_RELAXED);
+        xSemaphoreGive(app.mutex);
+        return;
+    }
     size_t slot = app.settings.device_count;
     for (size_t i = 0; i < app.settings.device_count; i++)
         if (app.settings.devices[i].id == input.keypad) {
@@ -457,7 +463,7 @@ cJSON *access_manager_export(void)
                             (double)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     return root;
 }
-esp_err_t access_manager_edit(const cJSON *command, const char **error)
+static esp_err_t change_settings(const cJSON *command, const char **error, uint64_t forgotten)
 {
     *error = "Access configuration unavailable";
     if (!app.ready)
@@ -476,12 +482,13 @@ esp_err_t access_manager_edit(const cJSON *command, const char **error)
     const uint32_t expected = app.settings.revision;
     xSemaphoreGive(app.mutex);
     const cJSON *revision = cJSON_GetObjectItemCaseSensitive(command, "revision");
-    if (!cJSON_IsNumber(revision) || revision->valuedouble != expected) {
+    if (!forgotten && (!cJSON_IsNumber(revision) || revision->valuedouble != expected)) {
         *error = "Configuration changed. Refresh and try again.";
         result = ESP_ERR_INVALID_STATE;
         goto done;
     }
-    if (access_settings_edit(candidate, command, error) != SKAC_OK) {
+    if ((forgotten ? access_settings_forget(candidate, forgotten)
+                   : access_settings_edit(candidate, command, error)) != SKAC_OK) {
         result = ESP_ERR_INVALID_ARG;
         goto done;
     }
@@ -503,7 +510,8 @@ esp_err_t access_manager_edit(const cJSON *command, const char **error)
         *candidate = app.settings;
         result = ESP_ERR_INVALID_STATE;
         *error = "Keypad association changed during save. Refresh and retry.";
-    } else if (apply_settings(candidate) != SKAC_OK) {
+    } else if ((forgotten && skac_executor_disarm(&app.executor) != SKAC_OK) ||
+               apply_settings(candidate) != SKAC_OK) {
         *candidate = app.settings;
         result = ESP_FAIL;
         *error = "Output initialization failed; check wiring and device fault status.";
@@ -512,6 +520,18 @@ esp_err_t access_manager_edit(const cJSON *command, const char **error)
         if (cJSON_IsString(operation) && !strcmp(operation->valuestring, "reset")) {
             app.observed_count = 0;
             app.history_count = 0;
+        }
+        if (forgotten) {
+            for (size_t i = 0; i < app.observed_count;)
+                if (app.observed[i].input.keypad == forgotten) {
+                    memmove(&app.observed[i], &app.observed[i + 1],
+                            (--app.observed_count - i) * sizeof(app.observed[0]));
+                } else ++i;
+            for (size_t i = 0; i < app.history_count;)
+                if (app.history[i].input.keypad == forgotten) {
+                    memmove(&app.history[i], &app.history[i + 1],
+                            (--app.history_count - i) * sizeof(app.history[0]));
+                } else ++i;
         }
         app.storage_error = false;
         result = ESP_OK;
@@ -528,6 +548,21 @@ done:
     free(candidate);
     xSemaphoreGive(app.edits);
     return result;
+}
+
+esp_err_t access_manager_edit(const cJSON *command, const char **error)
+{
+    return change_settings(command, error, 0);
+}
+
+esp_err_t access_manager_forget_keypad(const uint8_t mac[6])
+{
+    if (!mac) return ESP_ERR_INVALID_ARG;
+    uint64_t id = 0;
+    for (int i = 5; i >= 0; --i) id = (id << 8) | mac[i];
+    if (!id) return ESP_ERR_INVALID_ARG;
+    const char *error = NULL;
+    return change_settings(NULL, &error, id);
 }
 
 esp_err_t access_manager_pause_outputs(bool paused)

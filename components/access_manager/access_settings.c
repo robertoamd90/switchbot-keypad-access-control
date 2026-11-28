@@ -139,6 +139,47 @@ static void remove_rule(access_settings_t *s, uint32_t id)
             break;
         }
 }
+skac_result_t access_settings_forget(access_settings_t *s, uint64_t keypad)
+{
+    if (!s || !keypad || s->revision >= UINT32_MAX - 1)
+        return SKAC_INVALID;
+    // Rules must be removed before their referenced credentials are compacted.
+    for (size_t i = 0; i < s->core.policy.rule_count;) {
+        const skac_rule_t *rule = &s->core.policy.rules[i];
+        bool affected = rule->event_kind == SKAC_EVENT_LOCK && rule->keypad == keypad;
+        for (size_t j = 0; j < s->core.policy.credential_count; j++)
+            if (s->core.policy.credentials[j].id == rule->credential_id &&
+                s->core.policy.credentials[j].key.keypad == keypad)
+                affected = true;
+        if (affected) remove_rule(s, rule->id); else ++i;
+    }
+    for (size_t i = 0; i < s->core.policy.credential_count;)
+        if (s->core.policy.credentials[i].key.keypad == keypad) {
+            memmove(&s->core.policy.credentials[i], &s->core.policy.credentials[i + 1],
+                    (s->core.policy.credential_count - i - 1) * sizeof(skac_credential_t));
+            memset(&s->core.policy.credentials[--s->core.policy.credential_count], 0,
+                   sizeof(skac_credential_t));
+        } else ++i;
+    for (size_t i = 0; i < s->device_count; i++)
+        if (s->devices[i].id == keypad) {
+            memmove(&s->devices[i], &s->devices[i + 1],
+                    (s->device_count - i - 1) * sizeof(access_device_t));
+            memset(&s->devices[--s->device_count], 0, sizeof(access_device_t));
+            break;
+        }
+    // Lock rule IDs are encoded by device slot. Preserve the remaining
+    // keypads' mappings when compacting the device table.
+    for (size_t i = 0; i < s->core.policy.rule_count; i++) {
+        skac_rule_t *rule = &s->core.policy.rules[i];
+        if (rule->event_kind == SKAC_EVENT_LOCK)
+            for (size_t j = 0; j < s->device_count; j++)
+                if (s->devices[j].id == rule->keypad)
+                    rule->id = UINT32_C(0x80000000) + (uint32_t)j;
+    }
+    const skac_result_t result = access_settings_validate(s);
+    if (result == SKAC_OK) ++s->revision;
+    return result;
+}
 static void invalidate_gpio_assignments(access_settings_t *s, int output_index)
 {
     for (size_t i = 0; i < s->core.policy.rule_count; i++) {

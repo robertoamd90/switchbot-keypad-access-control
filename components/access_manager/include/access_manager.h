@@ -9,6 +9,8 @@ void access_manager_event(const uint8_t mac[6], uint32_t generation, unsigned me
                           uint32_t reference);
 cJSON *access_manager_export(void);
 esp_err_t access_manager_edit(const cJSON *, const char **error);
+// Internal lifecycle operation, not an event injection or public policy command.
+esp_err_t access_manager_forget_keypad(const uint8_t mac[6]);
 
 // Explicit administrator-initiated update maintenance: safe inactive outputs.
 esp_err_t access_manager_pause_outputs(bool paused);

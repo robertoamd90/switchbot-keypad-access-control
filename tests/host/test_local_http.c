@@ -16,7 +16,7 @@ const uint8_t fake_html_start[] asm("_binary_index_html_start")="html";
 const uint8_t fake_html_end[] asm("_binary_index_html_end")="";
 const uint8_t handoff_start[] asm("_binary_wifi_handoff_html_start")="html";
 const uint8_t handoff_end[] asm("_binary_wifi_handoff_html_end")="";
-static httpd_uri_t routes[28];static size_t count;
+static httpd_uri_t routes[32];static size_t count;
 static esp_err_t (*not_found)(httpd_req_t *,httpd_err_code_t);
 esp_err_t httpd_register_err_handler(httpd_handle_t h,httpd_err_code_t e,esp_err_t (*handler)(httpd_req_t *,httpd_err_code_t)){(void)h;assert(e==HTTPD_404_NOT_FOUND);not_found=handler;return ESP_OK;}
 cJSON *access_manager_config_export(void){return cJSON_CreateObject();}
@@ -27,7 +27,9 @@ mqtt_status_t mqtt_get_status(void){return MQTT_STATUS_NOT_CONFIG;}
 const char *mqtt_status_str(mqtt_status_t status){(void)status;return "not config";}
 esp_err_t mqtt_disconnect(void){return ESP_OK;}
 esp_err_t mqtt_connect_api(const char *host,uint32_t port,const char *user,const char *pass,bool tls,bool provided){(void)host;(void)port;(void)user;(void)pass;(void)tls;(void)provided;return ESP_OK;}
-static unsigned pair_requests;
+static unsigned pair_requests,remove_requests;
+static esp_err_t remove_result=ESP_OK;
+esp_err_t touch_manager_remove(const char *address,uint32_t generation){assert(!strcmp(address,"AA:BB:CC:DD:EE:FF")&&generation==7);++remove_requests;return remove_result;}
 esp_err_t touch_manager_scan(void){return ESP_OK;}
 esp_err_t touch_manager_login(const char *email,const char *password){assert(!strcmp(email,"fixture@example.invalid")&&!strcmp(password,"public-fixture"));return ESP_OK;}
 esp_err_t touch_manager_logout(void){return ESP_OK;}
@@ -38,7 +40,7 @@ static esp_err_t scan_result=ESP_OK;
 static bool empty_scan;
 esp_err_t httpd_start(httpd_handle_t *h,const httpd_config_t *c){assert(c->max_open_sockets==4);*h=routes;return ESP_OK;}
 esp_err_t httpd_stop(httpd_handle_t h){(void)h;return ESP_OK;}
-esp_err_t httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *r){(void)h;assert(count<28);routes[count++]=*r;return ESP_OK;}
+esp_err_t httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *r){(void)h;assert(count<32);routes[count++]=*r;return ESP_OK;}
 static const char *header(httpd_req_t *r,const char *name){if(!strcmp(name,"Authorization"))return r->authorization;if(!strcmp(name,"Origin"))return r->origin;if(!strcmp(name,"Host"))return r->host;if(!strcmp(name,"Content-Type"))return r->type;return NULL;}
 size_t httpd_req_get_hdr_value_len(httpd_req_t *r,const char *n){const char *v=header(r,n);return v?strlen(v):0;}
 esp_err_t httpd_req_get_hdr_value_str(httpd_req_t *r,const char *n,char *out,size_t cap){const char *v=header(r,n);if(!v||strlen(v)>=cap)return ESP_FAIL;memcpy(out,v,strlen(v)+1);return ESP_OK;}
@@ -74,7 +76,7 @@ cJSON *wifi_config_export(wifi_export_view_t v){(void)v;return cJSON_CreateObjec
 static httpd_req_t request(const char *uri,httpd_method_t method,const char *body,bool auth,const char *origin,const char *type){httpd_req_t r={.uri=uri,.method=method,.body=body,.content_len=body?strlen(body):0,.status=200,.authorization=auth?"Basic dXNlcjpwYXNzd29yZA==":NULL,.origin=origin,.host="192.168.4.1",.type=type};for(size_t i=0;i<count;++i)if(!strcmp(routes[i].uri,uri)&&routes[i].method==method){assert(routes[i].handler(&r)==ESP_OK);return r;}assert(false);return r;}
 int main(void)
 {
-    assert(web_manager_start()==ESP_OK&&count==27);
+    assert(web_manager_start()==ESP_OK&&count==28);
     httpd_req_t portal={.uri="/generate_204",.method=HTTP_GET};assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==302);
     portal.uri="/api/missing";assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==404);
     httpd_req_t r=request("/api/status",HTTP_GET,NULL,false,NULL,NULL);
@@ -86,6 +88,12 @@ int main(void)
     r=request("/api/keypad/pair",HTTP_POST,pair,false,"http://attacker","application/json"); assert(r.status==400&&!pair_requests);
     r=request("/api/keypad/pair",HTTP_POST,pair,false,"http://192.168.4.1","application/json");
     assert(r.status==200&&pair_requests==1&&!strstr(r.response,"public-fixture"));
+    const char *remove="{\"device_id\":\"AA:BB:CC:DD:EE:FF\",\"generation\":7}";
+    r=request("/api/keypad/remove",HTTP_POST,"{}",false,NULL,"application/json");assert(r.status==400&&!remove_requests);
+    r=request("/api/keypad/remove",HTTP_POST,"{\"device_id\":\"AA:BB:CC:DD:EE:FF\",\"generation\":1.5}",false,NULL,"application/json");assert(r.status==400&&!remove_requests);
+    r=request("/api/keypad/remove",HTTP_POST,remove,false,"http://attacker","application/json");assert(r.status==400&&!remove_requests);
+    r=request("/api/keypad/remove",HTTP_POST,remove,false,"http://192.168.4.1","application/json");assert(r.status==200&&remove_requests==1);
+    remove_result=ESP_FAIL;r=request("/api/keypad/remove",HTTP_POST,remove,false,NULL,"application/json");assert(r.status==400&&remove_requests==2);remove_result=ESP_OK;
     r=request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);assert(r.status==200&&scan_calls==1&&strstr(r.response,"public-fixture"));
     empty_scan=true;r=request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);assert(r.status==200&&!strcmp(r.response,"[]"));
     scan_result=ESP_ERR_INVALID_STATE;r=request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);assert(r.status==409);
@@ -116,5 +124,6 @@ int main(void)
     r=request("/api/status",HTTP_GET,NULL,false,NULL,NULL);assert(r.status==200);
     char large[600];memset(large,'x',sizeof(large)-1);large[599]=0;
     r=request("/api/wifi/connect",HTTP_POST,large,false,NULL,"application/json");assert(r.status==400&&saves==1);
+    fresh=false;r=request("/api/keypad/remove",HTTP_POST,remove,false,NULL,"application/json");assert(r.status==401&&remove_requests==2);
     puts("optional auth/confirmation/disable/HTTP policy passed (SDK mocks)");
 }
