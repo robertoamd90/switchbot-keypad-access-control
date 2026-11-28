@@ -61,15 +61,15 @@ static skac_method_t core_method(unsigned method)
            : method == 3 ? SKAC_METHOD_FINGERPRINT
                          : SKAC_METHOD_NONE;
 }
-static skac_hardware_policy_t hardware_policy(const skac_config_t *config)
+static skac_hardware_policy_t hardware_policy(const access_settings_t *settings)
 {
-    uint64_t pins = 0;
-    for (size_t i = 0; i < config->output_count; i++)
-        if (config->outputs[i].gpio >= 0 && config->outputs[i].gpio < 64)
-            pins |= UINT64_C(1) << (unsigned)config->outputs[i].gpio;
-    // Explicit runtime assignments declare module-exposed pins; reserved SoC
-    // pins remain rejected. UI documents board wiring/pre-boot limitations.
-    return skac_hardware_native_policy(pins, 0, true);
+    return skac_hardware_native_policy(settings->board.gpio, settings->board.reserved_gpio,
+                                       settings->board.configured);
+}
+static bool board_capable(const access_settings_t *settings)
+{
+    const skac_hardware_policy_t policy=hardware_policy(settings);
+    return !((settings->board.gpio|settings->board.reserved_gpio)&~policy.valid_gpio_mask);
 }
 static bool write_output(void *context, uint8_t index, bool active)
 {
@@ -105,8 +105,8 @@ static const skac_action_providers_t providers = {.write_output = write_output,
 // Caller holds mutex; local owner serializes executor changes/ticks/submissions.
 static skac_result_t apply_settings(const access_settings_t *candidate)
 {
-    skac_hardware_policy_t hardware = hardware_policy(&candidate->hardware);
-    if (access_settings_validate(candidate) != SKAC_OK ||
+    skac_hardware_policy_t hardware = hardware_policy(candidate);
+    if (access_settings_validate(candidate) != SKAC_OK || !board_capable(candidate) ||
         skac_hardware_validate(&candidate->hardware, &hardware, NULL) != SKAC_OK)
         return SKAC_INVALID;
     const bool changed =
@@ -442,7 +442,7 @@ cJSON *access_manager_export(void)
     cJSON_AddBoolToObject(root, "storage_error", storage);
     cJSON_AddNumberToObject(root, "dropped", dropped);
     cJSON_AddStringToObject(root, "mqtt_status", mqtt_status_str(mqtt_get_status()));
-    skac_hardware_policy_t policy = skac_hardware_native_policy(0, 0, true);
+    skac_hardware_policy_t policy = hardware_policy(snapshot);
     cJSON *pins = cJSON_AddArrayToObject(root, "available_gpio");
     for (unsigned pin = 0; pin < 64; pin++)
         if (policy.output_gpio_mask & (UINT64_C(1) << pin)) {
@@ -452,7 +452,6 @@ cJSON *access_manager_export(void)
             test.output_count = 1;
             test.outputs[0] = (skac_output_t){
                 .gpio = (int8_t)pin, .mode = SKAC_OUTPUT_PULSE, .pulse_ms = 1000, .name = "Probe"};
-            policy.module_declared_mask = UINT64_C(1) << pin;
             if (skac_hardware_validate(&test, &policy, NULL) == SKAC_OK)
                 cJSON_AddItemToArray(pins, cJSON_CreateNumber(pin));
         }
@@ -492,9 +491,9 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
         result = ESP_ERR_INVALID_ARG;
         goto done;
     }
-    skac_hardware_policy_t hardware = hardware_policy(&candidate->hardware);
+    skac_hardware_policy_t hardware = hardware_policy(candidate);
     skac_pin_error_t pin;
-    if (skac_hardware_validate(&candidate->hardware, &hardware, &pin) != SKAC_OK) {
+    if (!board_capable(candidate) || skac_hardware_validate(&candidate->hardware, &hardware, &pin) != SKAC_OK) {
         *error = "GPIO is reserved, unavailable or conflicting. Check your module wiring.";
         result = ESP_ERR_INVALID_ARG;
         goto done;

@@ -20,7 +20,7 @@ Put the enhanced-fingerprint warning beside fingerprint-to-action assignment: "W
 
 ## Hardware template
 
-Actions → Hardware template is a multiline editable JSON text field. Users can paste, modify, load current settings and copy the text. Apply validates schema, target, capabilities and conflicts; it does not read files. Invalid input and revision conflicts retain the draft. Successful application stops outputs and disables affected GPIO assignments for review. Do not claim Tasmota schema compatibility.
+Hardware → Board template is a multiline editable JSON text field describing board name, target, exposed pins and reserved pins (schema 2), with no output/actions/pulse fields. Hardware separately configures logical output wiring. Actions selects these named outputs without GPIO selection. Pin choices are constrained by the applied board and chip; no board template means no relay pin choices. Users can paste, modify, load current settings and copy the text. Apply validates schema, target, capabilities and conflicts; it does not read files. Invalid input and revision conflicts retain the draft. Successful application stops outputs and disables affected GPIO assignments for review. Do not claim Tasmota schema compatibility.
 
 ## Removing a keypad
 

@@ -52,6 +52,8 @@ static void roundtrip(void)
     assert(copy.core.policy.credential_count == settings.core.policy.credential_count &&
            copy.core.policy.rule_count == settings.core.policy.rule_count);
     assert(!memcmp(copy.actions, settings.actions, sizeof(copy.actions)));
+    assert(copy.device_count==settings.device_count);
+    for(size_t i=0;i<settings.device_count;i++){assert(copy.devices[i].id==settings.devices[i].id && copy.devices[i].generation==settings.devices[i].generation);assert(!strcmp(copy.devices[i].lock_name,settings.devices[i].lock_name));}
     cJSON_Delete(json);
     cJSON_free(wire);
 }
@@ -88,6 +90,11 @@ int main(void)
     assert(skac_label_valid("José — NFC", 48));
     assert(!skac_label_valid("\xc0\xaf", 3) && !skac_label_valid("\xed\xa0\x80", 4));
     access_settings_init(&settings, SKAC_TARGET_ESP32C3);
+    // Generic firmware has no assumed board pins, even on a known chip.
+    copy=settings;
+    assert(edit("{\"op\":\"output\",\"index\":0,\"name\":\"No board\",\"gpio\":3,\"mode\":\"pulse\",\"active_low\":false,\"pulse_ms\":1000}")!=SKAC_OK);
+    settings=copy;
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Public board A\",\"gpio\":[0,1,3,10],\"reserved_gpio\":[1]}")==SKAC_OK);
     settings.device_count = 2;
     settings.devices[0] = (access_device_t){.id = UINT64_C(0xc00000000001), .generation = 1};
     settings.devices[1] = (access_device_t){.id = UINT64_C(0xc00000000002), .generation = 2};
@@ -181,14 +188,28 @@ int main(void)
     settings = copy;
     assert(edit("{\"op\":\"delete_action\",\"id\":1}") == SKAC_CONFLICT);
     settings = copy;
-    assert(edit("{\"op\":\"template\",\"schema\":1,\"target\":\"esp32\",\"outputs\":[]}") ==
-           SKAC_INVALID);
-    settings = copy;
-    assert(edit("{\"op\":\"template\",\"schema\":1,\"target\":\"esp32c3\",\"outputs\":[{\"name\":"
-                "\"Imported "
-                "relay\",\"gpio\":3,\"mode\":\"pulse\",\"active_low\":true,\"pulse_ms\":500}]}") ==
-           SKAC_OK);
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32\",\"name\":\"Wrong chip\",\"gpio\":[3],\"reserved_gpio\":[]}")==SKAC_INVALID);
+    settings=copy;
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Duplicate pin\",\"gpio\":[3,3],\"reserved_gpio\":[]}")==SKAC_INVALID);
+    settings=copy;
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Excluded assigned pin\",\"gpio\":[0,1],\"reserved_gpio\":[]}")==SKAC_CONFLICT);
+    settings=copy;
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Reserved assigned pin\",\"gpio\":[3],\"reserved_gpio\":[3]}")==SKAC_CONFLICT);
+    settings=copy;
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Action in board\",\"gpio\":[3],\"reserved_gpio\":[],\"outputs\":[]}")==SKAC_INVALID);
+    settings=copy;
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Public board B\",\"gpio\":[3,10],\"reserved_gpio\":[]}")==SKAC_OK);
+    assert(settings.hardware.output_count==1 && settings.hardware.outputs[0].pulse_ms==1000);
+    assert(settings.core.policy.action_count==copy.core.policy.action_count);
+    assert(settings.board.gpio==((UINT64_C(1)<<3)|(UINT64_C(1)<<10)));
     roundtrip();
+    cJSON *legacy=access_settings_export(&settings);assert(legacy);
+    cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(legacy,"schema"),1);
+    cJSON_DeleteItemFromObjectCaseSensitive(legacy,"board");
+    assert(access_settings_restore(legacy,SKAC_TARGET_ESP32C3,&copy)==SKAC_OK);
+    assert(copy.board.configured && copy.board.gpio==(UINT64_C(1)<<3));
+    assert(copy.hardware.output_count==1 && copy.core.policy.credential_count==settings.core.policy.credential_count);
+    cJSON_Delete(legacy);
     cJSON *saved = access_settings_export(&settings);
     assert(saved);
     const uint32_t previous_revision = settings.revision;

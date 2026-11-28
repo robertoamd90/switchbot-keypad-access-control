@@ -29,3 +29,5 @@ GPL-3.0-only for SKAC-authored/authorized compatible material. Extensive audited
 ## Required interaction baseline
 
 BBB is the functional UI baseline: organized navigation/status/cards, network search and selection, AP controls/settings, theme and optional administration. Normal association is guided like the reference workflow: connect account, show nearby account keypads by friendly name with model/family and MAC, select, display actual progress/errors and test a credential. No manual MAC entry is required. These are required usability behaviors, not optional polish; implementing incrementally does not remove other accepted V1 capabilities.
+
+Accepted hardware clarification (ADR-028): board templates declare board name/target/exposed GPIO/board reservations at runtime and contain no actions/timing. Logical output wiring belongs to Hardware; actions select logical output names. Firmware binaries are per SoC/layout, shared by compatible boards; no single binary is promised across different SoC architectures. Board templates restrict available pins and cannot override chip electrical/peripheral reservations.

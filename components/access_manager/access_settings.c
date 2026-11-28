@@ -76,6 +76,59 @@ static const access_device_t *device(const access_settings_t *s, uint64_t id, ui
             return &s->devices[i];
     return NULL;
 }
+static bool gpio_mask(const cJSON *array, uint64_t *mask)
+{
+    if (!cJSON_IsArray(array) || cJSON_GetArraySize(array)>64) return false;
+    *mask=0;
+    const cJSON *pin;
+    cJSON_ArrayForEach(pin,array) {
+        if (!cJSON_IsNumber(pin) || !isfinite(pin->valuedouble) ||
+            pin->valuedouble<0 || pin->valuedouble>63 || floor(pin->valuedouble)!=pin->valuedouble)
+            return false;
+        const uint64_t bit=UINT64_C(1)<<(unsigned)pin->valuedouble;
+        if (*mask&bit) return false;
+        *mask|=bit;
+    }
+    return true;
+}
+static bool board_read(const cJSON *o, skac_target_t target, access_board_t *board)
+{
+    uint32_t schema;
+    const cJSON *chip=field(o,"target");
+    const char *expected=target==SKAC_TARGET_ESP32?"esp32":"esp32c3";
+    memset(board,0,sizeof(*board));
+    const cJSON *member;
+    cJSON_ArrayForEach(member,o) {
+        const char *key=member->string;
+        if (!key || (strcmp(key,"schema") && strcmp(key,"target") && strcmp(key,"name") &&
+            strcmp(key,"gpio") && strcmp(key,"reserved_gpio") && strcmp(key,"op") && strcmp(key,"revision")))return false;
+    }
+    if (!number(o,"schema",2,&schema) || schema!=2 || !cJSON_IsString(chip) ||
+        strcmp(chip->valuestring,expected) || !text(o,"name",board->name,sizeof(board->name),true) ||
+        !gpio_mask(field(o,"gpio"),&board->gpio) ||
+        !gpio_mask(field(o,"reserved_gpio"),&board->reserved_gpio) ||
+        field(o,"outputs") || field(o,"actions")) return false;
+    board->configured=true;
+    return true;
+}
+cJSON *access_board_export(const access_settings_t *s)
+{
+    if (!s->board.configured) return cJSON_CreateNull();
+    cJSON *o=cJSON_CreateObject();
+    if (!o) return NULL;
+    if (!cJSON_AddNumberToObject(o,"schema",2) ||
+        !cJSON_AddStringToObject(o,"target",s->hardware.target==SKAC_TARGET_ESP32?"esp32":"esp32c3") ||
+        !cJSON_AddStringToObject(o,"name",s->board.name)) goto failed;
+    cJSON *pins=cJSON_AddArrayToObject(o,"gpio"),*reserved=cJSON_AddArrayToObject(o,"reserved_gpio");
+    if (!pins || !reserved) goto failed;
+    for (unsigned i=0;i<64;i++) {
+        if ((s->board.gpio&(UINT64_C(1)<<i)) && !cJSON_AddItemToArray(pins,cJSON_CreateNumber(i)))goto failed;
+        if ((s->board.reserved_gpio&(UINT64_C(1)<<i)) && !cJSON_AddItemToArray(reserved,cJSON_CreateNumber(i)))goto failed;
+    }
+    return o;
+failed:
+    cJSON_Delete(o);return NULL;
+}
 skac_result_t access_settings_validate(const access_settings_t *s)
 {
     if (!s || !s->revision || s->device_count > SKAC_MAX_KEYPADS ||
@@ -83,6 +136,13 @@ skac_result_t access_settings_validate(const access_settings_t *s)
         s->core.policy.hardware_generation != s->hardware.generation ||
         s->core.policy.output_count != s->hardware.output_count)
         return SKAC_INVALID;
+    if ((s->board.configured && !skac_label_valid(s->board.name,sizeof(s->board.name))) ||
+        (!s->board.configured && (s->board.gpio || s->board.reserved_gpio || s->hardware.output_count)))
+        return SKAC_INVALID;
+    for (size_t i=0;i<s->hardware.output_count;i++) {
+        const uint64_t bit=UINT64_C(1)<<(unsigned)s->hardware.outputs[i].gpio;
+        if (!(s->board.gpio&bit) || (s->board.reserved_gpio&bit))return SKAC_CONFLICT;
+    }
     for (size_t i = 0; i < s->device_count; i++) {
         if (!s->devices[i].id || !s->devices[i].generation ||
             !memchr(s->devices[i].lock_name, 0, ACCESS_LABEL_SIZE))
@@ -284,40 +344,23 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
             if (s->core.policy.actions[i].kind == SKAC_ACTION_MQTT)
                 s->core.policy.actions[i].mqtt_reference = (uint16_t)(i + 1);
     } else if (!strcmp(op->valuestring, "template")) {
-        uint32_t schema;
-        const cJSON *target = field(o, "target"), *outputs = field(o, "outputs");
-        const char *expected = s->hardware.target == SKAC_TARGET_ESP32 ? "esp32" : "esp32c3";
-        if (!number(o, "schema", 1, &schema) || schema != 1 || !cJSON_IsString(target) ||
-            strcmp(target->valuestring, expected) || !cJSON_IsArray(outputs) ||
-            cJSON_GetArraySize(outputs) > (int)SKAC_MAX_OUTPUTS)
+        access_board_t board;
+        if (!board_read(o,s->hardware.target,&board)) {
+            *error="Use a schema 2 board template with name, target, gpio and reserved_gpio; no outputs or actions.";
             return SKAC_INVALID;
+        }
         if (s->hardware.generation == UINT32_MAX)
             return SKAC_CAPACITY;
-        invalidate_gpio_assignments(s, -1);
-        s->hardware.output_count = 0;
-        memset(s->hardware.outputs, 0, sizeof(s->hardware.outputs));
-        memset(s->core.policy.output_modes, 0, sizeof(s->core.policy.output_modes));
-        const cJSON *item;
-        cJSON_ArrayForEach(item, outputs)
-        {
-            uint32_t gpio, pulse;
-            const cJSON *mode = field(item, "mode"), *low = field(item, "active_low");
-            skac_output_t *output = &s->hardware.outputs[s->hardware.output_count];
-            if (!number(item, "gpio", 63, &gpio) ||
-                !number(item, "pulse_ms", SKAC_PULSE_MAX_MS, &pulse) ||
-                !text(item, "name", output->name, sizeof(output->name), true) ||
-                !cJSON_IsString(mode) || !cJSON_IsBool(low))
-                return SKAC_INVALID;
-            output->gpio = (int8_t)gpio;
-            output->active_low = cJSON_IsTrue(low);
-            output->pulse_ms = pulse;
-            output->mode = !strcmp(mode->valuestring, "pulse")   ? SKAC_OUTPUT_PULSE
-                           : !strcmp(mode->valuestring, "state") ? SKAC_OUTPUT_STATE
-                                                                 : 0;
-            s->core.policy.output_modes[s->hardware.output_count++] = output->mode;
+        for(size_t i=0;i<s->hardware.output_count;i++) {
+            const uint64_t bit=UINT64_C(1)<<(unsigned)s->hardware.outputs[i].gpio;
+            if (!(board.gpio&bit) || (board.reserved_gpio&bit)) {
+                *error="This template excludes an assigned output pin. Reassign that output before changing the board template.";
+                return SKAC_CONFLICT;
+            }
         }
+        s->board=board;
+        invalidate_gpio_assignments(s, -1);
         ++s->hardware.generation;
-        s->core.policy.output_count = s->hardware.output_count;
         s->core.policy.hardware_generation = s->hardware.generation;
     } else if (!strcmp(op->valuestring, "output")) {
         uint32_t index, gpio, pulse;
@@ -502,7 +545,7 @@ cJSON *access_settings_export(const access_settings_t *s)
     cJSON *root = cJSON_CreateObject();
     if (!root)
         return NULL;
-    if (!cJSON_AddNumberToObject(root, "schema", 1))
+    if (!cJSON_AddNumberToObject(root, "schema", 2))
         goto failed;
     if (!cJSON_AddStringToObject(root, "target",
                                  s->hardware.target == SKAC_TARGET_ESP32 ? "esp32" : "esp32c3"))
@@ -511,6 +554,11 @@ cJSON *access_settings_export(const access_settings_t *s)
         goto failed;
     if (!cJSON_AddNumberToObject(root, "hardware_generation", (double)s->hardware.generation))
         goto failed;
+    cJSON *board=access_board_export(s);
+    if (!board)goto failed;
+    if (!cJSON_AddItemToObject(root,"board",board)) {
+        cJSON_Delete(board);goto failed;
+    }
     cJSON *devices = cJSON_AddArrayToObject(root, "devices"),
           *outputs = cJSON_AddArrayToObject(root, "outputs"),
           *actions = cJSON_AddArrayToObject(root, "actions"),
@@ -624,7 +672,7 @@ failed:
 skac_result_t access_settings_restore(const cJSON *root, skac_target_t target, access_settings_t *s)
 {
     uint32_t schema, revision, generation;
-    if (!number(root, "schema", 1, &schema) || schema != 1 ||
+    if (!number(root, "schema", 2, &schema) || (schema != 1 && schema != 2) ||
         !number(root, "revision", UINT32_MAX - 1, &revision) || !revision ||
         !number(root, "hardware_generation", UINT32_MAX, &generation) || !generation)
         return SKAC_CORRUPT;
@@ -633,6 +681,24 @@ skac_result_t access_settings_restore(const cJSON *root, skac_target_t target, a
         strcmp(chip->valuestring, target == SKAC_TARGET_ESP32 ? "esp32" : "esp32c3"))
         return SKAC_UNSUPPORTED;
     access_settings_init(s, target);
+    if (schema==2) {
+        const cJSON *board=field(root,"board");
+        if (!board || (!cJSON_IsNull(board) && !board_read(board,target,&s->board)))return SKAC_CORRUPT;
+    } else {
+        // Preserve only previously assigned pins when reading the old relay
+        // profile. Never infer a complete board or expand its exposed pins.
+        const cJSON *outputs=field(root,"outputs"),*output;
+        if (!cJSON_IsArray(outputs))return SKAC_CORRUPT;
+        cJSON_ArrayForEach(output,outputs) {
+            uint32_t gpio;
+            if (!number(output,"gpio",63,&gpio))return SKAC_CORRUPT;
+            s->board.gpio|=UINT64_C(1)<<gpio;
+        }
+        if(s->board.gpio) {
+            s->board.configured=true;
+            snprintf(s->board.name,sizeof(s->board.name),"Migrated assigned pins");
+        }
+    }
     const cJSON *devices = field(root, "devices");
     if (!cJSON_IsArray(devices) || cJSON_GetArraySize(devices) > (int)SKAC_MAX_KEYPADS)
         return SKAC_CORRUPT;
@@ -682,6 +748,11 @@ skac_result_t access_settings_restore(const cJSON *root, skac_target_t target, a
                 s->core.policy.actions[s->core.policy.action_count - 1].id = saved_id;
         }
     }
+    // Credential exports include a display fallback for an unnamed Lock. Do
+    // not turn that display text into a stored label during profile decoding.
+    for (size_t i=0;i<s->device_count;i++)
+        if (!text(cJSON_GetArrayItem(devices,(int)i),"lock_name",s->devices[i].lock_name,
+                  sizeof(s->devices[i].lock_name),false)) return SKAC_CORRUPT;
     s->revision = revision;
     s->hardware.generation = generation;
     s->core.policy.hardware_generation = generation;

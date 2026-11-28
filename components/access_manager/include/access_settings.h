@@ -16,7 +16,13 @@ typedef struct {
     char lock_name[ACCESS_LABEL_SIZE];
 } access_device_t;
 typedef struct {
+    char name[ACCESS_LABEL_SIZE];
+    uint64_t gpio, reserved_gpio;
+    bool configured;
+} access_board_t;
+typedef struct {
     uint32_t revision;
+    access_board_t board;
     skac_config_t hardware;
     skac_access_t core; // one shared policy; runtime marks are never serialized
     access_action_info_t actions[SKAC_MAX_ACTIONS];
@@ -29,6 +35,7 @@ void access_device_text(uint64_t, char out[18]);
 skac_result_t access_settings_validate(const access_settings_t *);
 // Native association removal: purge only this device's credentials and rules.
 skac_result_t access_settings_forget(access_settings_t *, uint64_t keypad);
+cJSON *access_board_export(const access_settings_t *);
 // Mutates a caller-owned candidate only. No persistence, drivers or authorization.
 skac_result_t access_settings_edit(access_settings_t *, const cJSON *, const char **error);
 cJSON *access_settings_export(const access_settings_t *);

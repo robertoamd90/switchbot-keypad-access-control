@@ -86,3 +86,7 @@ P-028 boot follow-through: the pinned SDK's standard OTA boot confirmation is in
 ### P-030 — Keypad removal and text templates
 
 Independently authored controller-local unlink orchestration, source-scoped policy purge, generation high-water persistence and editable/copyable JSON template UI. No new third-party code, assets, wire commands or cloud integrations imported. Synthetic tests cover scoped removal, empty authoritative association table, stale export rejection and HTTP request validation. Physical keypad credentials are not modified by controller removal.
+
+### P-031 — Runtime board profile separation
+
+Independently authored board-only JSON codec/migration and Hardware/Actions separation, reusing the existing SKAC capability validator, configuration/policy and executor. No Tasmota code/assets/schema, board firmware profile or additional third-party dependency imported. GPIO presence is declared in runtime data and constrained by existing SDK-derived capability/reservation rules. Tests use synthetic board names/pin declarations, not assertions of a specific development board’s electrical compatibility.
