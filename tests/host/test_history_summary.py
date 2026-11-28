@@ -75,7 +75,9 @@ static size_t longest_valid_prefix(const char *text,size_t limit){
 }
 static void check_one(const char *name,size_t capacity){
  assert(skac_label_valid(name,ACCESS_LABEL_SIZE));
- snprintf(app.settings.hardware.outputs[0].name,sizeof(app.settings.hardware.outputs[0].name),"%s",name);
+ const size_t label_size=longest_valid_prefix(name,sizeof(app.settings.hardware.outputs[0].name)-1u);
+ memcpy(app.settings.hardware.outputs[0].name,name,label_size);app.settings.hardware.outputs[0].name[label_size]=0;
+ assert(skac_label_valid(app.settings.hardware.outputs[0].name,sizeof(app.settings.hardware.outputs[0].name)));
  skac_action_t action={.id=1,.kind=SKAC_ACTION_SET_ACTIVE,.output_index=0};
  char full[128];snprintf(full,sizeof(full),"%s [set active]",app.settings.hardware.outputs[0].name);
  char output[96];size_t used=0;memset(output,0xa5,sizeof(output));
@@ -86,8 +88,10 @@ static void check_one(const char *name,size_t capacity){
 }
 static void test_multi_action_utf8(void){
  const char *first="Gate";
- const char *second="Étage🔐門禁訪客访问操作";
+ const char *second="Étage🔐門禁訪客访问";
  app.settings.hardware.output_count=2;
+ assert(strlen(first)<sizeof(app.settings.hardware.outputs[0].name));
+ assert(strlen(second)<sizeof(app.settings.hardware.outputs[1].name));
  strcpy(app.settings.hardware.outputs[0].name,first);strcpy(app.settings.hardware.outputs[1].name,second);
  skac_action_t a={.id=1,.kind=SKAC_ACTION_SET_ACTIVE,.output_index=0};
  skac_action_t b={.id=2,.kind=SKAC_ACTION_SET_ACTIVE,.output_index=1};

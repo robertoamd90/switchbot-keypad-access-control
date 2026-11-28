@@ -44,7 +44,9 @@ static esp_err_t nvs_get_blob(nvs_handle_t handle,const char *key,void *out,size
  if(!strcmp(key,"manifest")){
   if(manifest_error)return manifest_error;
   if(*size<manifest_size)return 9;
-  if(out)memcpy(out,manifest,manifest_size);*size=manifest_size;return ESP_OK;
+  if(out){memcpy(out,manifest,manifest_size);}
+  *size=manifest_size;
+  return ESP_OK;
  }
  assert(!strcmp(key,"state")&&!out);*size=legacy_size;return legacy_error;
 }
