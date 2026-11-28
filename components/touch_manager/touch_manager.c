@@ -4,6 +4,7 @@
 #include "skac_touch.h"
 #include "touch_pair.h"
 #include "touch_cloud.h"
+#include "touch_store.h"
 #include "wifi_manager.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -24,31 +25,42 @@
 #define NEARBY_MAX 8
 #define EVENTS_MAX 12
 typedef struct { ble_addr_t address; int8_t rssi; int battery; } nearby_t;
-typedef struct { uint32_t sequence; uint64_t uptime; skac_touch_event_t event; } event_t;
+typedef struct {
+    touch_device_record_t record;
+    bool connected, subscribed, event_seen;
+    uint16_t connection;
+    uint64_t battery_seen_ms;
+    uint32_t rejected;
+    skac_touch_session_t session;
+} keypad_t;
+typedef struct {
+    uint32_t sequence, generation;
+    uint64_t uptime;
+    skac_touch_event_t event;
+    uint8_t mac[6];
+    char name[TOUCH_NAME_SIZE];
+} event_t;
 static struct {
     SemaphoreHandle_t mutex;
-    bool ready, scanning, paired, connected, subscribed, storage_error;
-    bool pairing, account_loading, account_ready;
+    bool ready, scanning, storage_error, pairing, account_loading, account_ready;
     touch_cloud_session_t account;
     touch_cloud_device_t devices[TOUCH_ACCOUNT_DEVICES_MAX];
     size_t device_count;
-    uint64_t account_expiry;
-    char paired_name[64];
+    uint64_t account_expiry, next_battery_scan_ms;
     char pair_status[160];
-    uint32_t generation;
     unsigned pair_step;
     bool event_seen, pair_failed;
     uint8_t address_type;
-    uint16_t connection, notify_handle;
-    ble_addr_t keypad;
-    uint8_t key[16];
+    uint16_t notify_handle;
+    keypad_t keypads[TOUCH_KEYPADS_MAX];
+    size_t keypad_count, pair_slot;
+    uint8_t pair_mac[6];
     nearby_t nearby[NEARBY_MAX];
     size_t nearby_count, event_count;
     event_t events[EVENTS_MAX];
     uint32_t sequence, rejected;
-    skac_touch_session_t session;
 } state;
-typedef struct { ble_addr_t target; char email[129], password[129], name[64]; } pair_request_t;
+typedef struct { ble_addr_t target; size_t slot; char email[129], password[129], name[64]; } pair_request_t;
 
 static const ble_uuid128_t service_uuid=BLE_UUID128_INIT(
     0x1b,0xc5,0xd5,0xa5,0x02,0x00,0xb8,0x9f,0xe6,0x11,0x4d,0x22,0x00,0x0d,0xa2,0xcb);
@@ -58,31 +70,47 @@ static const ble_uuid128_t tx_uuid=BLE_UUID128_INIT(
     0x1b,0xc5,0xd5,0xa5,0x02,0x00,0xb8,0x9f,0xe6,0x11,0x4d,0x22,0x03,0x00,0xa2,0xcb);
 static int gap(struct ble_gap_event *event, void *arg);
 static uint64_t now_ms(void) { return (uint64_t)esp_timer_get_time()/1000; }
+static size_t connected_count(void)
+{
+    size_t count=0;for(size_t i=0;i<state.keypad_count;i++)if(state.keypads[i].connected)++count;return count;
+}
 static void expire_connection(void *argument)
 {
     (void)argument;
+    uint16_t expired[TOUCH_KEYPADS_MAX];size_t count=0;
     xSemaphoreTake(state.mutex,portMAX_DELAY);
-    const bool expired=state.connected && now_ms()>=state.session.deadline_ms;
-    const uint16_t connection=state.connection;
-    if (state.account_ready && now_ms()>=state.account_expiry && !state.pairing && !state.account_loading) {
-        state.account_ready=false; state.device_count=0; skac_crypto_zero(&state.account,sizeof(state.account));
+    for(size_t i=0;i<state.keypad_count;i++) {
+        keypad_t *keypad=&state.keypads[i];
+        if(keypad->connected && now_ms()>=keypad->session.deadline_ms)expired[count++]=keypad->connection;
     }
+    if(state.account_ready && now_ms()>=state.account_expiry && !state.pairing && !state.account_loading) {
+        state.account_ready=false;state.device_count=0;skac_crypto_zero(&state.account,sizeof(state.account));
+    }
+    const bool scan=state.ready && state.keypad_count && !state.scanning && !state.pairing &&
+        !state.account_loading && !connected_count() && now_ms()>=state.next_battery_scan_ms;
     xSemaphoreGive(state.mutex);
-    if (expired) ble_gap_terminate(connection,BLE_ERR_REM_USER_CONN_TERM);
+    for(size_t i=0;i<count;i++)ble_gap_terminate(expired[i],BLE_ERR_REM_USER_CONN_TERM);
+    if(scan)touch_manager_scan();
 }
 static void advertise(void)
 {
-    if (!state.ready || !state.paired || state.connected || state.pairing) return;
+    xSemaphoreTake(state.mutex,portMAX_DELAY);
+    // Reserve one connection for the active provisioning client. Existing
+    // keypad links continue; there is no global single-keypad connected gate.
+    const bool available=state.ready && state.keypad_count &&
+        connected_count()+(state.pairing ? 1u : 0u)<CONFIG_BT_NIMBLE_MAX_CONNECTIONS;
+    xSemaphoreGive(state.mutex);
+    if(!available) {if(ble_gap_adv_active())ble_gap_adv_stop();return;}
+    if(ble_gap_adv_active())return;
     struct ble_hs_adv_fields fields={0};
     static const uint8_t manufacturer[]={0x27,0x09,0,0x10,0xa5,0xb8,0,0,0};
     fields.flags=BLE_HS_ADV_F_DISC_GEN|BLE_HS_ADV_F_BREDR_UNSUP;
-    fields.uuids128=&service_uuid; fields.num_uuids128=1; fields.uuids128_is_complete=1;
-    // The UUID and manufacturer data exceed one 31-byte PDU together.
-    if (ble_gap_adv_set_fields(&fields)) return;
-    memset(&fields,0,sizeof(fields)); fields.mfg_data=manufacturer; fields.mfg_data_len=sizeof(manufacturer);
-    if (ble_gap_adv_rsp_set_fields(&fields)) return;
+    fields.uuids128=&service_uuid;fields.num_uuids128=1;fields.uuids128_is_complete=1;
+    if(ble_gap_adv_set_fields(&fields))return;
+    memset(&fields,0,sizeof(fields));fields.mfg_data=manufacturer;fields.mfg_data_len=sizeof(manufacturer);
+    if(ble_gap_adv_rsp_set_fields(&fields))return;
     struct ble_gap_adv_params parameters={.conn_mode=BLE_GAP_CONN_MODE_UND,.disc_mode=BLE_GAP_DISC_MODE_GEN};
-    if (ble_gap_adv_start(state.address_type,NULL,BLE_HS_FOREVER,&parameters,gap,NULL))
+    if(ble_gap_adv_start(state.address_type,NULL,BLE_HS_FOREVER,&parameters,gap,NULL))
         ESP_LOGW("touch","Advertising unavailable");
 }
 static int access_frame(uint16_t connection, uint16_t attribute,
@@ -95,30 +123,32 @@ static int access_frame(uint16_t connection, uint16_t attribute,
         ble_hs_mbuf_to_flat(context->om,frame,sizeof(frame),&length)) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     skac_touch_reply_t reply;
     xSemaphoreTake(state.mutex,portMAX_DELAY);
-    const skac_result_t result=state.paired && state.connected && state.subscribed && connection==state.connection ?
-        skac_touch_receive(&state.session,frame,length,now_ms(),&reply) : SKAC_DENIED;
-    if (result!=SKAC_OK) {
-        ++state.rejected;
-        xSemaphoreGive(state.mutex); skac_crypto_zero(frame,sizeof(frame));
-        ble_gap_terminate(connection,BLE_ERR_REM_USER_CONN_TERM);
-        return BLE_ATT_ERR_UNLIKELY;
+    keypad_t *keypad=NULL;
+    for(size_t i=0;i<state.keypad_count;i++)if(state.keypads[i].connected && state.keypads[i].connection==connection) {
+        keypad=&state.keypads[i];break;
     }
-    struct os_mbuf *message=ble_hs_mbuf_from_flat(reply.bytes,(uint16_t)reply.length);
-    const int sent=message ? ble_gatts_notify_custom(connection,state.notify_handle,message) : BLE_HS_ENOMEM;
-    if (reply.recognized) {
-        state.event_seen=true;
-        event_t item={.sequence=++state.sequence,.uptime=now_ms(),.event=reply.event};
-        if (state.event_count==EVENTS_MAX) {
-            memmove(state.events,state.events+1,(EVENTS_MAX-1)*sizeof(event_t)); --state.event_count;
-        }
-        // Record the verified incoming event even if notification allocation or
-        // delivery fails; the retry cache suppresses a second event.
-        state.events[state.event_count++]=item; // Diagnostic only: no access provider.
+    const skac_result_t result=keypad && keypad->subscribed ?
+        skac_touch_receive(&keypad->session,frame,length,now_ms(),&reply) : SKAC_DENIED;
+    if(result!=SKAC_OK) {
+        ++state.rejected;if(keypad)++keypad->rejected;
+        xSemaphoreGive(state.mutex);skac_crypto_zero(frame,sizeof(frame));
+        ble_gap_terminate(connection,BLE_ERR_REM_USER_CONN_TERM);return BLE_ATT_ERR_UNLIKELY;
+    }
+    if(reply.recognized) {
+        if(!memcmp(state.pair_mac,keypad->record.mac,6))state.event_seen=true;
+        keypad->event_seen=true;
+        event_t item={.sequence=++state.sequence,.generation=keypad->record.generation,.uptime=now_ms(),.event=reply.event};
+        memcpy(item.mac,keypad->record.mac,6);snprintf(item.name,sizeof(item.name),"%s",keypad->record.name);
+        if(state.event_count==EVENTS_MAX) {memmove(state.events,state.events+1,(EVENTS_MAX-1)*sizeof(event_t));--state.event_count;}
+        state.events[state.event_count++]=item;
     }
     xSemaphoreGive(state.mutex);
-    skac_crypto_zero(frame,sizeof(frame)); skac_crypto_zero(&reply,sizeof(reply));
+    struct os_mbuf *message=ble_hs_mbuf_from_flat(reply.bytes,(uint16_t)reply.length);
+    const int sent=message ? ble_gatts_notify_custom(connection,state.notify_handle,message) : BLE_HS_ENOMEM;
+    skac_crypto_zero(frame,sizeof(frame));skac_crypto_zero(&reply,sizeof(reply));
     return sent ? BLE_ATT_ERR_INSUFFICIENT_RES : 0;
 }
+
 static const struct ble_gatt_chr_def characteristics[]={
     {.uuid=&rx_uuid.u,.access_cb=access_frame,.flags=BLE_GATT_CHR_F_WRITE|BLE_GATT_CHR_F_WRITE_NO_RSP},
     {.uuid=&tx_uuid.u,.access_cb=access_frame,.flags=BLE_GATT_CHR_F_NOTIFY,.val_handle=&state.notify_handle},
@@ -130,7 +160,7 @@ static const struct ble_gatt_svc_def services[]={
 static void discovered(const struct ble_gap_disc_desc *discovery)
 {
     // Parse bounded AD elements directly; do not classify other models as Touch.
-    // 0x79 is shared by Keypad/Touch: UI still requires explicit model confirmation.
+    // 0x79 is shared by Keypad/Touch; exact physical compatibility remains a validation claim.
     const uint8_t *data=discovery->data; const size_t size=discovery->length_data;
     int battery=-1; bool candidate=false;
     for (size_t offset=0;offset<size;) {
@@ -147,6 +177,9 @@ static void discovered(const struct ble_gap_disc_desc *discovery)
     }
     if (!candidate) return;
     xSemaphoreTake(state.mutex,portMAX_DELAY);
+    if(battery>=0)for(size_t i=0;i<state.keypad_count;i++)if(!memcmp(state.keypads[i].record.mac,discovery->addr.val,6)) {
+        state.keypads[i].record.battery=battery;state.keypads[i].battery_seen_ms=now_ms();
+    }
     size_t index;
     for (index=0;index<state.nearby_count;index++)
         if (!memcmp(&state.nearby[index].address,&discovery->addr,sizeof(ble_addr_t))) break;
@@ -164,28 +197,36 @@ static int gap(struct ble_gap_event *event, void *arg)
         case BLE_GAP_EVENT_DISC_COMPLETE:
             xSemaphoreTake(state.mutex,portMAX_DELAY); state.scanning=false; xSemaphoreGive(state.mutex); break;
         case BLE_GAP_EVENT_CONNECT:
-            if (!event->connect.status) {
+            if(!event->connect.status) {
                 struct ble_gap_conn_desc descriptor;
-                if (ble_gap_conn_find(event->connect.conn_handle,&descriptor) || !state.paired ||
-                    memcmp(descriptor.peer_id_addr.val,state.keypad.val,6)) {
-                    ble_gap_terminate(event->connect.conn_handle,BLE_ERR_REM_USER_CONN_TERM); break;
-                }
-                uint8_t nonce[12]; esp_fill_random(nonce,sizeof(nonce));
+                if(ble_gap_conn_find(event->connect.conn_handle,&descriptor))break;
+                uint8_t nonce[12];esp_fill_random(nonce,sizeof(nonce));bool accepted=false;
                 xSemaphoreTake(state.mutex,portMAX_DELAY);
-                state.connection=event->connect.conn_handle; state.connected=true; state.subscribed=false;
-                skac_touch_begin(&state.session,state.key,nonce,now_ms());
-                xSemaphoreGive(state.mutex); skac_crypto_zero(nonce,sizeof(nonce));
-            } else advertise();
-            break;
+                for(size_t i=0;i<state.keypad_count;i++) {
+                    keypad_t *keypad=&state.keypads[i];
+                    if(!(state.pairing && i==state.pair_slot) &&
+                       !memcmp(descriptor.peer_id_addr.val,keypad->record.mac,6) && !keypad->connected) {
+                        keypad->connection=event->connect.conn_handle;keypad->connected=true;keypad->subscribed=false;
+                        skac_touch_begin(&keypad->session,keypad->record.key,nonce,now_ms());accepted=true;break;
+                    }
+                }
+                xSemaphoreGive(state.mutex);skac_crypto_zero(nonce,sizeof(nonce));
+                if(!accepted)ble_gap_terminate(event->connect.conn_handle,BLE_ERR_REM_USER_CONN_TERM);
+            }
+            advertise();break;
         case BLE_GAP_EVENT_SUBSCRIBE:
             xSemaphoreTake(state.mutex,portMAX_DELAY);
-            if (state.connected && event->subscribe.conn_handle==state.connection &&
-                event->subscribe.attr_handle==state.notify_handle) state.subscribed=event->subscribe.cur_notify;
-            xSemaphoreGive(state.mutex); break;
+            for(size_t i=0;i<state.keypad_count;i++)if(state.keypads[i].connected &&
+                event->subscribe.conn_handle==state.keypads[i].connection && event->subscribe.attr_handle==state.notify_handle)
+                state.keypads[i].subscribed=event->subscribe.cur_notify;
+            xSemaphoreGive(state.mutex);break;
         case BLE_GAP_EVENT_DISCONNECT:
             xSemaphoreTake(state.mutex,portMAX_DELAY);
-            state.connected=false; state.subscribed=false; skac_touch_clear(&state.session);
-            xSemaphoreGive(state.mutex); advertise(); break;
+            for(size_t i=0;i<state.keypad_count;i++)if(state.keypads[i].connected &&
+                state.keypads[i].connection==event->disconnect.conn.conn_handle) {
+                state.keypads[i].connected=false;state.keypads[i].subscribed=false;skac_touch_clear(&state.keypads[i].session);
+            }
+            xSemaphoreGive(state.mutex);advertise();break;
         default: break;
     }
     return 0;
@@ -193,15 +234,16 @@ static int gap(struct ble_gap_event *event, void *arg)
 static void synced(void)
 {
     if (ble_hs_id_infer_auto(0,&state.address_type)) return;
-    xSemaphoreTake(state.mutex,portMAX_DELAY); state.ready=true; xSemaphoreGive(state.mutex);
+    xSemaphoreTake(state.mutex,portMAX_DELAY); state.ready=true; state.next_battery_scan_ms=now_ms()+3000; xSemaphoreGive(state.mutex);
     advertise(); ESP_LOGI("touch","BLE ready; diagnostic outputs only");
 }
 static void reset(int reason)
 {
     (void)reason;
     xSemaphoreTake(state.mutex,portMAX_DELAY);
-    state.ready=false; state.scanning=false; state.connected=false; state.subscribed=false;
-    skac_touch_clear(&state.session); xSemaphoreGive(state.mutex);
+    state.ready=false;state.scanning=false;
+    for(size_t i=0;i<state.keypad_count;i++){state.keypads[i].connected=false;state.keypads[i].subscribed=false;skac_touch_clear(&state.keypads[i].session);}
+    xSemaphoreGive(state.mutex);
 }
 static void host(void *arg) { (void)arg; nimble_port_run(); nimble_port_freertos_deinit(); }
 esp_err_t touch_manager_start(void)
@@ -209,21 +251,22 @@ esp_err_t touch_manager_start(void)
     state.mutex=xSemaphoreCreateMutex(); if (!state.mutex) return ESP_ERR_NO_MEM;
     nvs_handle_t settings;
     esp_err_t stored=nvs_open("touch",NVS_READONLY,&settings);
-    if (stored==ESP_OK) {
-        uint8_t record[28]={0}; size_t size=sizeof(record);
-        stored=nvs_get_blob(settings,"pair",record,&size);
-        size_t name_size=sizeof(state.paired_name);
-        if (nvs_get_str(settings,"name",state.paired_name,&name_size)!=ESP_OK)
-            snprintf(state.paired_name,sizeof(state.paired_name),"Keypad Touch");
-        nvs_close(settings);
-        if (stored==ESP_OK && size==sizeof(record) && record[0]==1 && record[1]<=BLE_ADDR_RANDOM) {
-            state.keypad.type=record[1]; memcpy(state.keypad.val,record+2,6); memcpy(state.key,record+8,16);
-            for (unsigned i=0;i<4;i++) state.generation|=(uint32_t)record[24+i]<<(8*i);
-            state.paired=state.generation!=0;
-            if (!state.paired) state.storage_error=true;
-        } else if (stored!=ESP_ERR_NVS_NOT_FOUND) state.storage_error=true;
-        skac_crypto_zero(record,sizeof(record));
-    } else if (stored!=ESP_ERR_NVS_NOT_FOUND) state.storage_error=true;
+    if(stored==ESP_OK) {
+        uint8_t wire[TOUCH_DEVICES_WIRE_MAX]={0};size_t size=sizeof(wire);touch_devices_t records;
+        stored=nvs_get_blob(settings,"keypads",wire,&size);
+        if(stored==ESP_ERR_NVS_NOT_FOUND) {
+            uint8_t legacy[28]={0};size_t old_size=sizeof(legacy);char name[64]={0};size_t name_size=sizeof(name);
+            stored=nvs_get_blob(settings,"pair",legacy,&old_size);
+            if(nvs_get_str(settings,"name",name,&name_size)!=ESP_OK)snprintf(name,sizeof(name),"Keypad Touch");
+            if(stored==ESP_OK && touch_devices_legacy(legacy,old_size,name,&records)!=SKAC_OK)stored=ESP_FAIL;
+            skac_crypto_zero(legacy,sizeof(legacy));
+        }else if(stored==ESP_OK && touch_devices_decode(wire,size,&records)!=SKAC_OK)stored=ESP_FAIL;
+        if(stored==ESP_OK) {
+            state.keypad_count=records.count;
+            for(size_t i=0;i<records.count;i++)state.keypads[i].record=records.records[i];
+        }else if(stored!=ESP_ERR_NVS_NOT_FOUND)state.storage_error=true;
+        skac_crypto_zero(&records,sizeof(records));skac_crypto_zero(wire,sizeof(wire));nvs_close(settings);
+    }else if(stored!=ESP_ERR_NVS_NOT_FOUND)state.storage_error=true;
     // Change BLE interface only. Never alter Wi-Fi/AP MAC or the Mac's network.
     uint8_t address[6]; esp_err_t result=esp_read_mac(address,ESP_MAC_BT);
     if (result!=ESP_OK) return result;
@@ -248,8 +291,8 @@ esp_err_t touch_manager_scan(void)
 {
     if (!state.mutex) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(state.mutex,portMAX_DELAY);
-    if (!state.ready || state.scanning || state.connected || state.pairing) { xSemaphoreGive(state.mutex); return ESP_ERR_INVALID_STATE; }
-    state.nearby_count=0; state.scanning=true;
+    if (!state.ready || state.scanning || state.pairing || state.account_loading || connected_count()) { xSemaphoreGive(state.mutex); return ESP_ERR_INVALID_STATE; }
+    state.nearby_count=0; state.scanning=true; state.next_battery_scan_ms=now_ms()+300000;
     xSemaphoreGive(state.mutex);
     const struct ble_gap_disc_params parameters={.passive=0,.filter_duplicates=0,.itvl=160,.window=80};
     const int result=ble_gap_disc(state.address_type,5000,&parameters,gap,NULL);
@@ -261,20 +304,30 @@ static void address_string(const ble_addr_t *address, char out[18])
     snprintf(out,18,"%02X:%02X:%02X:%02X:%02X:%02X",address->val[5],address->val[4],address->val[3],
              address->val[2],address->val[1],address->val[0]);
 }
-static esp_err_t save_pair(const char *key_name, const pair_request_t *request, const uint8_t key[16], uint32_t generation)
+static esp_err_t save_devices(const touch_devices_t *records)
 {
-    uint8_t record[28]={1,request->target.type};
-    memcpy(record+2,request->target.val,6); memcpy(record+8,key,16);
-    for (unsigned i=0;i<4;i++) record[24+i]=(uint8_t)(generation>>(8*i));
-    nvs_handle_t settings;
-    esp_err_t result=nvs_open("touch",NVS_READWRITE,&settings);
-    if (result==ESP_OK) {
-        result=nvs_set_blob(settings,key_name,record,sizeof(record));
-        if (result==ESP_OK && !strcmp(key_name,"pair")) result=nvs_set_str(settings,"name",request->name);
-        if (result==ESP_OK) result=nvs_commit(settings);
+    uint8_t wire[TOUCH_DEVICES_WIRE_MAX]={0};size_t length=0;
+    if(touch_devices_encode(records,wire,sizeof(wire),&length)!=SKAC_OK)return ESP_ERR_INVALID_ARG;
+    nvs_handle_t settings;esp_err_t result=nvs_open("touch",NVS_READWRITE,&settings);
+    if(result==ESP_OK) {
+        result=nvs_set_blob(settings,"keypads",wire,length);
+        if(result==ESP_OK)result=nvs_commit(settings);
         nvs_close(settings);
     }
-    skac_crypto_zero(record,sizeof(record)); return result;
+    skac_crypto_zero(wire,sizeof(wire));return result;
+}
+static esp_err_t save_candidate(const pair_request_t *request,const uint8_t key[16],uint32_t generation)
+{
+    touch_devices_t candidate={.count=1};touch_device_record_t *record=&candidate.records[0];
+    record->address_type=request->target.type;memcpy(record->mac,request->target.val,6);memcpy(record->key,key,16);
+    record->generation=generation;record->battery=-1;snprintf(record->name,sizeof(record->name),"%s",request->name);
+    uint8_t wire[TOUCH_DEVICES_WIRE_MAX]={0};size_t length=0;
+    esp_err_t result=touch_devices_encode(&candidate,wire,sizeof(wire),&length)==SKAC_OK ? ESP_OK : ESP_FAIL;
+    nvs_handle_t settings;
+    if(result==ESP_OK && (result=nvs_open("touch",NVS_READWRITE,&settings))==ESP_OK) {
+        result=nvs_set_blob(settings,"candidate",wire,length);if(result==ESP_OK)result=nvs_commit(settings);nvs_close(settings);
+    }
+    skac_crypto_zero(wire,sizeof(wire));skac_crypto_zero(&candidate,sizeof(candidate));return result;
 }
 static void pairing_status(const char *message)
 {
@@ -353,25 +406,41 @@ static void pair_worker(void *argument)
     skac_crypto_zero(&account,sizeof(account));
     if (result!=ESP_OK) goto done;
     esp_fill_random(shared,sizeof(shared));
-    const uint32_t generation=state.generation+1;
+    xSemaphoreTake(state.mutex,portMAX_DELAY);
+    const uint32_t generation=request->slot<state.keypad_count ? state.keypads[request->slot].record.generation+1 : 1;
+    xSemaphoreGive(state.mutex);
     // Preflight persistent candidate BEFORE touching the physical keypad. A
     // candidate is never activated on boot. Interrupted pairing requires retry.
     error="Storage unavailable; keypad has not been modified";
-    if (!generation || save_pair("candidate",request,shared,generation)!=ESP_OK ||
+    if (!generation || save_candidate(request,shared,generation)!=ESP_OK ||
         esp_read_mac(lock_mac,ESP_MAC_BT)!=ESP_OK) { result=ESP_FAIL; goto done; }
     pairing_status("Configuring selected Touch over BLE; keep it awake and nearby");
-    ble_gap_adv_stop();
+    // Keep existing keypad advertising/links available while provisioning another.
+    advertise();
     result=touch_pair_run(state.address_type,&request->target,communication,slot,shared,lock_mac,&error,pair_progress);
     if (result!=ESP_OK) goto done;
     error="Keypad writes completed but local save failed; retry association before use";
-    result=save_pair("pair",request,shared,generation);
-    if (result!=ESP_OK) goto done;
+    touch_devices_t updated={0};
     xSemaphoreTake(state.mutex,portMAX_DELAY);
-    state.keypad=request->target; memcpy(state.key,shared,16); state.generation=generation;
-    state.paired=true; state.storage_error=false; state.event_count=0;
-    snprintf(state.paired_name,sizeof(state.paired_name),"%s",request->name);
-    skac_touch_clear(&state.session);
+    updated.count=state.keypad_count;
+    for(size_t i=0;i<updated.count;i++)updated.records[i]=state.keypads[i].record;
     xSemaphoreGive(state.mutex);
+    if(request->slot==updated.count)++updated.count;
+    touch_device_record_t *record=&updated.records[request->slot];
+    record->address_type=request->target.type;memcpy(record->mac,request->target.val,6);memcpy(record->key,shared,16);
+    record->generation=generation;snprintf(record->name,sizeof(record->name),"%s",request->name);record->battery=-1;
+    xSemaphoreTake(state.mutex,portMAX_DELAY);
+    for(size_t i=0;i<state.nearby_count;i++)if(!memcmp(state.nearby[i].address.val,record->mac,6))record->battery=state.nearby[i].battery;
+    xSemaphoreGive(state.mutex);
+    result=save_devices(&updated);
+    if(result==ESP_OK) {
+        xSemaphoreTake(state.mutex,portMAX_DELAY);
+        skac_crypto_zero(&state.keypads[request->slot],sizeof(keypad_t));state.keypads[request->slot].record=*record;
+        if(record->battery>=0)state.keypads[request->slot].battery_seen_ms=now_ms();
+        state.keypad_count=updated.count;state.storage_error=false;
+        xSemaphoreGive(state.mutex);
+    }
+    skac_crypto_zero(&updated,sizeof(updated));if(result!=ESP_OK)goto done;
     error=NULL;
 done:
     skac_crypto_zero(communication,sizeof(communication)); skac_crypto_zero(shared,sizeof(shared));
@@ -398,11 +467,15 @@ esp_err_t touch_manager_pair(const char *address)
             break;
         }
     }
-    if (!found || !state.ready || !state.account_ready || now_ms()>=state.account_expiry ||
-        state.account_loading || state.pairing || state.scanning || state.connected) {
-        xSemaphoreGive(state.mutex); free(request); return ESP_ERR_INVALID_STATE;
+    request->slot=state.keypad_count;
+    for(size_t i=0;i<state.keypad_count;i++)if(!memcmp(state.keypads[i].record.mac,request->target.val,6)){request->slot=i;break;}
+    const bool target_connected=request->slot<state.keypad_count && state.keypads[request->slot].connected;
+    if(!found || !state.ready || !state.account_ready || now_ms()>=state.account_expiry || state.account_loading ||
+       state.pairing || state.scanning || target_connected || request->slot>=TOUCH_KEYPADS_MAX ||
+       connected_count()>=CONFIG_BT_NIMBLE_MAX_CONNECTIONS) {
+        xSemaphoreGive(state.mutex);free(request);return ESP_ERR_INVALID_STATE;
     }
-    state.pairing=true; state.pair_step=0; state.event_seen=false; state.pair_failed=false; state.pair_status[0]=0;
+    state.pairing=true;state.pair_slot=request->slot;memcpy(state.pair_mac,request->target.val,6); state.pair_step=0; state.event_seen=false; state.pair_failed=false; state.pair_status[0]=0;
     xSemaphoreGive(state.mutex);
     if (xTaskCreate(pair_worker,"touch-pair",10240,request,4,NULL)!=pdPASS) {
         xSemaphoreTake(state.mutex,portMAX_DELAY); state.pairing=false; xSemaphoreGive(state.mutex);
@@ -412,49 +485,54 @@ esp_err_t touch_manager_pair(const char *address)
 }
 cJSON *touch_manager_export(void)
 {
-    cJSON *root=cJSON_CreateObject(); if (!root) return NULL;
-    if (!state.mutex) { cJSON_AddBoolToObject(root,"ready",false); return root; }
-    nearby_t nearby[NEARBY_MAX]; event_t events[EVENTS_MAX]; size_t nearby_count,event_count;
+    cJSON *root=cJSON_CreateObject();if(!root)return NULL;
+    if(!state.mutex){cJSON_AddBoolToObject(root,"ready",false);return root;}
+    nearby_t nearby[NEARBY_MAX];event_t events[EVENTS_MAX];size_t nearby_count,event_count;
+    touch_cloud_device_t account_devices[TOUCH_ACCOUNT_DEVICES_MAX];size_t account_count;
+    cJSON *keypads=cJSON_AddArrayToObject(root,"keypads");
     xSemaphoreTake(state.mutex,portMAX_DELAY);
-    cJSON_AddBoolToObject(root,"ready",state.ready); cJSON_AddBoolToObject(root,"paired",state.paired);
-    cJSON_AddBoolToObject(root,"scanning",state.scanning); cJSON_AddBoolToObject(root,"connected",state.connected);
-    if (state.account_ready && now_ms()>=state.account_expiry && !state.pairing) {
-        state.account_ready=false; skac_crypto_zero(&state.account,sizeof(state.account)); state.device_count=0;
+    cJSON_AddBoolToObject(root,"ready",state.ready);cJSON_AddBoolToObject(root,"paired",state.keypad_count>0);
+    cJSON_AddBoolToObject(root,"scanning",state.scanning);cJSON_AddBoolToObject(root,"connected",connected_count()>0);
+    cJSON_AddBoolToObject(root,"account_ready",state.account_ready);cJSON_AddBoolToObject(root,"account_loading",state.account_loading);
+    cJSON_AddStringToObject(root,"paired_name",state.keypad_count ? state.keypads[0].record.name : "Keypad Touch");
+    char first_address[18]={0};
+    for(size_t i=0;i<state.keypad_count;i++) {
+        keypad_t *keypad=&state.keypads[i];ble_addr_t address={.type=keypad->record.address_type};memcpy(address.val,keypad->record.mac,6);
+        char text[18];address_string(&address,text);if(!i)snprintf(first_address,sizeof(first_address),"%s",text);
+        cJSON *item=cJSON_CreateObject();cJSON_AddItemToArray(keypads,item);
+        cJSON_AddStringToObject(item,"id",text);cJSON_AddStringToObject(item,"address",text);cJSON_AddStringToObject(item,"name",keypad->record.name);
+        cJSON_AddStringToObject(item,"model","SwitchBot Keypad Touch");cJSON_AddBoolToObject(item,"connected",keypad->connected);
+        cJSON_AddNumberToObject(item,"generation",keypad->record.generation);cJSON_AddNumberToObject(item,"battery",keypad->record.battery);
+        cJSON_AddBoolToObject(item,"event_seen",keypad->event_seen);cJSON_AddNumberToObject(item,"rejected",keypad->rejected);
+        if(keypad->battery_seen_ms)cJSON_AddNumberToObject(item,"battery_age_ms",(double)(now_ms()-keypad->battery_seen_ms));
+        else cJSON_AddNullToObject(item,"battery_age_ms");
     }
-    touch_cloud_device_t account_devices[TOUCH_ACCOUNT_DEVICES_MAX];
-    const size_t account_count=state.device_count;
-    memcpy(account_devices,state.devices,sizeof(account_devices));
-    cJSON_AddBoolToObject(root,"account_ready",state.account_ready);
-    cJSON_AddBoolToObject(root,"account_loading",state.account_loading);
-    cJSON_AddStringToObject(root,"paired_name",state.paired_name[0] ? state.paired_name : "Keypad Touch");
-    char paired_address[18]={0}; if (state.paired) address_string(&state.keypad,paired_address);
-    cJSON_AddStringToObject(root,"paired_address",paired_address);
-    cJSON_AddNumberToObject(root,"pair_step",state.pair_step);
-    cJSON_AddBoolToObject(root,"event_seen",state.event_seen);
-    cJSON_AddBoolToObject(root,"pair_failed",state.pair_failed);
-    cJSON_AddBoolToObject(root,"pairing",state.pairing); cJSON_AddStringToObject(root,"pair_status",state.pair_status);
-    cJSON_AddBoolToObject(root,"storage_error",state.storage_error); cJSON_AddNumberToObject(root,"generation",state.generation);
+    cJSON_AddStringToObject(root,"paired_address",first_address);
+    cJSON_AddNumberToObject(root,"generation",state.keypad_count ? state.keypads[0].record.generation : 0);
+    cJSON_AddNumberToObject(root,"keypad_capacity",TOUCH_KEYPADS_MAX);cJSON_AddNumberToObject(root,"connection_capacity",CONFIG_BT_NIMBLE_MAX_CONNECTIONS);
+    cJSON_AddNumberToObject(root,"pair_step",state.pair_step);cJSON_AddBoolToObject(root,"event_seen",state.event_seen);
+    cJSON_AddBoolToObject(root,"pair_failed",state.pair_failed);cJSON_AddBoolToObject(root,"pairing",state.pairing);
+    cJSON_AddStringToObject(root,"pair_status",state.pair_status);cJSON_AddBoolToObject(root,"storage_error",state.storage_error);
     cJSON_AddNumberToObject(root,"rejected",state.rejected);
-    nearby_count=state.nearby_count; event_count=state.event_count;
-    memcpy(nearby,state.nearby,sizeof(nearby)); memcpy(events,state.events,sizeof(events));
+    account_count=state.device_count;memcpy(account_devices,state.devices,sizeof(account_devices));
+    nearby_count=state.nearby_count;event_count=state.event_count;memcpy(nearby,state.nearby,sizeof(nearby));memcpy(events,state.events,sizeof(events));
     xSemaphoreGive(state.mutex);
-    cJSON *devices=cJSON_AddArrayToObject(root,"nearby"), *history=cJSON_AddArrayToObject(root,"events");
-    for (size_t i=0;i<nearby_count;i++) {
-        for (size_t j=0;j<account_count;j++) if (!memcmp(account_devices[j].mac,nearby[i].address.val,6)) {
-            char address[18]; address_string(&nearby[i].address,address);
-            cJSON *item=cJSON_CreateObject(); cJSON_AddItemToArray(devices,item);
-            cJSON_AddStringToObject(item,"id",address); cJSON_AddStringToObject(item,"address",address); cJSON_AddStringToObject(item,"name",account_devices[j].name);
-            cJSON_AddStringToObject(item,"model","SwitchBot Keypad family");
-            cJSON_AddNumberToObject(item,"rssi",nearby[i].rssi); cJSON_AddNumberToObject(item,"battery",nearby[i].battery);
-            break;
-        }
+    cJSON *devices=cJSON_AddArrayToObject(root,"nearby"),*history=cJSON_AddArrayToObject(root,"events");
+    for(size_t i=0;i<nearby_count;i++)for(size_t j=0;j<account_count;j++)if(!memcmp(account_devices[j].mac,nearby[i].address.val,6)) {
+        char address[18];address_string(&nearby[i].address,address);
+        cJSON *item=cJSON_CreateObject();cJSON_AddItemToArray(devices,item);cJSON_AddStringToObject(item,"id",address);
+        cJSON_AddStringToObject(item,"address",address);cJSON_AddStringToObject(item,"name",account_devices[j].name);
+        cJSON_AddStringToObject(item,"model","SwitchBot Keypad family");cJSON_AddNumberToObject(item,"rssi",nearby[i].rssi);
+        cJSON_AddNumberToObject(item,"battery",nearby[i].battery);break;
     }
     static const char *methods[]={"unknown","PIN","NFC","Fingerprint","Lock"};
-    for (size_t i=0;i<event_count;i++) {
-        cJSON *item=cJSON_CreateObject(); cJSON_AddItemToArray(history,item);
-        cJSON_AddNumberToObject(item,"id",events[i].sequence); cJSON_AddNumberToObject(item,"uptime_ms",(double)events[i].uptime);
-        cJSON_AddStringToObject(item,"method",methods[events[i].event.method]);
-        cJSON_AddNumberToObject(item,"reference",events[i].event.reference);
+    for(size_t i=0;i<event_count;i++) {
+        cJSON *item=cJSON_CreateObject();cJSON_AddItemToArray(history,item);
+        ble_addr_t address={0};memcpy(address.val,events[i].mac,6);char text[18];address_string(&address,text);
+        cJSON_AddNumberToObject(item,"id",events[i].sequence);cJSON_AddNumberToObject(item,"uptime_ms",(double)events[i].uptime);
+        cJSON_AddStringToObject(item,"keypad_id",text);cJSON_AddStringToObject(item,"keypad_name",events[i].name);
+        cJSON_AddNumberToObject(item,"pairing_generation",events[i].generation);
+        cJSON_AddStringToObject(item,"method",methods[events[i].event.method]);cJSON_AddNumberToObject(item,"reference",events[i].event.reference);
         cJSON_AddStringToObject(item,"verification","native-16-bit-prefix");
     }
     return root;

@@ -14,6 +14,12 @@ Independently implement association, BLE lifecycle and supported GCM verificatio
 
 Acceptance: authorized named Touch model/firmware associates, at least one actually available credential method/reference is repeatedly displayed, failed verification/malformed messages produce no eligible access action, disconnect/reconnect works, and Wi-Fi/AP failure does not disable local event receipt. Record observed vs inferred fields and protocol limitations. Extend PIN/fingerprint/NFC/Lock only with evidence, no invented values. Branch authority and hardware/captures are scoped evidence needs, not a requirement to fix the manufacturer's protocol.
 
+## V1-B2 — Multi-keypad foundation, before local access
+
+Accepted maintainer priority: support inside/outside or separate-gate keypads now, before the rule engine is integrated. One bounded registry and one shared policy/executor, with per-keypad keys, sessions, pairing generations and event source. Initial software limits: four associations and three simultaneous BLE links; these are resource bounds, not physical compatibility claims. Existing single-device settings load without clearing Wi-Fi or requiring re-pairing.
+
+Acceptance: synthetic interleaved sessions cannot cross-accept messages or affect each other's retries; identical credential references on separate keypads resolve independently; rules may deliberately share an action; Lock rules name their keypad/generation. Re-pairing invalidates only that device's mappings. UI shows each keypad's name/MAC and available battery with reading age. Compile ESP32/C3. Two-device physical association/interleaving/reconnect/outage testing needs a second authorized Touch; this does not block local learning/GPIO source work.
+
 ## V1-C — Local learning and physical access
 
 Integrate existing registry, runtime hardware validation, planner and executor. Learning creates a named disabled reference; explicit enable/rules configure GPIO pulse/state actions. Optional hardware templates follow basic pin editing.
@@ -26,6 +32,10 @@ In order: adapt BBB MQTT actions → diagnostics/SSE and bounded access history 
 
 Acceptance: broker failure cannot delay GPIO; authenticated bounded console/history omits secrets and reports time/loss honestly; OTA/installer reject incompatible SoC/layout and recover from failed updates; labels/settings work on mobile/desktop; exact hardware/revision and measured limitations documented. No automatic public publication or production installation. Production residual-risk and distribution decisions are separate from the development prototype.
 
+## Credential maintenance follow-up
+
+Plan the useful device-management functions documented by opensb: list supported saved credential metadata, create/delete PIN and NFC entries, and supported fingerprint enrollment/removal. Determine each command's actual device behavior and lifecycle using isolated hardware. Fingerprint enumeration and enhanced-slot relationship retrieval are not proven available through known BLE commands. No extra cloud credential integration. Audit the exact package/source license before reusing any library implementation; otherwise independently implement documented interoperability facts. Never log or include PIN/NFC secrets in ordinary exports. These features follow working local learning/actions, rather than blocking the beta. Enhanced fingerprints may yield two IDs; each can be mapped manually to the same action without a person/group subsystem.
+
 ## Exact next increment
 
-V1-A BBB AP/web now includes the restored functional UI baseline and actual native Wi-Fi scan proof; V1-B independent diagnostic/provisioning code now compiles with synthetic/native validation. Next: use a named authorized physical Keypad Touch and local UI account entry to validate scan → association → repeated supported method/raw-reference display, then reconnect and Wi-Fi-loss behavior. Do not ask for passwords in chat or change the Mac network. Missing Touch/account evidence blocks that physical acceptance, not source work. Once diagnostic proof is recorded, integrate existing learning/registry and runtime GPIO/rules/executor as V1-C; do not revive PR #10 or mandatory HTTPS/USB ownership.
+V1-A's functional BBB UI and V1-B's first real fingerprint events are observed on the authorized C3 setup. Complete V1-B2 source/tests and second-device validation when hardware is available, then integrate the existing local learning registry and GPIO/rules/executor as V1-C. Keep method/reference tests and Wi-Fi-loss/reconnect acceptance open where unmeasured. Do not revive PR #10 or mandatory HTTPS/USB ownership. GPIO/MQTT are not yet delivered in the live UI.

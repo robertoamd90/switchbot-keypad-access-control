@@ -3,6 +3,7 @@
 #define SKAC_ACCESS_H
 #include "skac_config.h"
 
+#define SKAC_MAX_KEYPADS 4u
 #define SKAC_MAX_CREDENTIALS 128u
 #define SKAC_MAX_RULES 32u
 #define SKAC_MAX_ACTIONS 32u
@@ -43,6 +44,7 @@ typedef struct {
     bool enabled;
     skac_event_kind_t event_kind;
     uint32_t credential_id; // zero for explicit Lock rules
+    uint64_t keypad, pairing_generation; // required for Lock; zero for credential rules
     uint8_t action_count;
     uint32_t action_ids[SKAC_RULE_ACTIONS];
 } skac_rule_t;
@@ -85,6 +87,8 @@ typedef struct skac_verified_event skac_verified_event_t;
 typedef struct {
     uint64_t boot_id, keypad, pairing_generation, revision;
     uint64_t last_sequence, last_monotonic_ms;
+    uint8_t keypad_count;
+    struct { uint64_t keypad, generation; } keypads[SKAC_MAX_KEYPADS];
     skac_access_policy_t policy;
 } skac_access_t;
 
@@ -95,7 +99,11 @@ skac_result_t skac_access_init(skac_access_t *core, uint64_t boot_id,
 skac_result_t skac_access_policy_validate(const skac_access_policy_t *policy);
 skac_result_t skac_access_apply(skac_access_t *core,
     const skac_access_policy_t *policy, uint64_t expected_revision);
-// Clears all credential/rule mappings on re-pairing, without resetting ingress
+// Add a keypad or advance its generation, invalidating only its credentials and
+// rules. Other keypads and shared actions remain intact. Single owner; bounded.
+skac_result_t skac_access_bind_keypad(skac_access_t *core, uint64_t keypad,
+    uint64_t generation, uint64_t expected_revision);
+// Legacy single-keypad reset: clears all bindings and credential/rule mappings on re-pairing, without resetting ingress
 // high-water marks. A reset must supply a new pairing generation.
 skac_result_t skac_access_rebind(skac_access_t *core, uint64_t keypad,
     uint64_t pairing_generation, uint64_t expected_revision);

@@ -48,8 +48,9 @@ A full rewrite is not planned for any BBB service. Necessary new code is the ind
 
 1. **V1-A: BBB AP/web/Wi-Fi/auth.** Boot to configuration AP, open a small embedded page, set Wi-Fi and optional authentication, persist/reconnect after reboot and recover from bad STA credentials. Configured unauthenticated requests deny; no secret echo; no outputs. Compile ESP32/C3, then demonstrate on authorized named lab hardware.
 2. **V1-B: Touch diagnostic prototype.** Independent association/available GCM checks; repeatably display a supported method/reference in the local UI with configured optional authentication enforced, reconnect and reject bad authentication/malformed frames. Diagnostic sink only. This completes the earliest useful end-to-end prototype; no finished relay platform required first.
-3. **V1-C: local access.** Learning/names, runtime validated GPIO/polarity and existing rules/executor. Unknown/disabled/invalid inputs deny. Verify isolated relay pulses and operation with all network services absent; explicitly handle native verification assurance before actuation.
-4. **V1-D: appliance finish.** MQTT → diagnostics/history → OTA/browser installer → final hardware/outage/power/upgrade checks. Existing ROADMAP.md gives measurable exits. HA deferred; public distribution/production remain separate decisions.
+3. **V1-B2: early multi-keypad foundation.** Before mature rule integration, use per-peer keys/sessions/generations and scoped events/credentials/Lock rules with a shared policy. Four associations/three links are current software bounds; second-device physical validation remains pending. Enhanced references may share an action manually; grouping/cloud import is not required.
+4. **V1-C: local access.** Learning/names, runtime validated GPIO/polarity and existing rules/executor. Unknown/disabled/invalid inputs deny. Verify isolated relay pulses and operation with all network services absent; explicitly handle native verification assurance before actuation.
+5. **V1-D: appliance finish.** MQTT → diagnostics/history → OTA/browser installer → final hardware/outage/power/upgrade checks. Existing ROADMAP.md gives measurable exits. HA deferred; public distribution/production remain separate decisions.
 
 ## Genuine blockers and maintainer evidence
 

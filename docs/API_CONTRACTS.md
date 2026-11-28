@@ -81,3 +81,9 @@ Cloud failure diagnostics contain only operation/reason and numeric HTTP/API sta
 
 
 Account selection does not require a `confirmed_touch` boolean or an ownership/model checkbox. The control is removed; the firmware's current account-session membership and nearby-device checks remain authoritative. Removing the checkbox does not permit association to arbitrary non-account addresses.
+
+## Diagnostic multi-keypad snapshot — implemented extension
+
+`GET /api/keypad` adds `keypads[]`, `keypad_capacity` (4), and `connection_capacity` (3). Each device includes `id`/`address` (MAC), `name`, `model`, `connected`, per-device `generation`, `event_seen`, `rejected`, `battery` (-1 unknown), and `battery_age_ms` (null for an unrefreshed persisted snapshot). Battery values come from advertisements, not cloud polling; scan refresh may wait for links to become idle. Legacy `paired_name/address/generation` refer to the first association, while `paired` and `connected` indicate any device. Use the array for new clients.
+
+Each event additionally has `keypad_id`, `keypad_name`, and `pairing_generation`. Its `id` is the controller-global ingress sequence, not a credential reference. Pairing still accepts only an account-matched nearby `device_id`, appending/updating that device rather than replacing the registry. The wizard's test-complete flag applies to the selected device. Private NVS records contain keys and are never configuration exports. Local rule contracts now require explicit keypad/generation for Lock rules; credential rules derive scope from the selected credential. No existing persisted rule format is migrated (native rule persistence/integration is not implemented).

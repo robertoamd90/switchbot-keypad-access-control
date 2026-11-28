@@ -77,7 +77,24 @@ int main(void)
     uint8_t overflow[12]; memset(overflow,0xff,12); skac_touch_begin(&session,key,overflow,100);
     assert(skac_touch_receive(&session,hello,8,100,&reply)==SKAC_OK);
     request(overflow,action,8,wire); rejected(&session,wire,12);
-    skac_touch_clear(&session);
+    // Interleaved peers have distinct keys/nonces, retries and failure state.
+    skac_touch_session_t peers[2];uint8_t peer_key[16]={9,8,7},peer_nonce[12]={8,7,6};
+    skac_touch_begin(&peers[0],key,nonce,100);skac_touch_begin(&peers[1],peer_key,peer_nonce,100);
+    assert(skac_touch_receive(&peers[0],hello,8,100,&reply)==SKAC_OK);
+    assert(skac_touch_receive(&peers[1],hello,8,100,&reply)==SKAC_OK);
+    request(nonce,action,8,wire);
+    assert(skac_touch_receive(&peers[0],wire,12,101,&reply)==SKAC_OK && reply.recognized);
+    rejected(&peers[1],wire,12); // another keypad's message cannot authorize here
+    assert(skac_touch_receive(&peers[0],wire,12,102,&reply)==SKAC_OK && !reply.recognized);
+    skac_touch_begin(&peers[1],peer_key,peer_nonce,100);
+    assert(skac_touch_receive(&peers[1],hello,8,100,&reply)==SKAC_OK);
+    uint8_t peer_cipher[16],peer_tag[2];
+    assert(skac_touch_seal(peer_key,peer_nonce,action,8,peer_cipher,peer_tag)==SKAC_OK);
+    memcpy(wire+2,peer_tag,2);memcpy(wire+4,peer_cipher,8);
+    assert(skac_touch_receive(&peers[1],wire,12,102,&reply)==SKAC_OK && reply.recognized && reply.event.reference==0x22);
+    skac_touch_clear(&peers[0]);
+    assert(skac_touch_receive(&peers[1],wire,12,103,&reply)==SKAC_OK && !reply.recognized);
+    skac_touch_clear(&peers[1]);skac_touch_clear(&session);
     puts("PASS Touch: real AES-GCM library KATs, tag rejection/cleanup, synthetic methods, retries, framing, order, timeout, wrap; no physical claims");
     return 0;
 }

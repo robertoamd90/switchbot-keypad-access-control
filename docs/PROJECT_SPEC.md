@@ -10,6 +10,8 @@ The normal journey is flash → configuration AP → local web page → configur
 
 - BBB-based Wi-Fi, configuration/recovery AP, local HTTP with optional BBB-style authentication and mobile/desktop embedded UI.
 - Independent Touch protocol interoperability and available cryptographic verification, with method/reference display. PIN/fingerprint/NFC, Lock and battery are supported only where verified; store no raw PIN/biometric/NFC secrets without demonstrated need and separate review.
+- Multiple Keypad Touch associations are an early V1 design requirement; events/credentials are scoped by keypad and pairing generation. Initial software bounds are four associations/three BLE links, pending physical multi-device validation.
+- Enhanced fingerprints may produce two IDs: manually map both to the same action; grouping is optional and no additional cloud metadata import is planned.
 - Local credential learning/labels/enabling, deterministic rules, direct GPIO pulse/state actions, optional MQTT actions.
 - Chip-specific, board-agnostic runtime pins/polarity, optional LED/button, safe initialization and capability/conflict checks. ESP32/C3 initial validation targets; no untested hardware claims.
 - Versioned/recoverable configuration; ordinary exports and logs omit stored secrets. Ordinary NVS is allowed with documented physical-access risk; encryption/eFuses are optional future hardening.

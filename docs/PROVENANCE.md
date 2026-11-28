@@ -65,3 +65,10 @@ P-024: Independently authored bounded cloud-response memory corrections and synt
 
 
 P-025: Independent removal of the redundant association-confirmation checkbox under explicit maintainer direction. Account-matched selection and native eligibility checks are preserved; no third-party source or assets introduced. Previous confirmation-control descriptions are historical, not current product requirements.
+
+
+P-026: Research-only reference MyrikLD/opensb `82febe1d71b8aaf646337a823bc46e7c07b6a7c0` (repository advertises MIT; no implementation imported) informs enhanced-slot/query limitations from README and public keypad enrollment documentation. Official SwitchBot help article 4867215495447 confirms enhanced enrollment. Normalized live observations are recorded only as anonymized counts/behavior plus maintainer confirmation, without frames, actual credential IDs, account identity, biometric data or keys. This is not evidence of absence of internal firmware metadata. Any future code reuse requires its own scoped license/notice audit.
+
+### P-027 — Bounded multi-keypad composition
+
+Independently authored `touch_store.c/.h`, native manager per-peer state, shared-policy bindings/Lock source fields, UI device cards and synthetic tests. No reference source/tests/assets imported. Feasibility facts checked in already-pinned ESP-IDF v6.0.3 `components/bt/host/nimble/Kconfig.in` and target controller Kconfig (three default controller links on ESP32; six default activities on C3). No new dependency, SDK upgrade, wire protocol change or library implementation reuse. Device metadata/key storage remains ordinary private NVS; CRC is integrity-against-corruption only. Existing BBB notices/README acknowledgements preserved.

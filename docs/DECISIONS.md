@@ -236,3 +236,13 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 
 
 ADR-023 maintainer amendment: remove the redundant physical-model/ownership checkbox. Only account-matched nearby candidates are offered, and firmware rechecks account membership/session/nearby state before association. The pair API takes only the selected device ID. Earlier confirmation-checkbox browser evidence remains historical, not a current UX requirement; names/model-family/MAC remain visible and protocol verification unchanged.
+
+## ADR-024 — Early bounded multi-keypad support and independent enhanced IDs
+
+- **Status:** Accepted maintainer direction; software implementation under validation; physical multi-keypad behavior pending.
+- **Context:** Inside/outside keypads or two gates need source-scoped credentials before local rules become mature. Enhanced fingerprint enrollment can emit separate sensor IDs for one finger.
+- **Alternatives:** Defer multi-keypad until after rules; duplicate a full controller/policy per keypad; mandatory person grouping/cloud metadata; a bounded per-peer registry and one shared policy.
+- **Decision:** Four association records, three concurrent NimBLE links, separate peer security/session state and pairing generation, source-labelled events, one shared local policy. Lock rules have explicit source/generation. Keep enhanced IDs distinct and allow manual assignment to the same action; show that warning. No extra cloud integration or mandatory identity grouping.
+- **Rationale:** Prevent singleton assumptions and ID collisions now with small fixed tables, while retaining existing policy/executor and device wire protocol.
+- **Evidence:** Pinned IDF v6.0.3 NimBLE Kconfig permits multiple connections on ESP32/C3; ESP32 controller default three links, C3 default six BLE activities. Existing credential keys already carry device/generation. Enhanced-slot sources: P-026. Actual two-device behavior is not inferred from SDK settings.
+- **Consequences:** Private NVS table with legacy load, per-device generation invalidation, bounded memory and controller-global event ordering. Synthetic isolation/negative tests and both target builds required; a second authorized Touch is needed for physical acceptance. Current GPIO/MQTT integration remains pending. Supersedes the singleton diagnostic composition limit in ADR-022, not its protocol/provenance checks.

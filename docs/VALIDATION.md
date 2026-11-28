@@ -2,7 +2,7 @@
 
 Current V1 ordering and acceptance: ROADMAP.md/V1_RECOVERY_PLAN.md. Advanced auth/TLS/secure-storage cases below apply only to retained optional components, not AP/web prerequisites. Existing physical safety/verification tests remain relevant. No firmware tests/builds were run for the documentation recovery.
 
-Phase 0 had no firmware. Subsequent platform host tests and ESP32/C3 builds are recorded in IMPLEMENTATION_STATUS.md. Actual crypto/backend and internal authentication host tests have run; no protocol or hardware execution tests have run for SKAC. Reference test source inspection and upstream-reported results must not be presented as this project's passing tests.
+Phase 0 had no firmware. Subsequent platform host tests and ESP32/C3 builds are recorded in IMPLEMENTATION_STATUS.md. Actual crypto/backend, protocol synthetic, internal authentication and authorized C3 AP/web/Wi-Fi/provisioning/event observations have run; see current IMPLEMENTATION_STATUS.md for exact scope. Multi-keypad physical acceptance and GPIO/relay operation remain unvalidated. Reference test source inspection and upstream-reported results must not be presented as this project's passing tests.
 
 ## Layered plan
 
@@ -53,3 +53,5 @@ ADR-021 regression: optional/default-off auth, password-confirmation rejection, 
 Check Wi-Fi opens first, automatic scan yields selectable SSIDs/RSSI, duplicates are collapsed and strongest signal appears first. Selecting a result fills the exact SSID without typing. Empty/busy/failing scans show feedback and re-enable Scan. Hidden SSID entry remains available. Confirm saved passwords are omitted when unchanged, open-network choice is explicit and BBB handoff shows the LAN link. Check AP fields/control, password confirmation and sole-channel stop rejection.
 
 Check independent tabs/status/cards, system/light/dark appearance and 390px mobile width. Optional administration stays off initially; enable/mismatch/reveal/disable retain prior behavior. In Keypad, Add opens Account only; login clears the entered password, then named account-matched nearby devices show family/model and MAC. Select without typing a MAC, observe actual progress/error, and require a recognized event before Finish. Cancel/Finish clear the account session; ten-minute idle expiry does not affect local pairing. Use public synthetic fixture data for browser/HTTP/schema tests and an authorized named Touch for actual account/BLE acceptance. No actual secrets/screenshots/captures enter Git; native scan diagnostics record only count/PASS.
+
+Multi-keypad acceptance must exercise identical method/reference on separate devices, enhanced IDs deliberately sharing an action, isolated per-peer authentication failure/retry, Lock source scope, re-pair one device preserving others, NVS migration/corruption, interleaved physical events and pairing/reconnect under Wi-Fi loss. Synthetic tests and one-device migration are not proof of simultaneous two-device operation.

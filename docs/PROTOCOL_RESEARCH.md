@@ -68,3 +68,10 @@ Current setup workflow (ADR-023): independent account login/list is a separate s
 
 
 HTTP transport correction: ESP-IDF 76f5dedd9950a3012fee8fb7d5586df21fc67802 `components/esp_http_client/esp_http_client.c`, functions `esp_http_client_fetch_headers`, `esp_http_client_is_complete_data_received` and `esp_http_client_read`, separates transport/parser completion from unread cached body. Always drain application reads before treating a response as consumed. The profile request remains on account.api.switchbot.net; regional device/key requests only occur after a usable profile region. No real account body/token was captured for this fix.
+
+
+### Enhanced-fingerprint observation
+
+Live normalized history showed three distinct fingerprint references for two physical fingers; the maintainer confirmed enhanced enrollment for one finger. Event sequence IDs were separate from those references. Both pinned bridge branches read the same credential byte; their display offset does not merge adjacent IDs. Do not archive raw frames, keys or identifiable access records in Git.
+
+Additional primary research: MyrikLD/opensb at `82febe1d71b8aaf646337a823bc46e7c07b6a7c0`, README and keypad device/frame documentation, reports enhanced enrollment uses a separate slot and its known BLE interface cannot retrieve the pairing relationship. This is a third-party interoperability finding, not proof that all firmware lacks internal metadata. SwitchBot's official fingerprint-capacity help confirms an enhanced-enrollment feature. No additional cloud/app credential metadata integration is planned (maintainer decision). No source/tests/assets imported; no adjacent-number alias rule added. Keep raw references distinct. The administrator can manually assign both IDs to the same action; existing optional `identity_id` is not required. Never infer person equality from neighboring slots.
