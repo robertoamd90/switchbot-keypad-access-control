@@ -13,6 +13,7 @@ static const char *scenario;
 static unsigned calls;
 struct mock_client {const char *response; size_t offset; char request[512]; size_t length;};
 static struct mock_client client;
+static char device_list[8192];
 int esp_crt_bundle_attach(void *configuration){(void)configuration;return 0;}
 esp_err_t esp_netif_sntp_init(const esp_sntp_config_t *configuration){assert(configuration->server);return ESP_OK;}
 esp_err_t esp_netif_sntp_sync_wait(unsigned timeout){(void)timeout;return ESP_OK;}
@@ -30,10 +31,22 @@ esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *co
         client.response=!strcmp(scenario,"region") ? "{\"statusCode\":100,\"body\":{\"botRegion\":\"us/@bad\"}}" :
             "{\"statusCode\":100,\"body\":{\"botRegion\":\"us\"}}";
     } else {
-        assert(calls==3 && !strcmp(configuration->url,"https://wonderlabs.us.api.switchbot.net/wonder/keys/v1/communicate"));
-        client.response=!strcmp(scenario,"key") ? "{\"statusCode\":100,\"body\":{\"communicationKey\":{\"keyId\":\"88\",\"key\":\"invalid\"}}}" :
-            "{\"statusCode\":100,\"body\":{\"communicationKey\":{\"keyId\":\"88\",\"key\":\"01000000000000000000000000000000\"}}}";
+        assert(calls==3);
+        if(!strncmp(scenario,"devices",7)) {
+            assert(!strcmp(configuration->url,"https://wonderlabs.us.api.switchbot.net/wonder/device/v3/getdevice"));
+            if(!strcmp(scenario,"devices-empty"))client.response="{\"statusCode\":100,\"body\":{\"Items\":[]}}";
+            else if(!strcmp(scenario,"devices-malformed"))client.response="{\"statusCode\":100,\"body\":{\"Items\":{}}}";
+            else if(!strcmp(scenario,"devices-limit")){
+                strcpy(device_list,"{\"statusCode\":100,\"body\":{\"Items\":[");
+                for(unsigned i=0;i<33;i++){char entry[128];snprintf(entry,sizeof(entry),"%s{\"device_mac\":\"0605040302%02X\",\"device_name\":\"Public device %u\"}",i?",":"",i,i);strcat(device_list,entry);}strcat(device_list,"]}}");client.response=device_list;
+            }else client.response="{\"statusCode\":100,\"body\":{\"Items\":[{\"device_mac\":\"06:05:04:03:02:01\",\"device_name\":\"Front Door\"},{\"device_mac\":\"not-a-mac\",\"device_name\":\"Ignored\"}]}}";
+        }else{
+            assert(!strcmp(configuration->url,"https://wonderlabs.us.api.switchbot.net/wonder/keys/v1/communicate"));
+            client.response=!strcmp(scenario,"key") ? "{\"statusCode\":100,\"body\":{\"communicationKey\":{\"keyId\":\"88\",\"key\":\"invalid\"}}}" :
+                "{\"statusCode\":100,\"body\":{\"communicationKey\":{\"keyId\":\"88\",\"key\":\"01000000000000000000000000000000\"}}}";
+        }
     }
+
     return &client;
 }
 esp_err_t esp_http_client_set_header(esp_http_client_handle_t handle,const char *name,const char *value)
@@ -45,7 +58,7 @@ int64_t esp_http_client_fetch_headers(esp_http_client_handle_t handle)
 {
     cJSON *request=cJSON_Parse(handle->request); assert(request);
     if(calls==1)assert(cJSON_IsString(cJSON_GetObjectItemCaseSensitive(request,"password")));
-    if(calls==3)assert(!strcmp(cJSON_GetObjectItemCaseSensitive(request,"device_mac")->valuestring,"060504030201"));
+    if(calls==3){if(!strncmp(scenario,"devices",7))assert(!strcmp(cJSON_GetObjectItemCaseSensitive(request,"required_type")->valuestring,"All"));else assert(!strcmp(cJSON_GetObjectItemCaseSensitive(request,"device_mac")->valuestring,"060504030201"));}
     cJSON_Delete(request);
     return !strcmp(scenario,"oversize") ? 8193 : (int64_t)strlen(handle->response);
 }
@@ -64,6 +77,16 @@ esp_err_t esp_http_client_cleanup(esp_http_client_handle_t handle){(void)handle;
 int main(int argc,char **argv)
 {
     assert(argc==2);scenario=argv[1];
+    if(!strncmp(scenario,"devices",7)){
+        touch_cloud_session_t session;const char *error=NULL;
+        assert(touch_cloud_login("fixture@example.invalid","public-fixture",&session,&error)==ESP_OK);
+        touch_cloud_device_t devices[TOUCH_ACCOUNT_DEVICES_MAX];size_t count=99;
+        esp_err_t result=touch_cloud_devices(&session,devices,&count,&error);
+        if(!strcmp(scenario,"devices")){uint8_t expected[6]={1,2,3,4,5,6};assert(result==ESP_OK&&count==1&&!strcmp(devices[0].name,"Front Door")&&!memcmp(devices[0].mac,expected,6));}
+        else if(!strcmp(scenario,"devices-empty"))assert(result==ESP_OK&&count==0);
+        else assert(result!=ESP_OK&&count==0&&error);
+        puts("PASS named account device schema, MAC parsing and limits; fake transport only");return 0;
+    }
     uint8_t key[16], slot=255, mac[6]={1,2,3,4,5,6}; const char *error=NULL;memset(key,0xa5,16);
     const esp_err_t result=touch_cloud_key("fixture@example.invalid","public-fixture",mac,key,&slot,&error);
     uint8_t expected[16]={0};

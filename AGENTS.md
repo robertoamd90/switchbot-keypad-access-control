@@ -12,6 +12,8 @@ SKAC is a practical standalone SwitchBot Keypad Touch controller: native ESP-IDF
 
 Follow docs/ROADMAP.md: Wi-Fi/configuration AP → basic BBB-derived web UI → Touch association/events → learning → runtime GPIO/rules/relays → MQTT → diagnostics/history → OTA/browser installer → final validation. Demonstrate method/reference display on authorized isolated hardware before expanding the foundation. Use diagnostic sinks first; no production actuation.
 
+The BBB user experience is a required baseline: navigation, status bar, settings cards, theme controls, Wi-Fi discovery/selection and AP settings must work. Copying its CSS onto a plain form page is insufficient. Do not silently remove accepted V1 features to simplify a prototype. Device association follows the reference fork's guided workflow: account connection → account devices matched to nearby keypads → selection → actual progress/error → credential test. Show the friendly account name prominently, with model/family and MAC visible as secondary information; never require manually typing a MAC for normal setup. Preserve independent implementation: workflow facts may inform SKAC, but unlicensed fork UI/code/assets must not be copied.
+
 BBB is the application infrastructure baseline. Prefer direct GPL-compliant reuse/minimal adaptation of its Wi-Fi/AP, HTTP/UI/auth, MQTT, console/SSE, configuration, OTA and delivery tooling. Consult the exact file inventory in V1_RECOVERY_PLAN.md. Justify any rewrite against a real incompatibility or requirement; do not build a replacement framework. Retain useful existing SKAC hardware/policy/executor/config code. No additional advanced auth/entropy/storage work without demonstrated V1 need.
 
 ## Administration and security

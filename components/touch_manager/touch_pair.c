@@ -107,7 +107,7 @@ static bool command(mbedtls_svc_key_id_t key, uint8_t slot, const uint8_t *plain
 }
 esp_err_t touch_pair_run(uint8_t own_address_type, const ble_addr_t *target,
     const uint8_t communication_key[16], uint8_t slot, const uint8_t shared_key[16],
-    const uint8_t lock_mac[6], const char **error)
+    const uint8_t lock_mac[6], const char **error, void (*progress)(unsigned,const char *))
 {
     *error="BLE provisioning resources unavailable";
     if (!link.complete) link.complete=xSemaphoreCreateBinary();
@@ -124,8 +124,10 @@ esp_err_t touch_pair_run(uint8_t own_address_type, const ble_addr_t *target,
     esp_err_t result=ESP_FAIL;
     *error="Could not initialize provisioning cipher";
     if (skac_crypto_init()!=SKAC_OK || psa_import_key(&attributes,communication_key,16,&key)!=PSA_SUCCESS) goto done;
+    if (progress) progress(1,"Connecting to your keypad");
     *error="Cannot connect to selected Touch; wake it and keep it nearby";
     if (!wait_for(ble_gap_connect(own_address_type,target,8000,NULL,gap,job()))) goto done;
+    if (progress) progress(2,"Discovering keypad services");
     *error="Touch GATT service not available"; drain();
     if (!wait_for(ble_gattc_disc_svc_by_uuid(link.connection,&service.u,service_found,job()))) goto done;
     link.tx_end=link.last; drain();
@@ -135,6 +137,7 @@ esp_err_t touch_pair_run(uint8_t own_address_type, const ble_addr_t *target,
     const uint8_t subscribe[2]={1,0};
     if (!write_value(link.cccd,subscribe,2)) goto done;
     *error="Touch did not open a provisioning session; check account and pairing state";
+    if (progress) progress(3,"Opening the setup session");
     const uint8_t opening[8]={0x57,0,0,0,0x0f,0x21,3,slot};
     if (!write_value(link.rx,opening,8)) goto done;
     if (!link.have_iv) xSemaphoreTake(link.notification,pdMS_TO_TICKS(4000));
@@ -145,17 +148,21 @@ esp_err_t touch_pair_run(uint8_t own_address_type, const ble_addr_t *target,
     const uint8_t finalize[]={0x0f,0x52,2,2,0x10,0xff,5,6,0,8,9,4,5,7}, finish_pair[]={0x0f,0x53,1,6};
     uint8_t half[13]={0x0f,0x20,4,0x88,0}, target_mac[9]={6,1,0x88};
     *error="Provisioning write interrupted; association is uncertain, retry on the isolated Touch";
+    if (progress) progress(4,"Preparing the association");
     if (!command(key,slot,enter,sizeof(enter)) || !command(key,slot,prepare,sizeof(prepare)) ||
         !command(key,slot,open_slot,sizeof(open_slot))) goto done;
+    if (progress) progress(5,"Transferring the shared key");
     for (unsigned part=0;part<2;part++) {
         half[4]=(uint8_t)part; memcpy(half+5,shared_key+8*part,8);
         const bool ok=command(key,slot,half,sizeof(half)); skac_crypto_zero(half+5,8);
         if (!ok) goto done;
     }
     // esp_mac interface order is most-significant byte first, as on the wire.
+    if (progress) progress(6,"Assigning this controller");
     memcpy(target_mac+3,lock_mac,6);
     if (!command(key,slot,target_mac,sizeof(target_mac)) || !command(key,slot,finalize,sizeof(finalize)) ||
         !command(key,slot,finish_pair,sizeof(finish_pair))) goto done;
+    if (progress) progress(7,"Configuration sent");
     result=ESP_OK; *error=NULL;
 done:
     if (link.connected) {

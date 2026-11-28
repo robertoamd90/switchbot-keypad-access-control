@@ -155,6 +155,21 @@ static esp_err_t handle(httpd_req_t *req)
         if (!o) return send_error(req,"Configuration unavailable");
         send_cjson(req,o); return ESP_OK;
     }
+    if (req->method==HTTP_GET && !strcmp(req->uri,"/api/wifi/scan")) {
+        cJSON *networks=NULL;
+        esp_err_t error=wifi_scan_export(&networks);
+        if (error==ESP_ERR_INVALID_STATE) {
+            httpd_resp_set_status(req,"409 Conflict");
+            send_json(req,"{\"ok\":false,\"error\":\"Wi-Fi is connecting. Wait and scan again.\"}"); return ESP_OK;
+        }
+        if (error!=ESP_OK) return send_error(req,"Could not search for networks. Try again.");
+        send_cjson(req,networks); return ESP_OK;
+    }
+    if (req->method==HTTP_GET && !strcmp(req->uri,"/api/ap/config")) {
+        cJSON *o=wifi_ap_config_export();
+        if (!o) return send_error(req,"Access point settings unavailable");
+        send_cjson(req,o); return ESP_OK;
+    }
     if (req->method==HTTP_GET && !strcmp(req->uri,"/api/auth/config")) {
         cJSON *o=auth_manager_config_export();
         if (!o) return send_error(req,"Authentication settings unavailable");
@@ -174,18 +189,51 @@ static esp_err_t handle(httpd_req_t *req)
     if (!cJSON_IsObject(o)) { wipe_json(o); return send_error(req,"Invalid JSON object"); }
     esp_err_t result=ESP_ERR_INVALID_ARG;
     bool handoff=false;
-    if (!strcmp(req->uri,"/api/ap/handoff/complete")) {
+    if (!strcmp(req->uri,"/api/keypad/account")) {
+        cJSON *email=cJSON_GetObjectItemCaseSensitive(o,"email"), *password=cJSON_GetObjectItemCaseSensitive(o,"password");
+        if (!cJSON_IsString(email) || !cJSON_IsString(password) || !email->valuestring[0] || !password->valuestring[0] ||
+            strlen(email->valuestring)>128 || strlen(password->valuestring)>128) {
+            wipe_json(o); return send_error(req,"Enter your SwitchBot email and password (maximum 128 UTF-8 bytes each)");
+        }
+        result=touch_manager_login(email->valuestring,password->valuestring);
+        if (result!=ESP_OK) {
+            wipe_json(o); return send_error(req,"Connect this controller to Wi-Fi and wait for BLE or any ongoing setup operation before signing in");
+        }
+    } else if (!strcmp(req->uri,"/api/keypad/logout")) {
+        result=touch_manager_logout();
+    } else if (!strcmp(req->uri,"/api/ap/config")) {
+        cJSON *on=cJSON_GetObjectItemCaseSensitive(o,"enabled"), *ssid=cJSON_GetObjectItemCaseSensitive(o,"ssid"),
+              *pass=cJSON_GetObjectItemCaseSensitive(o,"password"), *confirm=cJSON_GetObjectItemCaseSensitive(o,"password_confirmation");
+        if (!cJSON_IsBool(on) || !cJSON_IsString(ssid) || !ssid->valuestring[0] || strlen(ssid->valuestring)>32 ||
+            (pass && (!cJSON_IsString(pass) || (strlen(pass->valuestring)!=0 && strlen(pass->valuestring)<8) ||
+                strlen(pass->valuestring)>63 || !cJSON_IsString(confirm) || strcmp(pass->valuestring,confirm->valuestring)))) {
+            wipe_json(o); return send_error(req,"Use an AP name of 1–32 bytes and matching passwords of 8–63 bytes, or explicitly choose an open AP");
+        }
+        wifi_ap_settings_t settings={0}; wifi_ap_load_config(&settings);
+        settings.enabled=cJSON_IsTrue(on); strlcpy(settings.ssid,ssid->valuestring,sizeof(settings.ssid));
+        if (pass) strlcpy(settings.password,pass->valuestring,sizeof(settings.password));
+        result=wifi_ap_save_config(&settings);
+        if (result==ESP_OK && (settings.enabled || wifi_ap_is_active())) wifi_start_ap();
+        mbedtls_platform_zeroize(&settings,sizeof(settings));
+    } else if (!strcmp(req->uri,"/api/ap/start")) {
+        if (!wifi_ap_is_active()) wifi_start_ap();
+        result=ESP_OK;
+    } else if (!strcmp(req->uri,"/api/ap/stop")) {
+        char ip[16];
+        if (!wifi_get_sta_ip(ip,sizeof(ip))) { wipe_json(o); return send_error(req,"Connect to Wi-Fi before stopping the setup AP"); }
+        wifi_stop_ap(); result=ESP_OK;
+    } else if (!strcmp(req->uri,"/api/wifi/clear")) {
+        result=wifi_clean_credentials();
+        if (result==ESP_OK && !wifi_ap_is_active()) wifi_start_ap();
+    } else if (!strcmp(req->uri,"/api/ap/handoff/complete")) {
         wifi_complete_ap_handoff(); result=ESP_OK;
     } else if (!strcmp(req->uri,"/api/keypad/pair")) {
-        cJSON *address=cJSON_GetObjectItemCaseSensitive(o,"address"),
-              *email=cJSON_GetObjectItemCaseSensitive(o,"email"),
-              *password=cJSON_GetObjectItemCaseSensitive(o,"password"),
+        cJSON *address=cJSON_GetObjectItemCaseSensitive(o,"device_id"),
               *confirmed=cJSON_GetObjectItemCaseSensitive(o,"confirmed_touch");
-        if (!cJSON_IsTrue(confirmed) || !cJSON_IsString(address) ||
-            !cJSON_IsString(email) || !cJSON_IsString(password)) {
+        if (!cJSON_IsTrue(confirmed) || !cJSON_IsString(address)) {
             wipe_json(o); return send_error(req,"Select your own Keypad Touch and confirm its model");
         }
-        result=touch_manager_pair(address->valuestring,email->valuestring,password->valuestring);
+        result=touch_manager_pair(address->valuestring);
         if (result!=ESP_OK) {
             wipe_json(o); return send_error(req,"Connect Wi-Fi, finish a fresh scan and select your nearby Touch; association may already be running");
         }
@@ -222,15 +270,27 @@ static esp_err_t handle(httpd_req_t *req)
     if (result!=ESP_OK) return send_error(req,"Settings rejected or storage unavailable");
     send_json(req,handoff ? "{\"ok\":true,\"handoff\":true}" : "{\"ok\":true}"); return ESP_OK;
 }
+// BBB captive-portal redirect. Administration still passes through handle().
+static esp_err_t captive(httpd_req_t *req, httpd_err_code_t error)
+{
+    (void)error;
+    if (wifi_ap_is_active() && req->method==HTTP_GET && strncmp(req->uri,"/api/",5)) {
+        httpd_resp_set_status(req,"302 Found");
+        httpd_resp_set_hdr(req,"Location","http://192.168.4.1/");
+        return httpd_resp_sendstr(req,"");
+    }
+    httpd_resp_set_status(req,"404 Not Found");
+    return httpd_resp_sendstr(req,"Not found");
+}
 esp_err_t web_manager_start(void)
 {
     httpd_handle_t server=NULL;
     httpd_config_t config=HTTPD_DEFAULT_CONFIG(); config.stack_size=8192;
     config.max_open_sockets=4; config.recv_wait_timeout=5; config.send_wait_timeout=5;
-    config.max_uri_handlers=12;
+    config.max_uri_handlers=24;
     esp_err_t err=httpd_start(&server,&config); if (err!=ESP_OK) return err;
-    static const char *get[]={"/","/wifi-handoff","/api/status","/api/wifi/config","/api/auth/config","/api/keypad"};
-    static const char *post[]={"/api/auth/config","/api/wifi/connect","/api/keypad/scan","/api/keypad/pair","/api/ap/handoff/complete"};
+    static const char *get[]={"/","/wifi-handoff","/api/status","/api/wifi/config","/api/wifi/scan","/api/ap/config","/api/auth/config","/api/keypad"};
+    static const char *post[]={"/api/auth/config","/api/wifi/connect","/api/wifi/clear","/api/keypad/scan","/api/keypad/pair","/api/keypad/account","/api/keypad/logout","/api/ap/handoff/complete","/api/ap/config","/api/ap/start","/api/ap/stop"};
     for (size_t i=0;i<sizeof(get)/sizeof(get[0]);++i) {
         httpd_uri_t route={.uri=get[i],.method=HTTP_GET,.handler=handle};
         err=httpd_register_uri_handler(server,&route); if (err!=ESP_OK) break;
@@ -238,6 +298,7 @@ esp_err_t web_manager_start(void)
     for (size_t i=0;err==ESP_OK && i<sizeof(post)/sizeof(post[0]);++i) {
         httpd_uri_t route={.uri=post[i],.method=HTTP_POST,.handler=handle}; err=httpd_register_uri_handler(server,&route);
     }
+    if (err==ESP_OK) err=httpd_register_err_handler(server,HTTPD_404_NOT_FOUND,captive);
     if (err!=ESP_OK) httpd_stop(server);
     return err;
 }

@@ -5,10 +5,12 @@
 #include "cJSON.h"
 esp_err_t touch_manager_start(void);
 esp_err_t touch_manager_scan(void);
-// Explicit user-selected nearby address and confirmed physical Touch ownership.
-// Copies bounded account inputs into one transient worker; never persists them.
-esp_err_t touch_manager_pair(const char *address, const char *email, const char *password);
-// Snapshots contain status/nearby addresses and normalized references only,
-// never communication keys, nonces, plaintext frames or account information.
+// Guided account login, logout and selection of an account-matched nearby Touch.
+// Password is transient; manufacturer token stays only in bounded-lifetime RAM.
+esp_err_t touch_manager_login(const char *email, const char *password);
+esp_err_t touch_manager_logout(void);
+esp_err_t touch_manager_pair(const char *address);
+// Snapshots expose device names/MAC, status and normalized references,
+// never communication keys, nonces, frames, account passwords or tokens.
 cJSON *touch_manager_export(void);
 #endif

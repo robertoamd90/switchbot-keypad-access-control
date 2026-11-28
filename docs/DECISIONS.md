@@ -222,3 +222,14 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 - **Rationale:** BBB BLE handles different devices; this protocol component must be new independent code. Actual BBB AP/web/auth remain reused. Native short-tag limitation is documented, not a demand to redesign the keypad or a blanket development blocker.
 - **Evidence:** P-020 and PROTOCOL_RESEARCH.md pinned fact list; real external GCM known-answer self-tests plus independently authored synthetic negative/session cases. Physical pairing/events not yet observed.
 - **Consequences:** No claim of strong AEAD/freshness or production authorization. Current access planner assurance remains unchanged until explicit local-action integration. SDK upgrades must revalidate the localized private API. No extra classes, ownership bootstrap, mandatory TLS or general protocol framework.
+
+
+## ADR-023 — Restore BBB UX and guided named-device setup
+
+- **Status:** Accepted maintainer correction; implemented, physical cloud/Touch validation pending.
+- **Context:** The flat form page omitted BBB network discovery and organization. Touch setup exposed address selection/credentials together rather than the reference's guided account workflow. This was not an authorized V1 descope.
+- **Alternatives:** Keep the reduced page (rejected); design another UI/framework (unnecessary); reuse BBB navigation/settings/search and independently implement the reference workflow (selected).
+- **Decision:** Reuse BBB header/status/nav/cards/themes/network scan/select/AP settings. Keep optional/default-off administration in System. Touch uses account connection → named account devices matched to live BLE → selection with name/model-family/MAC → real job progress → credential test. MAC remains visible secondary information, never a required manual setup field. No accepted feature is removed from V1.
+- **Rationale:** Restores expected product behavior using existing investment. The unlicensed fork supplies workflow/protocol facts, not reusable UI code. A short-lived ESP-only cloud token avoids retaining or re-entering the account password between wizard steps; no local ownership/session framework is added.
+- **Evidence:** P-022; host cloud-list/schema/limit and HTTP scan/error/auth tests; isolated exact-HTML browser checks; native C3 Wi-Fi scan PASS (10 networks, names not logged). Actual account/Touch pairing remains unverified.
+- **Consequences:** Account RAM/token/list and worker/HTTP resource bounds are explicit. Future UI changes must preserve baseline interactions and remaining V1 scope; do not substitute a plain CSS-styled form page or silently drop settings. No public release or production action permission.

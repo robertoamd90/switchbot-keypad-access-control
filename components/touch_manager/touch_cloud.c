@@ -20,9 +20,9 @@ static void wipe_json(cJSON *item)
         skac_crypto_zero(item->valuestring,strlen(item->valuestring));
 }
 static void dispose(cJSON *item) { wipe_json(item); cJSON_Delete(item); }
-static cJSON *post(const char *url, const cJSON *body, const char *token)
+static cJSON *post_bounded(const char *url, const cJSON *body, const char *token, size_t maximum)
 {
-    char *request=cJSON_PrintUnformatted(body), *response=calloc(1,RESPONSE_MAX+1);
+    char *request=cJSON_PrintUnformatted(body), *response=calloc(1,maximum+1);
     cJSON *result=NULL;
     if (!request || !response) goto done;
     const esp_http_client_config_t configuration={.url=url,.method=HTTP_METHOD_POST,
@@ -42,11 +42,11 @@ static cJSON *post(const char *url, const cJSON *body, const char *token)
         sent+=(size_t)written;
     }
     const int64_t announced=esp_http_client_fetch_headers(client);
-    if (announced<0 || announced>RESPONSE_MAX || esp_http_client_get_status_code(client)!=200) goto close;
+    if (announced<0 || announced>(int64_t)maximum || esp_http_client_get_status_code(client)!=200) goto close;
     size_t received=0;
     while (!esp_http_client_is_complete_data_received(client)) {
-        if (received==RESPONSE_MAX) goto close;
-        const int count=esp_http_client_read(client,response+received,(int)(RESPONSE_MAX-received));
+        if (received==maximum) goto close;
+        const int count=esp_http_client_read(client,response+received,(int)(maximum-received));
         if (count<0) goto close;
         if (!count) { if (!esp_http_client_is_complete_data_received(client)) goto close; break; }
         received+=(size_t)count;
@@ -63,7 +63,7 @@ close:
     esp_http_client_close(client); esp_http_client_cleanup(client);
 done:
     if (request) { skac_crypto_zero(request,strlen(request)); cJSON_free(request); }
-    if (response) { skac_crypto_zero(response,RESPONSE_MAX+1); free(response); }
+    if (response) { skac_crypto_zero(response,maximum+1); free(response); }
     return result;
 }
 static int hex(char value)
@@ -73,14 +73,13 @@ static int hex(char value)
     if (value>='A' && value<='F') return value-'A'+10;
     return -1;
 }
-esp_err_t touch_cloud_key(const char *email, const char *password, const uint8_t mac[6],
-                         uint8_t key[16], uint8_t *slot, const char **error)
+esp_err_t touch_cloud_login(const char *email, const char *password, touch_cloud_session_t *session, const char **error)
 {
     static bool time_initialized;
     esp_err_t result=ESP_FAIL;
-    char token[1537]={0}, region[9]={0}, url[128], compact_mac[13];
+    memset(session,0,sizeof(*session));
+    char *token=session->token, *region=session->region;
     cJSON *request=NULL, *response=NULL;
-    skac_crypto_zero(key,16); *slot=0;
     *error="Internet and a valid device clock are required for account setup";
     if (!time_initialized) {
         esp_sntp_config_t configuration=ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
@@ -94,24 +93,39 @@ esp_err_t touch_cloud_key(const char *email, const char *password, const uint8_t
     cJSON_AddStringToObject(request,"username",email); cJSON_AddStringToObject(request,"password",password);
     cJSON_AddStringToObject(request,"grantType","password"); cJSON_AddStringToObject(request,"verifyCode","");
     *error="SwitchBot login rejected or unavailable; check account details and internet access";
-    response=post("https://account.api.switchbot.net/account/api/v1/user/login",request,NULL);
+    response=post_bounded("https://account.api.switchbot.net/account/api/v1/user/login",request,NULL,RESPONSE_MAX);
     dispose(request); request=NULL;
     const cJSON *value=cJSON_GetObjectItemCaseSensitive(response,"access_token");
-    if (!cJSON_IsString(value) || !value->valuestring[0] || strlen(value->valuestring)>=sizeof(token)) goto done;
+    if (!cJSON_IsString(value) || !value->valuestring[0] || strlen(value->valuestring)>=sizeof(session->token)) goto done;
     memcpy(token,value->valuestring,strlen(value->valuestring)); dispose(response); response=NULL;
     request=cJSON_CreateObject(); if (!request) goto done;
     *error="SwitchBot account region unavailable; retry later";
-    response=post("https://account.api.switchbot.net/account/api/v1/user/userinfo",request,token);
+    response=post_bounded("https://account.api.switchbot.net/account/api/v1/user/userinfo",request,token,RESPONSE_MAX);
     value=cJSON_GetObjectItemCaseSensitive(response,"botRegion");
-    if (!cJSON_IsString(value) || !value->valuestring[0] || strlen(value->valuestring)>=sizeof(region)) goto done;
+    if (!cJSON_IsString(value) || !value->valuestring[0] || strlen(value->valuestring)>=sizeof(session->region)) goto done;
     for (size_t i=0;i<strlen(value->valuestring);i++)
         if (value->valuestring[i]<'a' || value->valuestring[i]>'z') goto done;
     memcpy(region,value->valuestring,strlen(value->valuestring)); dispose(response); response=NULL;
+    result=ESP_OK; *error=NULL;
+done:
+    dispose(request); dispose(response);
+    if (result!=ESP_OK) skac_crypto_zero(session,sizeof(*session));
+    return result;
+}
+esp_err_t touch_cloud_fetch_key(const touch_cloud_session_t *session, const uint8_t mac[6],
+                               uint8_t key[16], uint8_t *slot, const char **error)
+{
+    esp_err_t result=ESP_FAIL;
+    char url[128], compact_mac[13];
+    cJSON *request=cJSON_CreateObject(), *response=NULL;
+    skac_crypto_zero(key,16); *slot=0;
+    *error="Account session unavailable; sign in again";
+    if (!session || !session->token[0] || !session->region[0] || !request) goto done;
     for (size_t i=0;i<6;i++) snprintf(compact_mac+2*i,3,"%02X",mac[5-i]);
     cJSON_AddStringToObject(request,"device_mac",compact_mac); cJSON_AddStringToObject(request,"keyType","user");
-    snprintf(url,sizeof(url),"https://wonderlabs.%s.api.switchbot.net/wonder/keys/v1/communicate",region);
+    snprintf(url,sizeof(url),"https://wonderlabs.%s.api.switchbot.net/wonder/keys/v1/communicate",session->region);
     *error="Communication key unavailable; this Touch must belong to the SwitchBot account";
-    response=post(url,request,token);
+    response=post_bounded(url,request,session->token,RESPONSE_MAX);
     const cJSON *communication=cJSON_GetObjectItemCaseSensitive(response,"communicationKey");
     const cJSON *key_value=cJSON_GetObjectItemCaseSensitive(communication,"key");
     const cJSON *key_id=cJSON_GetObjectItemCaseSensitive(communication,"keyId");
@@ -128,7 +142,54 @@ esp_err_t touch_cloud_key(const char *email, const char *password, const uint8_t
     result=ESP_OK; *error=NULL;
 done:
     dispose(request); dispose(response);
-    skac_crypto_zero(token,sizeof(token));
     if (result!=ESP_OK) { skac_crypto_zero(key,16); *slot=0; }
     return result;
+}
+
+static bool parse_mac(const char *text, uint8_t out[6])
+{
+    unsigned digits=0; memset(out,0,6);
+    for (size_t i=0;text[i];i++) {
+        if (text[i]==':' || text[i]=='-') continue;
+        int value=hex(text[i]); if (value<0 || digits>=12) return false;
+        const unsigned index=5-digits/2;
+        out[index]=(uint8_t)((out[index]<<4)|(unsigned)value); ++digits;
+    }
+    return digits==12;
+}
+esp_err_t touch_cloud_devices(const touch_cloud_session_t *session,
+    touch_cloud_device_t devices[TOUCH_ACCOUNT_DEVICES_MAX], size_t *count, const char **error)
+{
+    *count=0; *error="Could not load SwitchBot devices; retry the account connection";
+    char url[128];
+    cJSON *request=cJSON_CreateObject(); if (!request) return ESP_ERR_NO_MEM;
+    cJSON_AddStringToObject(request,"required_type","All");
+    snprintf(url,sizeof(url),"https://wonderlabs.%s.api.switchbot.net/wonder/device/v3/getdevice",session->region);
+    cJSON *response=post_bounded(url,request,session->token,32768);
+    dispose(request);
+    cJSON *items=cJSON_GetObjectItemCaseSensitive(response,"Items"), *item=NULL;
+    esp_err_t result=ESP_FAIL;
+    if (!cJSON_IsArray(items)) goto done;
+    cJSON_ArrayForEach(item,items) {
+        const cJSON *mac=cJSON_GetObjectItemCaseSensitive(item,"device_mac"),
+                    *name=cJSON_GetObjectItemCaseSensitive(item,"device_name");
+        uint8_t address[6];
+        if (!cJSON_IsString(mac) || !parse_mac(mac->valuestring,address)) continue;
+        if (*count>=TOUCH_ACCOUNT_DEVICES_MAX) { *error="Account device list exceeds the current 32-device buffer"; goto done; }
+        touch_cloud_device_t *device=&devices[(*count)++]; memcpy(device->mac,address,6);
+        snprintf(device->name,sizeof(device->name),"%s",cJSON_IsString(name) && name->valuestring[0] ? name->valuestring : "Keypad Touch");
+    }
+    result=ESP_OK; *error=NULL;
+done:
+    dispose(response); if (result!=ESP_OK) *count=0;
+    return result;
+}
+esp_err_t touch_cloud_key(const char *email, const char *password, const uint8_t mac[6],
+                         uint8_t key[16], uint8_t *slot, const char **error)
+{
+    touch_cloud_session_t session;
+    esp_err_t result=touch_cloud_login(email,password,&session,error);
+    if (result==ESP_OK) result=touch_cloud_fetch_key(&session,mac,key,slot,error);
+    else { skac_crypto_zero(key,16); *slot=0; }
+    skac_crypto_zero(&session,sizeof(session)); return result;
 }

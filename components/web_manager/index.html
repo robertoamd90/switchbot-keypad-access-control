@@ -1,7 +1,6 @@
-<!-- SPDX-License-Identifier: GPL-3.0-only
-BBB CSS adapted at bf5822b2f4822e2722da7d9a2818482e5dfdd87b; SKAC setup markup/script. -->
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SKAC configuration</title><style>
+<!-- SPDX-License-Identifier: GPL-3.0-only; BBB layout/navigation/theme/Wi-Fi interaction adapted at bf5822b2f4822e2722da7d9a2818482e5dfdd87b. THIRD_PARTY_NOTICES.md. Touch wizard independently authored. -->
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SKAC — Your keypad. Your rules.</title>
+<style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
       --bg: #f0f2f5;
@@ -126,57 +125,180 @@ BBB CSS adapted at bf5822b2f4822e2722da7d9a2818482e5dfdd87b; SKAC setup markup/s
       .action-buttons .btn { width: 100%; }
     }
 
-main{max-width:680px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input,select{display:block;width:100%;box-sizing:border-box}button{padding:.8rem}section{margin:1rem 0;padding:1rem;border:1px solid #888;border-radius:12px}</style>
-<style>button,select{min-height:44px}input:not([type="checkbox"]),select{font-size:16px}</style>
-<main><h1>SKAC</h1><p>Your keypad. Your rules.</p>
-<p id="status" role="status">Loading device status…</p>
-<section id="network"><h2>Wi-Fi</h2>
-<form id="wifi"><label>Network name<input type="text" name="ssid" required maxlength="32" autocomplete="off"></label>
-<label>Password<input name="password" type="password" maxlength="64" autocomplete="off"></label>
-<label class="check"><input type="checkbox" data-show="wifi">Show Wi-Fi password</label>
-<label class="check"><input name="open_network" type="checkbox">Open network (no password)</label>
-<button class="btn btn-primary">Save Wi-Fi and connect</button></form>
-<p>Leave the password blank to keep it for the saved network. For a new network enter its password, or explicitly choose Open network. Setup shows the new device address before the temporary AP closes.</p></section>
-<section id="access"><h2>HTTP authentication <span id="auth-state"></span></h2>
-<p>Optional, as in BluButtonBridge. It is off by default and is not needed to configure Wi-Fi.</p>
-<form id="admin"><label class="check"><input name="enabled" type="checkbox">Enable authentication</label>
-<div id="auth-fields" hidden><label>Username<input type="text" name="username" maxlength="32" autocomplete="username"></label>
-<label>New password<input name="password" type="password" maxlength="64" autocomplete="new-password"></label>
-<label>Confirm new password<input name="password_confirmation" type="password" maxlength="64" autocomplete="new-password"></label>
-<label class="check"><input type="checkbox" data-show="admin">Show passwords</label>
-<p id="password-help">Enter and confirm a password when enabling authentication. To keep an existing password, leave both fields empty.</p></div>
-<p id="auth-message" role="status" aria-live="polite"></p><button class="btn btn-primary">Save authentication settings</button></form></section>
-<section><h2>Keypad Touch</h2><p id="keypad-state" role="status">Checking BLE…</p>
-<button class="btn btn-primary" id="scan-keypads" type="button">Find nearby keypads</button>
-<p>Wake your Keypad Touch and keep it nearby. Discovery also detects the original Keypad; confirm the physical Touch model before association.</p>
-<div id="keypad-devices"></div>
-<form id="pair-keypad"><label>Nearby keypad<select name="address" required><option value="">Run a scan first</option></select></label>
-<label class="check"><input name="confirmed_touch" type="checkbox" required>I own this Keypad Touch and authorize associating it with SKAC.</label>
-<p>The Touch must already be in your SwitchBot account. Wi-Fi/internet are required for this setup step. Account details are used temporarily and are not saved.</p>
-<label>SwitchBot account email<input name="email" type="email" maxlength="128" autocomplete="username" required></label>
-<label>SwitchBot account password<input name="password" type="password" maxlength="128" autocomplete="current-password" required></label>
-<label class="check"><input type="checkbox" data-show="pair-keypad">Show password</label>
-<p>Use an isolated trusted configuration network: this local HTTP page does not encrypt entered data. Association changes the keypad's configured lock target.</p>
-<button class="btn btn-primary" id="pair-button">Associate selected Touch</button><p id="pair-status" role="status" aria-live="polite"></p></form>
-<h3>Recognized events</h3><div id="keypad-events">No events yet.</div></section>
-<p>Diagnostic prototype: native protocol verification has documented limitations. No physical outputs are enabled.</p>
-</main><style>.check{display:flex;gap:.5rem;align-items:center}.check input{width:auto}#auth-message:empty{display:none}[hidden]{display:none!important}#auth-message[data-state="error"]{color:#a22121;font-weight:600}label input:not([type="checkbox"]){min-height:42px}</style>
-<script>
-const status=document.querySelector('#status'), admin=document.querySelector('#admin');
-let storedPassword=false,storedSSID='',storedWifiPassword=false;
-async function api(path,data){const options={cache:'no-store'};if(data!==undefined){options.method='POST';options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(data);}const response=await fetch(path,options);if(response.status===401)throw Error('Authentication required. Reload and enter the username and password you configured.');const result=await response.json();if(!response.ok||result.ok===false)throw Error(result.error||'Settings were not saved');return result;}
-function authFields(){const on=admin.elements.enabled.checked;admin.elements.password_confirmation.setCustomValidity('');for(const name of ['username','password','password_confirmation'])admin.elements[name].disabled=!on;document.querySelector('#auth-fields').hidden=!on;admin.elements.username.required=on;admin.elements.password.required=on&&!storedPassword;admin.elements.password_confirmation.required=on&&!storedPassword;}
-admin.elements.enabled.onchange=authFields;
+:root[data-active-tab="history"] #tab-history{display:block}:root[data-active-tab="history"] nav button[data-tab="history"]{color:var(--primary);border-bottom-color:var(--primary);font-weight:600}
+[hidden]{display:none!important}.btn,input:not([type=checkbox]):not([type=radio]),select{min-height:44px}input[type=email]{width:100%;padding:.6rem;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--text);margin-bottom:.75rem}input,select{font-size:16px!important}.check{display:flex;align-items:center;gap:.5rem;margin:.75rem 0}.check input{width:auto;margin:0}.check label{margin:0}p{line-height:1.5;font-size:.88rem;margin-bottom:.75rem}.error{color:var(--danger)}.notice{color:var(--text-muted)}.scan-item{width:100%;background:var(--surface);color:var(--text);border:0;border-bottom:1px solid var(--border);text-align:left;gap:.75rem;min-height:48px}.scan-ssid{overflow-wrap:anywhere;min-width:0}.scan-rssi{white-space:nowrap}.device-choice{display:flex;align-items:center;gap:.75rem;border:1px solid var(--border);padding:1rem;border-radius:8px;margin-bottom:.6rem;cursor:pointer}.device-choice:has(input:checked){border-color:var(--primary);background:var(--scan-hover)}.device-choice strong{display:block;overflow-wrap:anywhere}.device-choice input{flex:none}.steps{display:flex;list-style:none;gap:.35rem;padding:0;margin-bottom:1.25rem;font-size:.75rem}.steps li{flex:1;padding:.6rem .3rem;text-align:center;border-bottom:3px solid var(--border);color:var(--text-muted)}.steps li.current{border-color:var(--primary);color:var(--text);font-weight:700}.progress-list{padding-left:1.4rem;font-size:.88rem;line-height:1.9}.progress-list .complete{color:#15803d}.progress-list .current{font-weight:700}.event-block strong{display:block}.card h3{font-size:1rem;margin-bottom:.75rem}.section-footer{max-width:560px;margin:0 auto;padding:0 1.25rem 1.5rem;color:var(--text-soft);font-size:.75rem}.card p:last-child{margin-bottom:0}nav{overflow-x:auto}nav button{white-space:nowrap}#auth-message{font-size:.85rem;margin:.75rem 0}#auth-message[data-state=error]{color:var(--danger)}#auth-message:empty{display:none}
+</style><script>try{const mode=localStorage.getItem('skac-ui-theme')||'system';const dark=matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.dataset.theme=mode==='system'?(dark?'dark':'light'):mode;document.documentElement.style.colorScheme=document.documentElement.dataset.theme;const tab=location.hash.slice(1);document.documentElement.dataset.activeTab=['wifi','ble','history','system'].includes(tab)?tab:'wifi';}catch{}</script></head><body>
+<header>
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>
+  <h1>SKAC</h1>
+</header>
+
+
+<div id="status-bar"><span class="pill"><span class="dot" id="d-wifi"></span><span id="status" role="status">Wi-Fi: …</span></span><span class="pill"><span class="dot" id="d-ble"></span><span id="t-ble">Keypad: …</span></span><span class="pill"><span class="dot" id="d-ap"></span><span id="t-ap">AP: …</span></span></div>
+<nav aria-label="Device configuration"><button data-tab="wifi" type="button">Wi-Fi</button><button data-tab="ble" type="button">Keypad</button><button data-tab="history" type="button">Activity</button><button data-tab="system" type="button">System</button></nav>
+<main>
+<div id="tab-wifi" class="tab"><section id="network" class="card"><h2>Network</h2><p id="wifi-current" class="current-val">No saved network</p>
+<form id="wifi"><label for="wifi-ssid">Network name</label><input id="wifi-ssid" name="ssid" type="text" required maxlength="32" autocomplete="off" placeholder="Select a network below or enter a hidden network">
+<label for="wifi-pass">Password</label><input id="wifi-pass" name="password" type="password" maxlength="64" autocomplete="off" placeholder="Leave unchanged to keep the saved password">
+<label class="check"><input type="checkbox" data-show="wifi">Show password</label><label class="check"><input name="open_network" type="checkbox">Open network (no password)</label>
+<div class="row"><button class="btn btn-primary">Connect</button><button id="wifi-scan" type="button" class="btn btn-secondary">Scan networks</button><button id="wifi-clear" type="button" class="btn btn-danger">Clear &amp; disconnect</button></div></form>
+<div id="scan-results" hidden><p style="margin-top:1rem">Available networks <small>— tap to select</small></p><div id="scan-list" class="scan-list"></div></div><div id="toast-wifi" class="toast" role="status" aria-live="polite"></div></section>
+<section class="card"><h2>Access point</h2><p>Configuration and recovery access at <strong>192.168.4.1</strong>. Local keypad processing stays active while the AP is running.</p><div class="row" style="margin-bottom:1rem"><button id="ap-start" class="btn btn-secondary" type="button">Start AP</button><button id="ap-stop" class="btn btn-secondary" type="button">Stop AP</button></div>
+<form id="ap"><label class="check"><input name="enabled" type="checkbox">Always on</label><label for="ap-ssid">AP network name</label><input id="ap-ssid" name="ssid" type="text" required maxlength="32"><label for="ap-password">New AP password</label><input id="ap-password" name="password" type="password" minlength="8" maxlength="63" placeholder="Leave blank to keep current"><label for="ap-confirmation">Confirm new AP password</label><input id="ap-confirmation" name="password_confirmation" type="password" maxlength="63"><label class="check"><input type="checkbox" data-show="ap">Show passwords</label><label class="check"><input name="open_network" type="checkbox">Open AP (no password)</label><button class="btn btn-primary">Save AP settings</button></form><div id="toast-ap" class="toast" role="status"></div><small>Changing the AP name or password disconnects clients. Reconnect with the new settings.</small></section></div>
+<div id="tab-ble" class="tab"><section class="card"><h2>Keypad</h2><h3 id="paired-name">Your Keypad Touch</h3><p id="paired-address" class="current-val" hidden></p><p id="keypad-state" role="status">Checking keypad status…</p><button class="btn btn-primary" id="add-keypad" type="button">Add a keypad</button></section>
+<section id="wizard" class="card" hidden><h2>Associate a Keypad Touch</h2><ol class="steps" aria-label="Association steps"><li data-step="1">1 · Account</li><li data-step="2">2 · Keypad</li><li data-step="3">3 · Associate</li><li data-step="4">4 · Test</li></ol>
+<div id="wizard-account"><h3>Connect your SwitchBot account</h3><p>Use the account that already contains your Keypad Touch. This is separate from optional local administration.</p><form id="account-login"><label for="account-email">Email</label><input id="account-email" name="email" type="email" maxlength="128" autocomplete="section-switchbot username" required><label for="account-password">Password</label><input id="account-password" name="password" type="password" maxlength="128" autocomplete="section-switchbot current-password" required><label class="check"><input type="checkbox" data-show="account-login">Show password</label><button class="btn btn-primary" id="account-login-button">Continue</button></form><p class="notice" style="margin-top:1rem">Account passwords are not saved. Use a trusted local network: this HTTP page does not encrypt entered data.</p></div>
+<div id="wizard-select" hidden><h3>Choose your keypad</h3><p>Wake your Keypad Touch and keep it nearby. Your devices are shown using their SwitchBot names.</p><button class="btn btn-secondary" id="scan-keypads" type="button">Search again</button><div id="keypad-devices" style="margin-top:1rem" role="group" aria-label="Your nearby keypads"></div><p id="selected-name" class="current-val" hidden></p><label class="check"><input id="confirmed-touch" type="checkbox">This is my Keypad Touch. I authorize associating it with this controller.</label><p><small>Association changes its configured lock target. Other keypad models are outside initial Touch support.</small></p><div class="row"><button class="btn btn-primary" id="pair-button" type="button" disabled>Associate this keypad</button><button class="btn btn-secondary" id="account-back" type="button">Change account</button></div></div>
+<div id="wizard-progress" hidden><h3 id="association-title">Associating your keypad</h3><ol class="progress-list" id="pair-progress"><li>Connect to keypad</li><li>Discover services</li><li>Open setup session</li><li>Prepare association</li><li>Transfer shared key</li><li>Assign controller</li><li>Finish configuration</li></ol><button class="btn btn-secondary" id="pair-retry" type="button" hidden>Back to device selection</button></div>
+<div id="wizard-test" hidden><h3 id="test-title">Test a credential</h3><p id="test-description">Present an existing authorized test credential. Its method and identifier will appear below. Configuration delivery alone is not proof of successful association.</p><div id="latest-event" class="current-val">Waiting for a keypad event…</div><button class="btn btn-primary" id="wizard-done" type="button" hidden>Finish</button></div>
+<p id="pair-status" role="status" aria-live="polite" style="margin-top:1rem"></p><button id="wizard-cancel" type="button" class="btn btn-secondary">Cancel setup</button></section></div>
+<div id="tab-history" class="tab"><section class="card"><h2>Recent keypad activity</h2><p>Latest 12 diagnostic events. Times are device uptime; records clear on reboot.</p><div id="keypad-events">No events yet.</div></section></div>
+<div id="tab-system" class="tab"><section class="card"><h2>Appearance</h2><label for="ui-theme-mode">Theme</label><select id="ui-theme-mode"><option value="system">Follow system</option><option value="light">Light</option><option value="dark">Dark</option></select></section>
+<section class="card"><h2>HTTP authentication <span id="auth-state">off</span></h2><p>Optional, as in BluButtonBridge. Off by default; Wi-Fi setup does not require an administrator account.</p><form id="admin"><label class="check"><input name="enabled" type="checkbox">Enable authentication</label><div id="auth-fields" hidden><label for="admin-user">Username</label><input id="admin-user" type="text" name="username" maxlength="32" autocomplete="section-admin username"><label for="admin-password">New password</label><input id="admin-password" name="password" type="password" maxlength="64" autocomplete="section-admin new-password"><label for="admin-confirmation">Confirm new password</label><input id="admin-confirmation" name="password_confirmation" type="password" maxlength="64" autocomplete="section-admin new-password"><label class="check"><input type="checkbox" data-show="admin">Show passwords</label><small>Leave both password fields blank to keep the existing password.</small></div><p id="auth-message" role="status" aria-live="polite"></p><button class="btn btn-primary">Save authentication settings</button></form></section>
+<section class="card"><h2>Device</h2><p>SKAC — Your keypad. Your rules.</p><p>Diagnostic prototype. GPIO outputs are inactive. Protocol verification and physical compatibility have the limits documented in the project.</p></section></div>
+</main><footer class="section-footer">SwitchBot Keypad Access Control · Independent community project · Local HTTP requires a trusted network.</footer>
+<script>// BBB navigation, theme and Wi-Fi scan interaction adapted under GPL-3.0-only.
+// Touch wizard is independently authored; reference workflow facts in provenance.
+const $=selector=>document.querySelector(selector);
+const VALID_TABS=['wifi','ble','history','system'];
+const status=$('#status'),admin=$('#admin'),wifiForm=$('#wifi'),apForm=$('#ap');
+let storedPassword=false,storedSSID='',storedWifiPassword=false,wifiScanning=false;
+let wizardOpen=false,wizardStep=1,pairStarted=false,selectedDevice=null,lastDevices='',wasAccountReady=false;
+async function api(path,data){
+ const options={cache:'no-store'};
+ if(data!==undefined){options.method='POST';options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(data);}
+ const response=await fetch(path,options);
+ if(response.status===401)throw Error('Authentication required. Reload and enter your configured login.');
+ const result=await response.json();
+ if(!response.ok||result.ok===false)throw Error(result.error||'Request failed. Try again.');
+ return result;
+}
+function toast(id,ok,message){const element=document.getElementById(id);element.textContent=message;element.className='toast '+(ok?'ok':'err');element.style.display='block';}
+function showTab(name){
+ if(!VALID_TABS.includes(name))name='wifi';
+ document.documentElement.dataset.activeTab=name;
+ document.querySelectorAll('.tab').forEach(tab=>tab.classList.toggle('active',tab.id==='tab-'+name));
+ document.querySelectorAll('nav button').forEach(button=>{const active=button.dataset.tab===name;button.classList.toggle('active',active);button.setAttribute('aria-current',active?'page':'false');});
+ if(location.hash!=='#'+name)history.replaceState(null,'','#'+name);
+}
+document.querySelectorAll('nav button').forEach(button=>button.onclick=()=>showTab(button.dataset.tab));
+addEventListener('hashchange',()=>showTab(location.hash.slice(1)));
+function applyTheme(mode){const resolved=mode==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):mode;document.documentElement.dataset.theme=resolved;document.documentElement.style.colorScheme=resolved;$('#ui-theme-mode').value=mode;}
+let theme='system';try{theme=localStorage.getItem('skac-ui-theme')||'system';}catch{}
+if(!['system','light','dark'].includes(theme))theme='system';applyTheme(theme);
+$('#ui-theme-mode').onchange=e=>{theme=e.target.value;try{localStorage.setItem('skac-ui-theme',theme);}catch{}applyTheme(theme);};
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(theme==='system')applyTheme(theme);});
 for(const toggle of document.querySelectorAll('[data-show]'))toggle.onchange=()=>{const form=document.getElementById(toggle.dataset.show);for(const name of ['password','password_confirmation'])if(form.elements[name])form.elements[name].type=toggle.checked?'text':'password';};
-for(const field of [admin.elements.password,admin.elements.password_confirmation])field.oninput=()=>{admin.elements.password_confirmation.setCustomValidity('');document.querySelector('#auth-message').textContent='';};
-async function refresh(){try{const [s,a,w]=await Promise.all([api('/api/status'),api('/api/auth/config'),api('/api/wifi/config')]);storedPassword=a.password_set;admin.elements.enabled.checked=a.enabled;admin.elements.username.value=a.username||'';document.querySelector('#auth-state').textContent=a.enabled?'on':'off';authFields();storedSSID=w.ssid||'';storedWifiPassword=!!w.password_set;document.querySelector('#wifi').elements.ssid.value=storedSSID;wifiFields();status.textContent='Wi-Fi: '+s.wifi+(s.ip?' · '+s.ip:'');}catch(e){status.textContent=e.message;}}
-admin.onsubmit=async e=>{e.preventDefault();const on=admin.elements.enabled.checked,p=admin.elements.password.value,c=admin.elements.password_confirmation.value,message=document.querySelector('#auth-message');if(on&&(p||c)&&p!==c){admin.elements.password_confirmation.setCustomValidity('Passwords do not match');admin.elements.password_confirmation.reportValidity();message.dataset.state='error';message.textContent='Passwords do not match. Nothing was saved.';return;}if(!admin.reportValidity())return;const data={enabled:on};if(on){data.username=admin.elements.username.value;if(p){data.password=p;data.password_confirmation=c;}}try{await api('/api/auth/config',data);admin.elements.password.value='';admin.elements.password_confirmation.value='';message.dataset.state='success';message.textContent=on?'Authentication enabled. The browser will request your credentials.':'Authentication disabled. No login is required.';if(on)location.reload();else await refresh();}catch(err){message.dataset.state='error';message.textContent=err.message;}};
-const wifiForm=document.querySelector('#wifi');
+function authFields(){const on=admin.elements.enabled.checked;admin.elements.password_confirmation.setCustomValidity('');for(const name of ['username','password','password_confirmation'])admin.elements[name].disabled=!on;$('#auth-fields').hidden=!on;admin.elements.username.required=on;admin.elements.password.required=on&&!storedPassword;admin.elements.password_confirmation.required=on&&!storedPassword;}
+admin.elements.enabled.onchange=authFields;
+for(const field of [admin.elements.password,admin.elements.password_confirmation])field.oninput=()=>{admin.elements.password_confirmation.setCustomValidity('');$('#auth-message').textContent='';};
+admin.onsubmit=async event=>{
+ event.preventDefault();const on=admin.elements.enabled.checked,p=admin.elements.password.value,c=admin.elements.password_confirmation.value,message=$('#auth-message');
+ if(on&&(p||c)&&p!==c){admin.elements.password_confirmation.setCustomValidity('Passwords do not match');admin.elements.password_confirmation.reportValidity();message.dataset.state='error';message.textContent='Passwords do not match. Nothing was saved.';return;}
+ if(!admin.reportValidity())return;
+ const data={enabled:on};if(on){data.username=admin.elements.username.value;if(p){data.password=p;data.password_confirmation=c;}}
+ try{await api('/api/auth/config',data);admin.elements.password.value='';admin.elements.password_confirmation.value='';message.dataset.state='success';message.textContent=on?'Authentication enabled. Enter your login when prompted.':'Authentication disabled. No login required.';if(on)location.reload();else await loadSettings();}
+ catch(error){message.dataset.state='error';message.textContent=error.message;}
+};
 function wifiFields(){const f=wifiForm.elements;f.password.disabled=f.open_network.checked;f.password.required=!f.open_network.checked&&!(f.ssid.value===storedSSID&&storedWifiPassword);}
 wifiForm.elements.ssid.oninput=wifiFields;wifiForm.elements.open_network.onchange=wifiFields;
-wifiForm.onsubmit=async e=>{e.preventDefault();const form=e.target,data={ssid:form.elements.ssid.value};if(form.elements.open_network.checked)data.password='';else if(form.elements.password.value)data.password=form.elements.password.value;try{const result=await api('/api/wifi/connect',data);form.elements.password.value='';if(result.handoff){location.assign('/wifi-handoff');return;}status.textContent='Wi-Fi settings saved. Connecting…';setTimeout(refresh,2000);}catch(err){status.textContent=err.message;}};
-async function refreshKeypad(){try{const k=await api('/api/keypad');document.querySelector('#keypad-state').textContent=!k.ready?'BLE unavailable':k.scanning?'Scanning…':k.paired?(k.connected?'Keypad connected':'Waiting for keypad'):'No associated keypad';document.querySelector('#pair-status').textContent=k.pair_status||'';document.querySelector('#pair-button').disabled=!!k.pairing;document.querySelector('#scan-keypads').disabled=!!k.pairing||!!k.scanning;const select=document.querySelector('#pair-keypad').elements.address,selected=select.value;select.replaceChildren(new Option('Select your Keypad Touch',''));const devices=document.querySelector('#keypad-devices');devices.replaceChildren();for(const d of k.nearby||[]){select.append(new Option(d.address,d.address));const p=document.createElement('p');p.textContent=d.address+' · '+d.rssi+' dBm'+(d.battery>=0?' · '+d.battery+'% battery':'');devices.append(p);}select.value=selected;const events=document.querySelector('#keypad-events');events.replaceChildren();for(const ev of k.events||[]){const p=document.createElement('p');p.textContent=ev.method+(ev.method==='Lock'?'':' · reference '+ev.reference)+' · uptime '+Math.floor(ev.uptime_ms/1000)+'s · native verification';events.append(p);}if(!k.events?.length)events.textContent='No events yet.';}catch(e){document.querySelector('#keypad-state').textContent=e.message;}}
-document.querySelector('#pair-keypad').onsubmit=async e=>{e.preventDefault();const form=e.target;if(!form.reportValidity())return;const button=document.querySelector('#pair-button'),message=document.querySelector('#pair-status');button.disabled=true;const data={address:form.elements.address.value,email:form.elements.email.value,password:form.elements.password.value,confirmed_touch:form.elements.confirmed_touch.checked};form.elements.password.value='';try{await api('/api/keypad/pair',data);data.password='';message.textContent='Association started. Keep the Touch awake and nearby.';}catch(err){message.textContent=err.message;button.disabled=false;}finally{data.password='';}};
-document.querySelector('#scan-keypads').onclick=async()=>{try{await api('/api/keypad/scan',{});await refreshKeypad();setTimeout(refreshKeypad,5500);}catch(e){document.querySelector('#keypad-state').textContent=e.message;}};
-refresh();refreshKeypad();setInterval(refreshKeypad,3000);
-</script></html>
+function rssiClass(rssi){return rssi>=-60?'good':rssi>=-75?'ok':'weak';}
+function selectSsid(ssid){if(wifiForm.elements.ssid.value!==ssid)wifiForm.elements.password.value='';wifiForm.elements.ssid.value=ssid;wifiForm.elements.open_network.checked=false;wifiFields();wifiForm.elements.password.focus();toast('toast-wifi',true,'Selected '+ssid);}
+async function wifiScan(){
+ if(wifiScanning)return;wifiScanning=true;const button=$('#wifi-scan');button.disabled=true;button.textContent='Scanning…';$('#scan-results').hidden=true;
+ try{
+  const networks=await api('/api/wifi/scan');if(!Array.isArray(networks))throw Error('Invalid scan result. Try again.');
+  const list=$('#scan-list');list.replaceChildren();const seen=new Set();
+  for(const network of networks.sort((a,b)=>b.rssi-a.rssi)){
+   if(!network.ssid||seen.has(network.ssid))continue;seen.add(network.ssid);
+   const item=document.createElement('button');item.type='button';item.className='scan-item';
+   const name=document.createElement('span');name.className='scan-ssid';name.textContent=network.ssid;
+   const signal=document.createElement('span');signal.className='scan-rssi '+rssiClass(network.rssi);signal.textContent=network.rssi+' dBm';
+   item.append(name,signal);item.onclick=()=>selectSsid(network.ssid);list.append(item);
+  }
+  if(!seen.size){const empty=document.createElement('p');empty.style.padding='.75rem';empty.textContent='No networks found. Try again or enter a hidden network above.';list.append(empty);}
+  $('#scan-results').hidden=false;toast('toast-wifi',true,seen.size?seen.size+' networks found. Tap one to connect.':'Scan complete. No networks found.');
+ }catch(error){toast('toast-wifi',false,error.message);}
+ finally{wifiScanning=false;button.disabled=false;button.textContent='Scan networks';}
+}
+$('#wifi-scan').onclick=wifiScan;
+wifiForm.onsubmit=async event=>{
+ event.preventDefault();const f=wifiForm.elements,data={ssid:f.ssid.value};if(f.open_network.checked)data.password='';else if(f.password.value)data.password=f.password.value;
+ try{const result=await api('/api/wifi/connect',data);f.password.value='';if(result.handoff){location.assign('/wifi-handoff');return;}toast('toast-wifi',true,'Settings saved. Connecting…');setTimeout(refreshStatus,1500);}catch(error){toast('toast-wifi',false,error.message);}
+};
+$('#wifi-clear').onclick=async()=>{if(!confirm('Clear saved Wi-Fi credentials and disconnect? The configuration AP remains available.'))return;try{await api('/api/wifi/clear',{});await loadSettings();await refreshStatus();toast('toast-wifi',true,'Saved network cleared. Configuration AP is available.');}catch(error){toast('toast-wifi',false,error.message);}};
+function apFields(){const open=apForm.elements.open_network.checked;apForm.elements.password.disabled=open;apForm.elements.password_confirmation.disabled=open;apForm.elements.password_confirmation.setCustomValidity('');}
+apForm.elements.open_network.onchange=apFields;
+for(const field of [apForm.elements.password,apForm.elements.password_confirmation])field.oninput=()=>apForm.elements.password_confirmation.setCustomValidity('');
+apForm.onsubmit=async event=>{
+ event.preventDefault();const f=apForm.elements,p=f.password.value,c=f.password_confirmation.value,data={enabled:f.enabled.checked,ssid:f.ssid.value};
+ if(!f.open_network.checked&&(p||c)&&p!==c){f.password_confirmation.setCustomValidity('Passwords do not match');f.password_confirmation.reportValidity();return;}
+ if(f.open_network.checked){data.password='';data.password_confirmation='';}else if(p){data.password=p;data.password_confirmation=c;}
+ try{await api('/api/ap/config',data);f.password.value='';f.password_confirmation.value='';toast('toast-ap',true,'AP settings saved. Reconnect if its name or password changed.');}catch(error){toast('toast-ap',false,error.message);}
+};
+for(const action of ['start','stop'])$('#ap-'+action).onclick=async()=>{try{await api('/api/ap/'+action,{});await refreshStatus();toast('toast-ap',true,action==='start'?'AP started.':'AP stopped.');}catch(error){toast('toast-ap',false,error.message);}};
+async function refreshStatus(){try{const s=await api('/api/status');const label=({'not config':'not configured',up:'connected',error:'connection failed'})[s.wifi]||s.wifi;status.textContent='Wi-Fi: '+label+(s.ip?' · '+s.ip:'');$('#d-wifi').className='dot '+(s.ip?'up':'warn');$('#t-ap').textContent='AP: '+(s.ap?'on':'off');$('#d-ap').className='dot '+(s.ap?'up':'down');}catch(error){status.textContent=error.message;}}
+async function loadSettings(){
+ const [auth,wifi,ap]=await Promise.all([api('/api/auth/config'),api('/api/wifi/config'),api('/api/ap/config')]);
+ storedPassword=auth.password_set;admin.elements.enabled.checked=auth.enabled;admin.elements.username.value=auth.username||'';$('#auth-state').textContent=auth.enabled?'on':'off';authFields();
+ storedSSID=wifi.ssid||'';storedWifiPassword=!!wifi.password_set;wifiForm.elements.ssid.value=storedSSID;$('#wifi-current').textContent=storedSSID?'Saved network: '+storedSSID:'No saved network';wifiFields();
+ apForm.elements.ssid.value=ap.ssid||'';apForm.elements.enabled.checked=!!ap.enabled;apForm.elements.open_network.checked=!ap.password_set;apFields();
+}
+function setWizard(step){wizardStep=step;for(const [name,index] of [['account',1],['select',2],['progress',3],['test',4]])$('#wizard-'+name).hidden=index!==step;document.querySelectorAll('.steps li').forEach(item=>{item.classList.toggle('current',Number(item.dataset.step)===step);if(Number(item.dataset.step)===step)item.setAttribute('aria-current','step');else item.removeAttribute('aria-current');});}
+$('#add-keypad').onclick=()=>{wizardOpen=true;pairStarted=false;selectedDevice=null;$('#confirmed-touch').checked=false;$('#wizard').hidden=false;setWizard(wasAccountReady?2:1);$('#wizard').scrollIntoView({behavior:'smooth',block:'start'});};
+$('#confirmed-touch').onchange=()=>{$('#pair-button').disabled=!selectedDevice||!$('#confirmed-touch').checked;};
+$('#account-back').onclick=async()=>{try{await api('/api/keypad/logout',{});wasAccountReady=false;selectedDevice=null;lastDevices='';setWizard(1);}catch(error){$('#pair-status').textContent=error.message;}};
+$('#account-login').onsubmit=async event=>{
+ event.preventDefault();const form=event.target,data={email:form.elements.email.value,password:form.elements.password.value};form.elements.password.value='';$('#account-login-button').disabled=true;$('#pair-status').textContent='Connecting to SwitchBot…';
+ try{await api('/api/keypad/account',data);data.password='';}catch(error){$('#pair-status').textContent=error.message;$('#account-login-button').disabled=false;}finally{data.password='';}
+};
+$('#scan-keypads').onclick=async()=>{try{await api('/api/keypad/scan',{});lastDevices='';await refreshKeypad();}catch(error){$('#pair-status').textContent=error.message;}};
+function renderDevices(keypad){
+ const signature=JSON.stringify((keypad.nearby||[]).map(d=>[d.id,d.name,d.battery]));if(signature===lastDevices)return;lastDevices=signature;
+ const container=$('#keypad-devices');container.replaceChildren();
+ if(!(keypad.nearby||[]).length){const empty=document.createElement('p');empty.textContent=keypad.scanning?'Searching for your devices…':'No supported account keypad is nearby. Wake your Keypad Touch and search again.';container.append(empty);return;}
+ for(const device of keypad.nearby){
+  const card=document.createElement('label');card.className='device-choice';const choice=document.createElement('input');choice.type='radio';choice.name='keypad-choice';choice.value=device.id;choice.checked=selectedDevice?.id===device.id;
+  const text=document.createElement('span'),name=document.createElement('strong'),detail=document.createElement('small'),mac=document.createElement('small');name.textContent=device.name;detail.textContent='SwitchBot keypad · nearby'+(device.battery>=0?' · '+device.battery+'% battery':'');mac.textContent='MAC: '+(device.address||device.id);mac.style.display='block';mac.style.fontFamily='monospace';text.append(name,detail,mac);card.append(choice,text);container.append(card);
+  choice.onchange=()=>{selectedDevice=device;$('#selected-name').hidden=false;$('#selected-name').textContent='Selected: '+device.name;$('#pair-button').disabled=!$('#confirmed-touch').checked;};
+ }
+ if(selectedDevice&&!(keypad.nearby||[]).some(d=>d.id===selectedDevice.id)){selectedDevice=null;$('#selected-name').hidden=true;$('#pair-button').disabled=true;}
+}
+$('#pair-button').onclick=async()=>{
+ if(!selectedDevice||!$('#confirmed-touch').checked)return;$('#pair-button').disabled=true;$('#pair-status').textContent='Starting association…';
+ try{await api('/api/keypad/pair',{device_id:selectedDevice.id,confirmed_touch:true});pairStarted=true;setWizard(3);$('#association-title').textContent='Associating '+selectedDevice.name;await refreshKeypad();}catch(error){$('#pair-status').textContent=error.message;$('#pair-button').disabled=false;}
+};
+$('#pair-retry').onclick=()=>{pairStarted=false;setWizard(2);};
+async function closeWizard(){try{await api('/api/keypad/logout',{});wizardOpen=false;wasAccountReady=false;$('#wizard').hidden=true;}catch(error){$('#pair-status').textContent=error.message;}}
+$('#wizard-done').onclick=closeWizard;$('#wizard-cancel').onclick=closeWizard;
+async function refreshKeypad(){
+ try{
+  const k=await api('/api/keypad');$('#paired-name').textContent=k.paired?(k.paired_name||'Your Keypad Touch'):'Add your Keypad Touch';$('#paired-address').hidden=!k.paired_address;$('#paired-address').textContent=k.paired_address?'MAC: '+k.paired_address:'';
+  $('#keypad-state').textContent=!k.ready?'BLE unavailable':k.paired?(k.connected?'Connected':'Ready — waiting for keypad events'):'No associated keypad';
+  $('#t-ble').textContent='Keypad: '+(k.connected?'connected':k.paired?'ready':'not associated');$('#d-ble').className='dot '+(k.connected?'up':'warn');
+  if(wizardOpen){
+   $('#wizard-cancel').disabled=!!k.account_loading||!!k.pairing;$('#account-login-button').disabled=!!k.account_loading;$('#scan-keypads').disabled=!!k.scanning||!!k.pairing;
+   if(k.account_ready&&!pairStarted)setWizard(2);
+   if(wasAccountReady&&!k.account_ready&&!pairStarted&&!k.account_loading){setWizard(1);$('#pair-status').textContent='Account session ended. Sign in again.';}
+   else if(k.pair_status)$('#pair-status').textContent=k.pair_status;
+   if(k.account_ready)renderDevices(k);
+   if(pairStarted){
+    if(k.pairing){setWizard(3);$('#pair-retry').hidden=true;}
+    else if(k.pair_failed){setWizard(3);$('#association-title').textContent='Association needs attention';$('#pair-retry').hidden=false;}
+    else if(k.pair_step>=7&&k.paired){setWizard(4);$('#test-title').textContent=k.event_seen?'Keypad event received':'Test a credential';$('#wizard-done').hidden=!k.event_seen;}
+    document.querySelectorAll('#pair-progress li').forEach((li,index)=>{li.className=index+1<k.pair_step?'complete':index+1===k.pair_step?'current':'';});
+   }
+  }
+  wasAccountReady=!!k.account_ready;
+  const events=$('#keypad-events');events.replaceChildren();
+  for(const item of [...(k.events||[])].reverse()){
+   const row=document.createElement('div');row.className='event-block';const title=document.createElement('strong'),detail=document.createElement('small');title.textContent=item.method+(item.method==='Lock'?'':' · credential '+item.reference);detail.textContent='Uptime '+Math.floor(item.uptime_ms/1000)+'s · native protocol check';row.append(title,detail);events.append(row);
+  }
+  if(!k.events?.length)events.textContent='No keypad events yet.';
+  const latest=k.events?.at(-1);if(latest)$('#latest-event').textContent=latest.method+(latest.method==='Lock'?'':' · credential '+latest.reference);
+ }catch(error){$('#keypad-state').textContent=error.message;}
+}
+showTab(location.hash.slice(1));
+(async()=>{try{await loadSettings();await refreshStatus();await refreshKeypad();if(document.documentElement.dataset.activeTab==='wifi')wifiScan();}catch(error){status.textContent=error.message;}})();
+setInterval(refreshStatus,4000);setInterval(refreshKeypad,2000);
+</script></body></html>

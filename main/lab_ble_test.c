@@ -2,6 +2,7 @@
 // Opt-in isolated USB test. No NVS writes, account requests or relay actions.
 #include "touch_manager.h"
 #include "skac_touch.h"
+#include "wifi_manager.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -28,6 +29,13 @@ static void run(void *argument)
         cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(snapshot,"ready"));
     cJSON_Delete(snapshot);
     ESP_LOGI("ble-test","Native scan completion/host ready: %s",complete ? "PASS" : "FAIL");
+    cJSON *networks=NULL; esp_err_t scan_result=wifi_scan_export(&networks);
+    for (unsigned retry=0;retry<2 && scan_result==ESP_ERR_INVALID_STATE;retry++) {
+        vTaskDelay(pdMS_TO_TICKS(2000)); scan_result=wifi_scan_export(&networks);
+    }
+    const bool wifi_ok=scan_result==ESP_OK && cJSON_IsArray(networks);
+    ESP_LOGI("ble-test","Native Wi-Fi network scan: %s (count=%d; names not logged)",wifi_ok ? "PASS" : "FAIL",networks ? cJSON_GetArraySize(networks) : 0);
+    cJSON_Delete(networks);
     ESP_LOGI("ble-test","No pairing, account request, credential logging or GPIO action performed");
     vTaskDelete(NULL);
 }

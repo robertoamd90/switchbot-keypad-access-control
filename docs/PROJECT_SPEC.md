@@ -22,3 +22,8 @@ After provisioning, credential processing and relay actions must work with Wi-Fi
 Local HTTP assumes a trusted LAN/AP and offers no transport confidentiality. Authentication is optional and off by default, as in BBB; Wi-Fi setup never requires a username/password. Explicit enablement protects administration; password changes require confirmation and a show-password control. No direct internet exposure. Preserve supported verification without insecure fallbacks; intrinsic manufacturer limitations are documented separately from SKAC bugs and deployment risks, and do not halt isolated interoperability development.
 
 GPL-3.0-only for SKAC-authored/authorized compatible material. Extensive audited BBB adaptation is preferred. Bridge references supply interoperability facts, not unlicensed code to copy. Preserve acknowledgement and independent implementation with documented provenance; do not claim a formally separated clean room. Keep repository private; public distribution and production deployment require separate authorization.
+
+
+## Required interaction baseline
+
+BBB is the functional UI baseline: organized navigation/status/cards, network search and selection, AP controls/settings, theme and optional administration. Normal association is guided like the reference workflow: connect account, show nearby account keypads by friendly name with model/family and MAC, select, display actual progress/errors and test a credential. No manual MAC entry is required. These are required usability behaviors, not optional polish; implementing incrementally does not remove other accepted V1 capabilities.

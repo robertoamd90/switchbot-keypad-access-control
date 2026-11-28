@@ -499,20 +499,26 @@ void wifi_disconnect(void)
     esp_wifi_disconnect();
 }
 
-void wifi_clean_credentials(void)
+esp_err_t wifi_clean_credentials(void)
 {
-    clear_ap_handoff();
-    s_manual_reconfig_in_progress = false;
-    set_status(WIFI_STATUS_NOT_CONFIG);
-    xTimerStop(s_reconnect_timer, 0);
-    esp_wifi_disconnect();
     nvs_handle_t nvs;
-    if (nvs_open("wifi", NVS_READWRITE, &nvs) == ESP_OK) {
-        nvs_erase_key(nvs, "ssid");
-        nvs_erase_key(nvs, "pass");
-        nvs_commit(nvs);
-        nvs_close(nvs);
+    esp_err_t result=nvs_open("wifi",NVS_READWRITE,&nvs);
+    if (result!=ESP_OK) return result;
+    result=nvs_erase_key(nvs,"ssid");
+    if (result==ESP_ERR_NVS_NOT_FOUND) result=ESP_OK;
+    if (result==ESP_OK) {
+        result=nvs_erase_key(nvs,"pass");
+        if (result==ESP_ERR_NVS_NOT_FOUND) result=ESP_OK;
     }
+    if (result==ESP_OK) result=nvs_commit(nvs);
+    nvs_close(nvs);
+    if (result!=ESP_OK) return result;
+    clear_ap_handoff();
+    s_manual_reconfig_in_progress=false;
+    set_status(WIFI_STATUS_NOT_CONFIG);
+    xTimerStop(s_reconnect_timer,0);
+    esp_wifi_disconnect();
+    return ESP_OK;
 }
 
 void wifi_init(bool setup_only)

@@ -1,5 +1,16 @@
 # Implementation status and evidence
 
+## Current BBB interface and guided-device correction (2026-11-28)
+
+The maintainer rejected the flat form page and missing network discovery as an unauthorized reduction of the BBB baseline. ADR-023 restores actual BBB navigation/status/cards/theme, automatic Wi-Fi scan/select/rescan, AP settings/control, saved-network clearing and captive-portal redirect. Local authentication remains optional/default off under System, with confirmation/reveal preserved. Touch setup is now account → named nearby account device (model/family and MAC visible) → actual progress/error → live credential test; no manual MAC entry or combined address/account form. No accepted V1 feature is removed.
+
+Verified: all 26 host cases PASS (56.52 s, ASan/UBSan); new device-list cases cover named records, address parsing, malformed/empty/over-limit responses. HTTP cases cover scan success/empty/busy/error/configured-auth denial, AP redaction/confirmation and captive redirect. Exact-HTML isolated Chrome checks PASS BBB navigation/hidden unrelated tabs, auto scan/sort/dedup/selection, empty/busy recovery, safe SSID text, theme, optional-auth confirmation, account-password clearing, name + secondary MAC, explicit model confirmation, actual-status progress/test-before-finish, logout, all four tabs at mobile width and no uncaught JS error. Browser account/cloud/BLE responses are synthetic, not physical association proof.
+
+Authorized C3 native lab PASS: BLE/web boot, real GCM roundtrip/bad-tag rejection, BLE scan start/completion and **Wi-Fi scan with 10 networks**. No SSIDs logged or backed up; no account request, pairing or GPIO call performed by that test. Both normal ESP32/C3 builds pass without warnings/errors and disable both lab options. The final normal C3 was flashed without settings erasure/backups; filtered serial boot confirms BLE/web ready with no lab execution or observed boot error. The Mac Wi-Fi/VPN was not changed. Current normal binaries: C3 1291376 bytes, SHA256 d242c9987898f2eb61be2ce10a43bdfff45a46cd1e847fec6ea5a7c81e676830; ESP32 1212256 bytes, SHA256 c1d1687fad24d7c92b1a6ca7bca9202eafad4d5a102f0973c02bf5094f76c033.
+
+Still pending: real SwitchBot account/MFA/device payload, named Touch physical association/credential/reconnect, live STA handoff/recovery and subsequent local rule/relay integration. All earlier image hashes/status sections below are historical evidence, not current installation identifiers.
+
+
 ## Current Touch diagnostic increment (2026-11-28)
 
 Independent `skac_touch` now implements bounded Touch runtime framing, actual library GCM prefix verification, supported method/raw-reference decoding, immediate diagnostic events and exact retry dedup. `touch_manager` adds native NimBLE discovery/GATT, a transient account/provisioning worker and versioned ordinary-NVS pairing records/generation. The local UI selects a discovered candidate, requires physical Touch/ownership confirmation and reports configuration sent pending real credential verification. Account data/keys/frames are not returned/logged. Local events do not depend on cloud/network calls; no GPIO provider is connected.

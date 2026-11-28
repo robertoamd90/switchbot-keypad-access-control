@@ -70,3 +70,6 @@ The subsequent V1-A increment implements the selected BBB AP/web/auth subset; ma
 
 
 Current follow-through: V1-B source is implemented provisionally (ADR-022); real GCM/scan checks pass on the C3 and synthetic account/protocol/UI tests pass. The BBB handoff page is now directly reused. The exact next acceptance task is real Touch association and recognized credential display using BETA_QUICKSTART.md; no physical compatibility claim yet. V1-C remains after this diagnostic proof.
+
+
+ADR-023 follow-through: the maintainer rejected the flat manual-SSID/combined association form. Restore actual BBB navigation/status/card/theme and Wi-Fi/AP interactions as minimum required UX. Guided association independently follows account → named nearby account devices with visible model/family/MAC → progress/errors → credential test. Native Wi-Fi scan and browser/host cases pass. This corrects implementation quality without removing any accepted V1 capability; remaining hardware/account proof stays explicit.

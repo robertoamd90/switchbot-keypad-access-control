@@ -61,7 +61,7 @@ void wifi_set_ap_status_callback(wifi_ap_status_cb_t cb);
 void wifi_disconnect(void);
 
 // Erases WiFi credentials from NVS.
-void wifi_clean_credentials(void);
+esp_err_t wifi_clean_credentials(void);
 
 // Saves credentials to NVS and starts connecting in the background (for programmatic use, e.g. web API).
 // If password_provided is false, preserves the password already stored in NVS when possible.
