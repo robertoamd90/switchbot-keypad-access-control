@@ -60,10 +60,17 @@ int64_t esp_http_client_fetch_headers(esp_http_client_handle_t handle)
     if(calls==1)assert(cJSON_IsString(cJSON_GetObjectItemCaseSensitive(request,"password")));
     if(calls==3){if(!strncmp(scenario,"devices",7))assert(!strcmp(cJSON_GetObjectItemCaseSensitive(request,"required_type")->valuestring,"All"));else assert(!strcmp(cJSON_GetObjectItemCaseSensitive(request,"device_mac")->valuestring,"060504030201"));}
     cJSON_Delete(request);
-    return !strcmp(scenario,"oversize") ? 8193 : (int64_t)strlen(handle->response);
+    return !strcmp(scenario,"oversize") ? 8193 : !strcmp(scenario,"chunked-prefetched") ? 0 : (int64_t)strlen(handle->response);
 }
 int esp_http_client_get_status_code(esp_http_client_handle_t handle){(void)handle;return !strcmp(scenario,"redirect")?302:200;}
-bool esp_http_client_is_complete_data_received(esp_http_client_handle_t handle){return handle->offset==strlen(handle->response);}
+bool esp_http_client_is_complete_data_received(esp_http_client_handle_t handle)
+{
+    // IDF counts transport/parser completion separately from unread cached body.
+    // Small responses may be fully received by fetch_headers(), before read().
+    if ((!strcmp(scenario,"prefetched-profile") && calls==2) ||
+        !strcmp(scenario,"prefetched-all") || !strcmp(scenario,"chunked-prefetched")) return true;
+    return handle->offset==strlen(handle->response);
+}
 int esp_http_client_read(esp_http_client_handle_t handle,char *out,int length)
 {
     if(!strcmp(scenario,"timeout"))return -1;
@@ -90,7 +97,7 @@ int main(int argc,char **argv)
     uint8_t key[16], slot=255, mac[6]={1,2,3,4,5,6}; const char *error=NULL;memset(key,0xa5,16);
     const esp_err_t result=touch_cloud_key("fixture@example.invalid","public-fixture",mac,key,&slot,&error);
     uint8_t expected[16]={0};
-    if(!strcmp(scenario,"success")){expected[0]=1;assert(result==ESP_OK && !error && slot==0x88 && calls==3);}
+    if(!strcmp(scenario,"success") || !strncmp(scenario,"prefetched",10) || !strcmp(scenario,"chunked-prefetched")){expected[0]=1;assert(result==ESP_OK && !error && slot==0x88 && calls==3);}
     else assert(result!=ESP_OK && error && slot==0);
     assert(!memcmp(key,expected,16));
     puts("PASS Touch account schema/limits/error cleanup with fake transport; no real cloud claim");

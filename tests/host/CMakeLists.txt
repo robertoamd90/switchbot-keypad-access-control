@@ -48,7 +48,7 @@ add_executable(test_touch_cloud test_touch_cloud.c ../../components/touch_manage
 target_include_directories(test_touch_cloud PRIVATE web_shim ../../components/touch_manager)
 target_link_libraries(test_touch_cloud PRIVATE skac_json skac_crypto)
 target_compile_options(test_touch_cloud PRIVATE -Wall -Wextra -Werror -UNDEBUG)
-foreach(scenario success login region key oversize redirect timeout devices devices-empty devices-malformed devices-limit)
+foreach(scenario success prefetched-profile prefetched-all chunked-prefetched login region key oversize redirect timeout devices devices-empty devices-malformed devices-limit)
     add_test(NAME touch_cloud_${scenario} COMMAND test_touch_cloud ${scenario})
 endforeach()
 target_include_directories(skac_auth PUBLIC ../../components/skac_auth/include)

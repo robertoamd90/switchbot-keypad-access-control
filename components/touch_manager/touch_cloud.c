@@ -44,13 +44,19 @@ static cJSON *post_bounded(const char *url, const cJSON *body, const char *token
     const int64_t announced=esp_http_client_fetch_headers(client);
     if (announced<0 || announced>(int64_t)maximum || esp_http_client_get_status_code(client)!=200) goto close;
     size_t received=0;
-    while (!esp_http_client_is_complete_data_received(client)) {
-        if (received==maximum) goto close;
-        const int count=esp_http_client_read(client,response+received,(int)(maximum-received));
+    // fetch_headers() may already have received the entire body into IDF's
+    // cache. Transport completion does NOT mean the application read it.
+    // Always drain read(), including cached bytes, with one extra byte solely
+    // to detect a body exceeding the configured maximum.
+    for (;;) {
+        const int count=esp_http_client_read(client,response+received,(int)(maximum+1-received));
         if (count<0) goto close;
-        if (!count) { if (!esp_http_client_is_complete_data_received(client)) goto close; break; }
+        if (!count) break;
         received+=(size_t)count;
+        if (received>maximum) goto close;
     }
+    if (!esp_http_client_is_complete_data_received(client) ||
+        (announced>0 && received!=(size_t)announced)) goto close;
     if (memchr(response,0,received)) goto close;
     response[received]=0;
     cJSON *envelope=cJSON_Parse(response);
@@ -99,8 +105,10 @@ esp_err_t touch_cloud_login(const char *email, const char *password, touch_cloud
     if (!cJSON_IsString(value) || !value->valuestring[0] || strlen(value->valuestring)>=sizeof(session->token)) goto done;
     memcpy(token,value->valuestring,strlen(value->valuestring)); dispose(response); response=NULL;
     request=cJSON_CreateObject(); if (!request) goto done;
-    *error="SwitchBot account region unavailable; retry later";
+    *error="SwitchBot account profile request failed; check connectivity and retry";
     response=post_bounded("https://account.api.switchbot.net/account/api/v1/user/userinfo",request,token,RESPONSE_MAX);
+    if (!response) goto done;
+    *error="SwitchBot account profile did not include a usable region";
     value=cJSON_GetObjectItemCaseSensitive(response,"botRegion");
     if (!cJSON_IsString(value) || !value->valuestring[0] || strlen(value->valuestring)>=sizeof(session->region)) goto done;
     for (size_t i=0;i<strlen(value->valuestring);i++)

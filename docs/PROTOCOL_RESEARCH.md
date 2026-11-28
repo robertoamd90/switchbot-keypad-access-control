@@ -65,3 +65,6 @@ Native central callbacks are scoped to one worker generation; timeouts invalidat
 
 
 Current setup workflow (ADR-023): independent account login/list is a separate step. Device-list POST `/wonder/device/v3/getdevice` uses `required_type=All`; `body.Items` entries provide `device_mac` and `device_name`. The manager matches account addresses to live shared-family advertisements, displays friendly names and secondary MAC, and fetches a communication key only for the selected eligible device. The RAM-only token expires after ten minutes or explicit cancel/finish/logout; account password is cleared after login. This changes the earlier one-form prototype, not the wire protocol. Workflow observations from pinned pairing_ui are used as facts; its unlicensed expression/assets are not reused.
+
+
+HTTP transport correction: ESP-IDF 76f5dedd9950a3012fee8fb7d5586df21fc67802 `components/esp_http_client/esp_http_client.c`, functions `esp_http_client_fetch_headers`, `esp_http_client_is_complete_data_received` and `esp_http_client_read`, separates transport/parser completion from unread cached body. Always drain application reads before treating a response as consumed. The profile request remains on account.api.switchbot.net; regional device/key requests only occur after a usable profile region. No real account body/token was captured for this fix.

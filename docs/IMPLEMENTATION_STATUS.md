@@ -1,5 +1,14 @@
 # Implementation status and evidence
 
+## Account profile cached-body fix and product copy (2026-11-28)
+
+The maintainer reported `SwitchBot account region unavailable; retry later`. A concrete SKAC HTTP defect was reproduced: IDF `fetch_headers()` can fully receive a small response into its unread body cache, while `is_complete_data_received()` already returns true. The previous precondition skipped reading that cached profile. Pinned SDK source confirms distinct parser-completion/cache-consumption behavior; this can produce the reported error without choosing a regional endpoint. Actual account confirmation remains pending a retry, so this is a reproduced defect/fix, not proof that every possible account-region failure is resolved.
+
+The client now drains `esp_http_client_read()` regardless of initial completion, then checks completeness/announced length and enforces the existing size bound with one extra byte for overflow detection. Three new cached-profile/all-cached/chunked-cached cases fail before the fix and pass afterward. All 14 cloud cases pass with sanitizers; both SoC builds pass without warnings/errors. Routing remains global account login/userinfo followed by returned region; no forced US/default-region change was added. Error text distinguishes failed profile retrieval from a missing usable region.
+
+Visible header/title now use the full SwitchBot Keypad Access Control name; internal BBB comparisons are removed from product copy while license/source/project attribution remains. Exact-HTML browser checks pass the existing workflow plus full header/title, clean visible copy and no overflow at 320/390/1280 px. The normal C3 image was updated **application only at 0x40000** in the known unchanged active layout; no NVS/bootloader/table/OTA-metadata writes, erase-flash, backups or Mac network changes. Filtered normal boot confirms BLE/web ready and **saved Wi-Fi reconnection PASS**, without recording SSID/password/IP. Both lab options OFF. C3 binary 1291584 bytes, SHA256 2d2f8e829f8405d19a79b5f454de1c322ef485f513a149b126a097dd980d4677; ESP32 1212448 bytes, SHA256 38139ffe2a9949def9b7c8df77fe007ec5b4feb8dac0ca0ae2ba976ced19e7c5.
+
+
 ## Current BBB interface and guided-device correction (2026-11-28)
 
 The maintainer rejected the flat form page and missing network discovery as an unauthorized reduction of the BBB baseline. ADR-023 restores actual BBB navigation/status/cards/theme, automatic Wi-Fi scan/select/rescan, AP settings/control, saved-network clearing and captive-portal redirect. Local authentication remains optional/default off under System, with confirmation/reveal preserved. Touch setup is now account → named nearby account device (model/family and MAC visible) → actual progress/error → live credential test; no manual MAC entry or combined address/account form. No accepted V1 feature is removed.
