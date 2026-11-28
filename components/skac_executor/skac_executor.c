@@ -59,6 +59,11 @@ skac_result_t skac_executor_configure(skac_executor_t *x, const skac_config_t *c
     // New output levels are unknown until the provider confirms inactive. Native
     // provider must latch inactive before direction-enable; not implemented here.
     for (uint8_t i = 0; i < config->output_count; ++i) {
+        if (config->outputs[i].disabled) {
+            // Disabled entities remain configured but are not initialized or armed.
+            x->outputs[i] = (skac_output_state_t){0};
+            continue;
+        }
         x->outputs[i].uncertain = true;
         if (!write_output(x, i, false)) failed = true;
     }
@@ -109,6 +114,7 @@ static skac_result_t validate_plan(const skac_executor_t *x, const skac_action_p
         if (used & mask) return SKAC_CONFLICT;
         used |= mask;
         const skac_output_t *o = &x->config.outputs[a->output_index];
+        if (o->disabled) return SKAC_DENIED;
         if (a->kind == SKAC_ACTION_PULSE) {
             if (o->mode != SKAC_OUTPUT_PULSE) return SKAC_CONFLICT;
             if (now > UINT64_MAX - o->pulse_ms) return SKAC_CAPACITY;

@@ -146,7 +146,7 @@ static void test_validation(void)
     p=base_policy(); p.rules[0].action_count=2; p.rules[0].action_ids[1]=20;
     assert(skac_access_policy_validate(&p)==SKAC_CONFLICT); // duplicate within rule
     skac_access_t core; p=base_policy(); setup(&core,&p);
-    skac_access_t before=core; p.rule_count=33;
+    skac_access_t before=core; p.rule_count=SKAC_MAX_RULES+1;
     assert(skac_access_apply(&core,&p,1)==SKAC_INVALID);
     assert(memcmp(&before,&core,sizeof(core))==0);
 }
@@ -175,10 +175,10 @@ static void test_lock_and_tie_order(void)
 static void test_maximum_plan(void)
 {
     skac_access_policy_t p=base_policy();
-    p.rule_count=SKAC_MAX_RULES; p.action_count=4;
+    p.rule_count=SKAC_PLAN_ACTIONS/SKAC_RULE_ACTIONS; p.action_count=4;
     for (size_t a=0; a<4; ++a)
         p.actions[a]=(skac_action_t){.id=(uint32_t)(a+1),.kind=SKAC_ACTION_MQTT,.mqtt_reference=(uint16_t)(a+1)};
-    for (size_t i=0; i<SKAC_MAX_RULES; ++i)
+    for (size_t i=0; i<p.rule_count; ++i)
         p.rules[i]=(skac_rule_t){.id=(uint32_t)(32-i),.priority=1,.enabled=true,
             .event_kind=SKAC_EVENT_CREDENTIAL,.credential_id=11,.action_count=4,.action_ids={1,2,3,4}};
     skac_access_t core; setup(&core,&p);
@@ -190,7 +190,57 @@ static void test_maximum_plan(void)
         assert(plan.actions[i].rule_id==i/4+1);
         assert(plan.actions[i].action.id==i%4+1);
     }
+    // More stored selectors must not enlarge a single event's stack buffers.
+    p.rules[p.rule_count]=p.rules[0];
+    p.rules[p.rule_count].id=33;
+    ++p.rule_count;
+    assert(skac_access_policy_validate(&p)==SKAC_CAPACITY);
+    p.rules[p.rule_count-1].enabled=false;
+    assert(skac_access_policy_validate(&p)==SKAC_OK);
     printf("Fixed access state=%zu bytes, maximum plan=%zu bytes\n",sizeof(core),sizeof(plan));
+}
+static void test_full_credential_and_lock_capacity(void)
+{
+    skac_access_policy_t p={0};
+    p.hardware_generation=1;p.action_count=4;
+    for (size_t a=0;a<4;++a)
+        p.actions[a]=(skac_action_t){.id=(uint32_t)(a+1),.kind=SKAC_ACTION_MQTT,
+            .mqtt_reference=(uint16_t)(a+1)};
+    for (size_t i=0;i<SKAC_MAX_CREDENTIALS;++i) {
+        p.credentials[i]=(skac_credential_t){.id=(uint32_t)(i+1),
+            .key={.keypad=7+i%SKAC_MAX_KEYPADS,.pairing_generation=3,
+                .method=SKAC_METHOD_PIN,.device_reference=(uint32_t)i},.enabled=true};
+        snprintf(p.credentials[i].label,sizeof(p.credentials[i].label),"Credential %zu",i+1);
+        p.rules[i]=(skac_rule_t){.id=(uint32_t)(i+1),.enabled=true,
+            .event_kind=SKAC_EVENT_CREDENTIAL,.credential_id=(uint32_t)(i+1),
+            .action_count=4,.action_ids={1,2,3,4}};
+    }
+    p.credential_count=SKAC_MAX_CREDENTIALS;
+    for (size_t i=0;i<SKAC_MAX_KEYPADS;++i)
+        p.rules[SKAC_MAX_CREDENTIALS+i]=(skac_rule_t){
+            .id=(uint32_t)(SKAC_MAX_CREDENTIALS+i+1),.enabled=true,
+            .event_kind=SKAC_EVENT_LOCK,.keypad=7+i,.pairing_generation=3,
+            .action_count=4,.action_ids={1,2,3,4}};
+    p.rule_count=SKAC_MAX_RULES;
+    assert(skac_access_policy_validate(&p)==SKAC_OK);
+    skac_access_t core;
+    assert(skac_access_init(&core,99,7,3)==SKAC_OK);
+    for (size_t i=1;i<SKAC_MAX_KEYPADS;++i)
+        assert(skac_access_bind_keypad(&core,7+i,3,core.revision)==SKAC_OK);
+    assert(skac_access_apply(&core,&p,core.revision)==SKAC_OK);
+    skac_action_plan_t plan;
+    for (size_t i=0;i<SKAC_MAX_RULES;++i) {
+        skac_verified_event_t e=event_at(i+1);
+        if (i<SKAC_MAX_CREDENTIALS)
+            e.data.credential=p.credentials[i].key;
+        else {
+            e.data.kind=SKAC_EVENT_LOCK;
+            e.data.credential=(skac_credential_key_t){.keypad=7+i-SKAC_MAX_CREDENTIALS,
+                .pairing_generation=3,.method=SKAC_METHOD_NONE};
+        }
+        assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DECISION_ALLOW);
+        assert(plan.count==4 && plan.actions[0].rule_id==i+1);
+    }
 }
 static void test_multiple_keypads(void)
 {
@@ -228,11 +278,25 @@ static void test_multiple_keypads(void)
     assert(skac_access_bind_keypad(&core,10,1,6)==SKAC_OK);
     assert(skac_access_bind_keypad(&core,11,1,7)==SKAC_CAPACITY);
 }
+static void test_action_disable(void)
+{
+    skac_access_t core;skac_access_policy_t policy=base_policy();skac_action_plan_t plan;
+    policy.actions[0].disabled=true;setup(&core,&policy);
+    skac_verified_event_t event=event_at(1);
+    assert(skac_access_evaluate(&core,&event,&plan)==SKAC_DECISION_ALLOW&&plan.count==1&&plan.actions[0].action.id==20);
+    policy.actions[1].disabled=true;
+    assert(skac_access_apply(&core,&policy,core.revision)==SKAC_OK);
+    event=event_at(2);denied(&core,&event,SKAC_DENY_NO_RULE);
+    policy.actions[0].disabled=false;
+    assert(skac_access_apply(&core,&policy,core.revision)==SKAC_OK);
+    event=event_at(3);assert(skac_access_evaluate(&core,&event,&plan)==SKAC_DECISION_ALLOW&&plan.count==1&&plan.actions[0].action.id==10);
+}
 int main(void)
 {
     skac_action_plan_t zero = {0};
     assert(zero.decision == SKAC_DENY_INVALID);
-    test_multiple_keypads();test_validation(); test_event_gates(); test_lock_and_tie_order(); test_maximum_plan();
+    test_action_disable();test_multiple_keypads();test_validation(); test_event_gates(); test_lock_and_tie_order(); test_maximum_plan();
+    test_full_credential_and_lock_capacity();
     puts("PASS access: default deny, identity scope, freshness, policy revisions, deterministic plans and limits");
     return 0;
 }

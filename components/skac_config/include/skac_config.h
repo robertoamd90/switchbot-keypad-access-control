@@ -21,6 +21,7 @@ typedef enum { SKAC_OUTPUT_PULSE = 1, SKAC_OUTPUT_STATE = 2 } skac_output_mode_t
 typedef struct {
     int8_t gpio;
     bool active_low;
+    bool disabled; // Keep the entity configured, but do not initialize or actuate its GPIO.
     skac_output_mode_t mode;
     uint32_t pulse_ms;
     char name[SKAC_OUTPUT_NAME_SIZE];

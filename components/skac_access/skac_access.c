@@ -86,9 +86,12 @@ skac_result_t skac_access_policy_validate(const skac_access_policy_t *p)
             }
         }
         if (!r->enabled) continue;
+        size_t selector_actions = r->action_count;
         for (size_t j = 0; j < i; ++j) {
             const skac_rule_t *prev = &p->rules[j];
             if (!prev->enabled || !same_selector(r, prev)) continue;
+            selector_actions += prev->action_count;
+            if (selector_actions > SKAC_PLAN_ACTIONS) return SKAC_CAPACITY;
             for (size_t a = 0; a < r->action_count; ++a) {
                 const skac_action_t *action = action_by_id(p, r->action_ids[a]);
                 if (action->kind == SKAC_ACTION_MQTT) continue;
@@ -245,8 +248,9 @@ static skac_decision_t evaluate(skac_access_t *c, const skac_verified_event_t *e
         const skac_rule_t *r = &c->policy.rules[matches[i]];
         for (size_t a = 0; a < r->action_count; ++a) {
             const skac_action_t *action = action_by_id(&c->policy, r->action_ids[a]);
-            // Policy was copied only after validation; capacity is compile-time
-            // maximum 32*4 and no untrusted concurrent mutation is permitted.
+            if(action->disabled)continue;
+            // Validation bounds the total actions for this selector independently
+            // of stored rule count; no concurrent policy mutation is permitted.
             out->actions[out->count++] = (skac_planned_action_t){.rule_id = r->id, .action = *action};
         }
     }

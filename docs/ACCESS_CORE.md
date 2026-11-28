@@ -1,3 +1,5 @@
+Current correction: the stored rule bound is 132 (128 credentials plus four source-scoped Lock assignments), with the action plan still bounded at 128. Disabled shared actions are omitted; a selector with no active action denies. These library bounds require native memory/storage validation; host sizes are not a hardware-capacity claim.
+
 # Local access policy core
 
 Current native composition is implemented in access_manager (ADR-025); see IMPLEMENTATION_STATUS.md for actual evidence. The strict public policy API still rejects LIMITED_NATIVE, while the private native entry point explicitly retains limited manufacturer verification without claiming AUTHENTICATED_FRESH. Native GPIO and separately queued MQTT providers are integrated; physical relay/timing/outage acceptance remains pending. This document's pure-core/provider semantics remain relevant.

@@ -121,6 +121,7 @@ skac_result_t skac_config_encode(const skac_config_t *c, uint8_t *out,
         p[0] = (uint8_t)o->gpio;
         p[1] = o->active_low;
         p[2] = (uint8_t)o->mode;
+        p[3] = o->disabled ? 1u : 0u;
         put32(p + 4, o->pulse_ms);
         memcpy(p + 8, o->name, strlen(o->name));
     }
@@ -152,10 +153,11 @@ skac_result_t skac_config_decode(const uint8_t *p, size_t length,
     c.output_count = p[24];
     for (size_t i = 0; i < c.output_count; ++i) {
         const uint8_t *entry = p + 28 + i * 40;
-        if (entry[0] >= 64 || entry[1] > 1 || entry[3]) return SKAC_CORRUPT;
+        if (entry[0] >= 64 || entry[1] > 1 || entry[3] > 1) return SKAC_CORRUPT;
         skac_output_t *o = &c.outputs[i];
         o->gpio = (int8_t)entry[0];
         o->active_low = entry[1] != 0;
+        o->disabled = entry[3] != 0;
         o->mode = (skac_output_mode_t)entry[2];
         o->pulse_ms = get32(entry + 4);
         memcpy(o->name, entry + 8, sizeof(o->name));

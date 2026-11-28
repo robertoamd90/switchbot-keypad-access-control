@@ -180,6 +180,26 @@ static void test_optional_providers(void)
     assert(skac_executor_submit(&x,&p,101,&report)==SKAC_OK && f.writes==writes);
     assert(report.outcomes[0]==SKAC_ACTION_MQTT_DROPPED);
 }
+static void test_disabled_outputs(void)
+{
+    skac_executor_t x; fake_t f={0};
+    assert(skac_executor_init(&x,99)==SKAC_OK);
+    skac_config_t c=config();c.outputs[0].disabled=true;
+    skac_hardware_policy_t h=hardware();
+    skac_action_providers_t providers={.context=&f,.write_output=write_gpio,.enqueue_mqtt=enqueue};
+    assert(skac_executor_configure(&x,&c,&h,1,&providers)==SKAC_OK);
+    // The disabled entity is preserved but receives no GPIO initialization call.
+    assert(f.writes==1 && !f.levels[0] && !f.levels[1]);
+    assert(!x.outputs[0].active && !x.outputs[0].uncertain && x.outputs[1].uncertain==false);
+    assert(skac_executor_arm(&x)==SKAC_OK);
+    skac_action_plan_t p=plan(1);p.count=2;
+    skac_execution_report_t report;
+    assert(skac_executor_submit(&x,&p,100,&report)==SKAC_DENIED);
+    assert(report.count==0 && f.writes==1 && f.mqtt_calls==0 && !f.levels[0] &&
+           !x.fault && x.armed && x.last_sequence==0);
+    assert(skac_executor_tick(&x,101)==SKAC_OK && f.writes==1 && !f.levels[0]);
+    assert(skac_executor_disarm(&x)==SKAC_OK && f.writes==1 && !f.levels[0]);
+}
 static void test_failed_initialization(void)
 {
     skac_executor_t x; fake_t f={.fail_at=1};
@@ -194,7 +214,7 @@ static void test_failed_initialization(void)
 }
 int main(void)
 {
-    test_pulses_and_offline(); test_admission(); test_driver_faults(); test_failed_initialization(); test_optional_providers();
+    test_pulses_and_offline(); test_admission(); test_driver_faults(); test_failed_initialization(); test_optional_providers(); test_disabled_outputs();
     puts("PASS executor: offline GPIO phase, bounded pulses, admission/replay/version gates, disarm and fault recovery");
     return 0;
 }

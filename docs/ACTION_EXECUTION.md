@@ -1,3 +1,5 @@
+Current correction: disabled outputs are not initialized or activated. Executor preflight denies plans targeting a disabled physical output before any GPIO or MQTT effects; native policy filtering may retain unrelated enabled actions. Disable/delete requires safe inactive transition and GPIO release by the native owner. Existing zero flag bytes retain enabled behavior in the hardware codec.
+
 # Local action execution
 
 Current native composition is implemented in access_manager (ADR-025); see IMPLEMENTATION_STATUS.md for actual evidence. The strict public policy API still rejects LIMITED_NATIVE, while the private native entry point explicitly retains limited manufacturer verification without claiming AUTHENTICATED_FRESH. Native GPIO and separately queued MQTT providers are integrated; physical relay/timing/outage acceptance remains pending. This document's pure-core/provider semantics remain relevant.

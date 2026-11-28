@@ -5,10 +5,12 @@
 
 #define SKAC_MAX_KEYPADS 4u
 #define SKAC_MAX_CREDENTIALS 128u
-#define SKAC_MAX_RULES 32u
+#define SKAC_MAX_RULES (SKAC_MAX_CREDENTIALS + SKAC_MAX_KEYPADS)
 #define SKAC_MAX_ACTIONS 32u
 #define SKAC_RULE_ACTIONS 4u
-#define SKAC_PLAN_ACTIONS (SKAC_MAX_RULES * SKAC_RULE_ACTIONS)
+// Stored selectors do not all match one event. Keep the existing execution
+// budget independent of credential capacity; validation bounds each selector.
+#define SKAC_PLAN_ACTIONS 128u
 #define SKAC_CREDENTIAL_LABEL_SIZE 48u
 
 typedef enum { SKAC_METHOD_NONE = 0, SKAC_METHOD_PIN = 1,
@@ -36,6 +38,7 @@ typedef struct {
     uint32_t id;
     skac_action_kind_t kind;
     uint8_t output_index; // logical output handle, never a GPIO number
+    bool disabled; // default false preserves existing active actions
     uint16_t mqtt_reference; // nonzero provider reference; zero for GPIO
 } skac_action_t;
 typedef struct {
@@ -93,7 +96,7 @@ typedef struct {
 } skac_access_t;
 
 // Caller-owned fixed memory, single task ownership. No allocation, I/O or actions.
-// Keep the ~13 KiB core in static/owned storage, not a small firmware task stack.
+// Keep the core in static/owned storage, not a small firmware task stack.
 skac_result_t skac_access_init(skac_access_t *core, uint64_t boot_id,
                                uint64_t keypad, uint64_t pairing_generation);
 skac_result_t skac_access_policy_validate(const skac_access_policy_t *policy);

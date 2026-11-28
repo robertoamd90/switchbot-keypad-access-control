@@ -32,16 +32,28 @@ int main(void)
     assert(skac_config_encode(&c, wire, 31, &n) == SKAC_CAPACITY && n == 0);
     for (int t = SKAC_TARGET_ESP32; t <= SKAC_TARGET_ESP32C3; ++t) {
         c = example((skac_target_t)t);
+        if (t == SKAC_TARGET_ESP32C3) c.outputs[0].disabled = true;
         assert(skac_config_encode(&c, wire, sizeof(wire), &n) == SKAC_OK && n == 72);
         assert(wire[8] == 0x80 && wire[15] == 0x10 && wire[20] == 255);
+        assert(wire[31] == (c.outputs[0].disabled ? 1 : 0));
         skac_config_t decoded;
         assert(skac_config_decode(wire, n, c.target, &decoded) == SKAC_OK);
         assert(decoded.generation == c.generation && decoded.output_count == 1);
         assert(decoded.outputs[0].active_low && decoded.outputs[0].pulse_ms == 250);
+        assert(decoded.outputs[0].disabled == c.outputs[0].disabled);
         assert(strcmp(decoded.outputs[0].name, "Entrance") == 0);
         size_t m = 0;
         assert(skac_config_encode(&decoded, copy, sizeof(copy), &m) == SKAC_OK);
         assert(m == n && memcmp(wire, copy, n) == 0);
+        if (c.outputs[0].disabled) {
+            // Schema-1 rows with the old reserved byte zero remain enabled.
+            memcpy(copy, wire, n); copy[31] = 0; checksum(copy, n);
+            assert(skac_config_decode(copy, n, c.target, &decoded) == SKAC_OK);
+            assert(!decoded.outputs[0].disabled);
+            // Only bit zero is assigned in the reserved byte.
+            memcpy(copy, wire, n); copy[31] = 2; checksum(copy, n);
+            assert(skac_config_decode(copy, n, c.target, &decoded) == SKAC_CORRUPT);
+        }
         const skac_target_t other = c.target == SKAC_TARGET_ESP32 ? SKAC_TARGET_ESP32C3 : SKAC_TARGET_ESP32;
         assert(skac_config_decode(wire, n, other, &decoded) == SKAC_UNSUPPORTED);
         for (size_t length = 0; length < n; ++length) {
