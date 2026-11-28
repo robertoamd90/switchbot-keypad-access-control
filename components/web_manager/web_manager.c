@@ -15,6 +15,11 @@
 #include "web_manager.h"
 #include "touch_manager.h"
 #include "access_manager.h"
+#ifndef SKAC_HTTP_HOST_TEST
+#include "access_history.h"
+#include "device_backup.h"
+#include "access_view.h"
+#endif
 #include "mqtt_manager.h"
 #ifndef SKAC_HTTP_HOST_TEST
 #include "ota_manager.h"
@@ -293,7 +298,20 @@ static esp_err_t handle_console_stream(httpd_req_t *req)
 static void console_stream_close_all(void){}
 #endif
 #ifndef SKAC_HTTP_HOST_TEST
-static void update_reboot(void *arg){(void)arg;vTaskDelay(pdMS_TO_TICKS(1200));esp_restart();}
+typedef struct {httpd_req_t *req;bool started;char *buffer;size_t used;} access_stream_t;
+static bool flush_access_chunk(access_stream_t *s){if(!s->used)return true;s->started=true;if(httpd_resp_send_chunk(s->req,s->buffer,s->used)!=ESP_OK)return false;s->used=0;return true;}
+static bool stream_access_chunk(const char *data,size_t size,void *ctx){access_stream_t *s=ctx;while(size){size_t n=1024-s->used;if(n>size)n=size;memcpy(s->buffer+s->used,data,n);s->used+=n;data+=n;size-=n;if(s->used==1024&&!flush_access_chunk(s))return false;}return true;}
+static esp_err_t stream_access(httpd_req_t *req,bool config_only){access_stream_t stream={.req=req,.buffer=malloc(1024)};if(!stream.buffer)return send_error(req,"Not enough memory to read settings");httpd_resp_set_type(req,"application/json");const bool ok=access_view_write(stream_access_chunk,&stream,config_only)&&flush_access_chunk(&stream);free(stream.buffer);if(!ok)return stream.started?ESP_FAIL:send_error(req,"Not enough memory to read access configuration; close other clients and retry");return httpd_resp_send_chunk(req,NULL,0);}
+static bool stream_backup_chunk(void *ctx,const uint8_t *data,size_t size){return stream_access_chunk((const char *)data,size,ctx);}
+static esp_err_t export_compact_backup(httpd_req_t *req){access_stream_t stream={.req=req,.buffer=malloc(1024)};if(!stream.buffer)return send_error(req,"Not enough memory to export settings");httpd_resp_set_type(req,"application/octet-stream");httpd_resp_set_hdr(req,"Content-Disposition","attachment; filename=access-configuration.skac");size_t written=0;const bool ok=access_manager_backup_stream(stream_backup_chunk,&stream,&written)&&flush_access_chunk(&stream);free(stream.buffer);if(!ok)return stream.started?ESP_FAIL:send_error(req,"Not enough memory to export settings; close other clients and retry");return httpd_resp_send_chunk(req,NULL,0);}
+typedef struct {httpd_req_t *req;int64_t deadline;} restore_stream_t;
+static bool read_backup_chunk(void *ctx,uint8_t *data,size_t size){restore_stream_t *stream=ctx;while(size){if(esp_timer_get_time()>stream->deadline)return false;const int n=httpd_req_recv(stream->req,(char *)data,size);if(n<=0)return false;data+=n;size-=(size_t)n;}return true;}
+static esp_err_t restore_compact_backup(httpd_req_t *req,bool validate_only){
+ if(!valid_write_type(req,"application/octet-stream")||req->content_len==0||req->content_len>ACCESS_PERSIST_MAX)return send_error(req,"Select a compatible .skac access backup (maximum 24 KiB)");
+ char match[16]={0};if(httpd_req_get_hdr_value_str(req,"If-Match",match,sizeof(match))!=ESP_OK)return send_error(req,"Refresh access configuration before restoring");char *number=match;if(match[0]=='\"'){const size_t n=strlen(match);if(n<3||match[n-1]!='\"')return send_error(req,"Invalid configuration revision");match[n-1]=0;number++;}char *end=NULL;const unsigned long long revision=strtoull(number,&end,10);if(!number[0]||*end||revision>UINT32_MAX)return send_error(req,"Invalid configuration revision");
+ restore_stream_t stream={.req=req,.deadline=esp_timer_get_time()+15000000};const char *error=NULL;const esp_err_t result=access_manager_restore_stream(read_backup_chunk,&stream,req->content_len,(uint32_t)revision,validate_only,&error);if(result!=ESP_OK)return send_error(req,error?error:"Backup validation failed; settings were not changed");send_json(req,validate_only?"{\"ok\":true,\"validated\":true,\"changed\":false}":"{\"ok\":true,\"restored\":true}");return ESP_OK;
+}
+static void update_reboot(void *arg){(void)arg;ulTaskNotifyTake(pdTRUE,portMAX_DELAY);vTaskDelay(pdMS_TO_TICKS(1200));esp_restart();}
 static esp_err_t upload_firmware(httpd_req_t *req)
 {
     if(!valid_write_type(req,"application/octet-stream"))return send_error(req,"Use a same-origin binary firmware upload");
@@ -306,21 +324,24 @@ static esp_err_t upload_firmware(httpd_req_t *req)
     memcpy(&header,buffer,sizeof(header));memcpy(&description,buffer+sizeof(header)+sizeof(esp_image_segment_header_t),sizeof(description));
     const char *layout="+4m-dev-v2";
     if(esp_partition_read(running,0,&current,sizeof(current))!=ESP_OK||header.magic!=ESP_IMAGE_HEADER_MAGIC||header.chip_id!=current.chip_id||description.magic_word!=ESP_APP_DESC_MAGIC_WORD||!memchr(description.project_name,0,sizeof(description.project_name))||strcmp(description.project_name,"skac")||!memchr(description.version,0,sizeof(description.version))||strlen(description.version)<strlen(layout)||strcmp(description.version+strlen(description.version)-strlen(layout),layout))return send_error(req,"Select an SKAC application image for this chip and 4m-dev-v2 layout");
-    if(access_manager_pause_outputs(true)!=ESP_OK)return send_error(req,"Could not safely stop outputs for the update");
+    TaskHandle_t reboot=NULL;
+    if(xTaskCreate(update_reboot,"update-reboot",2048,NULL,3,&reboot)!=pdPASS)return send_error(req,"Not enough memory to schedule restart; update has not started. Retry after closing other clients.");
+    if(access_manager_pause_outputs(true)!=ESP_OK){vTaskDelete(reboot);return send_error(req,"Could not safely stop outputs for the update");}
+    (void)access_history_flush();
     skac_console_emit(SKAC_DIAG_OTA_STARTED,(uint64_t)esp_timer_get_time()/1000);
     ota_upload_session_t *session=NULL;esp_err_t result=ota_manager_upload_begin(req->content_len,&session);
-    if(result!=ESP_OK){skac_console_emit(SKAC_DIAG_OTA_FAILED,(uint64_t)esp_timer_get_time()/1000);access_manager_pause_outputs(false);return send_error(req,"Could not prepare inactive OTA slot");}
+    if(result!=ESP_OK){skac_console_emit(SKAC_DIAG_OTA_FAILED,(uint64_t)esp_timer_get_time()/1000);vTaskDelete(reboot);access_manager_pause_outputs(false);return send_error(req,"Could not prepare inactive OTA slot");}
     result=ota_manager_upload_write(session,buffer,have);size_t received=have;
     while(result==ESP_OK&&received<req->content_len){size_t wanted=req->content_len-received;if(wanted>sizeof(buffer))wanted=sizeof(buffer);const int got=httpd_req_recv(req,(char *)buffer,wanted);
         if(got<=0||esp_timer_get_time()>deadline){result=ESP_FAIL;break;}
         result=ota_manager_upload_write(session,buffer,(size_t)got);received+=(size_t)got;
     }
-    if(result!=ESP_OK){ota_manager_upload_abort(session);skac_console_emit(SKAC_DIAG_OTA_FAILED,(uint64_t)esp_timer_get_time()/1000);access_manager_pause_outputs(false);return send_error(req,"Upload failed; current firmware remains selected");}
+    if(result!=ESP_OK){ota_manager_upload_abort(session);skac_console_emit(SKAC_DIAG_OTA_FAILED,(uint64_t)esp_timer_get_time()/1000);vTaskDelete(reboot);access_manager_pause_outputs(false);return send_error(req,"Upload failed; current firmware remains selected");}
     result=ota_manager_upload_finish(session);
-    if(result!=ESP_OK){skac_console_emit(SKAC_DIAG_OTA_FAILED,(uint64_t)esp_timer_get_time()/1000);access_manager_pause_outputs(false);return send_error(req,"Image validation failed; current firmware remains selected");}
+    if(result!=ESP_OK){skac_console_emit(SKAC_DIAG_OTA_FAILED,(uint64_t)esp_timer_get_time()/1000);vTaskDelete(reboot);access_manager_pause_outputs(false);return send_error(req,"Image validation failed; current firmware remains selected");}
     skac_console_emit(SKAC_DIAG_OTA_STAGED,(uint64_t)esp_timer_get_time()/1000);
-    const bool restarting=xTaskCreate(update_reboot,"update-reboot",2048,NULL,3,NULL)==pdPASS;
-    send_json(req,restarting?"{\"ok\":true,\"restarting\":true}":"{\"ok\":true,\"restarting\":false}");
+    send_json(req,"{\"ok\":true,\"restarting\":true}");
+    xTaskNotifyGive(reboot);
     return ESP_OK;
 }
 #endif
@@ -342,6 +363,9 @@ static esp_err_t handle(httpd_req_t *req)
 #ifndef SKAC_HTTP_HOST_TEST
     if(req->method==HTTP_GET&&!strcmp(req->uri,"/api/console/stream"))return handle_console_stream(req);
     if(req->method==HTTP_POST&&!strcmp(req->uri,"/api/system/update"))return upload_firmware(req);
+    if(req->method==HTTP_GET&&!strcmp(req->uri,"/api/access/backup"))return export_compact_backup(req);
+    if(req->method==HTTP_POST&&!strcmp(req->uri,"/api/access/backup"))return restore_compact_backup(req,false);
+    if(req->method==HTTP_POST&&!strcmp(req->uri,"/api/access/backup/validate"))return restore_compact_backup(req,true);
     if(req->method==HTTP_GET&&!strcmp(req->uri,"/api/system")){
         const esp_partition_t *running=esp_ota_get_running_partition(),*next=esp_ota_get_next_update_partition(NULL);cJSON *o=cJSON_CreateObject();
         esp_ota_img_states_t state=ESP_OTA_IMG_UNDEFINED;if(running)esp_ota_get_state_partition(running,&state);cJSON_AddNumberToObject(o,"ota_state",(double)state);
@@ -382,14 +406,34 @@ static esp_err_t handle(httpd_req_t *req)
         if (!o) return send_error(req,"Authentication settings unavailable");
         send_cjson(req,o); return ESP_OK;
     }
-    if(req->method==HTTP_GET&&!strcmp(req->uri,"/api/access/config")){cJSON *o=access_manager_config_export();if(!o)return send_error(req,"Access configuration unavailable");send_cjson(req,o);return ESP_OK;}
+    if(req->method==HTTP_GET&&!strcmp(req->uri,"/api/access/config")){
+#ifndef SKAC_HTTP_HOST_TEST
+        return stream_access(req,true);
+#endif
+        cJSON *o=access_manager_config_export();if(!o)return send_error(req,"Access configuration unavailable");send_cjson(req,o);return ESP_OK;}
     if (req->method==HTTP_GET && !strcmp(req->uri,"/api/access")) {
+#ifndef SKAC_HTTP_HOST_TEST
+        return stream_access(req,false);
+#else
         cJSON *o=access_manager_export();if(!o)return send_error(req,"Local access configuration unavailable");send_cjson(req,o);return ESP_OK;
+#endif
     }
     if (req->method==HTTP_GET && !strcmp(req->uri,"/api/mqtt/config")) {
         cJSON *o=mqtt_config_export(MQTT_EXPORT_VIEW_FE);if(!o)return send_error(req,"MQTT configuration unavailable");
         cJSON_AddStringToObject(o,"status",mqtt_status_str(mqtt_get_status()));send_cjson(req,o);return ESP_OK;
     }
+#ifndef SKAC_HTTP_HOST_TEST
+    if(req->method==HTTP_GET&&!strcmp(req->uri,"/api/settings/export")){cJSON *o=device_backup_export_references();if(!o)return send_error(req,"Settings export unavailable");send_cjson(req,o);return ESP_OK;}
+    if(req->method==HTTP_GET&&!strncmp(req->uri,"/api/history",12)&&(req->uri[12]==0||req->uri[12]=='?')){
+        char query[128]={0},value[32]={0};uint64_t keypad=0;unsigned offset=0;
+        if(httpd_req_get_url_query_str(req,query,sizeof(query))==ESP_OK){
+            if(httpd_query_key_value(query,"device",value,sizeof(value))==ESP_OK){char *end=NULL;if(strlen(value)!=12)return send_error(req,"Invalid history device filter");keypad=strtoull(value,&end,16);if(!keypad||*end)return send_error(req,"Invalid history device filter");}
+            if(httpd_query_key_value(query,"offset",value,sizeof(value))==ESP_OK){char *end=NULL;unsigned long n=strtoul(value,&end,10);if(*end||n>128)return send_error(req,"Invalid history page");offset=(unsigned)n;}
+        }
+        cJSON *o=access_history_export_for(keypad,offset);if(!o)return send_error(req,"History unavailable");send_cjson(req,o);return ESP_OK;
+    }
+#endif
+    if(req->method==HTTP_GET&&!strcmp(req->uri,"/api/access/status")){cJSON *o=access_manager_status_export();if(!o)return send_error(req,"Access status unavailable");send_cjson(req,o);return ESP_OK;}
     if (req->method==HTTP_GET && !strcmp(req->uri,"/api/keypad")) {
         cJSON *o=touch_manager_export();
         if (!o) return ESP_ERR_NO_MEM;
@@ -397,8 +441,8 @@ static esp_err_t handle(httpd_req_t *req)
     }
     if (req->method!=HTTP_POST || !valid_write(req)) return send_error(req,"Invalid request");
     char small_body[512]={0};char *body=small_body;size_t capacity=sizeof(small_body);
-    if(!strcmp(req->uri,"/api/access")&&req->content_len>=sizeof(small_body)){
-        if(req->content_len>=ACCESS_STATE_MAX)return send_error(req,"Configuration exceeds the device's size limit");
+    if((!strcmp(req->uri,"/api/access")||!strcmp(req->uri,"/api/settings/restore"))&&req->content_len>=sizeof(small_body)){
+        if(req->content_len>=ACCESS_HTTP_JSON_MAX)return send_error(req,"JSON settings exceed this chip's memory limit; restore a compact .skac backup instead");
         capacity=req->content_len+1;body=calloc(1,capacity);if(!body)return send_error(req,"Not enough memory for this configuration");
     }
     if(read_body(req,body,capacity)!=ESP_OK){mbedtls_platform_zeroize(body,capacity);if(body!=small_body)free(body);return send_error(req,"Invalid body size");}
@@ -409,6 +453,15 @@ static esp_err_t handle(httpd_req_t *req)
     if (!strcmp(req->uri,"/api/access")) {
         const char *error=NULL;result=access_manager_edit(o,&error);
         if(result!=ESP_OK){wipe_json(o);return send_error(req,error?error:"Could not save access configuration");}
+#ifndef SKAC_HTTP_HOST_TEST
+    } else if (!strcmp(req->uri,"/api/settings/restore")) {
+        const char *error=NULL;result=device_backup_restore(o,&error);if(result!=ESP_OK){wipe_json(o);return send_error(req,error?error:"Settings restore rejected");}
+    } else if (!strcmp(req->uri,"/api/history")) {
+        const cJSON *operation=cJSON_GetObjectItemCaseSensitive(o,"op"),*retention=cJSON_GetObjectItemCaseSensitive(o,"retention"),*device=cJSON_GetObjectItemCaseSensitive(o,"keypad");
+        if(cJSON_IsString(operation)&&!strcmp(operation->valuestring,"clear")){
+            uint64_t id=0;if(device&&(!cJSON_IsString(device)||!access_device_id(device->valuestring,&id))){wipe_json(o);return send_error(req,"Invalid keypad history filter");}result=access_history_clear(id);
+        }else if(cJSON_IsString(operation)&&!strcmp(operation->valuestring,"retention")&&cJSON_IsNumber(retention)&&(retention->valuedouble==32||retention->valuedouble==64||retention->valuedouble==128))result=access_history_configure((unsigned)retention->valuedouble);
+#endif
     } else if (!strcmp(req->uri,"/api/mqtt/config")) {
         cJSON *on=cJSON_GetObjectItemCaseSensitive(o,"enabled"),*host=cJSON_GetObjectItemCaseSensitive(o,"host"),*port=cJSON_GetObjectItemCaseSensitive(o,"port"),*user=cJSON_GetObjectItemCaseSensitive(o,"username"),*pass=cJSON_GetObjectItemCaseSensitive(o,"password"),*tls=cJSON_GetObjectItemCaseSensitive(o,"tls");
         if(!cJSON_IsBool(on)){wipe_json(o);return send_error(req,"Choose whether MQTT is enabled");}
@@ -530,10 +583,10 @@ esp_err_t web_manager_start(void)
     httpd_handle_t server=NULL;
     httpd_config_t config=HTTPD_DEFAULT_CONFIG(); config.stack_size=8192;
     config.max_open_sockets=4; config.recv_wait_timeout=5; config.send_wait_timeout=5;
-    config.max_uri_handlers=32;
+    config.max_uri_handlers=44;
     esp_err_t err=httpd_start(&server,&config); if (err!=ESP_OK) return err;
-    static const char *get[]={"/","/wifi-handoff","/api/status","/api/wifi/config","/api/wifi/scan","/api/ap/config","/api/auth/config","/api/keypad","/api/access","/api/mqtt/config","/api/system","/api/console/stream","/api/access/config"};
-    static const char *post[]={"/api/system/update","/api/access","/api/mqtt/config","/api/auth/config","/api/wifi/connect","/api/wifi/clear","/api/keypad/scan","/api/keypad/pair","/api/keypad/account","/api/keypad/logout","/api/keypad/remove","/api/ap/handoff/complete","/api/ap/config","/api/ap/start","/api/ap/stop"};
+    static const char *get[]={"/","/wifi-handoff","/api/status","/api/wifi/config","/api/wifi/scan","/api/ap/config","/api/auth/config","/api/keypad","/api/access","/api/access/status","/api/history","/api/settings/export","/api/mqtt/config","/api/system","/api/console/stream","/api/access/config","/api/access/backup"};
+    static const char *post[]={"/api/access/backup","/api/access/backup/validate","/api/settings/restore","/api/history","/api/system/update","/api/access","/api/mqtt/config","/api/auth/config","/api/wifi/connect","/api/wifi/clear","/api/keypad/scan","/api/keypad/pair","/api/keypad/account","/api/keypad/logout","/api/keypad/remove","/api/ap/handoff/complete","/api/ap/config","/api/ap/start","/api/ap/stop"};
     for (size_t i=0;i<sizeof(get)/sizeof(get[0]);++i) {
         httpd_uri_t route={.uri=get[i],.method=HTTP_GET,.handler=handle};
         err=httpd_register_uri_handler(server,&route); if (err!=ESP_OK) break;

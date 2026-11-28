@@ -5,7 +5,13 @@
 #define ACCESS_LABEL_SIZE 48
 #define ACCESS_TOPIC_SIZE 64
 #define ACCESS_PAYLOAD_SIZE 96
-#define ACCESS_STATE_MAX 32768
+#define ACCESS_JSON_MAX (40u * 1024u)
+#define ACCESS_STATE_MAX ACCESS_JSON_MAX
+#if defined(CONFIG_IDF_TARGET_ESP32C3)
+#define ACCESS_HTTP_JSON_MAX (8u * 1024u)
+#else
+#define ACCESS_HTTP_JSON_MAX ACCESS_JSON_MAX
+#endif
 // Names/publish data are configuration, never PIN values or biometric data.
 typedef struct {
     char name[ACCESS_LABEL_SIZE], topic[ACCESS_TOPIC_SIZE], payload[ACCESS_PAYLOAD_SIZE];

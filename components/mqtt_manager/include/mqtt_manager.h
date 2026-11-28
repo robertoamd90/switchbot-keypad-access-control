@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "mqtt_publish_gate.h"
 
 struct cJSON;
 
@@ -49,9 +50,11 @@ esp_err_t mqtt_disconnect(void);
 // Clears all MQTT credentials from NVS.
 void mqtt_clean_credentials(void);
 
-// Publishes payload to topic with QoS 1.
-// Returns 0 on success, -1 if not connected or error.
-int mqtt_publish(const char *topic, const char *payload);
+// Submits an online-only, non-retained QoS 0 publication.
+// Returns 0 when the client accepts it for transmission, -1 if disconnected/error.
+// Success does not confirm broker receipt or consumer processing.
+int mqtt_publish(const char *topic, const char *payload, mqtt_publish_guard_fn guard,
+                 void *guard_context);
 
 // Subscribes to a topic (QoS 1) and registers a message callback.
 // Updates the callback if the topic is already registered. Max 8 subscriptions.

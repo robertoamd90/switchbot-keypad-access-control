@@ -90,3 +90,10 @@ Independently authored controller-local unlink orchestration, source-scoped poli
 ### P-031 — Runtime board profile separation
 
 Independently authored board-only JSON codec/migration and Hardware/Actions separation, reusing the existing SKAC capability validator, configuration/policy and executor. No Tasmota code/assets/schema, board firmware profile or additional third-party dependency imported. GPIO presence is declared in runtime data and constrained by existing SDK-derived capability/reservation rules. Tests use synthetic board names/pin declarations, not assertions of a specific development board’s electrical compatibility.
+
+
+### P-032 — Bounded appliance quality and C3 resources
+
+Independently authored target-sized policy/rule bounds, credential/output/template maintenance, output/action enable controls, scoped revoke, original-age/revision guards, streamed JSON/compact access backup codecs, staged NVS bank/readback integration, persistent history codecs/pages/outcomes and focused synthetic tests. Existing SKAC config/policy/executor/hardware code is retained; BBB Wi-Fi/auth/MQTT/SSE/OTA infrastructure remains the audited P-019/P-022/P-028 baseline. No unlicensed bridge code/tests/assets, new cloud metadata, SDK/dependency upgrades or new owner/auth framework imported. History v1 fixtures are synthetic transformations of SKAC's own format; no real credential identifiers, frames, secrets or board backup is a test fixture. Pinned SDK NVS write/commit APIs and OTA state semantics were inspected locally; actual C3 configuration/OTA/heap observations are scoped in IMPLEMENTATION_STATUS.md and ADR-029. CRCs detect corruption, not tampering or physical flash extraction.
+
+P-032 follow-through: tests/browser uses an independently authored loopback fixture and the actual SKAC HTML via an isolated local Chrome profile. Native frame guards and restore scratch allocation are SKAC changes, verified with the pinned compiler; no external source/assets or real device data are imported.

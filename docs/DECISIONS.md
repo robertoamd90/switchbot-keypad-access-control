@@ -249,6 +249,8 @@ ADR-023 maintainer amendment: remove the redundant physical-model/ownership chec
 
 ## ADR-025 — Practical V1 local access composition
 
+Resource/storage/history assumptions below are superseded by ADR-029; native assurance, product scope and device isolation remain in force.
+
 - **Status:** Accepted corrected maintainer scope; implemented in the development prototype, physical access validation pending.
 - **Context:** Diagnostic events alone do not deliver the accepted credential/name/multiple-action/GPIO/MQTT workflow. Existing strict policy admission rejects limited manufacturer-native verification.
 - **Alternatives:** Retain diagnostic-only behavior; falsely label native data AUTHENTICATED_FRESH; rebuild the rule/executor infrastructure; explicitly compose the existing registry/planner/executor with correctly verified native events.
@@ -258,6 +260,8 @@ ADR-023 maintainer amendment: remove the redundant physical-model/ownership chec
 - **Consequences:** Preserve the limited native assurance label and deployment risks. Explicit user configuration can activate isolated outputs; this is not production authorization. Configuration persists as one versioned target-bound JSON blob in the existing config NVS partition, unifying hardware generation with actions/rules. Existing skac_config validation, hardware checks and executor remain reused; the earlier hardware-only store is retained/tested but not a second live source. Wi-Fi/auth/MQTT and pair keys retain their existing separate stores. No per-access flash writes. Failed allocation/validation/save cannot activate a candidate. Rewiring/template imports disable affected credential assignments for review. Advanced owner/HTTPS/eFuse requirements remain deferred.
 
 ## ADR-026 — Device-scoped appliance UX and private delivery
+
+Resource/storage/history assumptions below are superseded by ADR-029; native assurance, product scope and device isolation remain in force.
 
 - **Status:** Accepted maintainer UX and delivery requirements; implementation and validation recorded in IMPLEMENTATION_STATUS.md.
 - **Context:** A singleton status beside multiple devices, inline hardware association and a generic Activity disclaimer obscure the user's task.
@@ -286,3 +290,22 @@ ADR-023 maintainer amendment: remove the redundant physical-model/ownership chec
 - **Rationale:** A board describes wiring/capabilities; an action expresses behavior. Reuse the existing SoC validator and access/executor services without building another automation engine.
 - **Evidence:** Source audit finds only esp32/esp32c3 targets and SDK-derived masks, no SuperMini profile. Focused tests cover unconfigured-board denial, two same-chip profiles, duplicate/undeclared/reserved pins, retained output/action settings, schema-1 migration and roundtrips. Browser checks cover Hardware/Actions separation and pin filtering. Native evidence is in IMPLEMENTATION_STATUS.md.
 - **Consequences:** Generic first boot offers no relay GPIO until configured. A template cannot exclude an already assigned pin; retain/review wiring explicitly rather than silently rewire. Successful board changes stop outputs and disable GPIO assignments for review. Legacy schema 1 preserves only already assigned GPIO in a minimal runtime profile, without guessing a complete board. Optional LED/button roles and a verified board catalog remain pending. No firmware format compatibility with Tasmota is claimed.
+
+
+## ADR-029 — Bounded appliance quality and measured C3 memory
+
+Status: Implemented resource correction, 2026-11-28. Supersedes conflicting resource, RAM-history and JSON-storage assumptions in ADR-025/026 and earlier provisional contracts. Accepted standalone behavior, BBB reuse, optional auth, per-device isolation and board-template authority remain unchanged. Larger C3 capacity remains explicit acceptance work, not a hidden promise.
+
+Context: a nominal 128-credential registry with only 32 rules could not assign every credential. Raising every execution buffer with stored rule count would overflow small task stacks. Fixed-profile copies/full cJSON trees also consumed C3 contiguous heap needed by editing/setup. The response is bounded reuse of the existing policy/executor and native services, without another framework or deferred owner/auth subsystem.
+
+Decision: ESP32-C3 has 64 saved credential slots plus four source-scoped Lock assignments (68 rules); ESP32/default host has 128 plus four (132). Both retain 32 shared actions, four actions per assignment, eight outputs and four associations/three BLE links. The core plan stays at 128 actions with per-selector validation. Live observations are a separate 32-entry oldest-eviction cache. UI reports target capacity; further increases need measured native memory/load evidence.
+
+Configuration reads stream from one stable settings copy outside the execution mutex. Primary nonsecret backup/restore streams a 24-KiB compact profile with chip/generation/revision/pin checks and validation-only support. Native NVS uses two 2048-byte-chunk banks, staged readback and an authoritative CRC manifest. Legacy startup is read-only; edits wait for healthy firmware confirmation, so automatic fallback can still read the legacy settings. Later explicit save performs migration. C3 legacy JSON request parsing is limited to 8 KiB (ESP32 40 KiB). Ordinary exports omit stored secrets and never clone account/pairing state.
+
+History has selected-size RAM, default 32/resource-gated 64/128 retention, zero-wait ingress and ten-second NVS batching. Eight-record pages bound JSON peaks. Immutable records preserve normalized source/reference, labels, up to four action IDs/outcomes and explicit time validity. V2 248-byte slots read old v1 232-byte slots without inventing old IDs/outcomes. History/storage failures do not become access authorization or block the local executor.
+
+Ingress and optional MQTT use original monotonic age/revision checks with a two-second admission/submission budget. MQTT is online-only, non-retained QoS 0; busy/expired/offline work drops and delivery remains unconfirmed. Output/action disable/delete and source revoke are explicit; disabled-output filtering preserves unrelated enabled actions. Credential-reference reuse within one pairing requires administrator revoke/revalidation, without new cloud metadata. OTA reserves its waiting reboot task before staging, deletes it on failures and notifies only on accepted update.
+
+Evidence: actual C3 baseline free/largest/minimum heap 53128/43008/31832 bytes; settings/core/plan/executor types 17368/9992/2096/560. Temporary unassigned action persistence/delete and normal OTA to ota_0 VALID retain Wi-Fi/auth/pairing and the existing GPIO10 output without activating access outputs. No credential/rule authorizations or access executions were configured by the test. Synthetic stream/codec/view/history/OTA-fault tests are separate from actual radio/relay proof. Populated runtime capacity, relay/MQTT/outages, second-device behavior, power cuts and flash wear remain open in OPEN_QUESTIONS.md.
+
+ADR-029 integration follow-through: the native facade additionally validates representable credential/Lock rule IDs and MQTT action-table references, and JSON/compact restore both retain the exact pairing set. Activation failures latch a visible disarmed fault before profile promotion. Post-OTA testing exposed an 18112-byte editor frame on an 8192-byte service stack; the restore-only scratch profile is now heap-owned, the measured C3 editor frame is 752 bytes, and native editor/codec frames above 2048 bytes fail compilation. Focused source extraction, final 47-case host suite, both builds and actual C3 OTA/disabled CRUD evidence are in IMPLEMENTATION_STATUS.md; these are not electrical or full-load proofs.

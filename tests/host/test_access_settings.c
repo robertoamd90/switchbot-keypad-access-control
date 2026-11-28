@@ -57,6 +57,83 @@ static void roundtrip(void)
     cJSON_Delete(json);
     cJSON_free(wire);
 }
+static skac_result_t edit_error(const char *body, const char **error_out)
+{
+    cJSON *json = cJSON_Parse(body);
+    assert(json);
+    const char *error = NULL;
+    skac_result_t result = access_settings_edit(&settings, json, &error);
+    assert(error);
+    if (error_out)
+        *error_out = error;
+    cJSON_Delete(json);
+    return result;
+}
+static void test_delete_operations(void)
+{
+    const access_settings_t original = settings;
+    const uint64_t keypad1 = UINT64_C(0xc00000000001), keypad2 = UINT64_C(0xc00000000002);
+    const uint32_t generation = settings.hardware.generation;
+    assert(edit("{\"op\":\"output\",\"index\":1,\"name\":\"Secondary\",\"gpio\":10,\"mode\":\"state\",\"active_low\":false,\"pulse_ms\":0}") == SKAC_OK);
+    assert(edit("{\"op\":\"action\",\"id\":1,\"name\":\"Open test gate\",\"kind\":\"on\",\"output\":1}") == SKAC_OK);
+    assert(edit("{\"op\":\"action\",\"id\":0,\"name\":\"Unused action\",\"kind\":\"on\",\"output\":1}") == SKAC_OK);
+    const uint32_t output_generation = settings.hardware.generation;
+    assert(edit("{\"op\":\"delete_output\",\"index\":0}") == SKAC_OK);
+    assert(settings.hardware.output_count == 1 && settings.hardware.outputs[0].gpio == 10);
+    assert(settings.hardware.generation == output_generation + 1 &&
+           settings.core.policy.hardware_generation == settings.hardware.generation &&
+           settings.core.policy.output_count == 1 &&
+           settings.core.policy.output_modes[0] == SKAC_OUTPUT_STATE);
+    assert(settings.core.policy.actions[0].output_index == 0 &&
+           settings.core.policy.actions[2].output_index == 0);
+    roundtrip();
+    const char *error = NULL;
+    assert(edit_error("{\"op\":\"delete_output\",\"index\":0}", &error) == SKAC_CONFLICT);
+    assert(strstr(error, "action") && settings.hardware.output_count == 1);
+
+    const size_t rules_before = settings.core.policy.rule_count;
+    const size_t credentials_before = settings.core.policy.credential_count;
+    assert(edit("{\"op\":\"delete_credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Fingerprint\",\"reference\":4}") == SKAC_OK);
+    assert(settings.core.policy.credential_count == credentials_before - 1 &&
+           settings.core.policy.rule_count == rules_before - 1);
+    // Repeating deletion also handles a discovered reference with no saved map.
+    assert(edit("{\"op\":\"delete_credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Fingerprint\",\"reference\":4}")==SKAC_OK);
+    assert(settings.core.policy.credential_count==credentials_before-1 && settings.core.policy.rule_count==rules_before-1);
+    bool retained_other = false, retained_lock = false;
+    for (size_t i = 0; i < settings.core.policy.credential_count; i++) {
+        const skac_credential_key_t *key = &settings.core.policy.credentials[i].key;
+        assert(!(key->keypad == keypad1 && key->method == SKAC_METHOD_FINGERPRINT));
+        if (key->keypad == keypad2 && key->method == SKAC_METHOD_FINGERPRINT && key->device_reference == 4)
+            retained_other = true;
+    }
+    for (size_t i = 0; i < settings.core.policy.rule_count; i++)
+        if (settings.core.policy.rules[i].event_kind == SKAC_EVENT_LOCK &&
+            settings.core.policy.rules[i].keypad == keypad1)
+            retained_lock = true;
+    assert(retained_other && retained_lock);
+    assert(edit("{\"op\":\"delete_credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0}") == SKAC_OK);
+    assert(settings.devices[0].lock_name[0] == 0);
+    for (size_t i = 0; i < settings.core.policy.rule_count; i++)
+        assert(!(settings.core.policy.rules[i].event_kind == SKAC_EVENT_LOCK &&
+                 settings.core.policy.rules[i].keypad == keypad1));
+    assert(access_settings_validate(&settings) == SKAC_OK);
+    roundtrip();
+
+    assert(edit_error("{\"op\":\"delete_template\"}", &error) == SKAC_CONFLICT);
+    assert(strstr(error, "outputs") && settings.board.configured);
+
+    settings = original;
+    access_settings_init(&settings, SKAC_TARGET_ESP32C3);
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Temporary board\",\"gpio\":[3],\"reserved_gpio\":[]}") == SKAC_OK);
+    const uint32_t template_generation = settings.hardware.generation;
+    assert(edit("{\"op\":\"delete_template\"}") == SKAC_OK);
+    assert(!settings.board.configured && !settings.board.gpio && !settings.board.reserved_gpio &&
+           settings.hardware.generation == template_generation + 1 &&
+           settings.core.policy.hardware_generation == settings.hardware.generation);
+    roundtrip();
+    settings = original;
+    assert(settings.hardware.generation >= generation);
+}
 static size_t allocation_count, allocation_failure;
 static void *fail_allocation(size_t size)
 {
@@ -114,6 +191,7 @@ int main(void)
     assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,"
                 "\"method\":\"Lock\",\"reference\":0,\"name\":\"Test lock "
                 "button\",\"enabled\":true,\"actions\":[1]}") == SKAC_OK);
+    test_delete_operations();
     roundtrip();
     test_export_allocation_failure();
     assert(skac_access_init(&core, 1, settings.devices[0].id, 1) == SKAC_OK);
@@ -226,6 +304,25 @@ int main(void)
            settings.core.policy.action_count == 2 && !settings.core.policy.credentials[0].enabled);
     cJSON_Delete(restore);
     roundtrip();
+    access_settings_t before_partial_restore = settings;
+    cJSON *partial = access_settings_export(&settings);
+    assert(partial);
+    cJSON_DeleteItemFromArray(cJSON_GetObjectItemCaseSensitive(partial, "devices"), 1);
+    cJSON *partial_credentials = cJSON_GetObjectItemCaseSensitive(partial, "credentials");
+    for (int i = cJSON_GetArraySize(partial_credentials) - 1; i >= 0; --i) {
+        const cJSON *credential = cJSON_GetArrayItem(partial_credentials, i);
+        const cJSON *keypad = cJSON_GetObjectItemCaseSensitive(credential, "keypad");
+        if (keypad && cJSON_IsString(keypad) && !strcmp(keypad->valuestring, "C0:00:00:00:00:02"))
+            cJSON_DeleteItemFromArray(partial_credentials, i);
+    }
+    cJSON *partial_request = cJSON_CreateObject();
+    assert(partial_request && cJSON_AddStringToObject(partial_request, "op", "restore") &&
+           cJSON_AddItemToObject(partial_request, "snapshot", partial));
+    const char *partial_error = NULL;
+    assert(access_settings_edit(&settings, partial_request, &partial_error) == SKAC_CONFLICT);
+    assert(partial_error && strstr(partial_error, "retain every currently associated keypad") &&
+           !memcmp(&settings, &before_partial_restore, sizeof(settings)));
+    cJSON_Delete(partial_request);
     cJSON *json = access_settings_export(&settings);
     cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(json, "schema"), 99);
     assert(access_settings_restore(json, SKAC_TARGET_ESP32C3, &copy) == SKAC_CORRUPT);

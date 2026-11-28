@@ -16,11 +16,12 @@ const uint8_t fake_html_start[] asm("_binary_index_html_start")="html";
 const uint8_t fake_html_end[] asm("_binary_index_html_end")="";
 const uint8_t handoff_start[] asm("_binary_wifi_handoff_html_start")="html";
 const uint8_t handoff_end[] asm("_binary_wifi_handoff_html_end")="";
-static httpd_uri_t routes[32];static size_t count;
+static httpd_uri_t routes[44];static size_t count;
 static esp_err_t (*not_found)(httpd_req_t *,httpd_err_code_t);
 esp_err_t httpd_register_err_handler(httpd_handle_t h,httpd_err_code_t e,esp_err_t (*handler)(httpd_req_t *,httpd_err_code_t)){(void)h;assert(e==HTTPD_404_NOT_FOUND);not_found=handler;return ESP_OK;}
 cJSON *access_manager_config_export(void){return cJSON_CreateObject();}
 cJSON *access_manager_export(void){return cJSON_CreateObject();}
+cJSON *access_manager_status_export(void){return cJSON_CreateObject();}
 esp_err_t access_manager_edit(const cJSON *o,const char **error){(void)o;(void)error;return ESP_OK;}
 cJSON *mqtt_config_export(mqtt_export_view_t view){(void)view;return cJSON_CreateObject();}
 mqtt_status_t mqtt_get_status(void){return MQTT_STATUS_NOT_CONFIG;}
@@ -40,7 +41,7 @@ static esp_err_t scan_result=ESP_OK;
 static bool empty_scan;
 esp_err_t httpd_start(httpd_handle_t *h,const httpd_config_t *c){assert(c->max_open_sockets==4);*h=routes;return ESP_OK;}
 esp_err_t httpd_stop(httpd_handle_t h){(void)h;return ESP_OK;}
-esp_err_t httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *r){(void)h;assert(count<32);routes[count++]=*r;return ESP_OK;}
+esp_err_t httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *r){(void)h;assert(count<44);routes[count++]=*r;return ESP_OK;}
 static const char *header(httpd_req_t *r,const char *name){if(!strcmp(name,"Authorization"))return r->authorization;if(!strcmp(name,"Origin"))return r->origin;if(!strcmp(name,"Host"))return r->host;if(!strcmp(name,"Content-Type"))return r->type;return NULL;}
 size_t httpd_req_get_hdr_value_len(httpd_req_t *r,const char *n){const char *v=header(r,n);return v?strlen(v):0;}
 esp_err_t httpd_req_get_hdr_value_str(httpd_req_t *r,const char *n,char *out,size_t cap){const char *v=header(r,n);if(!v||strlen(v)>=cap)return ESP_FAIL;memcpy(out,v,strlen(v)+1);return ESP_OK;}
@@ -76,7 +77,7 @@ cJSON *wifi_config_export(wifi_export_view_t v){(void)v;return cJSON_CreateObjec
 static httpd_req_t request(const char *uri,httpd_method_t method,const char *body,bool auth,const char *origin,const char *type){httpd_req_t r={.uri=uri,.method=method,.body=body,.content_len=body?strlen(body):0,.status=200,.authorization=auth?"Basic dXNlcjpwYXNzd29yZA==":NULL,.origin=origin,.host="192.168.4.1",.type=type};for(size_t i=0;i<count;++i)if(!strcmp(routes[i].uri,uri)&&routes[i].method==method){assert(routes[i].handler(&r)==ESP_OK);return r;}assert(false);return r;}
 int main(void)
 {
-    assert(web_manager_start()==ESP_OK&&count==28);
+    assert(web_manager_start()==ESP_OK&&count==36);
     httpd_req_t portal={.uri="/generate_204",.method=HTTP_GET};assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==302);
     portal.uri="/api/missing";assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==404);
     httpd_req_t r=request("/api/status",HTTP_GET,NULL,false,NULL,NULL);

@@ -1,0 +1,441 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Versioned field-by-field wire format for the local access configuration blob.
+#include "access_persist.h"
+#include <string.h>
+
+#define ACCESS_PERSIST_VERSION 1u
+#define ACCESS_PERSIST_HEADER_SIZE 6u
+#define ACCESS_PERSIST_CRC_SIZE 4u
+
+typedef struct {
+    access_persist_write_fn write;
+    void *context;
+    size_t position;
+    uint32_t crc_state;
+    bool ok;
+} writer_t;
+
+typedef struct {
+    access_persist_read_fn read;
+    void *context;
+    size_t size, position;
+    uint32_t crc_state;
+    bool ok;
+} reader_t;
+
+static uint32_t crc_update(uint32_t crc, const uint8_t *data, size_t size)
+{
+    for (size_t i = 0; i < size; i++) {
+        crc ^= data[i];
+        for (unsigned bit = 0; bit < 8; bit++)
+            crc = (crc >> 1) ^ (UINT32_C(0xedb88320) & (0u - (crc & 1u)));
+    }
+    return crc;
+}
+
+static bool write_bytes(writer_t *w, const void *data, size_t size)
+{
+    if (!w->ok || size > ACCESS_PERSIST_MAX - ACCESS_PERSIST_CRC_SIZE - w->position ||
+        !w->write(w->context, data, size)) {
+        w->ok = false;
+        return false;
+    }
+    w->position += size;
+    w->crc_state = crc_update(w->crc_state, data, size);
+    return true;
+}
+
+static void write_u8(writer_t *w, uint8_t value) { (void)write_bytes(w, &value, 1); }
+static void write_u16(writer_t *w, uint16_t value)
+{
+    const uint8_t b[] = {(uint8_t)value, (uint8_t)(value >> 8)};
+    (void)write_bytes(w, b, sizeof(b));
+}
+static void write_u32(writer_t *w, uint32_t value)
+{
+    const uint8_t b[] = {(uint8_t)value, (uint8_t)(value >> 8), (uint8_t)(value >> 16),
+                         (uint8_t)(value >> 24)};
+    (void)write_bytes(w, b, sizeof(b));
+}
+static void write_u64(writer_t *w, uint64_t value)
+{
+    for (unsigned i = 0; i < 8; i++)
+        write_u8(w, (uint8_t)(value >> (i * 8)));
+}
+static void write_bool(writer_t *w, bool value) { write_u8(w, value ? 1u : 0u); }
+static void write_string(writer_t *w, const char *value, size_t capacity)
+{
+    const char *end = memchr(value, '\0', capacity);
+    if (!end) {
+        w->ok = false;
+        return;
+    }
+    const size_t length = (size_t)(end - value);
+    if (length > UINT8_MAX) {
+        w->ok = false;
+        return;
+    }
+    write_u8(w, (uint8_t)length);
+    (void)write_bytes(w, value, length);
+}
+static void write_pin(writer_t *w, int8_t pin)
+{
+    if (pin < SKAC_GPIO_UNUSED || pin > 63) {
+        w->ok = false;
+        return;
+    }
+    write_u8(w, pin == SKAC_GPIO_UNUSED ? UINT8_MAX : (uint8_t)pin);
+}
+
+static bool read_bytes(reader_t *r, void *out, size_t size)
+{
+    if (!r->ok || size > r->size - r->position || !r->read(r->context, out, size)) {
+        r->ok = false;
+        return false;
+    }
+    r->position += size;
+    r->crc_state = crc_update(r->crc_state, out, size);
+    return true;
+}
+static uint8_t read_u8(reader_t *r)
+{
+    uint8_t v = 0;
+    (void)read_bytes(r, &v, 1);
+    return v;
+}
+static uint16_t read_u16(reader_t *r)
+{
+    const uint16_t a = read_u8(r), b = read_u8(r);
+    return (uint16_t)(a | (uint16_t)(b << 8));
+}
+static uint32_t read_u32(reader_t *r)
+{
+    uint32_t value = 0;
+    for (unsigned i = 0; i < 4; i++)
+        value |= (uint32_t)read_u8(r) << (i * 8);
+    return value;
+}
+static uint64_t read_u64(reader_t *r)
+{
+    uint64_t value = 0;
+    for (unsigned i = 0; i < 8; i++)
+        value |= (uint64_t)read_u8(r) << (i * 8);
+    return value;
+}
+static bool read_bool(reader_t *r, bool *out)
+{
+    const uint8_t value = read_u8(r);
+    if (!r->ok || value > 1) {
+        r->ok = false;
+        return false;
+    }
+    *out = value != 0;
+    return true;
+}
+static bool read_string(reader_t *r, char *out, size_t capacity)
+{
+    const uint8_t length = read_u8(r);
+    uint8_t value[UINT8_MAX];
+    if (!r->ok || capacity == 0 || length >= capacity || !read_bytes(r, value, length) ||
+        memchr(value, '\0', length)) {
+        r->ok = false;
+        return false;
+    }
+    memcpy(out, value, length);
+    out[length] = '\0';
+    return true;
+}
+static bool read_pin(reader_t *r, int8_t *out)
+{
+    const uint8_t value = read_u8(r);
+    if (!r->ok || (value != UINT8_MAX && value > 63)) {
+        r->ok = false;
+        return false;
+    }
+    *out = value == UINT8_MAX ? SKAC_GPIO_UNUSED : (int8_t)value;
+    return true;
+}
+static void write_action(writer_t *w, const skac_action_t *action,
+                         const access_action_info_t *info)
+{
+    write_u32(w, action->id);
+    write_u8(w, (uint8_t)action->kind);
+    write_u8(w, action->output_index);
+    write_bool(w, action->disabled);
+    write_u16(w, action->mqtt_reference);
+    write_string(w, info->name, sizeof(info->name));
+    write_string(w, info->topic, sizeof(info->topic));
+    write_string(w, info->payload, sizeof(info->payload));
+}
+
+bool access_persist_has_magic(const uint8_t *data, size_t size)
+{
+    return data && size >= ACCESS_PERSIST_HEADER_SIZE && !memcmp(data, "SKAP", 4);
+}
+
+bool access_persist_encode_stream(const access_settings_t *settings, access_persist_write_fn write,
+                                  void *context, size_t *written)
+{
+    if (written)
+        *written = 0;
+    if (!settings || !write || !written ||
+        access_settings_validate(settings) != SKAC_OK)
+        return false;
+    writer_t w = {.write = write, .context = context, .position = 0,
+                  .crc_state = UINT32_MAX, .ok = true};
+    const uint8_t magic[] = {'S', 'K', 'A', 'P'};
+    (void)write_bytes(&w, magic, sizeof(magic));
+    write_u8(&w, ACCESS_PERSIST_VERSION);
+    write_u8(&w, (uint8_t)settings->hardware.target);
+
+    write_u32(&w, settings->revision);
+    write_bool(&w, settings->board.configured);
+    write_string(&w, settings->board.name, sizeof(settings->board.name));
+    write_u64(&w, settings->board.gpio);
+    write_u64(&w, settings->board.reserved_gpio);
+    write_u64(&w, settings->hardware.generation);
+    write_pin(&w, settings->hardware.led_gpio);
+    write_bool(&w, settings->hardware.led_active_low);
+    write_pin(&w, settings->hardware.button_gpio);
+    write_bool(&w, settings->hardware.button_active_low);
+
+    write_u8(&w, settings->hardware.output_count);
+    for (size_t i = 0; i < settings->hardware.output_count; i++) {
+        const skac_output_t *output = &settings->hardware.outputs[i];
+        write_pin(&w, output->gpio);
+        write_bool(&w, output->active_low);
+        write_bool(&w, output->disabled);
+        write_u8(&w, (uint8_t)output->mode);
+        write_u32(&w, output->pulse_ms);
+        write_string(&w, output->name, sizeof(output->name));
+    }
+
+    write_u8(&w, (uint8_t)settings->device_count);
+    for (size_t i = 0; i < settings->device_count; i++) {
+        const access_device_t *device = &settings->devices[i];
+        write_u64(&w, device->id);
+        write_u32(&w, device->generation);
+        write_string(&w, device->lock_name, sizeof(device->lock_name));
+    }
+
+    write_u8(&w, settings->core.policy.action_count);
+    for (size_t i = 0; i < settings->core.policy.action_count; i++)
+        write_action(&w, &settings->core.policy.actions[i], &settings->actions[i]);
+
+    write_u16(&w, settings->core.policy.credential_count);
+    for (size_t i = 0; i < settings->core.policy.credential_count; i++) {
+        const skac_credential_t *credential = &settings->core.policy.credentials[i];
+        if (credential->key.pairing_generation > UINT32_MAX) {
+            w.ok = false;
+            break;
+        }
+        write_u32(&w, credential->id);
+        write_u64(&w, credential->key.keypad);
+        write_u32(&w, (uint32_t)credential->key.pairing_generation);
+        write_u8(&w, (uint8_t)credential->key.method);
+        write_u32(&w, credential->key.device_reference);
+        write_u32(&w, credential->identity_id);
+        write_bool(&w, credential->enabled);
+        write_string(&w, credential->label, sizeof(credential->label));
+    }
+
+    write_u8(&w, settings->core.policy.rule_count);
+    for (size_t i = 0; i < settings->core.policy.rule_count; i++) {
+        const skac_rule_t *rule = &settings->core.policy.rules[i];
+        if (rule->pairing_generation > UINT32_MAX) {
+            w.ok = false;
+            break;
+        }
+        write_u32(&w, rule->id);
+        write_u16(&w, rule->priority);
+        write_bool(&w, rule->enabled);
+        write_u8(&w, (uint8_t)rule->event_kind);
+        write_u32(&w, rule->credential_id);
+        write_u64(&w, rule->keypad);
+        write_u32(&w, (uint32_t)rule->pairing_generation);
+        write_u8(&w, rule->action_count);
+        for (size_t j = 0; j < rule->action_count; j++)
+            write_u32(&w, rule->action_ids[j]);
+    }
+    if (!w.ok || w.position + ACCESS_PERSIST_CRC_SIZE > ACCESS_PERSIST_MAX)
+        return false;
+    const uint32_t crc = ~w.crc_state;
+    const uint8_t crc_bytes[] = {(uint8_t)crc, (uint8_t)(crc >> 8),
+                                 (uint8_t)(crc >> 16), (uint8_t)(crc >> 24)};
+    if (!write(context, crc_bytes, sizeof(crc_bytes)))
+        return false;
+    w.position += sizeof(crc_bytes);
+    *written = w.position;
+    return true;
+}
+
+typedef struct {
+    uint8_t *data;
+    size_t capacity, position;
+} memory_writer_t;
+static bool memory_write(void *context, const uint8_t *data, size_t size)
+{
+    memory_writer_t *memory = context;
+    if (size > memory->capacity - memory->position)
+        return false;
+    memcpy(memory->data + memory->position, data, size);
+    memory->position += size;
+    return true;
+}
+bool access_persist_encode(const access_settings_t *settings, uint8_t *out, size_t capacity,
+                           size_t *written)
+{
+    if (written)
+        *written = 0;
+    if (!out || !written || capacity > ACCESS_PERSIST_MAX ||
+        capacity < ACCESS_PERSIST_HEADER_SIZE + ACCESS_PERSIST_CRC_SIZE)
+        return false;
+    memory_writer_t memory = {.data = out, .capacity = capacity, .position = 0};
+    return access_persist_encode_stream(settings, memory_write, &memory, written);
+}
+
+bool access_persist_decode_stream(size_t size, skac_target_t target, access_persist_read_fn read,
+                                  void *context, access_settings_t *settings)
+{
+    if (!read || !settings || size < ACCESS_PERSIST_HEADER_SIZE + ACCESS_PERSIST_CRC_SIZE ||
+        size > ACCESS_PERSIST_MAX)
+        return false;
+    reader_t r = {.read = read, .context = context,
+                  .size = size - ACCESS_PERSIST_CRC_SIZE, .position = 0,
+                  .crc_state = UINT32_MAX, .ok = true};
+    uint8_t magic[4];
+    (void)read_bytes(&r, magic, sizeof(magic));
+    const uint8_t version = read_u8(&r), encoded_target = read_u8(&r);
+    if (!r.ok || memcmp(magic, "SKAP", sizeof(magic)) || version != ACCESS_PERSIST_VERSION ||
+        encoded_target != (uint8_t)target ||
+        (target != SKAC_TARGET_ESP32 && target != SKAC_TARGET_ESP32C3))
+        return false;
+    const size_t data_end = size - ACCESS_PERSIST_CRC_SIZE;
+    access_settings_init(settings, target);
+    settings->revision = read_u32(&r);
+    if (!read_bool(&r, &settings->board.configured) ||
+        !read_string(&r, settings->board.name, sizeof(settings->board.name)))
+        return false;
+    settings->board.gpio = read_u64(&r);
+    settings->board.reserved_gpio = read_u64(&r);
+    settings->hardware.generation = read_u64(&r);
+    settings->core.policy.hardware_generation = settings->hardware.generation;
+    if (!read_pin(&r, &settings->hardware.led_gpio) ||
+        !read_bool(&r, &settings->hardware.led_active_low) ||
+        !read_pin(&r, &settings->hardware.button_gpio) ||
+        !read_bool(&r, &settings->hardware.button_active_low))
+        return false;
+
+    settings->hardware.output_count = read_u8(&r);
+    if (!r.ok || settings->hardware.output_count > SKAC_MAX_OUTPUTS)
+        return false;
+    settings->core.policy.output_count = settings->hardware.output_count;
+    for (size_t i = 0; i < settings->hardware.output_count; i++) {
+        skac_output_t *output = &settings->hardware.outputs[i];
+        if (!read_pin(&r, &output->gpio) || !read_bool(&r, &output->active_low) ||
+            !read_bool(&r, &output->disabled))
+            return false;
+        output->mode = (skac_output_mode_t)read_u8(&r);
+        output->pulse_ms = read_u32(&r);
+        if (!read_string(&r, output->name, sizeof(output->name)))
+            return false;
+        settings->core.policy.output_modes[i] = output->mode;
+    }
+
+    settings->device_count = read_u8(&r);
+    if (!r.ok || settings->device_count > SKAC_MAX_KEYPADS)
+        return false;
+    for (size_t i = 0; i < settings->device_count; i++) {
+        access_device_t *device = &settings->devices[i];
+        device->id = read_u64(&r);
+        device->generation = read_u32(&r);
+        if (!read_string(&r, device->lock_name, sizeof(device->lock_name)))
+            return false;
+    }
+
+    settings->core.policy.action_count = read_u8(&r);
+    if (!r.ok || settings->core.policy.action_count > SKAC_MAX_ACTIONS)
+        return false;
+    for (size_t i = 0; i < settings->core.policy.action_count; i++) {
+        skac_action_t *action = &settings->core.policy.actions[i];
+        access_action_info_t *info = &settings->actions[i];
+        action->id = read_u32(&r);
+        action->kind = (skac_action_kind_t)read_u8(&r);
+        action->output_index = read_u8(&r);
+        if (!read_bool(&r, &action->disabled))
+            return false;
+        action->mqtt_reference = read_u16(&r);
+        if (!read_string(&r, info->name, sizeof(info->name)) ||
+            !read_string(&r, info->topic, sizeof(info->topic)) ||
+            !read_string(&r, info->payload, sizeof(info->payload)))
+            return false;
+    }
+
+    settings->core.policy.credential_count = read_u16(&r);
+    if (!r.ok || settings->core.policy.credential_count > SKAC_MAX_CREDENTIALS)
+        return false;
+    for (size_t i = 0; i < settings->core.policy.credential_count; i++) {
+        skac_credential_t *credential = &settings->core.policy.credentials[i];
+        credential->id = read_u32(&r);
+        credential->key.keypad = read_u64(&r);
+        credential->key.pairing_generation = read_u32(&r);
+        credential->key.method = (skac_method_t)read_u8(&r);
+        credential->key.device_reference = read_u32(&r);
+        credential->identity_id = read_u32(&r);
+        if (!read_bool(&r, &credential->enabled) ||
+            !read_string(&r, credential->label, sizeof(credential->label)))
+            return false;
+    }
+
+    settings->core.policy.rule_count = read_u8(&r);
+    if (!r.ok || settings->core.policy.rule_count > SKAC_MAX_RULES)
+        return false;
+    for (size_t i = 0; i < settings->core.policy.rule_count; i++) {
+        skac_rule_t *rule = &settings->core.policy.rules[i];
+        rule->id = read_u32(&r);
+        rule->priority = read_u16(&r);
+        if (!read_bool(&r, &rule->enabled))
+            return false;
+        rule->event_kind = (skac_event_kind_t)read_u8(&r);
+        rule->credential_id = read_u32(&r);
+        rule->keypad = read_u64(&r);
+        rule->pairing_generation = read_u32(&r);
+        rule->action_count = read_u8(&r);
+        if (!r.ok || rule->action_count > SKAC_RULE_ACTIONS)
+            return false;
+        for (size_t j = 0; j < rule->action_count; j++)
+            rule->action_ids[j] = read_u32(&r);
+    }
+    uint8_t crc_bytes[ACCESS_PERSIST_CRC_SIZE];
+    if (!r.ok || r.position != data_end || !read(context, crc_bytes, sizeof(crc_bytes)))
+        return false;
+    const uint32_t expected_crc = (uint32_t)crc_bytes[0] | (uint32_t)crc_bytes[1] << 8 |
+                                  (uint32_t)crc_bytes[2] << 16 | (uint32_t)crc_bytes[3] << 24;
+    if (~r.crc_state != expected_crc)
+        return false;
+    if (access_settings_validate(settings) != SKAC_OK)
+        return false;
+    return true;
+}
+
+typedef struct {
+    const uint8_t *data;
+    size_t size, position;
+} memory_reader_t;
+static bool memory_read(void *context, uint8_t *data, size_t size)
+{
+    memory_reader_t *memory = context;
+    if (size > memory->size - memory->position)
+        return false;
+    memcpy(data, memory->data + memory->position, size);
+    memory->position += size;
+    return true;
+}
+bool access_persist_decode(const uint8_t *data, size_t size, skac_target_t target,
+                           access_settings_t *settings)
+{
+    if (!data || !access_persist_has_magic(data, size))
+        return false;
+    memory_reader_t memory = {.data = data, .size = size, .position = 0};
+    return access_persist_decode_stream(size, target, memory_read, &memory, settings);
+}

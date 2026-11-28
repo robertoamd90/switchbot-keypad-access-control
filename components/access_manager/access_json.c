@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "access_json.h"
+#include <inttypes.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef struct { access_json_callback_t callback; void *context; } writer_t;
+static bool emit(writer_t *w,const char *text,size_t n)
+{
+    while(n){const size_t chunk=n>64u?64u:n;if(!w->callback(text,chunk,w->context))return false;text+=chunk;n-=chunk;}
+    return true;
+}
+static bool literal(writer_t *w,const char *text){return emit(w,text,strlen(text));}
+static bool number(writer_t *w,uint64_t value)
+{
+    char text[21];const int n=snprintf(text,sizeof(text),"%" PRIu64,value);
+    return n>0 && (size_t)n<sizeof(text) && emit(w,text,(size_t)n);
+}
+static bool signed_number(writer_t *w,int64_t value)
+{
+    char text[21];const int n=snprintf(text,sizeof(text),"%" PRId64,value);
+    return n>0 && (size_t)n<sizeof(text) && emit(w,text,(size_t)n);
+}
+static bool boolean(writer_t *w,bool value){return literal(w,value?"true":"false");}
+static bool string(writer_t *w,const char *text,size_t capacity)
+{
+    const char *end=memchr(text,0,capacity);
+    if(!end || !literal(w,"\""))return false;
+    const char *run=text;
+    for(const char *p=text;p<end;p++){
+        const unsigned char c=(unsigned char)*p;
+        if(c>=32 && c!='"' && c!='\\')continue;
+        if(!emit(w,run,(size_t)(p-run)))return false;
+        const char *escape=NULL;
+        switch(c){
+        case '"':escape="\\\"";break;case '\\':escape="\\\\";break;
+        case '\b':escape="\\b";break;case '\f':escape="\\f";break;
+        case '\n':escape="\\n";break;case '\r':escape="\\r";break;case '\t':escape="\\t";break;
+        default:break;
+        }
+        if(escape){if(!literal(w,escape))return false;}
+        else {const char hex[]="0123456789abcdef";char unicode[6]={'\\','u','0','0',hex[c>>4],hex[c&15u]};if(!emit(w,unicode,sizeof(unicode)))return false;}
+        run=p+1;
+    }
+    return emit(w,run,(size_t)(end-run)) && literal(w,"\"");
+}
+static bool actions(writer_t *w,const access_settings_t *s,uint32_t rule_id)
+{
+    if(!literal(w,"["))return false;
+    bool first=true;
+    for(size_t i=0;i<s->core.policy.rule_count;i++){
+        const skac_rule_t *r=&s->core.policy.rules[i];if(r->id!=rule_id)continue;
+        for(size_t a=0;a<r->action_count;a++){
+            if((!first && !literal(w,",")) || !number(w,r->action_ids[a]))return false;
+            first=false;
+        }
+    }
+    return literal(w,"]");
+}
+static bool gpio_array(writer_t *w,uint64_t mask)
+{
+    if(!literal(w,"["))return false;
+    bool first=true;
+    for(unsigned pin=0;pin<64;pin++)if(mask&(UINT64_C(1)<<pin)){
+        if((!first && !literal(w,",")) || !number(w,pin))return false;
+        first=false;
+    }
+    return literal(w,"]");
+}
+static bool board(writer_t *w,const access_settings_t *s)
+{
+    if(!s->board.configured)return literal(w,"null");
+    return literal(w,"{\"schema\":2,\"target\":") &&
+        literal(w,s->hardware.target==SKAC_TARGET_ESP32?"\"esp32\"":"\"esp32c3\"") &&
+        literal(w,",\"name\":") && string(w,s->board.name,sizeof(s->board.name)) &&
+        literal(w,",\"gpio\":") && gpio_array(w,s->board.gpio) &&
+        literal(w,",\"reserved_gpio\":") && gpio_array(w,s->board.reserved_gpio) && literal(w,"}");
+}
+static const char *kind_text(skac_action_kind_t kind)
+{
+    return kind==SKAC_ACTION_PULSE?"pulse":kind==SKAC_ACTION_SET_ACTIVE?"on":
+        kind==SKAC_ACTION_SET_INACTIVE?"off":"mqtt";
+}
+static const char *method_text(skac_method_t method)
+{
+    return method==SKAC_METHOD_PIN?"PIN":method==SKAC_METHOD_NFC?"NFC":
+        method==SKAC_METHOD_FINGERPRINT?"Fingerprint":"Lock";
+}
+bool access_json_write(const access_settings_t *s,access_json_callback_t callback,void *context)
+{
+    if(!s || !callback || s->device_count>SKAC_MAX_KEYPADS || s->hardware.output_count>SKAC_MAX_OUTPUTS ||
+       s->core.policy.action_count>SKAC_MAX_ACTIONS || s->core.policy.credential_count>SKAC_MAX_CREDENTIALS ||
+       s->core.policy.rule_count>SKAC_MAX_RULES)return false;
+    for(size_t i=0;i<s->core.policy.rule_count;i++)if(s->core.policy.rules[i].action_count>SKAC_RULE_ACTIONS)return false;
+    writer_t w={callback,context};
+    if(!literal(&w,"{\"schema\":2,\"target\":") ||
+       !literal(&w,s->hardware.target==SKAC_TARGET_ESP32?"\"esp32\"":"\"esp32c3\"") ||
+       !literal(&w,",\"revision\":") || !number(&w,s->revision) ||
+       !literal(&w,",\"hardware_generation\":") || !number(&w,s->hardware.generation) ||
+       !literal(&w,",\"board\":") || !board(&w,s) || !literal(&w,",\"devices\":["))return false;
+    for(size_t i=0;i<s->device_count;i++){
+        const access_device_t *d=&s->devices[i];char id[18];access_device_text(d->id,id);
+        if((i && !literal(&w,",")) || !literal(&w,"{\"id\":") || !string(&w,id,sizeof(id)) ||
+           !literal(&w,",\"generation\":") || !number(&w,d->generation) ||
+           !literal(&w,",\"lock_name\":") || !string(&w,d->lock_name,sizeof(d->lock_name)) || !literal(&w,"}"))return false;
+    }
+    if(!literal(&w,"],\"outputs\":["))return false;
+    for(size_t i=0;i<s->hardware.output_count;i++){
+        const skac_output_t *v=&s->hardware.outputs[i];
+        if((i && !literal(&w,",")) || !literal(&w,"{\"index\":") || !number(&w,i) ||
+           !literal(&w,",\"name\":") || !string(&w,v->name,sizeof(v->name)) ||
+           !literal(&w,",\"gpio\":") || !signed_number(&w,v->gpio) ||
+           !literal(&w,",\"active_low\":") || !boolean(&w,v->active_low) ||
+           !literal(&w,",\"enabled\":") || !boolean(&w,!v->disabled) ||
+           !literal(&w,",\"mode\":") || !literal(&w,v->mode==SKAC_OUTPUT_PULSE?"\"pulse\"":"\"state\"") ||
+           !literal(&w,",\"pulse_ms\":") || !number(&w,v->pulse_ms) || !literal(&w,"}"))return false;
+    }
+    if(!literal(&w,"],\"actions\":["))return false;
+    for(size_t i=0;i<s->core.policy.action_count;i++){
+        const skac_action_t *v=&s->core.policy.actions[i];const access_action_info_t *info=&s->actions[i];
+        const char *kind=kind_text(v->kind);
+        if((i && !literal(&w,",")) || !literal(&w,"{\"id\":") || !number(&w,v->id) ||
+           !literal(&w,",\"name\":") || !string(&w,info->name,sizeof(info->name)) ||
+           !literal(&w,",\"enabled\":") || !boolean(&w,!v->disabled) ||
+           !literal(&w,",\"kind\":") || !string(&w,kind,strlen(kind)+1) ||
+           !literal(&w,",\"output\":") || !number(&w,v->output_index) ||
+           !literal(&w,",\"topic\":") || !string(&w,info->topic,sizeof(info->topic)) ||
+           !literal(&w,",\"payload\":") || !string(&w,info->payload,sizeof(info->payload)) || !literal(&w,"}"))return false;
+    }
+    if(!literal(&w,"],\"credentials\":["))return false;
+    for(size_t i=0;i<s->device_count;i++){
+        const access_device_t *d=&s->devices[i];char id[18];access_device_text(d->id,id);
+        const uint32_t rule_id=UINT32_C(0x80000000)+(uint32_t)i;bool enabled=false;
+        for(size_t j=0;j<s->core.policy.rule_count;j++)if(s->core.policy.rules[j].id==rule_id)enabled=s->core.policy.rules[j].enabled;
+        if((i && !literal(&w,",")) || !literal(&w,"{\"keypad\":") || !string(&w,id,sizeof(id)) ||
+           !literal(&w,",\"generation\":") || !number(&w,d->generation) ||
+           !literal(&w,",\"method\":\"Lock\",\"reference\":0,\"name\":") ||
+           !(d->lock_name[0]?string(&w,d->lock_name,sizeof(d->lock_name)):literal(&w,"\"Lock button\"")) ||
+           !literal(&w,",\"enabled\":") || !boolean(&w,enabled) ||
+           !literal(&w,",\"actions\":") || !actions(&w,s,rule_id) || !literal(&w,"}"))return false;
+    }
+    for(size_t i=0;i<s->core.policy.credential_count;i++){
+        const skac_credential_t *v=&s->core.policy.credentials[i];char id[18];access_device_text(v->key.keypad,id);
+        const char *method=method_text(v->key.method);
+        if(((i || s->device_count) && !literal(&w,",")) || !literal(&w,"{\"keypad\":") || !string(&w,id,sizeof(id)) ||
+           !literal(&w,",\"generation\":") || !number(&w,v->key.pairing_generation) ||
+           !literal(&w,",\"method\":") || !string(&w,method,strlen(method)+1) ||
+           !literal(&w,",\"reference\":") || !number(&w,v->key.device_reference) ||
+           !literal(&w,",\"name\":") || !string(&w,v->label,sizeof(v->label)) ||
+           !literal(&w,",\"enabled\":") || !boolean(&w,v->enabled) ||
+           !literal(&w,",\"actions\":") || !actions(&w,s,v->id) || !literal(&w,"}"))return false;
+    }
+    return literal(&w,"]}");
+}

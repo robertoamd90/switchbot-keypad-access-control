@@ -2,12 +2,29 @@
 #pragma once
 #include "esp_err.h"
 #include "access_settings.h"
+#include "access_persist.h"
+typedef struct {
+    uint64_t keypad, sequence, seen;
+    uint32_t generation, reference;
+    unsigned method;
+    bool failed;
+} access_observed_t;
 esp_err_t access_manager_start(skac_target_t);
 // Called only by the native transport after successful supported verification.
 // Copies to a fixed queue without waiting. No caller-controlled assurance flag.
 void access_manager_event(const uint8_t mac[6], uint32_t generation, unsigned method,
                           uint32_t reference);
-cJSON *access_manager_export(void);
+#ifdef SKAC_HTTP_HOST_TEST
+cJSON *access_manager_export(void); // Legacy handler shim only; native API streams.
+#endif
+cJSON *access_manager_status_export(void);
+bool access_manager_snapshot(access_settings_t *out);
+size_t access_manager_observed_count(void);
+bool access_manager_observed_at(size_t index, access_observed_t *out);
+bool access_manager_backup_stream(access_persist_write_fn write, void *context, size_t *written);
+esp_err_t access_manager_restore_stream(access_persist_read_fn read, void *context, size_t size,
+                                        uint32_t expected_revision, bool validate_only,
+                                        const char **error);
 esp_err_t access_manager_edit(const cJSON *, const char **error);
 // Internal lifecycle operation, not an event injection or public policy command.
 esp_err_t access_manager_forget_keypad(const uint8_t mac[6]);

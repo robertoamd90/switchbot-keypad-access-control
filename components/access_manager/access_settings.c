@@ -3,6 +3,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
+#include <stdlib.h>
 static const cJSON *field(const cJSON *o, const char *key)
 {
     return cJSON_GetObjectItemCaseSensitive(o, key);
@@ -145,7 +146,9 @@ skac_result_t access_settings_validate(const access_settings_t *s)
     }
     for (size_t i = 0; i < s->device_count; i++) {
         if (!s->devices[i].id || !s->devices[i].generation ||
-            !memchr(s->devices[i].lock_name, 0, ACCESS_LABEL_SIZE))
+            !memchr(s->devices[i].lock_name, 0, ACCESS_LABEL_SIZE) ||
+            (s->devices[i].lock_name[0] &&
+             !skac_label_valid(s->devices[i].lock_name, ACCESS_LABEL_SIZE)))
             return SKAC_INVALID;
         for (size_t j = 0; j < i; j++)
             if (s->devices[j].id == s->devices[i].id)
@@ -155,24 +158,42 @@ skac_result_t access_settings_validate(const access_settings_t *s)
         if (s->core.policy.output_modes[i] != s->hardware.outputs[i].mode)
             return SKAC_CONFLICT;
     for (size_t i = 0; i < s->core.policy.credential_count; i++)
-        if (s->core.policy.credentials[i].key.pairing_generation > UINT32_MAX ||
+        if (s->core.policy.credentials[i].id >= UINT32_C(0x80000000) ||
+            s->core.policy.credentials[i].key.pairing_generation > UINT32_MAX ||
             !device(s, s->core.policy.credentials[i].key.keypad,
                     (uint32_t)s->core.policy.credentials[i].key.pairing_generation))
             return SKAC_CONFLICT;
     for (size_t i = 0; i < s->core.policy.action_count; i++) {
         const access_action_info_t *a = &s->actions[i];
-        if (!a->name[0] || !memchr(a->name, 0, sizeof(a->name)) ||
+        if (s->core.policy.actions[i].kind == SKAC_ACTION_MQTT &&
+            s->core.policy.actions[i].mqtt_reference != i + 1u)
+            return SKAC_INVALID;
+        if (!skac_label_valid(a->name, sizeof(a->name)) ||
             !memchr(a->topic, 0, sizeof(a->topic)) || !memchr(a->payload, 0, sizeof(a->payload)))
             return SKAC_INVALID;
         if (s->core.policy.actions[i].kind == SKAC_ACTION_MQTT &&
             (!a->topic[0] || strchr(a->topic, '#') || strchr(a->topic, '+')))
             return SKAC_INVALID;
     }
-    for (size_t i = 0; i < s->core.policy.rule_count; i++)
-        if (s->core.policy.rules[i].event_kind == SKAC_EVENT_LOCK &&
-            !device(s, s->core.policy.rules[i].keypad,
-                    (uint32_t)s->core.policy.rules[i].pairing_generation))
-            return SKAC_CONFLICT;
+    for (size_t i = 0; i < s->core.policy.rule_count; i++) {
+        const skac_rule_t *rule = &s->core.policy.rules[i];
+        if (rule->event_kind == SKAC_EVENT_CREDENTIAL) {
+            if (rule->id != rule->credential_id)
+                return SKAC_INVALID;
+        } else if (rule->event_kind == SKAC_EVENT_LOCK) {
+            if (rule->pairing_generation > UINT32_MAX)
+                return SKAC_CONFLICT;
+            size_t device_index = 0;
+            while (device_index < s->device_count &&
+                   (s->devices[device_index].id != rule->keypad ||
+                    s->devices[device_index].generation != rule->pairing_generation))
+                ++device_index;
+            if (device_index == s->device_count)
+                return SKAC_CONFLICT;
+            if (rule->id != UINT32_C(0x80000000) + (uint32_t)device_index)
+                return SKAC_INVALID;
+        }
+    }
     return skac_access_policy_validate(&s->core.policy);
 }
 static const char *kind_text(skac_action_kind_t kind)
@@ -260,6 +281,36 @@ static void invalidate_gpio_assignments(access_settings_t *s, int output_index)
         }
     }
 }
+// Legacy JSON restore is the only edit requiring a second private profile.
+// Keep it on the heap: a profile exceeds the native HTTP task's entire stack.
+static skac_result_t restore_edit_profile(access_settings_t *settings, const cJSON *snapshot,
+                                          const char **error)
+{
+    access_settings_t *restored = malloc(sizeof(*restored));
+    if (!restored) {
+        *error = "Not enough memory for JSON restore. Use a compact .skac backup.";
+        return SKAC_CAPACITY;
+    }
+    skac_result_t result = access_settings_restore(snapshot, settings->hardware.target, restored);
+    if (result != SKAC_OK) {
+        *error = "Invalid or incompatible access configuration";
+    } else if (restored->device_count != settings->device_count) {
+        *error = "Configuration must retain every currently associated keypad.";
+        result = SKAC_CONFLICT;
+    } else {
+        for (size_t i = 0; i < restored->device_count; ++i) {
+            if (!device(settings, restored->devices[i].id, restored->devices[i].generation)) {
+                *error = "Configuration references an unknown or re-paired keypad. Learn it again before restoring.";
+                result = SKAC_CONFLICT;
+                break;
+            }
+        }
+    }
+    if (result == SKAC_OK)
+        *settings = *restored;
+    free(restored);
+    return result;
+}
 skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const char **error)
 {
     *error = "Invalid configuration";
@@ -268,6 +319,13 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
     const cJSON *op = field(o, "op");
     if (!cJSON_IsString(op))
         return SKAC_INVALID;
+    if (!strcmp(op->valuestring,"revoke_keypad")) {
+        uint64_t id;uint32_t generation;const cJSON *keypad=field(o,"keypad");
+        if(!cJSON_IsString(keypad)||!access_device_id(keypad->valuestring,&id)||!number(o,"generation",UINT32_MAX,&generation)||!device(s,id,generation))return SKAC_INVALID;
+        for(size_t i=0;i<s->core.policy.credential_count;i++)if(s->core.policy.credentials[i].key.keypad==id)s->core.policy.credentials[i].enabled=false;
+        for(size_t i=0;i<s->core.policy.rule_count;i++)if(s->core.policy.rules[i].event_kind==SKAC_EVENT_LOCK&&s->core.policy.rules[i].keypad==id)s->core.policy.rules[i].enabled=false;
+        ++s->revision;return SKAC_OK;
+    }
     if (!strcmp(op->valuestring, "reset") || !strcmp(op->valuestring, "restore")) {
         const uint32_t revision = s->revision;
         const uint64_t generation = s->hardware.generation;
@@ -286,22 +344,9 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
                 s->devices[i].lock_name[0] = 0;
         } else {
             const cJSON *snapshot = field(o, "snapshot");
-            if (access_settings_restore(snapshot, target, s) != SKAC_OK) {
-                *error = "Invalid or incompatible access configuration";
-                return SKAC_INVALID;
-            }
-            for (size_t i = 0; i < s->device_count; i++) {
-                bool matched = false;
-                for (size_t j = 0; j < count; j++)
-                    if (s->devices[i].id == devices[j].id &&
-                        s->devices[i].generation == devices[j].generation)
-                        matched = true;
-                if (!matched) {
-                    *error = "Configuration references an unknown or re-paired keypad. Learn it "
-                             "again before restoring.";
-                    return SKAC_CONFLICT;
-                }
-            }
+            const skac_result_t restored_result = restore_edit_profile(s, snapshot, error);
+            if (restored_result != SKAC_OK)
+                return restored_result;
             bool rewired = previous.output_count != s->hardware.output_count;
             for (size_t i = 0; i < previous.output_count && i < s->hardware.output_count; i++)
                 if (previous.outputs[i].gpio != s->hardware.outputs[i].gpio ||
@@ -314,6 +359,35 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
         s->revision = revision;
         s->hardware.generation = generation + 1;
         s->core.policy.hardware_generation = generation + 1;
+    } else if (!strcmp(op->valuestring, "delete_output")) {
+        uint32_t index;
+        if (!number(o, "index", SKAC_MAX_OUTPUTS - 1, &index))
+            return SKAC_INVALID;
+        if (index >= s->hardware.output_count)
+            return SKAC_NOT_FOUND;
+        if (s->hardware.generation >= UINT32_MAX)
+            return SKAC_CAPACITY;
+        for (size_t i = 0; i < s->core.policy.action_count; i++)
+            if (s->core.policy.actions[i].kind != SKAC_ACTION_MQTT &&
+                s->core.policy.actions[i].output_index == index) {
+                *error = "This output is assigned to an action. Reassign that action before deleting the output.";
+                return SKAC_CONFLICT;
+            }
+        memmove(&s->hardware.outputs[index], &s->hardware.outputs[index + 1],
+                (s->hardware.output_count - index - 1) * sizeof(skac_output_t));
+        memset(&s->hardware.outputs[--s->hardware.output_count], 0, sizeof(skac_output_t));
+        for (size_t i = 0; i < s->core.policy.action_count; i++) {
+            skac_action_t *action = &s->core.policy.actions[i];
+            if (action->kind != SKAC_ACTION_MQTT && action->output_index > index)
+                --action->output_index;
+        }
+        s->core.policy.output_count = s->hardware.output_count;
+        memmove(&s->core.policy.output_modes[index], &s->core.policy.output_modes[index + 1],
+                (s->hardware.output_count - index) * sizeof(s->core.policy.output_modes[0]));
+        memset(&s->core.policy.output_modes[s->hardware.output_count], 0,
+               (SKAC_MAX_OUTPUTS - s->hardware.output_count) * sizeof(s->core.policy.output_modes[0]));
+        ++s->hardware.generation;
+        s->core.policy.hardware_generation = s->hardware.generation;
     } else if (!strcmp(op->valuestring, "delete_action")) {
         uint32_t id;
         if (!number(o, "id", UINT32_MAX, &id))
@@ -343,6 +417,18 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
         for (size_t i = 0; i < s->core.policy.action_count; i++)
             if (s->core.policy.actions[i].kind == SKAC_ACTION_MQTT)
                 s->core.policy.actions[i].mqtt_reference = (uint16_t)(i + 1);
+    } else if (!strcmp(op->valuestring, "delete_template")) {
+        if (!s->board.configured)
+            return SKAC_NOT_FOUND;
+        if (s->hardware.output_count) {
+            *error = "Remove all outputs before deleting the board template.";
+            return SKAC_CONFLICT;
+        }
+        if (s->hardware.generation >= UINT32_MAX)
+            return SKAC_CAPACITY;
+        memset(&s->board, 0, sizeof(s->board));
+        ++s->hardware.generation;
+        s->core.policy.hardware_generation = s->hardware.generation;
     } else if (!strcmp(op->valuestring, "template")) {
         access_board_t board;
         if (!board_read(o,s->hardware.target,&board)) {
@@ -371,6 +457,9 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
             return SKAC_INVALID;
         skac_output_t output = {
             .gpio = (int8_t)gpio, .active_low = cJSON_IsTrue(polarity), .pulse_ms = pulse};
+        const cJSON *enabled=field(o,"enabled");
+        if(enabled&&!cJSON_IsBool(enabled))return SKAC_INVALID;
+        output.disabled=enabled?!cJSON_IsTrue(enabled):(index<s->hardware.output_count?s->hardware.outputs[index].disabled:false);
         output.mode = !strcmp(mode->valuestring, "pulse")   ? SKAC_OUTPUT_PULSE
                       : !strcmp(mode->valuestring, "state") ? SKAC_OUTPUT_STATE
                                                             : 0;
@@ -410,6 +499,9 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
         const cJSON *kind = field(o, "kind");
         if (!cJSON_IsString(kind) || !text(o, "name", info.name, sizeof(info.name), true))
             return SKAC_INVALID;
+        const cJSON *enabled=field(o,"enabled");
+        if(enabled&&!cJSON_IsBool(enabled))return SKAC_INVALID;
+        action.disabled=enabled?!cJSON_IsTrue(enabled):(id?s->core.policy.actions[index].disabled:false);
         action.id = id;
         if (!id) {
             action.id = 1;
@@ -437,6 +529,56 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
         s->actions[index] = info;
         if (index == s->core.policy.action_count)
             ++s->core.policy.action_count;
+    } else if (!strcmp(op->valuestring, "delete_credential")) {
+        uint64_t id;
+        uint32_t generation, reference;
+        const cJSON *keypad = field(o, "keypad"), *method = field(o, "method");
+        if (!cJSON_IsString(keypad) || !access_device_id(keypad->valuestring, &id) ||
+            !number(o, "generation", UINT32_MAX, &generation) || !device(s, id, generation) ||
+            !cJSON_IsString(method) || !number(o, "reference", UINT32_MAX, &reference))
+            return SKAC_INVALID;
+        const skac_method_t type = !strcmp(method->valuestring, "PIN") ? SKAC_METHOD_PIN
+                                   : !strcmp(method->valuestring, "Fingerprint") ? SKAC_METHOD_FINGERPRINT
+                                   : !strcmp(method->valuestring, "NFC") ? SKAC_METHOD_NFC
+                                                                         : SKAC_METHOD_NONE;
+        const bool lock = !strcmp(method->valuestring, "Lock");
+        if ((type == SKAC_METHOD_NONE && !lock) || (lock && reference))
+            return SKAC_INVALID;
+        uint32_t credential_id = 0;
+        if (lock) {
+            size_t device_index = 0;
+            while (device_index < s->device_count && s->devices[device_index].id != id)
+                ++device_index;
+            if (device_index == s->device_count)
+                return SKAC_NOT_FOUND;
+            const uint32_t rule_id = UINT32_C(0x80000000) + (uint32_t)device_index;
+            remove_rule(s, rule_id);
+            s->devices[device_index].lock_name[0] = 0;
+        } else {
+            size_t index = 0;
+            while (index < s->core.policy.credential_count) {
+                const skac_credential_key_t *key = &s->core.policy.credentials[index].key;
+                if (key->keypad == id && key->pairing_generation == generation &&
+                    key->method == type && key->device_reference == reference)
+                    break;
+                ++index;
+            }
+            if (index == s->core.policy.credential_count) {
+                const skac_result_t valid=access_settings_validate(s);
+                if(valid==SKAC_OK)++s->revision;
+                return valid; // Also forget a discovered, not-yet-saved reference.
+            }
+            credential_id = s->core.policy.credentials[index].id;
+            memmove(&s->core.policy.credentials[index], &s->core.policy.credentials[index + 1],
+                    (s->core.policy.credential_count - index - 1) * sizeof(skac_credential_t));
+            memset(&s->core.policy.credentials[--s->core.policy.credential_count], 0,
+                   sizeof(skac_credential_t));
+            for (size_t i = 0; i < s->core.policy.rule_count;)
+                if (s->core.policy.rules[i].credential_id == credential_id)
+                    remove_rule(s, s->core.policy.rules[i].id);
+                else
+                    ++i;
+        }
     } else if (!strcmp(op->valuestring, "credential")) {
         uint64_t id;
         uint32_t generation, reference;
@@ -614,6 +756,7 @@ cJSON *access_settings_export(const access_settings_t *s)
             goto failed;
         if (!cJSON_AddNumberToObject(o, "gpio", v->gpio))
             goto failed;
+        if (!cJSON_AddBoolToObject(o,"enabled",!v->disabled))goto failed;
         if (!cJSON_AddBoolToObject(o, "active_low", v->active_low))
             goto failed;
         if (!cJSON_AddStringToObject(o, "mode", v->mode == SKAC_OUTPUT_PULSE ? "pulse" : "state"))
@@ -632,6 +775,7 @@ cJSON *access_settings_export(const access_settings_t *s)
             goto failed;
         if (!cJSON_AddStringToObject(o, "name", info->name))
             goto failed;
+        if (!cJSON_AddBoolToObject(o,"enabled",!v->disabled))goto failed;
         if (!cJSON_AddStringToObject(o, "kind", kind_text(v->kind)))
             goto failed;
         if (!cJSON_AddNumberToObject(o, "output", v->output_index))

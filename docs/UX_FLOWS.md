@@ -8,7 +8,7 @@ Each registered keypad has one self-contained card: friendly name, model/MAC, it
 
 ## Individual keypad page
 
-Show a back link, the selected keypad name/MAC/status, and its credentials/events only. Persisted known credentials remain listed across reloads. Newly observed supported references appear as unconfigured entries; observing one never grants access. Discovery here means presenting a credential to the keypad, not assuming BLE can enumerate every stored fingerprint/PIN/NFC entry.
+Show a back link, the selected keypad name/MAC/status, and its credentials/events only. Persisted known credentials remain listed across reloads. The latest 32 observed supported references appear as unconfigured entries, evicting oldest unsaved observations; observing one never grants access. Discovery here means presenting a credential to the keypad, not assuming BLE can enumerate every stored fingerprint/PIN/NFC entry.
 
 A credential row shows method, native reference, user-assigned name, configured actions and last detection. Include Lock as a separate event. Use a stable device/generation/method/reference key; repeated polling must not recreate input fields or discard unsaved edits. Support multiple explicitly selected actions, each shown by meaningful name and type.
 
@@ -24,7 +24,7 @@ Hardware → Board template is a multiline editable JSON text field describing b
 
 ## Removing a keypad
 
-The individual keypad page offers Remove keypad with confirmation naming the device and MAC. Remove only the controller association, its local names/credential and Lock mappings, and its RAM history. Shared actions, GPIO definitions, other keypads, network settings and physical keypad credentials/account membership remain. Stop active relay outputs before committing the mapping change. A failed multi-store change reports an error and supports retry; mappings may already have been revoked. Reassociation uses a persisted increasing generation, including after removal of the last keypad.
+The individual keypad page offers Remove keypad with confirmation naming the device and MAC. Remove only the controller association, its local names/credential and Lock mappings, and its persistent history. Shared actions, GPIO definitions, other keypads, network settings and physical keypad credentials/account membership remain. Stop active relay outputs before committing the mapping change. A failed multi-store change reports an error and supports retry; mappings may already have been revoked. Reassociation uses a persisted increasing generation, including after removal of the last keypad.
 
 ## Dedicated association page
 
@@ -41,3 +41,9 @@ During account login show a prominent spinner and "Connecting to your SwitchBot 
 - Enhanced warning is visible at fingerprint/action assignment and absent from hardware association.
 - Account login has an immediately visible busy state, no duplicate submissions, and recoverable errors; password fields never appear blank and idle during an ongoing request.
 - Verify mobile/desktop, keyboard access, escaped user labels, authentication when enabled, and bounded device resources. Preserve Wi-Fi/settings during any authorized application-only update.
+
+## Capacity, maintenance and history
+
+Show the target's actual saved capacity (C3 64 credentials plus four Locks/68 rules; ESP32 128 plus four/132) and 32 shared actions. Saved mappings outlive the separate 32-entry observation cache. Output/action enable controls preserve their definitions; delete reports concrete dependent assignments. The per-keypad Revoke action disables its local credential/Lock grants for explicit revalidation after physical maintenance/reset, without claiming automatic reference-reuse detection.
+
+History uses eight-entry source-scoped pages with next/previous navigation, explicit retention/pending-save/loss/storage status and truthful wall-time availability. Immutable names, action IDs and per-action outcome labels distinguish driver acceptance, ignored pulse, queued/dropped MQTT and failures; do not imply broker receipt or physical relay measurement. Export pages remain bounded. Primary compact backup supports validate-before-restore and preserves scope/target/revision errors. Hidden pages stop SSE/polling; visible fallback refresh and coalesced reads preserve dirty forms and credential-row focus.

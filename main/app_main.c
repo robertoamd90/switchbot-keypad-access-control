@@ -7,6 +7,7 @@
 #include "web_manager.h"
 #include "touch_manager.h"
 #include "access_manager.h"
+#include "access_history.h"
 #include "sdkconfig.h"
 #include "esp_ota_ops.h"
 #include "freertos/FreeRTOS.h"
@@ -61,6 +62,7 @@ void app_main(void)
     if(err!=ESP_OK)ESP_LOGE("skac","Access settings unavailable; outputs remain unconfigured");
     // Match BBB: authentication is optional and does not gate Wi-Fi setup.
     wifi_init(false);
+    if(access_history_start()!=ESP_OK)ESP_LOGE("skac","Access history storage unavailable");
     err=access_manager_start(target);
     if(err!=ESP_OK)ESP_LOGE("skac","Local action service unavailable; outputs remain inactive or faulted");
     err=touch_manager_start();

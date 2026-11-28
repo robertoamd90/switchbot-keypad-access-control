@@ -3,6 +3,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <inttypes.h>
+#include <stdatomic.h>
 #include "cJSON.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -27,7 +28,7 @@ typedef struct {
 } mqtt_sub_t;
 
 static esp_mqtt_client_handle_t s_client = NULL;
-static volatile mqtt_status_t s_status = MQTT_STATUS_NOT_CONFIG;
+static _Atomic mqtt_status_t s_status = MQTT_STATUS_NOT_CONFIG;
 static bool s_stopping = false;
 static bool s_network_available = false;
 static mqtt_sub_t s_subs[MQTT_MAX_SUBS];
@@ -279,7 +280,6 @@ static void mqtt_connect_broker_locked(const char *host, uint32_t port, const ch
         .broker.address.transport = use_tls ? MQTT_TRANSPORT_OVER_SSL : MQTT_TRANSPORT_OVER_TCP,
         .broker.verification.crt_bundle_attach = use_tls ? esp_crt_bundle_attach : NULL,
         .broker.verification.skip_cert_common_name_check = false,
-        .outbox.limit = 8192,
         .credentials.username = username,
         .credentials.authentication.password = password,
         .session.keepalive = 15,
@@ -508,19 +508,42 @@ void mqtt_clean_credentials(void)
     }
 }
 
-int mqtt_publish(const char *topic, const char *payload)
+static bool mqtt_publish_try_lock(void *context)
+{
+    (void)context;
+    return s_op_mutex && xSemaphoreTake(s_op_mutex, 0) == pdTRUE;
+}
+static bool mqtt_publish_ready(void *context)
+{
+    (void)context;
+    return s_status == MQTT_STATUS_UP && s_client != NULL;
+}
+static int mqtt_publish_send(void *context, const char *topic, const char *payload)
+{
+    (void)context;
+    // Runtime actions are QoS 0, non-retained, and submitted only while online.
+    // This avoids an SDK outbox replaying an old access command after reconnect.
+    // A nonnegative client message id means accepted for transmission, not broker receipt.
+    return esp_mqtt_client_publish(s_client, topic, payload, 0, 0, 0);
+}
+static void mqtt_publish_unlock(void *context)
+{
+    (void)context;
+    xSemaphoreGive(s_op_mutex);
+}
+
+int mqtt_publish(const char *topic, const char *payload, mqtt_publish_guard_fn guard,
+                 void *guard_context)
 {
     if (!ensure_runtime_state())
         return -1;
-    xSemaphoreTake(s_op_mutex, portMAX_DELAY);
-    if (s_status != MQTT_STATUS_UP) {
-        xSemaphoreGive(s_op_mutex);
-        ESP_LOGW(TAG, "publish skipped: not connected");
-        return -1;
-    }
-    int msg_id = esp_mqtt_client_enqueue(s_client, topic, payload, 0, 1, 0, true);
-    xSemaphoreGive(s_op_mutex);
-    return msg_id < 0 ? -1 : 0;
+    const mqtt_publish_gate_ops_t ops = {
+        .try_lock = mqtt_publish_try_lock,
+        .ready = mqtt_publish_ready,
+        .send = mqtt_publish_send,
+        .unlock = mqtt_publish_unlock,
+    };
+    return mqtt_publish_gate_submit(&ops, topic, payload, guard, guard_context);
 }
 
 void mqtt_set_status_callback(mqtt_status_cb_t cb)

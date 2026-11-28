@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "access_settings.h"
+
+typedef bool (*access_json_callback_t)(const char *data, size_t size, void *context);
+
+// Writes the same schema-2 configuration as access_settings_export(), without
+// allocating a settings copy or JSON tree. The caller owns a stable settings
+// view for the entire call. Each callback receives at most 64 bytes; false stops
+// immediately and leaves any already-written prefix with the caller.
+bool access_json_write(const access_settings_t *, access_json_callback_t, void *context);

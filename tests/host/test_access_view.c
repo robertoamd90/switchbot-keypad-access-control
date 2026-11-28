@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "access_view.h"
+#include "access_manager.h"
+#include "mqtt_manager.h"
+#include "skac_hardware.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static access_settings_t live;
+static access_observed_t observations[SKAC_MAX_CREDENTIALS];
+static size_t observation_count,observed_calls,status_calls;
+static bool snapshot_ready=true,status_ready=true,mutate_on_write,mutated;
+bool access_manager_snapshot(access_settings_t *out)
+{ if(!snapshot_ready)return false;*out=live;return true; }
+bool access_manager_observed_at(size_t index,access_observed_t *out)
+{
+    ++observed_calls;if(index>=observation_count)return false;*out=observations[index];return true;
+}
+cJSON *access_manager_status_export(void)
+{
+    ++status_calls;if(!status_ready)return NULL;
+    cJSON *status=cJSON_CreateObject();assert(status);
+    assert(cJSON_AddNumberToObject(status,"revision",live.revision));
+    assert(cJSON_AddStringToObject(status,"boot_id","0000000000000001"));return status;
+}
+int64_t esp_timer_get_time(void){return INT64_C(12345000);}
+mqtt_status_t mqtt_get_status(void){return MQTT_STATUS_DISABLED;}
+const char *mqtt_status_str(mqtt_status_t value){assert(value==MQTT_STATUS_DISABLED);return "disabled";}
+skac_hardware_policy_t skac_hardware_native_policy(uint64_t exposed,uint64_t reserved,bool configured)
+{
+    return (skac_hardware_policy_t){.target=SKAC_TARGET_ESP32C3,.valid_gpio_mask=(UINT64_C(1)<<3)|(UINT64_C(1)<<10),
+        .output_gpio_mask=(UINT64_C(1)<<3)|(UINT64_C(1)<<10),.module_declared_mask=exposed,
+        .extra_reserved_mask=reserved,.module_confirmed=configured};
+}
+typedef struct {char *body;size_t used,capacity,calls,fail_at,largest;} sink_t;
+static sink_t sink_new(void)
+{ sink_t s={.capacity=131072};s.body=malloc(s.capacity);assert(s.body);s.body[0]=0;return s; }
+static bool collect(const char *data,size_t size,void *context)
+{
+    sink_t *sink=context;++sink->calls;
+    if(sink->calls==sink->fail_at)return false;
+    assert(size && sink->used+size<sink->capacity);
+    memcpy(sink->body+sink->used,data,size);sink->used+=size;sink->body[sink->used]=0;
+    if(size>sink->largest)sink->largest=size;
+    if(mutate_on_write && !mutated){
+        // A later policy/status revision must not rewrite the already-copied
+        // configuration or admit observations from the new pairing generation.
+        mutated=true;live.revision=8;live.devices[0].generation=2;
+        strcpy(live.core.policy.credentials[0].label,"Changed public label");
+    }
+    return true;
+}
+static void setup(void)
+{
+    access_settings_init(&live,SKAC_TARGET_ESP32C3);live.revision=7;
+    live.board.configured=true;strcpy(live.board.name,"Public board");live.board.gpio=(UINT64_C(1)<<3)|(UINT64_C(1)<<10);
+    live.board.reserved_gpio=UINT64_C(1)<<10;live.device_count=1;
+    live.devices[0]=(access_device_t){.id=UINT64_C(0xc00000000001),.generation=1};
+    live.core.policy.credential_count=1;
+    live.core.policy.credentials[0]=(skac_credential_t){.id=1,
+        .key={.keypad=live.devices[0].id,.pairing_generation=1,.method=SKAC_METHOD_FINGERPRINT,.device_reference=5},.enabled=false};
+    strcpy(live.core.policy.credentials[0].label,"Original public label");
+    memset(observations,0,sizeof(observations));observation_count=observed_calls=status_calls=0;
+    snapshot_ready=status_ready=true;mutate_on_write=mutated=false;
+}
+static cJSON *parse(const sink_t *sink)
+{ cJSON *json=cJSON_Parse(sink->body);assert(json);return json; }
+static const cJSON *field(const cJSON *o,const char *key)
+{ const cJSON *v=cJSON_GetObjectItemCaseSensitive(o,key);assert(v);return v; }
+int main(void)
+{
+    setup();sink_t sink=sink_new();
+    assert(access_view_write(collect,&sink,true));
+    cJSON *json=parse(&sink),*expected=access_settings_export(&live);
+    assert(expected && cJSON_Compare(json,expected,true));assert(!observed_calls && !status_calls);
+    cJSON_Delete(expected);cJSON_Delete(json);free(sink.body);
+
+    setup();observation_count=4;
+    observations[0]=(access_observed_t){.keypad=live.devices[0].id,.generation=1,.method=3,.reference=5,.sequence=10,.seen=10000};
+    observations[1]=observations[0];observations[1].keypad++;
+    observations[2]=observations[0];observations[2].generation=2;
+    observations[3]=observations[0];observations[3].reference=6;observations[3].sequence=11;observations[3].failed=true;
+    mutate_on_write=true;sink=sink_new();assert(access_view_write(collect,&sink,false));json=parse(&sink);
+    assert(field(field(json,"config"),"revision")->valuedouble==7);
+    assert(field(field(json,"status"),"revision")->valuedouble==8);
+    const cJSON *credentials=field(field(json,"config"),"credentials");
+    assert(!strcmp(field(cJSON_GetArrayItem(credentials,1),"name")->valuestring,"Original public label"));
+    const cJSON *rows=field(json,"observations");assert(cJSON_GetArraySize(rows)==2);
+    assert(field(cJSON_GetArrayItem(rows,0),"reference")->valuedouble==5);
+    assert(field(cJSON_GetArrayItem(rows,1),"reference")->valuedouble==6);
+    assert(cJSON_IsTrue(field(cJSON_GetArrayItem(rows,1),"action_failed")));
+    const cJSON *pins=field(json,"available_gpio");assert(cJSON_GetArraySize(pins)==1 && cJSON_GetArrayItem(pins,0)->valuedouble==3);
+    assert(field(field(json,"status"),"uptime_ms")->valuedouble==12345);
+    assert(!strstr(sink.body,"password") && !strstr(sink.body,"token") && !strstr(sink.body,"encryption_key"));
+    cJSON_Delete(json);free(sink.body);
+
+    setup();observation_count=SKAC_MAX_CREDENTIALS;
+    for(size_t i=0;i<observation_count;i++)observations[i]=(access_observed_t){.keypad=live.devices[0].id,.generation=1,
+        .method=(unsigned)(i%4+1),.reference=(uint32_t)i,.sequence=i+1,.seen=10000};
+    sink=sink_new();assert(access_view_write(collect,&sink,false));json=parse(&sink);
+    assert(cJSON_GetArraySize(field(json,"observations"))==SKAC_MAX_CREDENTIALS && observed_calls==SKAC_MAX_CREDENTIALS);
+    assert(sink.largest<4096);const size_t calls=sink.calls;
+    cJSON_Delete(json);
+    for(size_t failed=1;failed<=calls;failed++){
+        sink.used=sink.calls=0;sink.fail_at=failed;sink.body[0]=0;
+        assert(!access_view_write(collect,&sink,false) && sink.calls==failed);
+    }
+    free(sink.body);
+    setup();status_ready=false;sink=sink_new();assert(!access_view_write(collect,&sink,false));free(sink.body);
+    setup();snapshot_ready=false;sink=sink_new();assert(!access_view_write(collect,&sink,false) && !sink.calls);free(sink.body);
+    puts("PASS access view: stable configuration revision, generation-filtered observations, bounded rows and callback failures");return 0;
+}

@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "access_json.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef struct {char *data;size_t capacity,used,calls,fail_at,largest;} sink_t;
+static bool collect(const char *data,size_t n,void *context)
+{
+    sink_t *sink=context;++sink->calls;
+    if(sink->calls==sink->fail_at)return false;
+    assert(n && n<=64 && sink->used+n<sink->capacity);
+    memcpy(sink->data+sink->used,data,n);sink->used+=n;sink->data[sink->used]=0;
+    if(n>sink->largest)sink->largest=n;
+    return true;
+}
+static access_settings_t settings;
+static sink_t new_sink(void)
+{
+    sink_t sink={.capacity=131072};sink.data=malloc(sink.capacity);assert(sink.data);sink.data[0]=0;return sink;
+}
+static size_t compare_export(void)
+{
+    sink_t sink=new_sink();
+    assert(access_json_write(&settings,collect,&sink));
+    cJSON *actual=cJSON_Parse(sink.data),*expected=access_settings_export(&settings);
+    assert(actual && expected && cJSON_Compare(actual,expected,true));
+    cJSON_Delete(expected);cJSON_Delete(actual);
+    const size_t calls=sink.calls;free(sink.data);return calls;
+}
+static void populated(void)
+{
+    access_settings_init(&settings,SKAC_TARGET_ESP32C3);
+    settings.board.configured=true;strcpy(settings.board.name,"Board è \"public\"");
+    settings.board.gpio=(UINT64_C(1)<<3)|(UINT64_C(1)<<10);
+    settings.hardware.output_count=settings.core.policy.output_count=2;
+    settings.hardware.outputs[0]=(skac_output_t){.gpio=3,.active_low=true,.mode=SKAC_OUTPUT_PULSE,.pulse_ms=750,.name="Gate è"};
+    settings.hardware.outputs[1]=(skac_output_t){.gpio=10,.disabled=true,.mode=SKAC_OUTPUT_STATE,.name="Auxiliary"};
+    settings.core.policy.output_modes[0]=SKAC_OUTPUT_PULSE;settings.core.policy.output_modes[1]=SKAC_OUTPUT_STATE;
+    settings.device_count=SKAC_MAX_KEYPADS;
+    for(size_t i=0;i<SKAC_MAX_KEYPADS;i++){
+        settings.devices[i].id=UINT64_C(0xc00000000001)+i;
+        settings.devices[i].generation=(uint32_t)i+1;
+        if(i)snprintf(settings.devices[i].lock_name,sizeof(settings.devices[i].lock_name),"Lock %zu è",i);
+    }
+    settings.core.policy.action_count=SKAC_MAX_ACTIONS;
+    for(size_t i=0;i<SKAC_MAX_ACTIONS;i++){
+        settings.core.policy.actions[i]=(skac_action_t){.id=(uint32_t)i+1,.kind=SKAC_ACTION_MQTT,.mqtt_reference=(uint16_t)(i+1),.disabled=i%7==0};
+        snprintf(settings.actions[i].name,sizeof(settings.actions[i].name),"Action %zu è",i+1);
+        snprintf(settings.actions[i].topic,sizeof(settings.actions[i].topic),"public/action/%zu",i+1);
+        strcpy(settings.actions[i].payload,"public fixture");
+    }
+    settings.core.policy.actions[0].kind=SKAC_ACTION_PULSE;settings.core.policy.actions[0].mqtt_reference=0;
+    settings.core.policy.actions[1].kind=SKAC_ACTION_SET_INACTIVE;settings.core.policy.actions[1].output_index=1;settings.core.policy.actions[1].mqtt_reference=0;
+    settings.core.policy.actions[4].kind=SKAC_ACTION_SET_ACTIVE;settings.core.policy.actions[4].output_index=1;settings.core.policy.actions[4].mqtt_reference=0;
+    settings.core.policy.credential_count=SKAC_MAX_CREDENTIALS;
+    for(size_t i=0;i<SKAC_MAX_CREDENTIALS;i++){
+        const access_device_t *d=&settings.devices[i%SKAC_MAX_KEYPADS];
+        skac_credential_t *c=&settings.core.policy.credentials[i];
+        *c=(skac_credential_t){.id=(uint32_t)i+1,.key={.keypad=d->id,.pairing_generation=d->generation,
+            .method=(skac_method_t)(i%3+1),.device_reference=(uint32_t)i+1000},.enabled=i%5!=0};
+        snprintf(c->label,sizeof(c->label),"Credential %zu è \"public\"",i+1);
+        settings.core.policy.rules[i]=(skac_rule_t){.id=c->id,.enabled=c->enabled,
+            .event_kind=SKAC_EVENT_CREDENTIAL,.credential_id=c->id,.action_count=4,.action_ids={1,2,3,4}};
+    }
+    for(size_t i=0;i<SKAC_MAX_KEYPADS;i++){
+        const access_device_t *d=&settings.devices[i];
+        settings.core.policy.rules[SKAC_MAX_CREDENTIALS+i]=(skac_rule_t){
+            .id=UINT32_C(0x80000000)+(uint32_t)i,.enabled=i%2==0,.event_kind=SKAC_EVENT_LOCK,
+            .keypad=d->id,.pairing_generation=d->generation,.action_count=2,.action_ids={2,4}};
+    }
+    settings.core.policy.rule_count=SKAC_MAX_RULES;
+    assert(access_settings_validate(&settings)==SKAC_OK);
+}
+static void *reject_allocation(size_t n){(void)n;return NULL;}
+static void ignore_free(void *p){(void)p;}
+int main(void)
+{
+    access_settings_init(&settings,SKAC_TARGET_ESP32);compare_export();
+    populated();const size_t calls=compare_export();
+    // Serialize every JSON control escape, literal slash, quotes, backslashes,
+    // UTF-8 and high mask bits exactly as the established export does.
+    strcpy(settings.actions[31].payload,"\b\f\n\r\t\001\037/\"\\ è 世界");
+    settings.board.reserved_gpio=UINT64_C(1)<<63;
+    settings.hardware.generation=UINT64_MAX;
+    settings.core.policy.credentials[127].key.pairing_generation=UINT64_MAX;
+    compare_export();
+    memset(settings.actions[30].payload,'x',sizeof(settings.actions[30].payload)-1);
+    settings.actions[30].payload[sizeof(settings.actions[30].payload)-1]=0;
+    compare_export();
+    // The writer needs neither cJSON nodes nor its string-printer allocations.
+    sink_t sink=new_sink();cJSON_Hooks hooks={reject_allocation,ignore_free};cJSON_InitHooks(&hooks);
+    assert(access_json_write(&settings,collect,&sink));cJSON_InitHooks(NULL);free(sink.data);
+    // Every callback boundary propagates failure without another callback.
+    populated();
+    sink=new_sink();
+    for(size_t i=1;i<=calls;i++){
+        sink.used=0;sink.calls=0;sink.fail_at=i;sink.data[0]=0;
+        assert(!access_json_write(&settings,collect,&sink));assert(sink.calls==i);
+    }
+    sink.fail_at=0;sink.used=sink.calls=0;
+    assert(access_json_write(&settings,collect,&sink));
+    printf("Streaming full profile=%zu bytes, largest callback=%zu bytes, no writer allocation\n",sink.used,sink.largest);
+    free(sink.data);
+    assert(!access_json_write(NULL,collect,NULL));assert(!access_json_write(&settings,NULL,NULL));
+    settings.core.policy.rule_count=SKAC_MAX_RULES+1;assert(!access_json_write(&settings,collect,NULL));
+    populated();memset(settings.board.name,'x',sizeof(settings.board.name));sink=new_sink();
+    assert(!access_json_write(&settings,collect,&sink));free(sink.data);
+    puts("PASS streaming access JSON: full schema equivalence, source-scoped Lock, disabled actions, escaping and callback failures");
+    return 0;
+}
