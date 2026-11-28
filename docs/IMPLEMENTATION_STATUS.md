@@ -1,5 +1,19 @@
 # Implementation status and evidence
 
+## Account-only selection UX amendment
+
+The maintainer removed the redundant ownership/model-confirmation checkbox. Normal setup lists only account-matched nearby keypad candidates with name/model-family/MAC, then enables association on selection. Pair API now accepts only the selected device ID; native account/session/nearby eligibility remains mandatory. Source/tests are prepared with 19 focused cloud/HTTP cases passing; device installation must not interrupt an in-progress physical association. No broader scope or cryptographic check is changed.
+
+
+## Device-list failure follow-up (2026-11-28)
+
+Live retry advanced beyond profile resolution but reported device-list failure. Exact server/root failure remains unconfirmed; no account response was captured. Inspection found avoidable peak memory: a full 32-KiB buffer was allocated before TLS, JSON was parsed while TLS allocations remained, and the complete body was duplicated. The client now grows the response only as needed, releases TLS before JSON parsing and detaches the body instead of duplicating its tree. Existing response/verification bounds and selected account region are unchanged.
+
+Failures now identify the operation and safe reason plus numeric HTTP/API status and consumed/announced byte counts, without raw server messages/bodies, account identifiers, token or key. Invalid/missing Items has an explicit schema error. All 18 focused cloud cases pass with sanitizers, including a synthetic TLS-live JSON-allocation constraint, fragmented growing device response, HTTP/API error redaction, oversized announced length and truncated response. Both native builds pass without warnings/errors. This improves a verified client inefficiency and exposes the actual next failure; it does not claim the live device list is proven working before user retry.
+
+Normal application-only C3 update retains Wi-Fi/NVS and lab flags OFF. C3 image 1292624 bytes, SHA256 da0130c882788e2cee986066fbacd5ce224c9bb730ee64613f00b04af4093dd6; ESP32 1213520 bytes, SHA256 c54433bea86d4965596c18b51b068f3abbe3fa56d377afbcc362464b48ce72fe. No board backup or Mac network changes.
+
+
 ## Account profile cached-body fix and product copy (2026-11-28)
 
 The maintainer reported `SwitchBot account region unavailable; retry later`. A concrete SKAC HTTP defect was reproduced: IDF `fetch_headers()` can fully receive a small response into its unread body cache, while `is_complete_data_received()` already returns true. The previous precondition skipped reading that cached profile. Pinned SDK source confirms distinct parser-completion/cache-consumption behavior; this can produce the reported error without choosing a regional endpoint. Actual account confirmation remains pending a retry, so this is a reproduced defect/fix, not proof that every possible account-region failure is resolved.

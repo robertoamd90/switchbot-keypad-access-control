@@ -59,3 +59,9 @@ P-022: The restored embedded front end directly reuses BBB `components/web_manag
 
 
 P-023: Cached HTTP body fix and regression cases are independently authored SKAC changes based on inspected pinned ESP-IDF public client behavior (P-008), not a copied implementation. Synthetic SDK doubles now distinguish fully received from application-consumed data; all fixture token/key/profile data are public. UI wording/full-name updates follow maintainer instructions; existing GPL BBB attribution remains intact in source/notices. No real account response, credential or board backup imported.
+
+
+P-024: Independently authored bounded cloud-response memory corrections and synthetic resource/error tests: incremental response storage, TLS release before JSON parse, single detached body tree and safe numeric failure diagnostics. No reference code or actual account payload/token imported. Original limits/routing/available cryptographic verification are unchanged. These are SKAC client implementation fixes, not a manufacturer protocol redesign.
+
+
+P-025: Independent removal of the redundant association-confirmation checkbox under explicit maintainer direction. Account-matched selection and native eligibility checks are preserved; no third-party source or assets introduced. Previous confirmation-control descriptions are historical, not current product requirements.

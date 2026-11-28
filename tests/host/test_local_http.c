@@ -71,7 +71,7 @@ int main(void)
     assert(r.status==200);
     r=request("/api/wifi/connect",HTTP_POST,"{\"ssid\":\"lab\",\"password\":\"fixture\"}",false,NULL,"application/json");
     assert(r.status==200&&saves==1); // no forced administrator setup
-    const char *pair="{\"device_id\":\"AA:BB:CC:DD:EE:FF\",\"confirmed_touch\":true}";
+    const char *pair="{\"device_id\":\"AA:BB:CC:DD:EE:FF\"}";
     r=request("/api/keypad/pair",HTTP_POST,"{}",false,NULL,"application/json"); assert(r.status==400&&!pair_requests);
     r=request("/api/keypad/pair",HTTP_POST,pair,false,"http://attacker","application/json"); assert(r.status==400&&!pair_requests);
     r=request("/api/keypad/pair",HTTP_POST,pair,false,"http://192.168.4.1","application/json");

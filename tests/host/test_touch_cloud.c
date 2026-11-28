@@ -14,6 +14,9 @@ static unsigned calls;
 struct mock_client {const char *response; size_t offset; char request[512]; size_t length;};
 static struct mock_client client;
 static char device_list[8192];
+static bool tls_live;
+static void *json_malloc(size_t size){if(tls_live && !strcmp(scenario,"devices-memory") && size>4096)return NULL;return malloc(size);}
+static void json_free(void *memory){free(memory);}
 int esp_crt_bundle_attach(void *configuration){(void)configuration;return 0;}
 esp_err_t esp_netif_sntp_init(const esp_sntp_config_t *configuration){assert(configuration->server);return ESP_OK;}
 esp_err_t esp_netif_sntp_sync_wait(unsigned timeout){(void)timeout;return ESP_OK;}
@@ -21,7 +24,7 @@ esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *co
 {
     assert(configuration->crt_bundle_attach==esp_crt_bundle_attach && configuration->disable_auto_redirect);
     assert(configuration->timeout_ms==8000);
-    memset(&client,0,sizeof(client)); ++calls;
+    memset(&client,0,sizeof(client)); ++calls;tls_live=true;
     if (calls==1) {
         assert(!strcmp(configuration->url,"https://account.api.switchbot.net/account/api/v1/user/login"));
         client.response=!strcmp(scenario,"login") ? "{\"statusCode\":190,\"body\":{}}" :
@@ -34,7 +37,12 @@ esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *co
         assert(calls==3);
         if(!strncmp(scenario,"devices",7)) {
             assert(!strcmp(configuration->url,"https://wonderlabs.us.api.switchbot.net/wonder/device/v3/getdevice"));
-            if(!strcmp(scenario,"devices-empty"))client.response="{\"statusCode\":100,\"body\":{\"Items\":[]}}";
+            if(!strcmp(scenario,"devices-api"))client.response="{\"statusCode\":190,\"body\":{\"private\":\"must-not-appear-in-error\"}}";
+            else if(!strcmp(scenario,"devices-memory")){
+                strcpy(device_list,"{\"statusCode\":100,\"body\":{\"Items\":[{\"device_mac\":\"060504030201\",\"device_name\":\"Front Door\",\"metadata\":\"");
+                size_t n=strlen(device_list);memset(device_list+n,'x',6000);device_list[n+6000]=0;strcat(device_list,"\"}]}}");client.response=device_list;
+            }
+            else if(!strcmp(scenario,"devices-empty"))client.response="{\"statusCode\":100,\"body\":{\"Items\":[]}}";
             else if(!strcmp(scenario,"devices-malformed"))client.response="{\"statusCode\":100,\"body\":{\"Items\":{}}}";
             else if(!strcmp(scenario,"devices-limit")){
                 strcpy(device_list,"{\"statusCode\":100,\"body\":{\"Items\":[");
@@ -60,7 +68,7 @@ int64_t esp_http_client_fetch_headers(esp_http_client_handle_t handle)
     if(calls==1)assert(cJSON_IsString(cJSON_GetObjectItemCaseSensitive(request,"password")));
     if(calls==3){if(!strncmp(scenario,"devices",7))assert(!strcmp(cJSON_GetObjectItemCaseSensitive(request,"required_type")->valuestring,"All"));else assert(!strcmp(cJSON_GetObjectItemCaseSensitive(request,"device_mac")->valuestring,"060504030201"));}
     cJSON_Delete(request);
-    return !strcmp(scenario,"oversize") ? 8193 : !strcmp(scenario,"chunked-prefetched") ? 0 : (int64_t)strlen(handle->response);
+    return !strcmp(scenario,"oversize") ? 8193 : (!strcmp(scenario,"devices-oversize") && calls==3) ? 65536 : (!strcmp(scenario,"devices-truncated") && calls==3) ? (int64_t)strlen(handle->response)+1 : !strcmp(scenario,"chunked-prefetched") ? 0 : (int64_t)strlen(handle->response);
 }
 int esp_http_client_get_status_code(esp_http_client_handle_t handle){(void)handle;return !strcmp(scenario,"redirect")?302:200;}
 bool esp_http_client_is_complete_data_received(esp_http_client_handle_t handle)
@@ -80,18 +88,24 @@ int esp_http_client_read(esp_http_client_handle_t handle,char *out,int length)
     memcpy(out,handle->response+handle->offset,amount);handle->offset+=amount;return (int)amount;
 }
 esp_err_t esp_http_client_close(esp_http_client_handle_t handle){(void)handle;return ESP_OK;}
-esp_err_t esp_http_client_cleanup(esp_http_client_handle_t handle){(void)handle;return ESP_OK;}
+esp_err_t esp_http_client_cleanup(esp_http_client_handle_t handle){(void)handle;tls_live=false;return ESP_OK;}
 int main(int argc,char **argv)
 {
-    assert(argc==2);scenario=argv[1];
+    assert(argc==2);scenario=argv[1];cJSON_Hooks hooks={json_malloc,json_free};cJSON_InitHooks(&hooks);
     if(!strncmp(scenario,"devices",7)){
         touch_cloud_session_t session;const char *error=NULL;
         assert(touch_cloud_login("fixture@example.invalid","public-fixture",&session,&error)==ESP_OK);
         touch_cloud_device_t devices[TOUCH_ACCOUNT_DEVICES_MAX];size_t count=99;
         esp_err_t result=touch_cloud_devices(&session,devices,&count,&error);
-        if(!strcmp(scenario,"devices")){uint8_t expected[6]={1,2,3,4,5,6};assert(result==ESP_OK&&count==1&&!strcmp(devices[0].name,"Front Door")&&!memcmp(devices[0].mac,expected,6));}
+        if(!strcmp(scenario,"devices") || !strcmp(scenario,"devices-memory")){uint8_t expected[6]={1,2,3,4,5,6};assert(result==ESP_OK&&count==1&&!strcmp(devices[0].name,"Front Door")&&!memcmp(devices[0].mac,expected,6));}
         else if(!strcmp(scenario,"devices-empty"))assert(result==ESP_OK&&count==0);
-        else assert(result!=ESP_OK&&count==0&&error);
+        else {
+            assert(result!=ESP_OK&&count==0&&error);
+            assert(!strstr(error,"must-not-appear-in-error") && !strstr(error,"public-fixture-token"));
+            if(!strcmp(scenario,"devices-api"))assert(strstr(error,"API 190"));
+            if(!strcmp(scenario,"devices-oversize"))assert(strstr(error,"size limit")&&strstr(error,"65536"));
+            if(!strcmp(scenario,"devices-truncated"))assert(strstr(error,"incomplete"));
+        }
         puts("PASS named account device schema, MAC parsing and limits; fake transport only");return 0;
     }
     uint8_t key[16], slot=255, mac[6]={1,2,3,4,5,6}; const char *error=NULL;memset(key,0xa5,16);

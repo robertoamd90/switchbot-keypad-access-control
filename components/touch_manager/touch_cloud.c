@@ -20,58 +20,107 @@ static void wipe_json(cJSON *item)
         skac_crypto_zero(item->valuestring,strlen(item->valuestring));
 }
 static void dispose(cJSON *item) { wipe_json(item); cJSON_Delete(item); }
-static cJSON *post_bounded(const char *url, const cJSON *body, const char *token, size_t maximum)
+// Native setup admits one cloud worker at a time. Copy this safe diagnostic
+// into job status before releasing that admission; never include server bodies.
+static char cloud_error[160];
+static cJSON *post_bounded(const char *url, const cJSON *body, const char *token,
+                          size_t maximum, const char *operation, const char **error)
 {
-    char *request=cJSON_PrintUnformatted(body), *response=calloc(1,maximum+1);
-    cJSON *result=NULL;
-    if (!request || !response) goto done;
+    char *request=cJSON_PrintUnformatted(body), *response=NULL;
+    size_t capacity=0, received=0;
+    int http_status=-1, api_status=-1;
+    int64_t announced=-1;
+    const char *reason="not enough memory for request";
+    cJSON *result=NULL, *envelope=NULL;
+    esp_http_client_handle_t client=NULL;
+    if (!request) goto done;
     const esp_http_client_config_t configuration={.url=url,.method=HTTP_METHOD_POST,
         .crt_bundle_attach=esp_crt_bundle_attach,.timeout_ms=8000,.buffer_size=1024,
         .buffer_size_tx=2048,.disable_auto_redirect=true};
-    esp_http_client_handle_t client=esp_http_client_init(&configuration);
+    client=esp_http_client_init(&configuration);
     if (!client) goto done;
-    esp_http_client_set_header(client,"Content-Type","application/json");
-    esp_http_client_set_header(client,"Accept","application/json");
-    if (token) esp_http_client_set_header(client,"authorization",token);
+    reason="could not prepare request headers";
+    if (esp_http_client_set_header(client,"Content-Type","application/json")!=ESP_OK ||
+        esp_http_client_set_header(client,"Accept","application/json")!=ESP_OK ||
+        (token && esp_http_client_set_header(client,"authorization",token)!=ESP_OK)) goto done;
     const size_t length=strlen(request);
-    if (esp_http_client_open(client,(int)length)!=ESP_OK) goto close;
+    reason="TLS/network connection failed";
+    if (esp_http_client_open(client,(int)length)!=ESP_OK) goto done;
     size_t sent=0;
+    reason="request upload interrupted";
     while (sent<length) {
         const int written=esp_http_client_write(client,request+sent,(int)(length-sent));
-        if (written<=0) goto close;
+        if (written<=0) goto done;
         sent+=(size_t)written;
     }
-    const int64_t announced=esp_http_client_fetch_headers(client);
-    if (announced<0 || announced>(int64_t)maximum || esp_http_client_get_status_code(client)!=200) goto close;
-    size_t received=0;
-    // fetch_headers() may already have received the entire body into IDF's
-    // cache. Transport completion does NOT mean the application read it.
-    // Always drain read(), including cached bytes, with one extra byte solely
-    // to detect a body exceeding the configured maximum.
+    skac_crypto_zero(request,length); cJSON_free(request); request=NULL;
+    announced=esp_http_client_fetch_headers(client);
+    http_status=esp_http_client_get_status_code(client);
+    reason="response headers unavailable";
+    if (announced<0) goto done;
+    reason="server returned an HTTP error";
+    if (http_status!=200) goto done;
+    reason="response exceeds configured size limit";
+    if (announced>(int64_t)maximum) goto done;
+    // Grow only as bytes arrive. Do not reserve the entire 32-KiB list buffer
+    // before a TLS handshake on a small MCU.
+    capacity=announced>0 && announced<2048 ? (size_t)announced+1 : 2048;
+    if (capacity>maximum+1) capacity=maximum+1;
+    response=malloc(capacity);
+    reason="not enough memory for response";
+    if (!response) goto done;
+    // IDF parser completion can precede application consumption of its cache.
+    // Always drain read(), with one extra byte solely for overflow detection.
     for (;;) {
-        const int count=esp_http_client_read(client,response+received,(int)(maximum+1-received));
-        if (count<0) goto close;
+        if (received==capacity) {
+            size_t grown=capacity*2;
+            if (grown>maximum+1) grown=maximum+1;
+            char *replacement=realloc(response,grown);
+            reason="not enough memory while receiving response";
+            if (!replacement) goto done;
+            response=replacement; capacity=grown;
+        }
+        const int count=esp_http_client_read(client,response+received,(int)(capacity-received));
+        reason="response download interrupted";
+        if (count<0) goto done;
         if (!count) break;
         received+=(size_t)count;
-        if (received>maximum) goto close;
+        reason="response exceeds configured size limit";
+        if (received>maximum) goto done;
     }
+    reason="response incomplete";
     if (!esp_http_client_is_complete_data_received(client) ||
-        (announced>0 && received!=(size_t)announced)) goto close;
-    if (memchr(response,0,received)) goto close;
+        (announced>0 && received!=(size_t)announced)) goto done;
+    // Release TLS/socket buffers BEFORE allocating the JSON tree. Detach the
+    // body below instead of creating a second complete device-list tree.
+    esp_http_client_close(client); esp_http_client_cleanup(client); client=NULL;
+    reason="response contains invalid JSON";
+    if (memchr(response,0,received)) goto done;
     response[received]=0;
-    cJSON *envelope=cJSON_Parse(response);
+    envelope=cJSON_Parse(response);
+    skac_crypto_zero(response,capacity); free(response); response=NULL;
+    reason="JSON invalid or not enough memory to decode it";
+    if (!envelope) goto done;
     const cJSON *status=cJSON_GetObjectItemCaseSensitive(envelope,"statusCode");
-    const cJSON *payload=cJSON_GetObjectItemCaseSensitive(envelope,"body");
-    if (cJSON_IsNumber(status) && status->valuedouble==100 && cJSON_IsObject(payload))
-        result=cJSON_Duplicate(payload,true);
-    dispose(envelope);
-close:
-    esp_http_client_close(client); esp_http_client_cleanup(client);
+    if (cJSON_IsNumber(status)) api_status=status->valueint;
+    reason="server rejected the API request";
+    if (api_status!=100) goto done;
+    reason="unexpected response body format";
+    result=cJSON_DetachItemFromObjectCaseSensitive(envelope,"body");
+    if (!cJSON_IsObject(result)) { dispose(result); result=NULL; }
 done:
+    if (client) { esp_http_client_close(client); esp_http_client_cleanup(client); }
+    dispose(envelope);
     if (request) { skac_crypto_zero(request,strlen(request)); cJSON_free(request); }
-    if (response) { skac_crypto_zero(response,maximum+1); free(response); }
+    if (response) { skac_crypto_zero(response,capacity); free(response); }
+    if (!result) {
+        snprintf(cloud_error,sizeof(cloud_error),"%s: %s (HTTP %d, API %d, bytes %u/%lld)",
+                 operation,reason,http_status,api_status,(unsigned)received,(long long)announced);
+        *error=cloud_error;
+    }
     return result;
 }
+
 static int hex(char value)
 {
     if (value>='0' && value<='9') return value-'0';
@@ -99,14 +148,14 @@ esp_err_t touch_cloud_login(const char *email, const char *password, touch_cloud
     cJSON_AddStringToObject(request,"username",email); cJSON_AddStringToObject(request,"password",password);
     cJSON_AddStringToObject(request,"grantType","password"); cJSON_AddStringToObject(request,"verifyCode","");
     *error="SwitchBot login rejected or unavailable; check account details and internet access";
-    response=post_bounded("https://account.api.switchbot.net/account/api/v1/user/login",request,NULL,RESPONSE_MAX);
+    response=post_bounded("https://account.api.switchbot.net/account/api/v1/user/login",request,NULL,RESPONSE_MAX,"SwitchBot login",error);
     dispose(request); request=NULL;
     const cJSON *value=cJSON_GetObjectItemCaseSensitive(response,"access_token");
     if (!cJSON_IsString(value) || !value->valuestring[0] || strlen(value->valuestring)>=sizeof(session->token)) goto done;
     memcpy(token,value->valuestring,strlen(value->valuestring)); dispose(response); response=NULL;
     request=cJSON_CreateObject(); if (!request) goto done;
     *error="SwitchBot account profile request failed; check connectivity and retry";
-    response=post_bounded("https://account.api.switchbot.net/account/api/v1/user/userinfo",request,token,RESPONSE_MAX);
+    response=post_bounded("https://account.api.switchbot.net/account/api/v1/user/userinfo",request,token,RESPONSE_MAX,"SwitchBot profile",error);
     if (!response) goto done;
     *error="SwitchBot account profile did not include a usable region";
     value=cJSON_GetObjectItemCaseSensitive(response,"botRegion");
@@ -133,7 +182,7 @@ esp_err_t touch_cloud_fetch_key(const touch_cloud_session_t *session, const uint
     cJSON_AddStringToObject(request,"device_mac",compact_mac); cJSON_AddStringToObject(request,"keyType","user");
     snprintf(url,sizeof(url),"https://wonderlabs.%s.api.switchbot.net/wonder/keys/v1/communicate",session->region);
     *error="Communication key unavailable; this Touch must belong to the SwitchBot account";
-    response=post_bounded(url,request,session->token,RESPONSE_MAX);
+    response=post_bounded(url,request,session->token,RESPONSE_MAX,"SwitchBot key",error);
     const cJSON *communication=cJSON_GetObjectItemCaseSensitive(response,"communicationKey");
     const cJSON *key_value=cJSON_GetObjectItemCaseSensitive(communication,"key");
     const cJSON *key_id=cJSON_GetObjectItemCaseSensitive(communication,"keyId");
@@ -173,11 +222,11 @@ esp_err_t touch_cloud_devices(const touch_cloud_session_t *session,
     cJSON *request=cJSON_CreateObject(); if (!request) return ESP_ERR_NO_MEM;
     cJSON_AddStringToObject(request,"required_type","All");
     snprintf(url,sizeof(url),"https://wonderlabs.%s.api.switchbot.net/wonder/device/v3/getdevice",session->region);
-    cJSON *response=post_bounded(url,request,session->token,32768);
+    cJSON *response=post_bounded(url,request,session->token,32768,"SwitchBot devices",error);
     dispose(request);
     cJSON *items=cJSON_GetObjectItemCaseSensitive(response,"Items"), *item=NULL;
     esp_err_t result=ESP_FAIL;
-    if (!cJSON_IsArray(items)) goto done;
+    if (!cJSON_IsArray(items)) { if (response) *error="SwitchBot devices: response has no Items list"; goto done; }
     cJSON_ArrayForEach(item,items) {
         const cJSON *mac=cJSON_GetObjectItemCaseSensitive(item,"device_mac"),
                     *name=cJSON_GetObjectItemCaseSensitive(item,"device_name");

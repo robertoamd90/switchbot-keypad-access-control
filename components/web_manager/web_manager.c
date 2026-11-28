@@ -228,10 +228,9 @@ static esp_err_t handle(httpd_req_t *req)
     } else if (!strcmp(req->uri,"/api/ap/handoff/complete")) {
         wifi_complete_ap_handoff(); result=ESP_OK;
     } else if (!strcmp(req->uri,"/api/keypad/pair")) {
-        cJSON *address=cJSON_GetObjectItemCaseSensitive(o,"device_id"),
-              *confirmed=cJSON_GetObjectItemCaseSensitive(o,"confirmed_touch");
-        if (!cJSON_IsTrue(confirmed) || !cJSON_IsString(address)) {
-            wipe_json(o); return send_error(req,"Select your own Keypad Touch and confirm its model");
+        cJSON *address=cJSON_GetObjectItemCaseSensitive(o,"device_id");
+        if (!cJSON_IsString(address)) {
+            wipe_json(o); return send_error(req,"Select a keypad from your account");
         }
         result=touch_manager_pair(address->valuestring);
         if (result!=ESP_OK) {

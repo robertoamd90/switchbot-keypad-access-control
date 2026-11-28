@@ -233,3 +233,6 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 - **Rationale:** Restores expected product behavior using existing investment. The unlicensed fork supplies workflow/protocol facts, not reusable UI code. A short-lived ESP-only cloud token avoids retaining or re-entering the account password between wizard steps; no local ownership/session framework is added.
 - **Evidence:** P-022; host cloud-list/schema/limit and HTTP scan/error/auth tests; isolated exact-HTML browser checks; native C3 Wi-Fi scan PASS (10 networks, names not logged). Actual account/Touch pairing remains unverified.
 - **Consequences:** Account RAM/token/list and worker/HTTP resource bounds are explicit. Future UI changes must preserve baseline interactions and remaining V1 scope; do not substitute a plain CSS-styled form page or silently drop settings. No public release or production action permission.
+
+
+ADR-023 maintainer amendment: remove the redundant physical-model/ownership checkbox. Only account-matched nearby candidates are offered, and firmware rechecks account membership/session/nearby state before association. The pair API takes only the selected device ID. Earlier confirmation-checkbox browser evidence remains historical, not a current UX requirement; names/model-family/MAC remain visible and protocol verification unchanged.
