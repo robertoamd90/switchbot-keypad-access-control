@@ -64,6 +64,7 @@ PRELUDE = r'''
 #include <stdlib.h>
 #include <string.h>
 #include "access_persist.h"
+#include "access_snapshot.h"
 #include "access_settings.h"
 #include "skac_config.h"
 #define ESP_OK 0
@@ -121,17 +122,23 @@ static size_t event_index(char op,const char *key,unsigned commit){for(size_t i=
 '''
 
 TESTS = r'''
-static void test_chunk_failure(void){reset_store();snprintf(fail_set_key,sizeof(fail_set_key),"b00");access_settings_t next=candidate();assert(persist(&next)==ESP_FAIL);assert_manifest_old();assert_active_never_erased();assert(event_index('C',NULL,3)==SIZE_MAX);}
-static void test_staging_commit_failure(void){reset_store();fail_commit_number=2;access_settings_t next=candidate();assert(persist(&next)==ESP_FAIL);assert_manifest_old();assert_active_never_erased();assert(event_index('C',NULL,3)==SIZE_MAX);}
-static void test_staged_decode_corruption(void){reset_store();snprintf(corrupt_read_key,sizeof(corrupt_read_key),"b00");access_settings_t next=candidate();assert(persist(&next)==ESP_ERR_INVALID_CRC);assert(corruption_used);assert_manifest_old();assert_active_never_erased();assert(event_index('S',"manifest",0)==SIZE_MAX);}
+static bool compact_mode;
+static esp_err_t save(access_settings_t *settings){
+ if(!compact_mode)return persist(settings);
+ access_snapshot_t image={0};assert(access_snapshot_capture(&image,settings));
+ const esp_err_t result=persist_profile(NULL,&image);access_snapshot_free(&image);return result;
+}
+static void test_chunk_failure(void){reset_store();snprintf(fail_set_key,sizeof(fail_set_key),"b00");access_settings_t next=candidate();assert(save(&next)==ESP_FAIL);assert_manifest_old();assert_active_never_erased();assert(event_index('C',NULL,3)==SIZE_MAX);}
+static void test_staging_commit_failure(void){reset_store();fail_commit_number=2;access_settings_t next=candidate();assert(save(&next)==ESP_FAIL);assert_manifest_old();assert_active_never_erased();assert(event_index('C',NULL,3)==SIZE_MAX);}
+static void test_staged_decode_corruption(void){reset_store();snprintf(corrupt_read_key,sizeof(corrupt_read_key),"b00");access_settings_t next=candidate();assert(save(&next)==ESP_ERR_INVALID_CRC);assert(corruption_used);assert_manifest_old();assert_active_never_erased();assert(event_index('S',"manifest",0)==SIZE_MAX);}
 static void test_ambiguous_manifest_commit(void){
- reset_store();fail_commit_number=3;apply_failed_commit=true;access_settings_t next=candidate();assert(persist(&next)==ESP_OK);
+ reset_store();fail_commit_number=3;apply_failed_commit=true;access_settings_t next=candidate();assert(save(&next)==ESP_OK);
  entry_t *m=find(store.durable,"manifest");assert(m&&m->data[5]=='b'&&m->data[12]==2);assert(!has_key("state"));assert_active_never_erased();
  const size_t durable_commit=event_index('C',NULL,3),legacy_erase=event_index('E',"state",0);assert(durable_commit<legacy_erase);
 }
-static void test_lost_manifest_commit(void){reset_store();fail_commit_number=3;apply_failed_commit=false;access_settings_t next=candidate();assert(persist(&next)==ESP_FAIL);assert_manifest_old();assert_active_never_erased();assert(event_index('E',"state",0)==SIZE_MAX);}
-static void test_normal_commit_cleanup(void){reset_store();access_settings_t next=candidate();assert(persist(&next)==ESP_OK);entry_t *m=find(store.durable,"manifest");assert(m&&m->data[5]=='b'&&m->data[12]==2);assert(!has_key("state"));assert_active_never_erased();const size_t durable_commit=event_index('C',NULL,3),legacy_erase=event_index('E',"state",0);assert(durable_commit<legacy_erase);}
-int main(void){test_chunk_failure();test_staging_commit_failure();test_staged_decode_corruption();test_ambiguous_manifest_commit();test_lost_manifest_commit();test_normal_commit_cleanup();puts("PASS exact production access-bank transaction: staging, decode, ambiguous manifest commit, active bank and cleanup ordering");return 0;}
+static void test_lost_manifest_commit(void){reset_store();fail_commit_number=3;apply_failed_commit=false;access_settings_t next=candidate();assert(save(&next)==ESP_FAIL);assert_manifest_old();assert_active_never_erased();assert(event_index('E',"state",0)==SIZE_MAX);}
+static void test_normal_commit_cleanup(void){reset_store();access_settings_t next=candidate();assert(save(&next)==ESP_OK);entry_t *m=find(store.durable,"manifest");assert(m&&m->data[5]=='b'&&m->data[12]==2);assert(!has_key("state"));assert_active_never_erased();const size_t durable_commit=event_index('C',NULL,3),legacy_erase=event_index('E',"state",0);assert(durable_commit<legacy_erase);}
+int main(void){for(unsigned mode=0;mode<2;mode++){compact_mode=mode!=0;test_chunk_failure();test_staging_commit_failure();test_staged_decode_corruption();test_ambiguous_manifest_commit();test_lost_manifest_commit();test_normal_commit_cleanup();}puts("PASS exact production access-bank transaction: candidate/compact staging, readback, ambiguous manifest commit, active bank and cleanup ordering");return 0;}
 '''
 
 
@@ -143,10 +150,11 @@ def main() -> None:
         "static bool access_persist_read_chunk(void *context, uint8_t *out, size_t size)",
         "static bool access_persist_write_chunk(void *context, const uint8_t *data, size_t size)",
         "static bool access_persist_load(nvs_handle_t nvs, const access_persist_manifest_t *manifest,",
+        "static esp_err_t persist_profile(access_settings_t *settings, const access_snapshot_t *snapshot)",
         "static esp_err_t persist(access_settings_t *settings)",
     ]
     functions = [extract_function(source, signature) for signature in signatures]
-    persist_body = functions[-1]
+    persist_body = functions[-2]
     for token in ("access_persist_load", "nvs_set_blob", "nvs_commit", "access_manifest_read", "nvs_erase_key"):
         if token not in persist_body:
             raise AssertionError(f"production bank transaction lost expected stage: {token}")
@@ -156,7 +164,11 @@ def main() -> None:
         raise AssertionError("legacy cleanup must follow manifest publication")
 
     program = PRELUDE + "\n" + "\n".join(functions) + "\n" + TESTS
-    with tempfile.TemporaryDirectory(prefix="skac-persist-transaction-") as tmp:
+    compile_and_run(program)
+
+
+def compile_and_run(program: str, extra_sources: tuple[str, ...] = ()) -> None:
+    with tempfile.TemporaryDirectory(prefix="skac-access-transaction-") as tmp:
         c_path = Path(tmp) / "test_persist_transaction.c"
         binary = Path(tmp) / "test_persist_transaction"
         c_path.write_text(program)
@@ -182,6 +194,7 @@ def main() -> None:
         command += ["-I", str(Path(match.group(1)) / "cJSON")]
         command += [
             str(c_path),
+            *extra_sources,
             str(BUILD / "libaccess_settings.a"),
             str(BUILD / "libskac_access.a"),
             str(BUILD / "libskac_config.a"),
