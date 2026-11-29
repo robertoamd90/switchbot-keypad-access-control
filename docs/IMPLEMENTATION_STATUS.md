@@ -1,6 +1,10 @@
 # Implementation status and evidence
 
-## Current checkpoint — frontend design and credential editor usability
+## Current checkpoint — keypad page loading fix
+
+On the C3 SuperMini (app `9382294`), Keypad detail sometimes showed no saved credentials until a keypad event arrived. Root cause: the SKAC adaptation of the BBB HTTP server kept `max_open_sockets=4` but dropped BBB's `lru_purge_enable=true` (BBB `components/web_manager/web_manager.c` at `bf5822b`). Browser keep-alive connections plus the SSE stream used every socket, so startup requests could stall, and the sequential UI startup never reached `/api/access`. The fix restores LRU purge (direct BBB parity). In the UI, GETs now time out after 15 s, startup steps are independent, and the live poll retries access loading until it succeeds. A lifecycle assertion covers the retry; it fails without the fix. Recent keypad events (volatile diagnostic records) moved from History to System → Diagnostics. Credential labels in events and on the keypad card use the default-name format. Device verification of the fix is pending a separately authorized flash.
+
+## Previous checkpoint — frontend design and credential editor usability
 
 UI-only increment on `feat/touch-beta`; ADR-033, native APIs and storage formats are unchanged. System is split into exclusive subpages with deep links and browser history; cards follow their natural height, forms keep a readable width and tables use a wider content grid. Destructive controls are small outlined buttons in separated danger rows; the theme switch moved to the status bar. History shows compact two-line timestamps and pagers. The Wi-Fi handoff page uses the shared palette and a state-coloured status panel (a failure is no longer shown in a success colour). Credentials open with an editable default name (`PIN 11`, `Fingerprint 12`, `NFC 1`, `Lock button`) that never authorizes or selects actions; new actions suggest a name from type and output. The visual-evidence runner's stale theme key and its error-scenario history wait were corrected (it previously timed out). Validation is recorded in the commit/PR; nothing was flashed.
 

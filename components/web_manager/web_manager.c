@@ -610,7 +610,7 @@ esp_err_t web_manager_start(void)
 #endif
     httpd_handle_t server=NULL;
     httpd_config_t config=HTTPD_DEFAULT_CONFIG(); config.stack_size=8192;
-    config.max_open_sockets=4; config.recv_wait_timeout=5; config.send_wait_timeout=5;
+    config.max_open_sockets=4; config.lru_purge_enable=true; config.recv_wait_timeout=5; config.send_wait_timeout=5;
     config.max_uri_handlers=44;
     esp_err_t err=httpd_start(&server,&config); if (err!=ESP_OK) return err;
     static const char *get[]={"/","/wifi-handoff","/api/status","/api/wifi/config","/api/wifi/scan","/api/ap/config","/api/auth/config","/api/keypad","/api/access","/api/access/status","/api/history","/api/settings/export","/api/mqtt/config","/api/system","/api/console/stream","/api/access/config","/api/access/backup"};

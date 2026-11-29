@@ -46,7 +46,7 @@ cJSON *touch_manager_export(void){return cJSON_CreateObject();}
 static bool fresh=true,ap=true;static unsigned saves,station,ap_saves,scan_calls;
 static esp_err_t scan_result=ESP_OK;
 static bool empty_scan;
-esp_err_t httpd_start(httpd_handle_t *h,const httpd_config_t *c){assert(c->max_open_sockets==4);*h=routes;return ESP_OK;}
+esp_err_t httpd_start(httpd_handle_t *h,const httpd_config_t *c){assert(c->max_open_sockets==4&&c->lru_purge_enable);*h=routes;return ESP_OK;}
 esp_err_t httpd_stop(httpd_handle_t h){(void)h;return ESP_OK;}
 esp_err_t httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *r){(void)h;assert(count<44);routes[count++]=*r;return ESP_OK;}
 static const char *header(httpd_req_t *r,const char *name){if(!strcmp(name,"Authorization"))return r->authorization;if(!strcmp(name,"Origin"))return r->origin;if(!strcmp(name,"Host"))return r->host;if(!strcmp(name,"Content-Type"))return r->type;return NULL;}

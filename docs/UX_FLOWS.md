@@ -20,7 +20,7 @@ Put the enhanced-fingerprint warning beside fingerprint-to-action assignment: "W
 
 ## Navigation
 
-Main navigation: Keypads, Outputs, Actions, History, System (ADR-033). System groups Hardware, Wi-Fi and Access Point, MQTT, Authentication, Backup and Restore, Firmware and OTA, and Diagnostics sections as mutually exclusive subpages (`#system/<section>`, side navigation on desktop, wrapped pills on mobile): only the selected section is shown, browser back/forward works and bare `#system` reopens the last section; `#system/ap` opens Wi-Fi & AP. The theme switch (Auto/Light/Dark) sits in the status bar and About is in Firmware. Old `#wifi`, `#mqtt` and `#hardware` links open the matching System section. An unconfigured controller opens System → Wi-Fi.
+Main navigation: Keypads, Outputs, Actions, History, System (ADR-033). System groups Hardware, Wi-Fi and Access Point, MQTT, Authentication, Backup and Restore, Firmware and OTA, and Diagnostics (console plus the volatile last-12 keypad events) sections as mutually exclusive subpages (`#system/<section>`, side navigation on desktop, wrapped pills on mobile): only the selected section is shown, browser back/forward works and bare `#system` reopens the last section; `#system/ap` opens Wi-Fi & AP. The theme switch (Auto/Light/Dark) sits in the status bar and About is in Firmware. Old `#wifi`, `#mqtt` and `#hardware` links open the matching System section. An unconfigured controller opens System → Wi-Fi.
 
 ## Outputs
 
