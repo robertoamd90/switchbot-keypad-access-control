@@ -643,8 +643,11 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
         skac_action_t action = {0};
         access_action_info_t info = {0};
         const cJSON *kind = field(o, "kind");
-        if (!cJSON_IsString(kind) || !text(o, "name", info.name, sizeof(info.name), true))
+        if (!cJSON_IsString(kind) || !text(o, "name", info.name, sizeof(info.name), true) ||
+            !skac_label_valid(info.name, sizeof(info.name))) {
+            *error = "Enter a valid action name.";
             return SKAC_INVALID;
+        }
         const cJSON *enabled=field(o,"enabled");
         if(enabled&&!cJSON_IsBool(enabled))return SKAC_INVALID;
         action.disabled=enabled?!cJSON_IsTrue(enabled):(id?s->core.policy.actions[index].disabled:false);
@@ -662,6 +665,11 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
             if (!text(o, "topic", info.topic, sizeof(info.topic), true) ||
                 !text(o, "payload", info.payload, sizeof(info.payload), false))
                 return SKAC_INVALID;
+            // Validate before the profile is touched so a rejected edit leaves it intact.
+            if (strchr(info.topic, '#') || strchr(info.topic, '+')) {
+                *error = "MQTT topics cannot contain wildcards (# or +).";
+                return SKAC_INVALID;
+            }
         } else {
             uint32_t pulse_ms=0;
             const cJSON *output_name=field(o,"output"),*duration=field(o,"pulse_ms");
@@ -742,7 +750,8 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
         if (!cJSON_IsString(keypad) || !access_device_id(keypad->valuestring, &id) ||
             !number(o, "generation", UINT32_MAX, &generation) || !device(s, id, generation) ||
             !cJSON_IsString(method) || !number(o, "reference", UINT32_MAX, &reference) ||
-            !text(o, "name", name, sizeof(name), true) || !cJSON_IsBool(enabled) ||
+            !text(o, "name", name, sizeof(name), true) || !skac_label_valid(name, sizeof(name)) ||
+            !cJSON_IsBool(enabled) ||
             !cJSON_IsArray(actions) || cJSON_GetArraySize(actions) > (int)SKAC_RULE_ACTIONS)
             return SKAC_INVALID;
         skac_method_t type = !strcmp(method->valuestring, "PIN")           ? SKAC_METHOD_PIN

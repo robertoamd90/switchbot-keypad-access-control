@@ -158,7 +158,9 @@ static void test_export_allocation_failures_leave_profile_unchanged(void)
     assert(reached_success);
     assert(skac_label_valid("José — NFC",48));
     assert(!skac_label_valid("\xc0\xaf",3) && !skac_label_valid("\xed\xa0\x80",4));
+    const access_settings_t before_bad_topic=settings;
     assert(edit("{\"op\":\"action\",\"id\":0,\"name\":\"Bad topic\",\"kind\":\"mqtt\",\"topic\":\"access/#\",\"payload\":\"fixture\"}",NULL)==SKAC_INVALID);
+    assert(!memcmp(&settings,&before_bad_topic,sizeof(settings)));
     assert(access_settings_validate(&settings)==SKAC_OK);
 }
 int main(void)
