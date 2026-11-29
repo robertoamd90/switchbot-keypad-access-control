@@ -410,6 +410,16 @@ static esp_err_t handle(httpd_req_t *req)
     if(req->method==HTTP_GET&&!strcmp(req->uri,"/api/system")){
         const esp_partition_t *running=esp_ota_get_running_partition(),*next=esp_ota_get_next_update_partition(NULL);cJSON *o=cJSON_CreateObject();
         esp_ota_img_states_t state=ESP_OTA_IMG_UNDEFINED;if(running)esp_ota_get_state_partition(running,&state);cJSON_AddNumberToObject(o,"ota_state",(double)state);
+        char elf_id[2 * sizeof(esp_app_get_description()->app_elf_sha256) + 1];
+        const uint8_t *digest = esp_app_get_description()->app_elf_sha256;
+        static const char hex[] = "0123456789abcdef";
+        for (size_t i = 0; i < sizeof(esp_app_get_description()->app_elf_sha256); ++i) {
+            elf_id[2 * i] = hex[digest[i] >> 4];
+            elf_id[2 * i + 1] = hex[digest[i] & 15];
+        }
+        elf_id[sizeof(elf_id) - 1] = 0;
+        cJSON_AddStringToObject(o, "app_elf_sha256", elf_id);
+        cJSON_AddStringToObject(o, "target", CONFIG_IDF_TARGET);
         cJSON_AddStringToObject(o,"version",esp_app_get_description()->version);cJSON_AddStringToObject(o,"layout","4m-dev-v2");cJSON_AddNumberToObject(o,"running_offset",running?running->address:0);cJSON_AddNumberToObject(o,"ota_capacity",next?next->size:0);send_cjson(req,o);return ESP_OK;
     }
 #endif

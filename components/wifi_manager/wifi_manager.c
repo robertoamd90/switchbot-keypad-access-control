@@ -902,32 +902,34 @@ esp_err_t wifi_scan_get_results(wifi_scan_entry_t *results, int max_count, int *
         return ESP_ERR_INVALID_ARG;
     }
 
+    *out_count = 0;
     esp_err_t err = esp_wifi_scan_start(NULL, true);
-    if (err != ESP_OK) {
-        if (err == ESP_ERR_WIFI_STATE) {
-            return ESP_ERR_INVALID_STATE;
+    if (err != ESP_OK)
+        return err == ESP_ERR_WIFI_STATE ? ESP_ERR_INVALID_STATE : err;
+
+    uint16_t found = 0;
+    int copied = 0;
+    err = esp_wifi_scan_get_ap_num(&found);
+    while (err == ESP_OK && copied < found && copied < max_count) {
+        wifi_ap_record_t record;
+        err = esp_wifi_scan_get_ap_record(&record);
+        if (err == ESP_OK) {
+            memcpy(results[copied].ssid, record.ssid, sizeof(results[copied].ssid) - 1);
+            results[copied].ssid[sizeof(results[copied].ssid) - 1] = '\0';
+            results[copied].rssi = record.rssi;
+            ++copied;
         }
-        return err;
     }
-
-    uint16_t count = (uint16_t)max_count;
-    wifi_ap_record_t *aps = malloc(sizeof(wifi_ap_record_t) * max_count);
-    if (!aps) return ESP_ERR_NO_MEM;
-
-    err = esp_wifi_scan_get_ap_records(&count, aps);
-    if (err != ESP_OK) {
-        free(aps);
-        return err;
+    // Each successful read releases one driver record. Release the remainder
+    // on truncation or error, including failure to obtain the initial count.
+    if (err != ESP_OK || copied < found) {
+        esp_err_t cleanup = esp_wifi_clear_ap_list();
+        if (err == ESP_OK)
+            err = cleanup;
     }
-
-    for (int i = 0; i < (int)count; i++) {
-        strlcpy(results[i].ssid, (char *)aps[i].ssid, sizeof(results[i].ssid));
-        results[i].rssi = aps[i].rssi;
-    }
-
-    free(aps);
-    *out_count = (int)count;
-    return ESP_OK;
+    if (err == ESP_OK)
+        *out_count = copied;
+    return err;
 }
 
 void wifi_allow_station(void)
