@@ -39,15 +39,15 @@ assert.equal(await evaluate(`['hardware','wifi','ap','mqtt','auth','backup','fir
 await until(`document.querySelector('#template-text').value.includes('Public board A')`);
 assert.equal(await evaluate(`'outputs' in JSON.parse(document.querySelector('#template-text').value)`),false);
 await evaluate(`showTab('keypad/C0%3A00%3A00%3A00%3A00%3A01')`);
-await until(`document.querySelectorAll('#credential-list [data-credential]').length===1`);
+await until(`document.querySelectorAll('#credential-rows [data-credential]').length===1`);
 assert.equal(await evaluate(`document.querySelector('#device-title').textContent`),'Outside');
-await evaluate(`globalThis.firstRow=document.querySelector('#credential-list [data-credential]');firstRow.click();document.querySelector('#credential-form').elements.name.value='Unsaved name';document.querySelector('#credential-form').dispatchEvent(new Event('input'));`);
+await evaluate(`globalThis.firstRow=document.querySelector('#credential-rows [data-credential]');firstRow.querySelector('button').click();document.querySelector('#credential-form').elements.name.value='Unsaved name';document.querySelector('#credential-form').dispatchEvent(new Event('input'));`);
 await evaluate(`refreshAccess()`);
-assert.equal(await evaluate(`document.querySelector('#credential-list [data-credential]')===firstRow`),true);
+assert.equal(await evaluate(`document.querySelector('#credential-rows [data-credential]')===firstRow`),true);
 assert.equal(await evaluate(`document.querySelector('#credential-form').elements.name.value`),'Unsaved name');
 await evaluate(`credentialDirty=false;showTab('history');refreshHistory()`);
-await until(`document.querySelectorAll('#persistent-history .event-block').length===8`);
-assert.match(await evaluate(`document.querySelector('#persistent-history').textContent`),/MQTT queued \(unconfirmed\)/);
+await until(`document.querySelectorAll('#persistent-history tbody tr').length===8`);
+assert.match(await evaluate(`document.querySelector('#persistent-history').textContent`),/queued/i);
 await evaluate(`document.querySelector('#tab-history [data-history-next]').click()`);
 await until(`document.querySelector('#persistent-history').textContent.includes('At event 8')`);
 assert.equal(await evaluate(`document.querySelector('#tab-history [data-history-prev]').disabled`),false);
@@ -93,12 +93,27 @@ assert.equal((await posts()).length,before);
 await evaluate(`[...document.querySelectorAll('#output-rows tr')][1].querySelectorAll('button')[1].click()`);
 await until(`accessSnapshot.outputs.length===1&&document.querySelectorAll('#output-rows tr').length===1`);
 assert.deepEqual((await posts()).findLast(p=>p.path==='/api/access').data,{op:'delete_output',revision:post.data.revision+2,name:'Buzzer'});
+// The same eligibility calculation drives the GPIO list and Add output.
+assert.equal(await evaluate(`(()=>{const available=accessSnapshot.available_gpio;
+ accessSnapshot.available_gpio=[3];renderOutputs();
+ const blocked=document.querySelector('#output-new').disabled;
+ accessSnapshot.available_gpio=available;renderOutputs();
+ return blocked&&!document.querySelector('#output-new').disabled;})()`),true);
 // Actions: compact table, row-level Test with inline confirmation and feedback.
 await evaluate(`showTab('actions');openAction(null);document.querySelector('#action-form').elements.name.value='Disabled test action';document.querySelector('#action-form').elements.enabled.checked=false;document.querySelector('#action-form').requestSubmit()`);
 await until(`accessSnapshot.actions.some(action=>action.name==='Disabled test action')&&document.querySelectorAll('#action-rows tr:not(.feedback-row)').length===3`);
 assert.equal((await posts()).findLast(p=>p.path==='/api/access'&&p.data.op==='action').data.enabled,false);
 assert.equal(await evaluate(`document.querySelector('[data-action-test="3"]').disabled`),true);
 assert.match(await evaluate(`document.querySelector('#action-rows tr').textContent`),/Open gate.*Pulse.*Gate relay.*1000 ms/);
+// No request is sent for disabled, missing or stale output targets, even after the first Test click.
+before=(await posts()).length;
+assert.deepEqual(await evaluate(`(()=>{const state=outputStatusSnapshot,target=accessSnapshot.outputs[0],button=document.querySelector('[data-action-test="1"]');
+ button.click();target.enabled=false;paintOutputStates();button.click();
+ const disabled=button.disabled&&button.textContent==='Test';target.enabled=true;
+ renderOutputStatus({...state,outputs:[]});const missing=button.disabled;
+ renderOutputStatus(state);invalidateOutputReport();const stale=button.disabled&&document.querySelector('#action-rows [data-live-state]').textContent==='Unknown';
+ renderOutputStatus(state);return [disabled,missing,stale,!button.disabled];})()`),[true,true,true,true]);
+assert.equal((await posts()).length,before);
 before=(await posts()).length;
 await evaluate(`document.querySelector('[data-action-test="1"]').click()`);
 assert.equal(await evaluate(`document.querySelector('[data-action-test="1"]').textContent`),'Run now');

@@ -75,7 +75,7 @@
     :root[data-active-tab="actions"] nav button[data-tab="actions"],
     :root[data-active-tab="system"] nav button[data-tab="system"] { color: var(--primary); border-bottom-color: var(--primary); font-weight: 600; }
     nav button:hover:not(.active) { background: var(--nav-hover-bg); color: var(--nav-hover-text); }
-    .tab { display: none; padding: 1.25rem; max-width: 560px; margin: 0 auto; }
+    .tab { display: none; padding: 1.25rem; max-width: 920px; margin: 0 auto; }
     .tab.active { display: block; }
     :root[data-active-tab="ble"] #tab-ble,
     :root[data-active-tab="keypad"] #tab-keypad,
@@ -128,14 +128,50 @@
     }
 
 :root[data-active-tab="history"] #tab-history{display:block}:root[data-active-tab="history"] nav button[data-tab="history"]{color:var(--primary);border-bottom-color:var(--primary);font-weight:600}
-header h1{min-width:0;line-height:1.3;overflow-wrap:break-word}header svg{flex-shrink:0}[hidden]{display:none!important}.btn,input:not([type=checkbox]):not([type=radio]),select{min-height:44px}input[type=email]{width:100%;padding:.6rem;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--text);margin-bottom:.75rem}input,select{font-size:16px!important}.check{display:flex;align-items:center;gap:.5rem;margin:.75rem 0}.check input{width:auto;margin:0}.check label{margin:0}p{line-height:1.5;font-size:.88rem;margin-bottom:.75rem}.error{color:var(--danger)}.notice{color:var(--text-muted)}.scan-item{width:100%;background:var(--surface);color:var(--text);border:0;border-bottom:1px solid var(--border);text-align:left;gap:.75rem;min-height:48px}.scan-ssid{overflow-wrap:anywhere;min-width:0}.scan-rssi{white-space:nowrap}.device-choice{display:flex;align-items:center;gap:.75rem;border:1px solid var(--border);padding:1rem;border-radius:8px;margin-bottom:.6rem;cursor:pointer}.device-choice:has(input:checked){border-color:var(--primary);background:var(--scan-hover)}.device-choice strong{display:block;overflow-wrap:anywhere}.device-choice input{flex:none}.steps{display:flex;list-style:none;gap:.35rem;padding:0;margin-bottom:1.25rem;font-size:.75rem}.steps li{flex:1;padding:.6rem .3rem;text-align:center;border-bottom:3px solid var(--border);color:var(--text-muted)}.steps li.current{border-color:var(--primary);color:var(--text);font-weight:700}.progress-list{padding-left:1.4rem;font-size:.88rem;line-height:1.9}.progress-list .complete{color:#15803d}.progress-list .current{font-weight:700}.event-block strong{display:block}.event-block small{display:block;margin-top:.2rem;overflow-wrap:anywhere}.card h3{font-size:1rem;margin-bottom:.75rem}.section-footer{max-width:560px;margin:0 auto;padding:0 1.25rem 1.5rem;color:var(--text-soft);font-size:.75rem}.card p:last-child{margin-bottom:0}nav{overflow-x:auto}nav button{white-space:nowrap}#auth-message{font-size:.85rem;margin:.75rem 0}#auth-message[data-state=error]{color:var(--danger)}#auth-message:empty{display:none}
+header h1{min-width:0;line-height:1.3;overflow-wrap:break-word}header svg{flex-shrink:0}[hidden]{display:none!important}.btn,input:not([type=checkbox]):not([type=radio]),select{min-height:44px}input[type=email]{width:100%;padding:.6rem;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--text);margin-bottom:.75rem}input,select{font-size:16px!important}.check{display:flex;align-items:center;gap:.5rem;margin:.75rem 0}.check input{width:auto;margin:0}.check label{margin:0}p{line-height:1.5;font-size:.88rem;margin-bottom:.75rem}.error{color:var(--danger)}.notice{color:var(--text-muted)}.scan-item{width:100%;background:var(--surface);color:var(--text);border:0;border-bottom:1px solid var(--border);text-align:left;gap:.75rem;min-height:48px}.scan-ssid{overflow-wrap:anywhere;min-width:0}.scan-rssi{white-space:nowrap}.device-choice{display:flex;align-items:center;gap:.75rem;border:1px solid var(--border);padding:1rem;border-radius:8px;margin-bottom:.6rem;cursor:pointer}.device-choice:has(input:checked){border-color:var(--primary);background:var(--scan-hover)}.device-choice strong{display:block;overflow-wrap:anywhere}.device-choice input{flex:none}.steps{display:flex;list-style:none;gap:.35rem;padding:0;margin-bottom:1.25rem;font-size:.75rem}.steps li{min-width:0;flex:1;padding:.6rem .3rem;text-align:center;border-bottom:3px solid var(--border);color:var(--text-muted)}.steps li.current{border-color:var(--primary);color:var(--text);font-weight:700}.progress-list{padding-left:1.4rem;font-size:.88rem;line-height:1.9}.progress-list .complete{color:#15803d}.progress-list .current{font-weight:700}.event-block strong{display:block}.event-block small{display:block;margin-top:.2rem;overflow-wrap:anywhere}.card h3{font-size:1rem;margin-bottom:.75rem}.section-footer{max-width:920px;margin:0 auto;padding:0 1.25rem 1.5rem;color:var(--text-soft);font-size:.75rem}.card p:last-child{margin-bottom:0}nav{overflow-x:auto}nav button{white-space:nowrap}#auth-message{font-size:.85rem;margin:.75rem 0}#auth-message[data-state=error]{color:var(--danger)}#auth-message:empty{display:none}
 .section-heading{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin-bottom:1rem}.section-heading h2{margin:0}.keypad-card{padding:1rem;border:1px solid var(--border);border-radius:8px;margin:.75rem 0}.keypad-card h3{margin-bottom:.3rem}.keypad-card .row{margin-top:1rem}.keypad-card small{display:block;overflow-wrap:anywhere}fieldset{border:0;padding:0;margin:1rem 0}legend{font-weight:600;margin-bottom:.5rem}.inline-notice{padding:.8rem;border-left:3px solid var(--primary);background:var(--scan-hover)}.credential-row{display:block;text-align:left;width:100%;padding:1rem;margin:.6rem 0;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);cursor:pointer}.credential-row strong,.credential-row small{display:block;overflow-wrap:anywhere}.credential-row.detected{border-color:var(--primary);box-shadow:0 0 0 2px var(--primary)}.detected-badge{display:block;color:var(--primary);font-weight:700;margin-top:.3rem}.spinner{display:inline-block;width:1.5rem;height:1.5rem;border:3px solid var(--border);border-top-color:var(--primary);border-radius:50%;animation:spin 1s linear infinite;margin-bottom:1rem}@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.spinner{animation:none}}nav{overflow-x:auto}nav button{min-width:72px;flex-shrink:0}.tab form:not(#wifi):not(#admin):not(#ap):not(#account-login){margin-top:1rem}.tab input:not([type=checkbox]):not([type=radio]){width:100%}
-.tab.wide{max-width:920px}.muted{color:var(--text-soft)}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.82rem}.inline-notice.warn{border-left-color:#f59e0b;background:var(--warning-bg);color:var(--warning-text)}
+.muted{color:var(--text-soft)}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.82rem}.inline-notice.warn{border-left-color:#f59e0b;background:var(--warning-bg);color:var(--warning-text)}
+.keypad-overview-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem}.keypad-card{min-width:0;display:flex;flex-direction:column;gap:.75rem;margin:0}.keypad-summary{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:.4rem .75rem}.keypad-summary-main{min-width:0}.keypad-summary h3{font-size:1.02rem;margin:0 0 .2rem;overflow-wrap:anywhere}.keypad-summary-meta{display:flex;flex-wrap:wrap;gap:.25rem .65rem}.keypad-summary-meta small{overflow-wrap:anywhere}.keypad-summary-badges{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.35rem}.keypad-card-actions{display:flex;gap:.5rem;margin-top:auto}.keypad-card-feedback{margin:0}.keypad-detail-badges{justify-content:flex-start;margin:.35rem 0}.keypad-detail-summary{display:flex;flex-direction:column;gap:.3rem}@media(max-width:640px){.keypad-overview-grid{grid-template-columns:1fr}.keypad-summary{grid-template-columns:1fr}.keypad-summary-badges{justify-content:flex-start}.keypad-card-actions .btn{flex:1}}
+.keypad-management{margin-top:1rem;border-top:1px solid var(--border);padding-top:.75rem}.keypad-management summary{cursor:pointer;color:var(--text-muted);font-size:.82rem}.keypad-management .row{margin-top:.75rem}.credential-table .credential-identity strong,.credential-table .credential-identity small{display:block}.credential-table .credential-identity small{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.credential-table .detected-badge:empty{display:none}.credential-table tr.detected td{background:var(--scan-hover)}.credential-table tr.detected td:first-child{box-shadow:inset 3px 0 var(--primary)}
 .data-table{width:100%;border-collapse:collapse;font-size:.88rem;margin-bottom:.75rem}.data-table th{text-align:left;font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text-soft);padding:.45rem .5rem;border-bottom:1px solid var(--border-strong);white-space:nowrap}.data-table td{padding:.5rem;border-bottom:1px solid var(--border);vertical-align:middle;overflow-wrap:anywhere}.data-table tbody tr:last-child td{border-bottom:0}.data-table td.primary strong{display:block}.data-table td.primary small{display:block}.data-table .controls{text-align:right;white-space:nowrap}.data-table .controls .btn+.btn{margin-left:.3rem}.data-table .feedback-row td{padding:0 .5rem .55rem;border-bottom:1px solid var(--border);font-size:.8rem;color:var(--text-muted)}.data-table tr:has(+.feedback-row:not([hidden])) td{border-bottom:0}
 .btn.btn-sm{min-height:34px;padding:.3rem .75rem;font-size:.8rem}.btn:disabled{opacity:.45;cursor:not-allowed}.feedback.ok{color:#15803d}.feedback.err{color:var(--danger)}:root[data-theme=dark] .feedback.ok{color:#86efac}
 .badge{display:inline-block;min-width:3.2rem;text-align:center;padding:.15rem .55rem;border-radius:999px;font-size:.74rem;font-weight:700;letter-spacing:.02em;white-space:nowrap;background:var(--btn-secondary-bg);color:var(--btn-secondary-text)}.badge.on{background:#dcfce7;color:#166534}.badge.pulse{background:#fef3c7;color:#92400e}.badge.fault{background:#fee2e2;color:#991b1b}.badge.disabled{background:transparent;border:1px solid var(--border-strong);color:var(--text-soft);font-weight:600}:root[data-theme=dark] .badge.on{background:#14532d;color:#bbf7d0}:root[data-theme=dark] .badge.pulse{background:#78350f;color:#fde68a}:root[data-theme=dark] .badge.fault{background:#7f1d1d;color:#fecaca}
 .subnav{display:flex;flex-wrap:wrap;gap:.4rem;margin-bottom:1rem}.subnav a{padding:.35rem .75rem;border-radius:999px;background:var(--surface);box-shadow:var(--shadow);color:var(--text-muted);text-decoration:none;font-size:.8rem}.subnav a:hover{color:var(--primary)}#tab-system>section,#tab-system>div>section{scroll-margin-top:1rem}a{color:var(--primary)}.section-footer{text-align:center}
+#tab-system{max-width:920px}#sys-wifi,#sys-backup{margin-bottom:1rem;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}#sys-wifi .card,#sys-backup .card{min-width:0;margin-bottom:0}#sys-mqtt form,#sys-auth form,#sys-firmware form{max-width:640px}#tab-system .row{align-items:center}
 @media(max-width:640px){.data-table thead{display:none}.data-table,.data-table tbody{display:block}.data-table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.35rem .75rem;padding:.7rem 0;border-bottom:1px solid var(--border)}.data-table tbody tr:last-child{border-bottom:0}.data-table td{padding:0;border:0}.data-table td[data-label]:not(.primary)::before{content:attr(data-label);display:block;font-size:.66rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text-soft);margin-bottom:.1rem;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}.data-table td.primary,.data-table td.controls{grid-column:1/-1}.data-table td.controls{text-align:left;display:flex;gap:.4rem}.data-table td.controls .btn{flex:1;min-height:40px}.data-table .controls .btn+.btn{margin-left:0}.data-table tr.feedback-row{display:block;padding:0 0 .7rem;margin-top:-.35rem}.data-table .feedback-row td{padding:0;border:0}.data-table tr:has(+.feedback-row:not([hidden])){border-bottom:0}}
+@media(max-width:720px){#sys-wifi,#sys-backup{grid-template-columns:1fr;gap:0}#sys-wifi .card,#sys-backup .card{margin-bottom:1rem}}
+
+/* Keep navigation and operational pages on the same content grid. */
+header, #status-bar, nav { padding-inline: max(1.25rem, calc((100% - 880px) / 2)); }
+header { min-height: 52px; }
+nav button { min-width: 0; min-height: 44px; }
+.card h2 { color: var(--text); font-size: 1.08rem; text-transform: none; letter-spacing: normal; }
+:root { --text-soft: #606975; --danger: #bb3434; --focus: #285ec1; }
+:root[data-theme=dark] { --text-soft: #afbaca; --danger: #f99b9b; --focus: #9bc9ff; }
+:root[data-theme=dark] .btn-danger { color: #221016; }
+:focus-visible { outline: 3px solid var(--focus) !important; outline-offset: 2px; }
+#device-summary > small { display: block; margin-top: .25rem; }
+.history-settings { margin-block: .5rem 1rem; }
+.history-settings summary { cursor: pointer; font-size: .88rem; }
+.history-settings[open] summary { margin-bottom: .8rem; }
+#history-retention, #ui-theme-mode { max-width: 18rem; }
+#association-back, #keypad-back { margin-bottom: .75rem; }
+#output-form, #action-form, #account-login { max-width: 36rem; }
+.history-table .badge { white-space: normal; }
+.history-table details { font-size: .78rem; color: var(--text-muted); }
+.data-table .feedback-row td { white-space: normal; overflow-wrap: anywhere; }
+[role=status]:empty { margin: 0; }
+#action-rows [data-action-test] { min-width: 5.2rem; }
+@media (max-width:640px) {
+  header, #status-bar { padding-inline: 1rem; }
+  nav { padding-inline: .25rem; }
+  nav button { padding-inline: .2rem; font-size: .82rem; }
+  .tab { padding: .75rem; }
+  .card { padding: 1rem; }
+  .section-heading { gap: .5rem; }
+  .data-table td { min-width: 0; }
+}
+@media (prefers-reduced-motion:reduce) { * { scroll-behavior: auto !important; } }
 </style><script>try{const mode=localStorage.getItem('skac-ui-theme')||'system';const dark=matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.dataset.theme=mode==='system'?(dark?'dark':'light'):mode;document.documentElement.style.colorScheme=document.documentElement.dataset.theme;const tab=location.hash.slice(1).split('/')[0];const legacy={wifi:'system',mqtt:'system',hardware:'system'};document.documentElement.dataset.activeTab=legacy[tab]||(['ble','outputs','actions','history','system','keypad','associate'].includes(tab)?tab:'ble');}catch{}</script></head><body>
 <header>
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>
@@ -149,35 +185,36 @@ header h1{min-width:0;line-height:1.3;overflow-wrap:break-word}header svg{flex-s
 <div id="tab-ble" class="tab"><section class="card"><div class="section-heading"><h2>Keypads</h2><button class="btn btn-primary" id="add-keypad" type="button">Add keypad</button></div><p id="keypad-state" role="status">Loading your keypads…</p><div id="registered-keypads"></div></section></div>
 <div id="tab-associate" class="tab"><button class="btn btn-secondary" id="association-back" type="button">← Keypads</button>
 <section id="wizard" class="card" hidden><h2>Associate a Keypad Touch</h2><ol class="steps" aria-label="Association steps"><li data-step="1">1 · Account</li><li data-step="2">2 · Keypad</li><li data-step="3">3 · Associate</li><li data-step="4">4 · Test</li></ol>
-<div id="wizard-account"><div id="account-busy" role="status" aria-live="polite" hidden><span class="spinner" aria-hidden="true"></span><h3>Connecting to your SwitchBot account…</h3><p>Keep this page open while your account and devices are loaded.</p></div><div id="account-form"><h3>Connect your SwitchBot account</h3><p>Use the account that already contains your Keypad Touch. Your account is used for keypad association.</p><form id="account-login"><label for="account-email">Email</label><input id="account-email" name="email" type="email" maxlength="128" autocomplete="section-switchbot username" required><label for="account-password">Password</label><input id="account-password" name="password" type="password" maxlength="128" autocomplete="section-switchbot current-password" required><label class="check"><input type="checkbox" data-show="account-login">Show password</label><button class="btn btn-primary" id="account-login-button">Continue</button></form><p class="notice" style="margin-top:1rem">Account passwords are not saved. Use a trusted local network: this HTTP page does not encrypt entered data.</p></div></div>
-<div id="wizard-select" hidden><h3>Choose your keypad</h3><p>Wake your Keypad Touch and keep it nearby. Your devices are shown using their SwitchBot names.</p><button class="btn btn-secondary" id="scan-keypads" type="button">Search again</button><div id="keypad-devices" style="margin-top:1rem" role="group" aria-label="Your nearby keypads"></div><p id="selected-name" class="current-val" hidden></p><p><small>Association changes the selected keypad’s configured lock target.</small></p><div class="row"><button class="btn btn-primary" id="pair-button" type="button" disabled>Associate this keypad</button><button class="btn btn-secondary" id="account-back" type="button">Change account</button></div></div>
+<div id="wizard-account"><div id="account-busy" role="status" aria-live="polite" hidden><span class="spinner" aria-hidden="true"></span><h3>Connecting to your SwitchBot account…</h3><p>Keep this page open while your account and devices are loaded.</p></div><div id="account-form"><h3>Connect your SwitchBot account</h3><p>Sign in with the account that contains your keypad.</p><form id="account-login"><label for="account-email">Email</label><input id="account-email" name="email" type="email" maxlength="128" autocomplete="section-switchbot username" required><label for="account-password">Password</label><input id="account-password" name="password" type="password" maxlength="128" autocomplete="section-switchbot current-password" required><label class="check"><input type="checkbox" data-show="account-login">Show password</label><button class="btn btn-primary" id="account-login-button">Continue</button></form><p class="notice" style="margin-top:1rem">Use a trusted network. This HTTP connection does not encrypt your password.</p></div></div>
+<div id="wizard-select" hidden><h3>Choose your keypad</h3><p>Wake your Keypad Touch and keep it nearby. Select the keypad that appears in your SwitchBot account. Associating it changes that keypad’s configured Lock target.</p><button class="btn btn-secondary" id="scan-keypads" type="button">Search again</button><div id="keypad-devices" style="margin-top:1rem" role="group" aria-label="Your nearby keypads"></div><p id="selected-name" class="current-val" hidden></p><p><small>Associating changes the selected keypad’s configured Lock target.</small></p><div class="row"><button class="btn btn-primary" id="pair-button" type="button" disabled>Associate this keypad</button><button class="btn btn-secondary" id="account-back" type="button">Change account</button></div></div>
 <div id="wizard-progress" hidden><h3 id="association-title">Associating your keypad</h3><ol class="progress-list" id="pair-progress"><li>Connect to keypad</li><li>Discover services</li><li>Open setup session</li><li>Prepare association</li><li>Transfer shared key</li><li>Assign controller</li><li>Finish configuration</li></ol><button class="btn btn-secondary" id="pair-retry" type="button" hidden>Back to device selection</button></div>
-<div id="wizard-test" hidden><h3 id="test-title">Test a credential</h3><p id="test-description">Present an existing authorized test credential. Its method and identifier will appear below. Configuration delivery alone is not proof of successful association.</p><div id="latest-event" class="current-val">Waiting for a keypad event…</div><button class="btn btn-primary" id="wizard-done" type="button" hidden>Finish</button></div>
+<div id="wizard-test" hidden><h3 id="test-title">Test a credential</h3><p id="test-description">Present an existing authorized test credential. Its method and identifier will appear below. Use the keypad to confirm the association.</p><div id="latest-event" class="current-val">Waiting for a keypad event…</div><button class="btn btn-primary" id="wizard-done" type="button" hidden>Finish</button></div>
 <p id="pair-status" role="status" aria-live="polite" style="margin-top:1rem"></p><button id="wizard-cancel" type="button" class="btn btn-secondary">Cancel setup</button></section></div>
-<div id="tab-keypad" class="tab"><button class="btn btn-secondary" id="keypad-back" type="button">← Keypads</button><section class="card"><h2 id="device-title">Keypad</h2><div id="device-summary"></div><button class="btn btn-danger" id="keypad-revoke" type="button">Revoke all local access</button><button class="btn btn-danger" id="keypad-remove" type="button">Remove keypad</button><p id="keypad-remove-status" role="status"></p></section>
-<section class="card"><h2>Credentials &amp; actions</h2><p>Present a fingerprint, PIN or NFC credential, or press Lock. Its entry lights up for 8 seconds so you can identify and configure it. New credentials do not activate actions.</p><p id="access-capacity"></p><div id="credential-list"></div><p id="credential-feedback" role="status"></p></section><section class="card"><h2>Access history</h2><p>Stored decisions for this keypad. Labels reflect the event time. Recent entries are saved in batches; an abrupt power loss can lose the last batch.</p><p id="device-history-message" role="status"></p><div id="device-history"></div><div class="row"><button class="btn btn-secondary" data-history-prev type="button" disabled>Newer</button><button class="btn btn-secondary" data-history-next type="button" disabled>Older</button></div></section>
-<section id="credential-editor" class="card" hidden><h2 id="credential-title">Configure credential</h2><form id="credential-form"><label for="credential-name">Name</label><input type="text" id="credential-name" name="name" maxlength="47" required placeholder="For example: Roberto — fingerprint"><p>Device references can be reused after physical deletion or re-enrollment. Revoke old mappings before changing credentials on the keypad, then identify and authorize them again.</p><p id="enhanced-warning" class="inline-notice" hidden><strong>Enhanced fingerprints</strong><br>One finger can produce two IDs. Detect both IDs and assign them to the same action or actions.</p><label class="check"><input name="enabled" type="checkbox">Allow the selected actions</label><fieldset><legend>Actions</legend><div id="credential-actions"></div></fieldset><p><a href="#actions">Configure shared actions</a></p><div class="row"><button class="btn btn-primary">Save credential &amp; actions</button><button class="btn btn-secondary" id="credential-cancel" type="button">Cancel</button><button class="btn btn-danger" id="credential-delete" type="button">Delete local mapping</button></div><p id="credential-save" role="status" aria-live="polite"></p></form></section></div>
-<div id="tab-outputs" class="tab wide"><section class="card"><div class="section-heading"><h2>Outputs</h2><button class="btn btn-primary" id="output-new" type="button">Add output</button></div><p id="output-board-note" class="inline-notice" hidden>No board template yet. <a href="#system/hardware">Set up the board in System</a> before adding outputs.</p><p id="output-health" class="inline-notice warn" role="status" hidden></p><table class="data-table" id="output-table" hidden><thead><tr><th>Name</th><th>GPIO</th><th>Polarity</th><th>Logical</th><th>Electrical</th><th><span class="sr-only">Controls</span></th></tr></thead><tbody id="output-rows"></tbody></table><p id="output-empty" class="muted" hidden>No outputs yet. Add each relay, lock or buzzer wired to this controller.</p><p id="output-message" role="status"></p><small id="output-live">Live commanded state. Physical feedback is not measured.</small></section>
+<div id="tab-keypad" class="tab"><button class="btn btn-secondary" id="keypad-back" type="button">← Keypads</button><section class="card"><h2 id="device-title">Keypad</h2><div id="device-summary"></div><details class="keypad-management"><summary>Keypad access management</summary><div class="row"><button class="btn btn-secondary" id="keypad-revoke" type="button">Revoke local access</button><button class="btn btn-danger" id="keypad-remove" type="button">Remove keypad</button></div><p id="keypad-remove-status" role="status"></p></details></section>
+<section class="card"><h2>Credentials &amp; actions</h2><p>Use a credential or press Lock to highlight its row for eight seconds.</p><p id="access-capacity"></p><table class="data-table credential-table" id="credential-table" hidden><thead><tr><th>Credential</th><th>Actions</th><th>State</th><th>Last detected</th><th><span class="sr-only">Controls</span></th></tr></thead><tbody id="credential-rows"></tbody></table><p id="credential-empty" class="muted" hidden></p><p id="credential-feedback" role="status"></p></section><section id="credential-editor" class="card" hidden><h2 id="credential-title">Configure credential</h2><form id="credential-form"><label for="credential-name">Name</label><input type="text" id="credential-name" name="name" maxlength="47" required placeholder="For example: Roberto — fingerprint"><p>Device references can be reused after physical deletion or re-enrollment. Revoke old mappings before changing credentials on the keypad, then identify and authorize them again.</p><p id="enhanced-warning" class="inline-notice" hidden><strong>Enhanced fingerprints</strong><br>One finger can produce two IDs. Detect both IDs and assign them to the same action or actions.</p><label class="check"><input name="enabled" type="checkbox">Allow the selected actions</label><fieldset><legend>Actions</legend><div id="credential-actions"></div></fieldset><p><a href="#actions">Configure shared actions</a></p><div class="row"><button class="btn btn-primary">Save credential &amp; actions</button><button class="btn btn-secondary" id="credential-cancel" type="button">Cancel</button><button class="btn btn-danger" id="credential-delete" type="button">Delete local mapping</button></div><p id="credential-save" role="status" aria-live="polite"></p></form></section>
+<section class="card"><h2>Access history</h2><p id="device-history-message" role="status"></p><div id="device-history"></div><div class="row"><button class="btn btn-secondary" data-history-prev type="button" disabled>Newer</button><button class="btn btn-secondary" data-history-next type="button" disabled>Older</button></div></section>
+</div>
+<div id="tab-outputs" class="tab"><section class="card"><div class="section-heading"><h2>Outputs</h2><button class="btn btn-primary" id="output-new" type="button" disabled>Add output</button></div><p id="output-board-note" class="inline-notice" hidden>No board template yet. <a href="#system/hardware">Set up the board in System</a> before adding outputs.</p><p id="output-limit" class="muted" role="status"></p><p id="output-health" class="inline-notice warn" role="status" hidden></p><table class="data-table" id="output-table" hidden><thead><tr><th>Name</th><th>GPIO</th><th>Polarity</th><th>Logical</th><th>Electrical</th><th><span class="sr-only">Controls</span></th></tr></thead><tbody id="output-rows"></tbody></table><p id="output-empty" class="muted" hidden>No outputs yet. Add a connected relay, lock or buzzer.</p><p id="output-message" role="status"></p><small id="output-live">Waiting for output status…</small></section>
 <section class="card" id="output-editor" hidden><h2 id="output-title">New output</h2><form id="output-form"><label for="output-name">Name</label><input type="text" id="output-name" name="name" maxlength="31" required placeholder="For example: Gate relay"><label for="output-gpio">GPIO</label><select id="output-gpio" name="gpio" required></select><label for="output-polarity">Polarity</label><select id="output-polarity" name="active_low"><option value="false">Active high · ON drives HIGH</option><option value="true">Active low · ON drives LOW</option></select><label class="check"><input name="enabled" type="checkbox" checked>Enabled</label><div class="row"><button class="btn btn-primary">Save output</button><button class="btn btn-secondary" id="output-cancel" type="button">Cancel</button></div><p id="output-save" role="status" aria-live="polite"></p></form></section></div>
-<div id="tab-actions" class="tab wide"><section class="card"><div class="section-heading"><h2>Actions</h2><button class="btn btn-primary" id="action-new" type="button">Add action</button></div><table class="data-table" id="action-table" hidden><thead><tr><th>Name</th><th>Type</th><th>Target</th><th>Parameters</th><th>Output state</th><th><span class="sr-only">Controls</span></th></tr></thead><tbody id="action-rows"></tbody></table><p id="action-empty" class="muted" hidden>No actions yet. Add one, then assign it to credentials on each keypad page.</p><p id="action-message" role="status"></p></section>
-<section class="card" id="action-editor" hidden><h2 id="action-title">New action</h2><form id="action-form"><label class="check"><input type="checkbox" name="enabled" checked>Enable action</label><label for="action-name">Name</label><input type="text" id="action-name" name="name" maxlength="47" required><label for="action-kind">Action type</label><select id="action-kind" name="kind"><option value="pulse">GPIO Pulse</option><option value="on">GPIO ON</option><option value="off">GPIO OFF</option><option value="toggle">GPIO Toggle</option><option value="mqtt">MQTT publish</option></select><div id="action-output-fields"><label for="action-output">Output</label><select id="action-output" name="output"></select><div id="action-pulse-fields"><label for="action-duration">Pulse duration (milliseconds)</label><input id="action-duration" name="pulse_ms" type="number" min="1" max="60000" value="1000"></div><small>Pulse restarts its timer. ON, OFF and Toggle cancel an earlier pulse. Output polarity is applied automatically.</small></div><div id="action-mqtt-fields" hidden><label for="action-topic">MQTT topic</label><input type="text" id="action-topic" name="topic" maxlength="63"><label for="action-payload">Payload</label><input type="text" id="action-payload" name="payload" maxlength="95"><small>Use nonsecret notification data. No PIN values, keys or passwords.</small></div><div class="row"><button class="btn btn-primary">Save action</button><button class="btn btn-secondary" id="action-cancel" type="button">Cancel</button></div><p id="action-save" role="status" aria-live="polite"></p><small>Changes apply to every credential using this action.</small></form></section></div>
-<div id="tab-history" class="tab"><section class="card"><h2>Access history</h2><p id="history-status" role="status"></p><label for="history-retention">Retention (decisions)</label><select id="history-retention"><option>32</option><option>64</option><option>128</option></select><div class="row"><button class="btn btn-secondary" id="history-export" type="button">Export access history</button><button class="btn btn-danger" id="history-clear" type="button">Clear access history</button></div><p id="history-message" role="status"></p><div id="persistent-history"></div><div class="row"><button class="btn btn-secondary" data-history-prev type="button" disabled>Newer</button><button class="btn btn-secondary" data-history-next type="button" disabled>Older</button></div></section><section class="card"><h2>Recent keypad activity</h2><p>Latest 12 diagnostic events. Times are device uptime; records clear on reboot.</p><div id="keypad-events">No events yet.</div></section></div>
-<div id="tab-system" class="tab"><div class="subnav" role="navigation" aria-label="System sections"><a href="#system/hardware">Hardware</a><a href="#system/wifi">Wi-Fi</a><a href="#system/mqtt">MQTT</a><a href="#system/auth">Authentication</a><a href="#system/backup">Backup</a><a href="#system/firmware">Firmware</a><a href="#system/diagnostics">Diagnostics</a></div><section id="sys-hardware" class="card"><h2>Hardware · board template</h2><p id="hardware-summary" role="status">Loading…</p><p id="hardware-roles" class="muted"></p><p>Describes how the board is built: chip, exposed and reserved GPIO, built-in LED and button. Devices you connect are configured on the <a href="#outputs">Outputs</a> page.</p><label for="template-text">Template JSON</label><textarea id="template-text" rows="10" spellcheck="false" maxlength="4096" style="width:100%;box-sizing:border-box;font-family:monospace" placeholder='{"schema":4,"target":"esp32c3","name":"My board","gpio":[],"reserved_gpio":[],"led":null,"button":null}'></textarea><div class="row"><button class="btn btn-secondary" id="template-current" type="button">Load current configuration</button><button class="btn btn-secondary" id="template-copy" type="button">Copy text</button><button class="btn btn-primary" id="template-apply" type="button">Apply template</button><button class="btn btn-danger" id="template-delete" type="button">Remove template</button></div><p id="template-message" role="status"></p></section>
+<div id="tab-actions" class="tab"><section class="card"><div class="section-heading"><h2>Actions</h2><button class="btn btn-primary" id="action-new" type="button" disabled>Add action</button></div><table class="data-table" id="action-table" hidden><thead><tr><th>Name</th><th>Type</th><th>Target</th><th>Parameters</th><th>Output state</th><th><span class="sr-only">Controls</span></th></tr></thead><tbody id="action-rows"></tbody></table><p id="action-empty" class="muted" hidden>Add an action to assign it to a keypad credential.</p><p id="action-message" role="status"></p></section>
+<section class="card" id="action-editor" hidden><h2 id="action-title">New action</h2><form id="action-form"><label class="check"><input type="checkbox" name="enabled" checked>Enable action</label><label for="action-name">Name</label><input type="text" id="action-name" name="name" maxlength="47" required><label for="action-kind">Action type</label><select id="action-kind" name="kind"><option value="pulse">GPIO Pulse</option><option value="on">GPIO ON</option><option value="off">GPIO OFF</option><option value="toggle">GPIO Toggle</option><option value="mqtt">MQTT publish</option></select><div id="action-output-fields"><label for="action-output">Output</label><select id="action-output" name="output"></select><div id="action-pulse-fields"><label for="action-duration">Pulse duration (milliseconds)</label><input id="action-duration" name="pulse_ms" type="number" min="1" max="60000" value="1000"></div><small>Pulse restarts the timer. ON, OFF and Toggle end an active pulse.</small></div><div id="action-mqtt-fields" hidden><label for="action-topic">MQTT topic</label><input type="text" id="action-topic" name="topic" maxlength="63"><label for="action-payload">Payload</label><input type="text" id="action-payload" name="payload" maxlength="95"><small>Use nonsecret notification data. No PIN values, keys or passwords.</small></div><div class="row"><button class="btn btn-primary">Save action</button><button class="btn btn-secondary" id="action-cancel" type="button">Cancel</button></div><p id="action-save" role="status" aria-live="polite"></p><small>Changes affect all assigned credentials.</small></form></section></div>
+<div id="tab-history" class="tab"><section class="card"><h2>Access history</h2><p id="history-status" role="status"></p><details class="history-settings"><summary>History settings and export</summary><label for="history-retention">Decisions to keep</label><select id="history-retention"><option>32</option><option>64</option><option>128</option></select><div class="row"><button class="btn btn-secondary" id="history-export" type="button">Export access history</button><button class="btn btn-danger" id="history-clear" type="button">Clear access history</button></div></details><p id="history-message" role="status"></p><div id="persistent-history"></div><div class="row"><button class="btn btn-secondary" data-history-prev type="button" disabled>Newer</button><button class="btn btn-secondary" data-history-next type="button" disabled>Older</button></div></section><section class="card"><h2>Recent keypad activity</h2><p>Latest 12 diagnostic events. Times are device uptime; records clear on reboot.</p><div id="keypad-events">No events yet.</div></section></div>
+<div id="tab-system" class="tab system-tab"><div class="subnav" role="navigation" aria-label="System sections"><a href="#system/hardware">Hardware</a><a href="#system/wifi">Wi-Fi &amp; AP</a><a href="#system/mqtt">MQTT</a><a href="#system/auth">Authentication</a><a href="#system/backup">Backup</a><a href="#system/firmware">Firmware</a><a href="#system/diagnostics">Diagnostics</a></div><section id="sys-hardware" class="card"><h2>Hardware template</h2><p id="hardware-summary" role="status">Loading…</p><p id="hardware-roles" class="muted"></p><p>Set the board name, chip, available and reserved GPIO, and built-in LED or button. Add connected devices on the <a href="#outputs">Outputs</a> page.</p><label for="template-text">Board template (JSON)</label><textarea id="template-text" rows="10" spellcheck="false" maxlength="4096" style="width:100%;box-sizing:border-box;font-family:monospace" placeholder='{"schema":4,"target":"esp32c3","name":"My board","gpio":[],"reserved_gpio":[],"led":null,"button":null}'></textarea><div class="row"><button class="btn btn-secondary" id="template-current" type="button">Load current template</button><button class="btn btn-secondary" id="template-copy" type="button">Copy text</button><button class="btn btn-primary" id="template-apply" type="button">Apply template</button><button class="btn btn-danger" id="template-delete" type="button">Remove template</button></div><p id="template-message" role="status"></p></section>
 <div id="sys-wifi"><section id="network" class="card"><h2>Wi-Fi network</h2><p id="wifi-current" class="current-val">No saved network</p>
 <form id="wifi"><label for="wifi-ssid">Network name</label><input id="wifi-ssid" name="ssid" type="text" required maxlength="32" autocomplete="off" placeholder="Select a network below or enter a hidden network">
 <label for="wifi-pass">Password</label><input id="wifi-pass" name="password" type="password" maxlength="64" autocomplete="off" placeholder="Leave unchanged to keep the saved password">
 <label class="check"><input type="checkbox" data-show="wifi">Show password</label><label class="check"><input name="open_network" type="checkbox">Open network (no password)</label>
 <div class="row"><button class="btn btn-primary">Connect</button><button id="wifi-scan" type="button" class="btn btn-secondary">Scan networks</button><button id="wifi-clear" type="button" class="btn btn-danger">Clear &amp; disconnect</button></div></form>
 <div id="scan-results" hidden><p style="margin-top:1rem">Available networks <small>— tap to select</small></p><div id="scan-list" class="scan-list"></div></div><div id="toast-wifi" class="toast" role="status" aria-live="polite"></div></section>
-<section id="sys-ap" class="card"><h2>Access point</h2><p>Configuration and recovery access at <strong>192.168.4.1</strong>. Local keypad processing stays active while the AP is running.</p><div class="row" style="margin-bottom:1rem"><button id="ap-start" class="btn btn-secondary" type="button">Start AP</button><button id="ap-stop" class="btn btn-secondary" type="button">Stop AP</button></div>
+<section id="sys-ap" class="card"><h2>Configuration access point</h2><p>Open the controller at <strong>192.168.4.1</strong> while connected to its access point. Keypad processing continues while the AP is on.</p><div class="row" style="margin-bottom:1rem"><button id="ap-start" class="btn btn-secondary" type="button">Start AP</button><button id="ap-stop" class="btn btn-secondary" type="button">Stop AP</button></div>
 <form id="ap"><label class="check"><input name="enabled" type="checkbox">Always on</label><label for="ap-ssid">AP network name</label><input id="ap-ssid" name="ssid" type="text" required maxlength="32"><label for="ap-password">New AP password</label><input id="ap-password" name="password" type="password" minlength="8" maxlength="63" placeholder="Leave blank to keep current"><label for="ap-confirmation">Confirm new AP password</label><input id="ap-confirmation" name="password_confirmation" type="password" maxlength="63"><label class="check"><input type="checkbox" data-show="ap">Show passwords</label><label class="check"><input name="open_network" type="checkbox">Open AP (no password)</label><button class="btn btn-primary">Save AP settings</button></form><div id="toast-ap" class="toast" role="status"></div><small>Changing the AP name or password disconnects clients. Reconnect with the new settings.</small></section></div>
-<section id="sys-mqtt" class="card"><h2>MQTT broker</h2><p id="mqtt-status" role="status">Loading…</p><p id="mqtt-delivery" class="muted" role="status"></p><p>Optional. Local outputs never depend on the broker.</p><form id="mqtt-form"><label class="check"><input name="enabled" type="checkbox">Enable MQTT</label><label for="mqtt-host">Broker hostname or IP</label><input type="text" id="mqtt-host" name="host" maxlength="127"><label for="mqtt-port">Port</label><input id="mqtt-port" name="port" type="number" min="1" max="65535" value="1883"><label for="mqtt-user">Username</label><input type="text" id="mqtt-user" name="username" maxlength="63" autocomplete="off"><label for="mqtt-password">Password</label><input id="mqtt-password" name="password" type="password" maxlength="63" placeholder="Leave blank to keep current password" autocomplete="off"><label class="check"><input type="checkbox" data-show="mqtt-form">Show password</label><label class="check"><input name="tls" type="checkbox">TLS with a trusted server certificate</label><button class="btn btn-primary">Save MQTT settings</button><p id="mqtt-save" role="status"></p></form></section>
-<section id="sys-auth" class="card"><h2>Authentication <span id="auth-state">off</span></h2><p>Off by default. When enabled, configuration requires this login.</p><form id="admin"><label class="check"><input name="enabled" type="checkbox">Enable authentication</label><div id="auth-fields" hidden><label for="admin-user">Username</label><input id="admin-user" type="text" name="username" maxlength="32" autocomplete="section-admin username"><label for="admin-password">New password</label><input id="admin-password" name="password" type="password" maxlength="64" autocomplete="section-admin new-password"><label for="admin-confirmation">Confirm new password</label><input id="admin-confirmation" name="password_confirmation" type="password" maxlength="64" autocomplete="section-admin new-password"><label class="check"><input type="checkbox" data-show="admin">Show passwords</label><small>Leave both password fields blank to keep the existing password.</small></div><p id="auth-message" role="status" aria-live="polite"></p><button class="btn btn-primary">Save authentication settings</button></form></section>
-<div id="sys-backup"><section class="card"><h2>Device settings backup</h2><p>Network, MQTT, administrator and access settings. Passwords and keypad pairing keys are excluded; restore each section after review.</p><div class="row"><button class="btn btn-secondary" id="settings-export" type="button">Export settings</button><label class="btn btn-secondary" for="settings-restore">Review settings file</label><input type="file" id="settings-restore" accept=".json,application/json" hidden></div><p id="settings-message" role="status"></p><div id="settings-review" hidden><h3>Restore device settings</h3><p>Choose one section at a time. Network changes may disconnect this browser. Each section saves independently; unrelated settings and pairing keys are preserved.</p><div id="settings-sections"></div><button class="btn btn-secondary" id="settings-dismiss" type="button">Close restore review</button></div></section><section class="card"><h2>Access configuration</h2><p>Board template, outputs, actions and credential mappings. Passwords, tokens and keypad keys are excluded; names and MQTT payloads are included, so keep the file private. Restore requires the same chip and keypad pairings.</p><div class="row"><button class="btn btn-secondary" id="access-export" type="button">Export access backup (.skac)</button><label class="btn btn-secondary" for="access-import">Restore access configuration</label><input type="file" id="access-import" accept="application/json,.json,.skac,application/octet-stream" hidden></div><div class="row" style="margin-top:.5rem"><button class="btn btn-secondary" id="access-export-json" type="button">Export readable JSON</button><button class="btn btn-danger" id="access-reset" type="button">Reset access settings</button></div><p id="access-config-status" role="status"></p><small>Removes local credential mappings, actions and outputs. Wi-Fi and keypad association are kept.</small></section></div>
-<section id="sys-firmware" class="card"><h2>Firmware &amp; OTA</h2><p id="firmware-info">Loading firmware information…</p><p>Upload the application image for this chip and memory layout. Settings and keypad associations are kept; the controller restarts after the update.</p><form id="firmware-form"><label for="firmware-file">Application firmware (.bin)</label><input type="file" id="firmware-file" accept=".bin,application/octet-stream" required><button class="btn btn-primary">Upload &amp; update</button><progress id="firmware-progress" max="100" value="0" hidden></progress><p id="firmware-status" role="status" aria-live="polite"></p></form></section>
-<section id="sys-diagnostics" class="card"><h2>Diagnostics &amp; console</h2><p>Live controller messages. The last 48 are kept until restart.</p><p id="console-status" role="status">Open this page to connect.</p><pre id="console-lines" style="max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere" aria-label="Diagnostic messages"></pre><div class="row"><button id="console-connect" class="btn btn-secondary" type="button">Connect</button><button id="console-pause" class="btn btn-secondary" type="button">Pause</button></div></section>
+<section id="sys-mqtt" class="card"><h2>MQTT</h2><p id="mqtt-status" role="status">Loading…</p><p id="mqtt-delivery" class="muted" role="status"></p><p>Optional. Keypad decisions and local outputs work without MQTT.</p><form id="mqtt-form"><label class="check"><input name="enabled" type="checkbox">Enable MQTT</label><label for="mqtt-host">Broker hostname or IP</label><input type="text" id="mqtt-host" name="host" maxlength="127"><label for="mqtt-port">Port</label><input id="mqtt-port" name="port" type="number" min="1" max="65535" value="1883"><label for="mqtt-user">Username</label><input type="text" id="mqtt-user" name="username" maxlength="63" autocomplete="off"><label for="mqtt-password">Password</label><input id="mqtt-password" name="password" type="password" maxlength="63" placeholder="Leave blank to keep current password" autocomplete="off"><label class="check"><input type="checkbox" data-show="mqtt-form">Show password</label><label class="check"><input name="tls" type="checkbox">TLS with a trusted server certificate</label><button class="btn btn-primary">Save MQTT settings</button><p id="mqtt-save" role="status"></p></form></section>
+<section id="sys-auth" class="card"><h2>Administrator login <span id="auth-state">off</span></h2><p>Authentication is off by default. Enable it to require a login for configuration.</p><form id="admin"><label class="check"><input name="enabled" type="checkbox">Enable authentication</label><div id="auth-fields" hidden><label for="admin-user">Username</label><input id="admin-user" type="text" name="username" maxlength="32" autocomplete="section-admin username"><label for="admin-password">New password</label><input id="admin-password" name="password" type="password" maxlength="64" autocomplete="section-admin new-password"><label for="admin-confirmation">Confirm new password</label><input id="admin-confirmation" name="password_confirmation" type="password" maxlength="64" autocomplete="section-admin new-password"><label class="check"><input type="checkbox" data-show="admin">Show passwords</label><small>Leave both password fields blank to keep the existing password.</small></div><p id="auth-message" role="status" aria-live="polite"></p><button class="btn btn-primary">Save authentication settings</button></form></section>
+<div id="sys-backup"><section class="card"><h2>Device settings</h2><p>Export or prepare Wi-Fi, MQTT, administrator and access settings for restore. Passwords and keypad pairing keys are excluded. Review the file before applying any section.</p><div class="row"><button class="btn btn-secondary" id="settings-export" type="button">Export settings</button><button class="btn btn-secondary" id="settings-restore-open" type="button">Choose settings file</button><input type="file" id="settings-restore" accept=".json,application/json" hidden></div><p id="settings-message" role="status"></p><div id="settings-review" hidden><h3>Restore device settings</h3><p>Choose one section at a time. Network changes may disconnect this browser. Each section saves independently; unrelated settings and pairing keys are preserved.</p><div id="settings-sections"></div><button class="btn btn-secondary" id="settings-dismiss" type="button">Close restore review</button></div></section><section class="card"><h2>Access configuration</h2><p>Includes the board template, outputs, actions and local credential mappings. Secrets, tokens and keypad pairing keys are excluded. Names and MQTT payloads are included; keep the file private. Restore requires the same chip and keypad pairings.</p><div class="row"><button class="btn btn-secondary" id="access-export" type="button">Export access backup (.skac)</button><button class="btn btn-secondary" id="access-import-open" type="button">Choose access backup</button><input type="file" id="access-import" accept="application/json,.json,.skac,application/octet-stream" hidden></div><div class="row" style="margin-top:.5rem"><button class="btn btn-secondary" id="access-export-json" type="button">Export readable JSON</button><button class="btn btn-danger" id="access-reset" type="button">Reset access settings</button></div><p id="access-config-status" role="status"></p><small>Reset removes local credential mappings, actions and outputs. Wi-Fi and keypad association are kept.</small></section></div>
+<section id="sys-firmware" class="card"><h2>Firmware update</h2><p id="firmware-info">Loading firmware information…</p><p>Upload the application image for this chip and memory layout. Settings and keypad associations are kept; the controller restarts after the update.</p><form id="firmware-form"><label for="firmware-file">Application firmware (.bin)</label><input type="file" id="firmware-file" accept=".bin,application/octet-stream" required><button class="btn btn-primary">Upload &amp; update</button><progress id="firmware-progress" max="100" value="0" hidden></progress><p id="firmware-status" role="status" aria-live="polite"></p></form></section>
+<section id="sys-diagnostics" class="card"><h2>Diagnostics</h2><p>Live controller messages. The last 48 are kept until restart.</p><p id="console-status" role="status">Open this page to connect.</p><pre id="console-lines" style="max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere" aria-label="Diagnostic messages"></pre><div class="row"><button id="console-connect" class="btn btn-secondary" type="button">Connect</button><button id="console-pause" class="btn btn-secondary" type="button">Pause</button></div></section>
 <section class="card"><h2>Appearance</h2><label for="ui-theme-mode">Theme</label><select id="ui-theme-mode"><option value="system">Follow system</option><option value="light">Light</option><option value="dark">Dark</option></select></section><section class="card"><h2>About</h2><p>SKAC — Your keypad. Your rules.</p><p>Local credentials and configured actions run on this controller. Only use isolated test outputs until your wiring and access rules have been validated.</p></section></div>
-</main><footer class="section-footer">SwitchBot Keypad Access Control · Independent community project · Local HTTP requires a trusted network.</footer>
+</main><footer class="section-footer">SwitchBot Keypad Access Control · Independent community project</footer>
 <script>// BBB navigation, theme and Wi-Fi scan interaction adapted under GPL-3.0-only.
 // Touch wizard is independently authored; reference workflow facts in provenance.
 const $=selector=>document.querySelector(selector);
@@ -204,16 +241,20 @@ function showTab(route){
  const parts=route.split('/');let name=parts[0];
  if(!VALID_TABS.includes(name))name='ble';
  if(credentialDirty&&route!==currentRoute&&!confirm('Leave without saving your credential changes?')){history.replaceState(null,'','#'+currentRoute);return;}
- if(route!==currentRoute)credentialDirty=false;currentRoute=route;
+ const routeChanged=route!==currentRoute;if(routeChanged)credentialDirty=false;currentRoute=route;
  if(name==='keypad'){try{activeKeypad=decodeURIComponent(parts[1]||'');}catch{activeKeypad='';}if(!/^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/i.test(activeKeypad)){name='ble';activeKeypad='';}}
  if(!LIVE_TABS.includes(name)&&consoleSource){consoleSource.close();consoleSource=null;}
  document.documentElement.dataset.activeTab=name;
  document.querySelectorAll('.tab').forEach(tab=>tab.classList.toggle('active',tab.id==='tab-'+name));
  document.querySelectorAll('nav button').forEach(button=>{const active=button.dataset.tab===(['keypad','associate'].includes(name)?'ble':name);button.classList.toggle('active',active);button.setAttribute('aria-current',active?'page':'false');});
  if(location.hash!=='#'+route)history.pushState(null,'','#'+route);
- if(name==='keypad'){editingCredential=null;credentialDirty=false;$('#credential-editor').hidden=true;renderKeypadPage();}
+ if(name==='keypad'&&routeChanged){
+  editingCredential=null;$('#credential-editor').hidden=true;
+  $('#device-history').replaceChildren();historySignature='';$('#device-history-message').textContent='Loading history…';
+  renderKeypadPage();
+ }
  if(name==='associate'){wizardOpen=true;$('#wizard').hidden=false;}
- if(name==='system'){syncHardwareTemplate();loadMqtt().catch(()=>{});const section=parts[1];if(section==='wifi'&&!restoreDrafts.has('wifi')&&$('#scan-results').hidden)wifiScan();if(section)requestAnimationFrame(()=>document.getElementById('sys-'+section)?.scrollIntoView({block:'start'}));}
+ if(name==='system'){syncHardwareTemplate();loadMqtt().catch(error=>{$('#mqtt-save').textContent=error.message;});const section=parts[1];if(section==='wifi'&&!restoreDrafts.has('wifi')&&$('#scan-results').hidden)wifiScan();if(section)requestAnimationFrame(()=>document.getElementById('sys-'+section)?.scrollIntoView({block:'start'}));}
  if(['outputs','actions'].includes(name)){paintOutputStates();refreshAccess();}
  if(LIVE_TABS.includes(name)){startConsole();scheduleLiveRefresh();}
 }
@@ -296,21 +337,22 @@ $('#account-login').onsubmit=async event=>{
 };
 $('#scan-keypads').onclick=async()=>{try{await api('/api/keypad/scan',{});lastDevices='';await refreshKeypad();}catch(error){$('#pair-status').textContent=error.message;}};
 function renderDevices(keypad){
- const signature=JSON.stringify((keypad.nearby||[]).map(d=>[d.id,d.name,d.battery]));if(signature===lastDevices)return;lastDevices=signature;
+ const signature=JSON.stringify((keypad.nearby||[]).map(d=>[d.id,d.name,d.model,d.family,d.battery]));if(signature===lastDevices)return;lastDevices=signature;
  const container=$('#keypad-devices');container.replaceChildren();
  if(!(keypad.nearby||[]).length){selectedDevice=null;$('#pair-button').disabled=true;$('#selected-name').hidden=true;const empty=document.createElement('p');empty.textContent=keypad.scanning?'Searching for your devices…':'No supported account keypad is nearby. Wake your Keypad Touch and search again.';container.append(empty);return;}
  for(const device of keypad.nearby){
   const card=document.createElement('label');card.className='device-choice';const choice=document.createElement('input');choice.type='radio';choice.name='keypad-choice';choice.value=device.id;choice.checked=selectedDevice?.id===device.id;
-  const text=document.createElement('span'),name=document.createElement('strong'),detail=document.createElement('small'),mac=document.createElement('small');name.textContent=device.name;detail.textContent='SwitchBot keypad · nearby'+(device.battery>=0?' · '+device.battery+'% battery':'');mac.textContent='MAC: '+(device.address||device.id);mac.style.display='block';mac.style.fontFamily='monospace';text.append(name,detail,mac);card.append(choice,text);container.append(card);
-  choice.onchange=()=>{selectedDevice=device;$('#selected-name').hidden=false;$('#selected-name').textContent='Selected: '+device.name;$('#pair-button').disabled=false;};
+  const text=document.createElement('span'),name=document.createElement('strong'),detail=document.createElement('small'),mac=document.createElement('small');name.textContent=device.name;detail.textContent=(device.model||device.family||'Keypad Touch')+' · nearby'+(device.battery>=0?' · '+device.battery+'% battery':'');mac.textContent='MAC: '+(device.address||device.id);mac.style.display='block';mac.style.fontFamily='monospace';text.append(name,detail,mac);card.append(choice,text);container.append(card);
+  choice.onchange=()=>{if(choice.checked){selectedDevice=device;$('#selected-name').hidden=false;$('#selected-name').textContent='Selected: '+device.name;$('#pair-button').disabled=false;}};
  }
  if(selectedDevice&&!(keypad.nearby||[]).some(d=>d.id===selectedDevice.id)){selectedDevice=null;$('#selected-name').hidden=true;$('#pair-button').disabled=true;}
 }
 $('#pair-button').onclick=async()=>{
- if(!selectedDevice)return;$('#pair-button').disabled=true;$('#pair-status').textContent='Starting association…';
+ if(!selectedDevice)return;
+ $('#pair-button').disabled=true;$('#pair-status').textContent='Starting association…';
  try{await api('/api/keypad/pair',{device_id:selectedDevice.id});pairStarted=true;setWizard(3);$('#association-title').textContent='Associating '+selectedDevice.name;await refreshKeypad();}catch(error){$('#pair-status').textContent=error.message;$('#pair-button').disabled=false;}
 };
-$('#pair-retry').onclick=()=>{pairStarted=false;setWizard(2);};
+$('#pair-retry').onclick=()=>{pairStarted=false;$('#pair-button').disabled=!selectedDevice;$('#scan-keypads').disabled=false;$('#account-back').disabled=false;setWizard(2);};
 async function closeWizard(){try{await api('/api/keypad/logout',{});wizardOpen=false;wasAccountReady=false;$('#wizard').hidden=true;setAccountBusy(false);const associated=selectedDevice&&(keypadSnapshot?.keypads||[]).some(k=>(k.id||k.address)===(selectedDevice.address||selectedDevice.id));showTab(associated?'keypad/'+encodeURIComponent(selectedDevice.address||selectedDevice.id):'ble');}catch(error){$('#pair-status').textContent=error.message;}}
 $('#wizard-done').onclick=closeWizard;$('#wizard-cancel').onclick=closeWizard;$('#association-back').onclick=closeWizard;$('#keypad-back').onclick=()=>showTab('ble');
 function setAccountBusy(busy){accountBusy=busy;$('#account-busy').hidden=!busy;$('#account-form').hidden=busy;$('#account-login').setAttribute('aria-busy',String(busy));$('#account-login-button').disabled=busy;}
@@ -318,11 +360,14 @@ function refreshKeypad(){if(!keypadRefreshPromise)keypadRefreshPromise=loadKeypa
 async function loadKeypad(){
  try{
   const k=await api('/api/keypad');keypadSnapshot=k;
-  const registered=k.keypads||[];const cards=$('#registered-keypads');cards.replaceChildren();
-  for(const keypad of registered){
-   const row=document.createElement('article');row.className='keypad-card';renderDeviceSummary(row,keypad);
-   const controls=document.createElement('div');controls.className='row';const open=document.createElement('button');open.type='button';open.className='btn btn-primary';open.textContent='Open keypad';open.onclick=()=>showTab('keypad/'+encodeURIComponent(keypad.id||keypad.address));
-   const battery=document.createElement('button');battery.type='button';battery.className='btn btn-secondary';battery.textContent=k.scanning?'Refreshing…':'Refresh battery';battery.disabled=!!k.scanning||!!k.pairing||!!k.connected;const feedback=document.createElement('p');feedback.setAttribute('role','status');battery.onclick=async()=>{try{await api('/api/keypad/scan',{});feedback.textContent='Listening for battery updates…';}catch(error){feedback.textContent=error.message;}};controls.append(open,battery);row.append(controls,feedback);cards.append(row);
+  const registered=k.keypads||[],cards=$('#registered-keypads');cards.classList.add('keypad-overview-grid');const overviewSignature=JSON.stringify(registered.map(device=>[device.id,device.address,device.name,device.model,device.generation,device.connected,device.battery,device.battery_age_ms==null?null:Math.floor(device.battery_age_ms/60000),k.ready,k.scanning,k.pairing,k.connected,(k.events||[]).filter(event=>event.keypad_id===(device.id||device.address)).at(-1)]));
+  if(cards.dataset.signature!==overviewSignature){const focused=cards.contains(document.activeElement)?{key:document.activeElement.dataset.keypadFocus,id:document.activeElement.dataset.keypadId}:null;cards.dataset.signature=overviewSignature;cards.replaceChildren();
+   for(const keypad of registered){
+    const row=document.createElement('article');row.className='keypad-card';renderDeviceSummary(row,keypad);
+    const controls=document.createElement('div');controls.className='keypad-card-actions';const key=keypad.id||keypad.address;const open=document.createElement('button');open.type='button';open.className='btn btn-primary';open.textContent='Open keypad';open.dataset.keypadFocus='open';open.dataset.keypadId=key;open.onclick=()=>showTab('keypad/'+encodeURIComponent(key));
+    const battery=document.createElement('button');battery.type='button';battery.className='btn btn-secondary';battery.textContent=k.scanning?'Refreshing…':'Refresh battery';battery.dataset.keypadFocus='battery';battery.dataset.keypadId=key;battery.disabled=!!k.scanning||!!k.pairing||!!k.connected;const feedback=document.createElement('p');feedback.className='keypad-card-feedback';feedback.setAttribute('role','status');battery.onclick=async()=>{try{await api('/api/keypad/scan',{});feedback.textContent='Listening for battery updates…';}catch(error){feedback.textContent=error.message;}};controls.append(open,battery);row.append(controls,feedback);cards.append(row);
+   }
+   if(focused){[...cards.querySelectorAll('[data-keypad-focus]')].find(button=>button.dataset.keypadFocus===focused.key&&button.dataset.keypadId===focused.id)?.focus({preventScroll:true});}
   }
   $('#keypad-state').textContent=registered.length?'':'No associated keypads. Add your first Keypad Touch to get started.';
   renderKeypadPage();
@@ -340,39 +385,74 @@ async function loadKeypad(){
    }
   }
   wasAccountReady=!!k.account_ready;
-  const events=$('#keypad-events');events.replaceChildren();
-  for(const item of [...(k.events||[])].reverse()){
-   const row=document.createElement('div');row.className='event-block';const title=document.createElement('strong'),detail=document.createElement('small');title.textContent=item.method+(item.method==='Lock'?'':(item.method==='Fingerprint'?' · sensor slot ':' · reference ')+item.reference);detail.textContent=(item.keypad_name?item.keypad_name+' · '+item.keypad_id+' · ':'')+'Uptime '+Math.floor(item.uptime_ms/1000)+'s · native protocol check';row.append(title,detail);events.append(row);
-  }
-  if(!k.events?.length)events.textContent='No keypad events yet.';
+  const activity=$('#keypad-events'),events=k.events||[],signature=JSON.stringify([events,registered.map(device=>[device.id,device.name])]);
+  if(activity.dataset.signature!==signature){activity.dataset.signature=signature;renderKeypadEvents(activity,events);}
   const latest=(k.events||[]).filter(e=>!selectedDevice||e.keypad_id===(selectedDevice.address||selectedDevice.id)).at(-1);if(latest)$('#latest-event').textContent=latest.method+(latest.method==='Lock'?'':(latest.method==='Fingerprint'?' · sensor slot ':' · reference ')+latest.reference);
- }catch(error){$('#keypad-state').textContent=error.message;}
+ }catch(error){
+  $('#keypad-state').textContent=error.message;
+  if(document.documentElement.dataset.activeTab==='keypad')$('#credential-feedback').textContent=error.message;
+  if(document.documentElement.dataset.activeTab==='associate')$('#pair-status').textContent=error.message;
+ }
 }
 function node(tag,text,className){const element=document.createElement(tag);if(text!==undefined)element.textContent=text;if(className)element.className=className;return element;}
+function keypadForHistory(address){
+ const key=String(address||'').replace(/[^0-9a-f]/gi,'').toUpperCase();
+ return (keypadSnapshot?.keypads||[]).find(device=>String(device.address||device.id||'').replace(/[^0-9a-f]/gi,'').toUpperCase()===key);
+}
+const eventDateFormat=new Intl.DateTimeFormat(undefined,{dateStyle:'short',timeStyle:'medium'});
+function eventTime(event){
+ if(event.time_valid && Number.isFinite(event.wall_time_ms))return eventDateFormat.format(event.wall_time_ms);
+ return Number.isFinite(event.uptime_ms)?'Uptime '+Math.floor(event.uptime_ms/1000)+'s':'Time unknown';
+}
+function renderKeypadEvents(container,events){
+ container.replaceChildren();const table=node('table',undefined,'data-table history-table'),head=document.createElement('thead'),header=document.createElement('tr'),body=document.createElement('tbody');table.setAttribute('aria-label','Recent keypad activity');
+ for(const label of ['Timestamp','Keypad','Event','Protocol check'])header.append(node('th',label));head.append(header);table.append(head,body);
+ for(const event of [...events].reverse()){
+  const row=document.createElement('tr'),device=keypadForHistory(event.keypad_id),eventName=event.method+(event.method==='Lock'?'':' · ID '+event.reference);
+  const time=node('td',eventTime(event));time.dataset.label='Timestamp';row.append(time);
+  const keypad=node('td',undefined,'primary');keypad.dataset.label='Keypad';keypad.append(node('strong',device?.name||event.keypad_name||'Keypad Touch'),node('small',event.keypad_id||device?.address||'Unknown keypad'));row.append(keypad);
+  const eventCell=node('td',eventName);eventCell.dataset.label='Event';const details=[];if(Number.isInteger(event.reference))details.push('Reference '+event.reference);if(Number.isInteger(event.pairing_generation))details.push('Generation '+event.pairing_generation);if(Number.isInteger(event.id))details.push('Event '+event.id);if(details.length)eventCell.title=details.join(' · ');row.append(eventCell);
+  const check=node('td',event.verification||'Not available');check.dataset.label='Protocol check';check.className+=' mono';row.append(check);body.append(row);
+ }
+ if(!events.length){const row=document.createElement('tr'),empty=node('td','No keypad events yet.');empty.colSpan=4;row.append(empty);body.append(row);}container.append(table);
+}
 function credentialKey(item){return [item.keypad,item.generation,item.method,item.reference].join('|');}
 function renderDeviceSummary(container,keypad,includeName=true){
- container.replaceChildren();if(includeName)container.append(node('h3',keypad.name||'Keypad Touch'));container.append(node('small',(keypad.model||'SwitchBot Keypad Touch')+' · MAC: '+keypad.address),node('p',!keypadSnapshot?.ready?'Controller BLE unavailable':keypad.connected?'Connected':'Ready — waiting for events'));
+ container.replaceChildren();const summary=node('div',undefined,'keypad-summary'+(includeName?'':' keypad-detail-summary'));
+ const main=node('div',undefined,'keypad-summary-main');if(includeName)main.append(node('h3',keypad.name||'Keypad Touch'));
+ const meta=node('div',undefined,'keypad-summary-meta');meta.append(node('small',keypad.model||'SwitchBot Keypad Touch'),node('small','MAC: '+keypad.address));main.append(meta);
+ const badges=node('div',undefined,'keypad-summary-badges'+(includeName?'':' keypad-detail-badges'));
+ const ready=!!keypadSnapshot?.ready,status=!ready?'BLE unavailable':keypad.connected?'Connected':'Ready';badges.append(node('span',status,'badge '+(!ready?'fault':keypad.connected?'on':'')));
  const age=keypad.battery_age_ms,known=Number.isInteger(keypad.battery)&&keypad.battery>=0;
- container.append(node('small',known?'Battery: '+keypad.battery+'%'+(age==null?' · last saved reading':age<60000?' · just updated':' · '+Math.floor(age/60000)+' min ago'):'Battery: no reading yet'));
- const last=(keypadSnapshot?.events||[]).filter(e=>e.keypad_id===(keypad.id||keypad.address)).at(-1);if(last)container.append(node('small','Last detected: '+last.method+(last.method==='Lock'?'':' · ID '+last.reference)));
+ badges.append(node('span',known?'Battery '+keypad.battery+'%':'Battery unavailable','badge'));
+ summary.append(main,badges);container.append(summary);
+ if(known)container.append(node('small','Battery reading '+(age==null?'saved previously':age<60000?'updated recently':Math.floor(age/60000)+' min ago')));
+ const last=(keypadSnapshot?.events||[]).filter(e=>e.keypad_id===(keypad.id||keypad.address)).at(-1);container.append(node('small',last?'Last detected: '+last.method+(last.method==='Lock'?'':' · ID '+last.reference):'Last detected: no events yet'));
 }
 function renderKeypadPage(){
  if(!activeKeypad||!keypadSnapshot)return;
  const keypad=(keypadSnapshot.keypads||[]).find(k=>(k.id||k.address)===activeKeypad);
- $('#device-title').textContent=keypad?.name||'Keypad unavailable';$('#keypad-remove').hidden=!keypad;
- if(!keypad){$('#device-summary').textContent='This keypad is no longer associated.';$('#credential-list').replaceChildren();return;}
+ $('#device-title').textContent=keypad?.name||'Keypad unavailable';$('#keypad-remove').hidden=!keypad;$('#keypad-revoke').hidden=!keypad;
+ if(!keypad){$('#device-summary').textContent='This keypad is no longer associated.';$('#credential-rows').replaceChildren();delete $('#credential-rows').dataset.signature;$('#credential-table').hidden=true;$('#credential-empty').hidden=true;return;}
  renderDeviceSummary($('#device-summary'),keypad,false);
- const list=$('#credential-list');const credentials=(accessSnapshot?.credentials||[]).filter(c=>c.keypad===activeKeypad&&c.generation===keypad.generation);
+ const credentials=(accessSnapshot?.credentials||[]).filter(c=>c.keypad===activeKeypad&&c.generation===keypad.generation);
  const signature=JSON.stringify([activeKeypad,credentials.map(item=>[credentialKey(item),item.name,item.enabled,item.actions,item.action_failed]),accessSnapshot?.actions]);
- if(list.dataset.signature!==signature){list.dataset.signature=signature;list.replaceChildren();
- for(const item of credentials){
-  const row=node('button',undefined,'credential-row');row.type='button';row.dataset.credential=credentialKey(item);row.onclick=()=>openCredential(accessSnapshot.credentials.find(value=>credentialKey(value)===row.dataset.credential)||item);
-  row.append(node('strong',item.name||'Not configured'),node('small',item.method+(item.method==='Lock'?'':' · ID '+item.reference)));
-  const names=item.actions.map(id=>accessSnapshot.actions.find(a=>a.id===id)?.name||'Unavailable action');row.append(node('small',item.enabled&&names.length?names.join(' + '):'No access actions enabled'));
-  if(item.action_failed)row.append(node('small','Last action needs attention'));
-  const badge=node('span','','detected-badge');badge.dataset.detection='';row.append(badge);list.append(row);
- }
- if(!credentials.length)list.append(node('p','Present a credential to identify its entry here.'));
+ const table=$('#credential-table'),rows=$('#credential-rows');
+ if(rows.dataset.signature!==signature){const focusedKey=rows.contains(document.activeElement)?document.activeElement.closest('[data-credential]')?.dataset.credential:null;rows.dataset.signature=signature;rows.replaceChildren();
+  for(const item of credentials){
+   const row=node('tr');row.dataset.credential=credentialKey(item);const identity=cell(undefined,undefined,'primary credential-identity');
+   identity.append(node('strong',item.name||'Not configured'),node('small',item.method+(item.method==='Lock'?' button':' · ID '+item.reference)));
+   const detection=node('span','','detected-badge');detection.dataset.detection='';identity.append(detection);
+   const actionCell=cell(undefined,'Actions');const assigned=item.actions.map(id=>accessSnapshot.actions.find(a=>a.id===id)).filter(Boolean);
+   if(assigned.length){for(const action of assigned){const label=node('small',action.name+' · '+actionLabel(action));actionCell.append(label);}}
+   else actionCell.textContent=item.actions.length?'Unavailable action':'No actions assigned';
+   let state=!item.name?'Unconfigured':!item.enabled?'Disabled':item.action_failed?'Needs attention':!item.actions.length?'Learned':!assigned.length?'Unavailable action':assigned.every(action=>action.enabled===false)?'Actions disabled':assigned.some(action=>action.enabled===false)?'Some actions disabled':'Configured';
+   const stateCell=cell(undefined,'State');stateCell.append(node('span',state,'badge '+(state==='Configured'?'on':state==='Disabled'?'disabled':state==='Needs attention'?'fault':'')));
+   const lastCell=cell('', 'Last detected');lastCell.dataset.lastSeen=credentialKey(item);
+   const controls=cell(undefined,undefined,'controls'),edit=smallButton('Edit','btn-secondary',()=>openCredential(accessSnapshot.credentials.find(value=>credentialKey(value)===row.dataset.credential)||item));edit.dataset.editCredential=row.dataset.credential;edit.setAttribute('aria-label','Edit '+(item.name||item.method+' credential'));controls.append(edit);
+   row.append(identity,actionCell,stateCell,lastCell,controls);rows.append(row);
+  }
+  const empty=$('#credential-empty');empty.hidden=credentials.length>0;empty.textContent=credentials.length?'':'Present a fingerprint, PIN, NFC credential, or press Lock to identify it here.';table.hidden=!credentials.length;if(focusedKey)[...rows.querySelectorAll('[data-edit-credential]')].find(button=>button.dataset.editCredential===focusedKey)?.focus({preventScroll:true});
  }
  $('#credential-feedback').textContent=accessSnapshot?.updating?'Outputs paused for firmware update.':accessSnapshot?.fault?'Output fault: actions are stopped. Check the wiring and controller status.':accessSnapshot?.storage_error?'Saved access settings could not be loaded. Outputs remain unconfigured.':'';
  updateHighlights();
@@ -380,12 +460,36 @@ function renderKeypadPage(){
 let historyBusy=false,historySignature='',historyScope='',historyOffset=0,historyNext=0;
 function renderHistory(container,events){
  container.replaceChildren();
- for(const e of events){const manual=e.source==='manual_test',row=node('div',undefined,'event-block');
-  const title=manual?'Manual action test':(e.name||['','PIN','NFC','Fingerprint','Lock'][e.method])+' · ID '+e.reference;
-  const decision=manual?(e.decision===1?'Execution requested':'Test blocked'):(e.decision===1?'Authorized':'Denied');
-  row.append(node('strong',title),node('small',decision+' · '+(e.actions||'No actions')+(e.action_ids_known&&e.action_ids?.length?' · '+e.action_ids.map((id,i)=>'#'+id+': '+(['not executed','driver applied','pulse ignored','MQTT queued (unconfirmed)','MQTT dropped','driver failed','skipped after fault'][e.action_outcomes?.[i]||0])).join('; '):'')+(e.action_failed?' · action needs attention':'')+' · '+(e.time_valid?new Date(e.wall_time_ms).toLocaleString():'uptime '+Math.floor(e.uptime_ms/1000)+'s (wall time unavailable)')));container.append(row);
+ const table=node('table',undefined,'data-table history-table'),head=document.createElement('thead'),header=document.createElement('tr'),body=document.createElement('tbody');table.setAttribute('aria-label','Access history');
+ for(const label of ['Timestamp','Source / keypad','Credential / action','Decision','Actions','Outcome'])header.append(node('th',label));
+ head.append(header);table.append(head,body);
+ const methodNames=['Unknown','PIN','NFC','Fingerprint','Lock'],outcomeNames=['Not run','Command sent','Pulse ignored','MQTT queued (unconfirmed)','Dropped','Driver error','Skipped after fault'];
+
+ const cell=(row,label,value,primary=false)=>{const td=node('td',undefined,primary?'primary':'');td.dataset.label=label;if(value!==undefined)td.textContent=value;row.append(td);return td;};
+ for(const e of events){
+  const manual=e.source==='manual_test',row=document.createElement('tr'),method=methodNames[e.method]||'Unknown';
+  cell(row,'Timestamp',eventTime(e));
+  const source=cell(row,'Source / keypad',undefined,true),device=keypadForHistory(e.keypad),deviceName=device?.name||e.keypad|| (manual?'Controller':'Unknown keypad');
+  source.append(node('strong',manual?'Manual action test':deviceName));
+  if(!manual && device?.name && e.keypad)source.append(node('small',e.keypad,'mono'));
+  const credential=manual?'—':(e.name||method),credentialCell=cell(row,'Credential / action',credential,true);
+  const technical=document.createElement('details'),summary=node('summary','Technical details'),detailParts=[];
+  if(manual){if(e.id)detailParts.push('History ID '+e.id);if(e.sequence)detailParts.push('Sequence '+e.sequence);}
+  else {if(Number.isInteger(e.reference))detailParts.push('Reference '+e.reference);if(Number.isInteger(e.generation))detailParts.push('Pairing generation '+e.generation);if(Number.isInteger(e.sequence))detailParts.push('Sequence '+e.sequence);}
+  if(e.action_ids_known&&e.action_ids?.length)detailParts.push('Action IDs '+e.action_ids.map(id=>'#'+id).join(', '));
+  if(detailParts.length){technical.append(summary,node('small',detailParts.join(' · ')));credentialCell.append(technical);}
+  const decision=manual?(e.decision===1?'Execution permitted':'Test blocked'):(e.decision===1?'Authorized':'Denied'),decisionCell=cell(row,'Decision',undefined);
+  decisionCell.append(node('span',decision,'badge'+(e.decision===1?' on':' fault')));
+  cell(row,'Actions',e.actions||'No actions');
+  const outcomeCell=cell(row,'Outcome',undefined);let outcome='No action ran';
+  if(e.action_ids_known&&e.action_ids?.length){outcomeCell.replaceChildren();for(let i=0;i<e.action_ids.length;i++){const label=outcomeNames[e.action_outcomes?.[i]]||'Outcome unavailable';const badge=node('span',label,'badge'+([4,5,6].includes(e.action_outcomes?.[i])?' fault':e.action_outcomes?.[i]===3?' pulse':''));outcomeCell.append(badge);}}
+  else if(e.action_count)outcome='Outcome details unavailable';
+  if(!e.action_ids_known||!e.action_ids?.length)outcomeCell.textContent=outcome;
+  if(e.action_failed)outcomeCell.append(node('small','Action needs attention'));
+  body.append(row);
  }
- if(!events.length)container.textContent='No stored access decisions or action tests.';
+ if(!events.length){const row=document.createElement('tr'),empty=node('td','No stored access decisions or action tests.');empty.colSpan=6;row.append(empty);body.append(row);}
+ container.append(table);
 }
 function currentHistoryScope(){return document.documentElement.dataset.activeTab==='keypad'?activeKeypad:'';}
 async function refreshHistory(){
@@ -397,7 +501,7 @@ async function refreshHistory(){
   $(scope?'#device-history-message':'#history-message').textContent='';
   const signature=JSON.stringify([scope,offset,data]);if(signature!==historySignature){historySignature=signature;renderHistory(scope?$('#device-history'):$('#persistent-history'),data.events||[]);}
   historyNext=data.next_offset||0;for(const button of document.querySelectorAll('[data-history-prev]'))button.disabled=offset===0;for(const button of document.querySelectorAll('[data-history-next]'))button.disabled=!historyNext;
-  $('#history-status').textContent=(data.count||0)+' stored decisions · '+data.retention+' retention'+(data.storage_error?' · storage error':'')+(data.pending_save?' · recent entries awaiting save':'');$('#history-retention').value=String(data.retention);for(const option of $('#history-retention').options)option.disabled=!(data.available_retention||[32]).includes(Number(option.value));
+  $('#history-status').textContent=(data.count||0)+' stored decisions · retaining '+data.retention+(data.storage_error?' · storage error; recent history may not be saved':'')+(data.pending_save?' · recent entries awaiting save':'')+(data.dropped?' · '+data.dropped+' events could not be recorded':'');$('#history-retention').value=String(data.retention);for(const option of $('#history-retention').options)option.disabled=!(data.available_retention||[32]).includes(Number(option.value));
  }catch(error){$(currentHistoryScope()?'#device-history-message':'#history-message').textContent=error.message;}finally{historyBusy=false;}
 }
 for(const button of document.querySelectorAll('[data-history-prev]'))button.onclick=()=>{historyOffset=Math.max(0,historyOffset-8);refreshHistory();};
@@ -406,20 +510,31 @@ $('#history-retention').onchange=async event=>{try{await api('/api/history',{op:
 $('#history-clear').onclick=async()=>{if(!confirm('Permanently clear local access history? Credential mappings and actions remain.'))return;try{await api('/api/history',{op:'clear'});historyOffset=0;await refreshHistory();}catch(error){$('#history-message').textContent=error.message;}};
 $('#history-export').onclick=async()=>{try{const events=[];let offset=0;for(let page=0;page<16;page++){const data=await api('/api/history?offset='+offset);for(const event of data.events||[])if(!events.some(saved=>saved.boot_id===event.boot_id&&saved.sequence===event.sequence))events.push(event);if(!data.next_offset)break;offset=data.next_offset;}const url=URL.createObjectURL(new Blob([JSON.stringify({schema:1,events},null,2)],{type:'application/json'})),a=node('a');a.href=url;a.download='access-history.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){$('#history-message').textContent=error.message;}};
 function updateHighlights(){
- for(const row of document.querySelectorAll('[data-credential]')){const lit=(highlights.get(row.dataset.credential)||0)>Date.now();row.classList.toggle('detected',lit);row.querySelector('[data-detection]').textContent=lit?'Just detected':'';}
+ if(document.hidden||document.documentElement.dataset.activeTab!=='keypad')return;
+ const uptime=accessSnapshot?.uptime_ms||0;
+ for(const row of document.querySelectorAll('#credential-rows [data-credential]')){
+  const key=row.dataset.credential,item=accessSnapshot?.credentials?.find(value=>credentialKey(value)===key),lit=(highlights.get(key)||0)>Date.now();
+  row.classList.toggle('detected',lit);const badge=row.querySelector('[data-detection]');if(badge && badge.textContent!==(lit?'Just detected':''))badge.textContent=lit?'Just detected':'';
+  const last=row.querySelector('[data-last-seen]');if(last&&item){const seen=item.last_event>0&&Number.isFinite(item.last_seen_ms);if(!seen)last.textContent='Never';else{const age=Math.max(0,uptime-item.last_seen_ms);last.textContent=age<60000?Math.floor(age/1000)+' sec ago':age<3600000?Math.floor(age/60000)+' min ago':Math.floor(age/3600000)+' hr ago';}}
+ }
+}
+function showAccessError(error){
+ const tab=document.documentElement.dataset.activeTab;
+ const target={outputs:'#output-message',actions:'#action-message',system:'#template-message',keypad:'#credential-feedback'}[tab];
+ if(target)$(target).textContent=error.message;
 }
 function refreshAccess(){if(!accessRefreshPromise)accessRefreshPromise=loadAccess().finally(()=>{accessRefreshPromise=null;});return accessRefreshPromise;}
 async function loadAccess(){
  try{
   if(wizardOpen&&(accountBusy||keypadSnapshot?.pairing))return;
-  let data=await api('/api/access');if(data.config){const envelope=data;data={...envelope.config,...envelope.status,revision:envelope.config.revision,available_gpio:envelope.available_gpio,gpio_unavailable:envelope.gpio_unavailable};for(const observation of envelope.observations){const saved=data.credentials.find(c=>credentialKey(c)===credentialKey(observation));if(saved)Object.assign(saved,observation);else data.credentials.push({name:'',enabled:false,actions:[],...observation});}}if(data.boot_id!==accessBoot){accessBoot=data.boot_id;outputStatusSnapshot=null;accessLoaded=false;seenEvents.clear();highlights.clear();}
+  let data=await api('/api/access');const runtime=data.status||data;if(data.config){const envelope=data;data={...envelope.status,...envelope.config,available_gpio:envelope.available_gpio,gpio_unavailable:envelope.gpio_unavailable};for(const observation of envelope.observations){const saved=data.credentials.find(c=>credentialKey(c)===credentialKey(observation));if(saved)Object.assign(saved,observation);else data.credentials.push({name:'',enabled:false,actions:[],...observation});}}if(data.boot_id!==accessBoot){accessBoot=data.boot_id;outputStatusSnapshot=null;accessLoaded=false;seenEvents.clear();highlights.clear();}
   for(const item of data.credentials||[]){const key=credentialKey(item),previous=seenEvents.get(key)||0;
    if(accessLoaded&&item.last_event>previous){const remaining=Math.max(0,8000-(data.uptime_ms-item.last_seen_ms));if(remaining)highlights.set(key,Date.now()+remaining);}
    seenEvents.set(key,item.last_event||0);
   }
-  accessLoaded=true;accessSnapshot=data;renderOutputStatus(data);renderKeypadPage();renderHardware();renderOutputs();renderActions();$('#mqtt-status').textContent='Broker: '+data.mqtt_status;
+  accessLoaded=true;accessSnapshot=data;renderOutputStatus(runtime);renderKeypadPage();renderHardware();renderOutputs();renderActions();$('#mqtt-status').textContent='Broker: '+data.mqtt_status;
   if(document.documentElement.dataset.activeTab==='system')syncHardwareTemplate();
- }catch(error){$('#credential-feedback').textContent=error.message;}
+ }catch(error){showAccessError(error);}
 }
 function openCredential(item){
  if(credentialDirty&&!confirm('Discard your unsaved credential changes?'))return;
@@ -428,7 +543,7 @@ function openCredential(item){
  $('#credential-title').textContent=item.method+(item.method==='Lock'?' button':' · ID '+item.reference);$('#enhanced-warning').hidden=item.method!=='Fingerprint';
  const choices=$('#credential-actions');choices.replaceChildren();
  for(const action of accessSnapshot.actions){const label=node('label',undefined,'check'),input=node('input');input.type='checkbox';input.name='action';input.value=action.id;input.checked=item.actions.includes(action.id);label.append(input,document.createTextNode(action.name+' · '+actionLabel(action)));choices.append(label);}
- if(!accessSnapshot.actions.length)choices.append(node('p','No actions configured yet. Create an action on the Actions page, then return here.'));
+ if(!accessSnapshot.actions.length)choices.append(node('p','Add an action on the Actions page to assign it here.'));
  $('#credential-save').textContent='';$('#credential-editor').hidden=false;
  // Only an explicit row selection moves the page; polling/detection never does.
  $('#credential-editor').scrollIntoView({behavior:'smooth',block:'start'});form.elements.name.focus({preventScroll:true});
@@ -457,24 +572,47 @@ function renderHardware(){
  $('#hardware-roles').textContent=board?'LED: '+(board.led?'GPIO '+board.led.gpio+' · active '+(board.led.active_low?'low':'high'):'none')+' · Button: '+(board.button?'GPIO '+board.button.gpio+' · pressed '+(board.button.active_low?'low':'high'):'none'):'';
  $('#template-delete').disabled=!board;
 }
-let outputStatusSnapshot=null,outputStatusAt=0,outputTableSignature='',outputEditing=null,outputRevision=0,outputDirty=false;
+let outputStatusSnapshot=null,outputStatusAt=0,outputReportValid=false,lastOutputStreamAt=null,outputTableSignature='',outputEditing=null,outputRevision=0,outputDirty=false;
 function liveOutput(name){return outputStatusSnapshot?.outputs?.find(o=>o.name===name);}
 function outputBadge(o){
- if(!o)return ['—','badge'];
+ if(!outputStatusFresh())return ['Unknown','badge disabled'];
+ if(!o)return ['Unavailable','badge disabled'];
  if(o.enabled===false)return ['Disabled','badge disabled'];
  if(o.fault)return ['Fault','badge fault'];
  if(o.pulse_active){const remaining=Math.max(0,(o.pulse_remaining_ms-(performance.now()-outputStatusAt))/1000);return [remaining>0?'ON · '+remaining.toFixed(1)+' s':'ON · ending','badge pulse'];}
  return o.logical_on?['ON','badge on']:['OFF','badge off'];
 }
+function outputStreamFresh(){
+ return lastOutputStreamAt!==null && performance.now()-lastOutputStreamAt<30000;
+}
+function outputStatusFresh(){
+ return outputReportValid && (outputStreamFresh() || performance.now()-outputStatusAt<15000);
+}
+function invalidateOutputReport(){
+ outputReportValid=false;lastOutputStreamAt=null;paintOutputStates();
+}
 function paintOutputStates(){
  if(document.hidden)return;
+ const caption=!outputStatusFresh()?'Output status unavailable.':outputStreamFresh()?'Live commanded state · No physical feedback':'Last sampled command · No physical feedback';
+ if($('#output-live').textContent!==caption)$('#output-live').textContent=caption;
+ for(const button of document.querySelectorAll('[data-action-test]')){
+  const action=accessSnapshot?.actions.find(a=>a.id===Number(button.dataset.actionTest));
+  const reason=testUnavailable(action);
+  if(reason && actionArmed.has(action?.id))cancelTestConfirmation(action.id,button);
+  const disabled=!!reason||actionRunning.has(action?.id);if(button.disabled!==disabled)button.disabled=disabled;
+  if(button.title!==reason)button.title=reason;
+ }
  for(const element of document.querySelectorAll('[data-live-state]')){const [text,className]=outputBadge(liveOutput(element.dataset.liveState));if(element.textContent!==text)element.textContent=text;if(element.className!==className)element.className=className;}
- for(const element of document.querySelectorAll('[data-live-command]')){const o=liveOutput(element.dataset.liveCommand),text=!o?'—':o.command_known?(o.commanded_high?'HIGH':'LOW'):'Released';if(element.textContent!==text)element.textContent=text;}
+ for(const element of document.querySelectorAll('[data-live-command]')){const o=liveOutput(element.dataset.liveCommand),text=!outputStatusFresh()||!o?'—':o.command_known?(o.commanded_high?'HIGH':'LOW'):'Released';if(element.textContent!==text)element.textContent=text;}
 }
 function renderOutputs(){
  if(!accessSnapshot)return;
  const board=accessSnapshot.board,outputs=boardOutputs();
- $('#output-board-note').hidden=!!board;$('#output-new').disabled=!board||outputs.length>=8;
+ $('#output-board-note').hidden=!!board;
+ const canAdd=board && outputs.length<8 && outputGpioChoices(null).some(pin=>!pin.reason);
+ $('#output-new').disabled=!canAdd;
+ $('#output-new').title=canAdd?'':!board?'Apply a board template first.':outputs.length>=8?'All eight outputs are configured.':'No eligible GPIO remains.';
+ $('#output-limit').textContent=board&&!canAdd?$('#output-new').title:'';
  const signature=JSON.stringify([!!board,outputs,accessSnapshot.actions.map(a=>[a.name,a.kind,a.output])]);
  if(signature!==outputTableSignature){
   outputTableSignature=signature;const body=$('#output-rows');body.replaceChildren();
@@ -489,12 +627,17 @@ function renderOutputs(){
  }
  paintOutputStates();
 }
-function fillGpioOptions(select,current){
+function outputGpioChoices(current){
  const board=accessSnapshot.board,available=new Set(accessSnapshot.available_gpio||[]),reasons=new Map((accessSnapshot.gpio_unavailable||[]).map(item=>[item.gpio,item.reason.toLowerCase()]));
  const used=new Map(boardOutputs().filter(o=>o.name!==current?.name).map(o=>[o.gpio,o.name]));
- select.replaceChildren();const placeholder=node('option','Select a GPIO');placeholder.value='';select.append(placeholder);
- for(const gpio of [...board.gpio].sort((a,b)=>a-b)){
+ return [...board.gpio].sort((a,b)=>a-b).map(gpio=>{
   const reason=board.reserved_gpio.includes(gpio)?'reserved':board.led?.gpio===gpio?'board LED':board.button?.gpio===gpio?'board button':used.has(gpio)?'used by '+used.get(gpio):reasons.get(gpio)||(available.has(gpio)?'':'unavailable');
+  return {gpio,reason};
+ });
+}
+function fillGpioOptions(select,current){
+ select.replaceChildren();const placeholder=node('option','Select a GPIO');placeholder.value='';select.append(placeholder);
+ for(const {gpio,reason} of outputGpioChoices(current)){
   const option=node('option','GPIO '+gpio+(reason?' — '+reason:''));option.value=String(gpio);option.disabled=!!reason&&gpio!==current?.gpio;select.append(option);
  }
  select.value=current?String(current.gpio):'';
@@ -519,13 +662,35 @@ $('#output-form').onsubmit=async event=>{
  try{const data={op:'output',revision:outputRevision,name:f.name.value.trim(),gpio:Number(f.gpio.value),active_low:f.active_low.value==='true',enabled:f.enabled.checked};if(outputEditing)data.original=outputEditing.name;await api('/api/access',data);closeOutput();await refreshAccess();$('#output-message').textContent='Output saved.';}
  catch(error){$('#output-save').textContent=error.message;}finally{button.disabled=false;}
 };
-let actionTableSignature='',actionDirty=false;const actionFeedback=new Map(),actionArmed=new Map();
+let actionTableSignature='',actionTableRevision=null,actionDirty=false;const actionFeedback=new Map(),actionArmed=new Map(),actionRunning=new Set();
+function testUnavailable(action){
+ if(!action||action.enabled===false)return 'Action disabled.';
+ if(!outputStatusFresh()||outputStatusSnapshot?.revision!==accessSnapshot?.revision||outputStatusSnapshot.boot_id!==accessBoot)return 'Waiting for current controller status.';
+ if(outputStatusSnapshot.updating||outputStatusSnapshot.fault||outputStatusSnapshot.armed===false)return 'Action execution paused.';
+ if(action.kind==='mqtt')return '';
+ const output=boardOutputs().find(o=>o.name===action.output),live=liveOutput(action.output);
+ if(output?.enabled===false||live?.enabled===false)return 'Output disabled.';
+ if(!output||!live||live.fault||!live.command_known)return 'Output unavailable.';
+ return '';
+}
+function cancelTestConfirmation(id,button){
+ clearTimeout(actionArmed.get(id));actionArmed.delete(id);
+ button.textContent='Test';button.classList.replace('btn-primary','btn-secondary');
+ if(actionFeedback.get(id)?.ok===null){actionFeedback.delete(id);paintActionFeedback();}
+}
 function renderActions(){
  if(!accessSnapshot)return;
  const actions=accessSnapshot.actions;$('#action-new').disabled=actions.length>=32;
+ const revision=accessBoot+'/'+accessSnapshot.revision;
+ if(actionTableRevision!==revision){
+  for(const button of document.querySelectorAll('[data-action-test]')){
+   const id=Number(button.dataset.actionTest);if(actionArmed.has(id))cancelTestConfirmation(id,button);
+  }
+  actionTableRevision=revision;
+ }
  const signature=JSON.stringify(actions);
  if(signature!==actionTableSignature){
-  actionTableSignature=signature;actionArmed.forEach(clearTimeout);actionArmed.clear();const body=$('#action-rows');body.replaceChildren();
+  actionTableSignature=signature;for(const id of actionArmed.keys())actionFeedback.delete(id);actionArmed.forEach(clearTimeout);actionArmed.clear();const body=$('#action-rows');body.replaceChildren();
   for(const action of actions){
    const mqtt=action.kind==='mqtt',row=node('tr'),name=cell(undefined,undefined,'primary'),state=cell(undefined,'Output state'),controls=cell(undefined,undefined,'controls');
    name.append(node('strong',action.name));if(action.enabled===false)name.append(node('span','Disabled','badge disabled'));
@@ -533,7 +698,7 @@ function renderActions(){
    const test=smallButton('Test','btn-secondary',()=>testAction(action.id,test));test.disabled=action.enabled===false;if(test.disabled)test.title='Enable the action to test it.';test.dataset.actionTest=action.id;
    controls.append(test,smallButton('Edit','btn-secondary',()=>openAction(action)),smallButton('Delete','btn-secondary',()=>deleteAction(action)));
    row.append(name,cell(actionKinds[action.kind]||action.kind,'Type'),cell(mqtt?action.topic:action.output,'Target',mqtt?'mono':''),cell(action.kind==='pulse'?action.pulse_ms+' ms':mqtt?(action.payload||'Empty payload'):'—','Parameters',mqtt?'mono':''),state,controls);
-   const feedback=node('tr',undefined,'feedback-row'),message=node('td');message.colSpan=6;message.dataset.actionFeedback=action.id;feedback.append(message);body.append(row,feedback);
+   const feedback=node('tr',undefined,'feedback-row'),message=node('td');message.colSpan=6;message.dataset.actionFeedback=action.id;message.setAttribute('role','status');feedback.append(message);body.append(row,feedback);
   }
   $('#action-table').hidden=!actions.length;$('#action-empty').hidden=!!actions.length;
  }
@@ -544,15 +709,15 @@ function setActionFeedback(id,ok,text){actionFeedback.set(id,{ok,text});paintAct
 const executionLabels=['Not executed','Command applied by driver','Pulse ignored','MQTT queued (delivery unconfirmed)','MQTT dropped; broker unavailable or queue full','GPIO driver failed','Skipped after output fault'];
 // Manual tests run the saved action only; a second press within four seconds confirms.
 async function testAction(id,button){
- const action=accessSnapshot?.actions.find(a=>a.id===id);if(!action||button.disabled)return;
+ const action=accessSnapshot?.actions.find(a=>a.id===id);if(!action||testUnavailable(action)||actionRunning.has(id))return;
  if(!actionArmed.has(id)){
-  actionArmed.set(id,setTimeout(()=>{actionArmed.delete(id);button.textContent='Test';button.classList.replace('btn-primary','btn-secondary');if(actionFeedback.get(id)?.ok===null){actionFeedback.delete(id);paintActionFeedback();}},4000));
-  button.textContent='Run now';button.classList.replace('btn-secondary','btn-primary');setActionFeedback(id,null,'Press Run now to execute “'+action.name+'”. '+(action.kind==='mqtt'?'It publishes to '+action.topic+'.':'It switches '+action.output+'.'));return;
+  actionArmed.set(id,setTimeout(()=>cancelTestConfirmation(id,button),4000));
+  button.textContent='Run now';button.classList.replace('btn-secondary','btn-primary');setActionFeedback(id,null,action.kind==='mqtt'?'Publish to '+action.topic+'?':'Run '+actionKinds[action.kind]+' on '+action.output+'?');return;
  }
- clearTimeout(actionArmed.get(id));actionArmed.delete(id);button.disabled=true;button.textContent='Running…';button.classList.replace('btn-primary','btn-secondary');setActionFeedback(id,null,'Running “'+action.name+'”…');
- try{const report=await api('/api/actions/test',{id,revision:accessSnapshot.revision,confirm:true});setActionFeedback(id,!!report.success,(report.success?'Done: ':'Needs attention: ')+(executionLabels[report.outcome]||'unknown outcome')+(report.history_recorded?' · Recorded in history as a manual test.':' · Not recorded: history queue unavailable.'));await refreshVisible();}
+ clearTimeout(actionArmed.get(id));actionArmed.delete(id);actionRunning.add(id);button.disabled=true;button.textContent='Running…';button.classList.replace('btn-primary','btn-secondary');setActionFeedback(id,null,'Running “'+action.name+'”…');
+ try{const report=await api('/api/actions/test',{id,revision:accessSnapshot.revision,confirm:true});setActionFeedback(id,!!report.success,(executionLabels[report.outcome]||'Outcome unavailable')+(report.history_recorded?' · Saved as a manual test.':' · History unavailable.'));await refreshVisible();}
  catch(error){setActionFeedback(id,false,error.message);}
- finally{button.disabled=action.enabled===false;button.textContent='Test';}
+ finally{actionRunning.delete(id);button.textContent='Test';paintOutputStates();}
 }
 async function deleteAction(action){
  const refs=accessSnapshot.credentials.filter(c=>c.actions.includes(action.id));
@@ -577,9 +742,10 @@ $('#action-form').onsubmit=async event=>{event.preventDefault();const form=event
  try{const data={op:'action',revision:actionRevision,id:actionId,name:f.name.value,enabled:f.enabled.checked,kind:f.kind.value};if(f.kind.value==='mqtt'){data.topic=f.topic.value;data.payload=f.payload.value;}else{data.output=f.output.value;if(f.kind.value==='pulse')data.pulse_ms=Number(f.pulse_ms.value);}await api('/api/access',data);closeAction();await refreshAccess();}
  catch(error){$('#action-save').textContent=error.message;}finally{button.disabled=false;}
 };
-function renderOutputStatus(state){
+function renderOutputStatus(state,fromStream=false){
  if(!state||!Array.isArray(state.outputs))return;
  if(outputStatusSnapshot&&state.boot_id===outputStatusSnapshot.boot_id&&(state.revision<outputStatusSnapshot.revision||(state.revision===outputStatusSnapshot.revision&&state.uptime_ms<outputStatusSnapshot.uptime_ms)))return;
+ outputReportValid=true;if(fromStream)lastOutputStreamAt=performance.now();
  const sameSample=state===outputStatusSnapshot;outputStatusSnapshot=state;if(!sameSample)outputStatusAt=performance.now();
  if(accessSnapshot&&state.revision!==accessSnapshot.revision)scheduleLiveRefresh();
  const health=state.updating?'Firmware update in progress: outputs are paused.':state.fault?'Output fault: actions are stopped. Check the wiring and diagnostics.':state.armed===false?'Output execution is paused.':'';
@@ -591,7 +757,7 @@ $('#mqtt-form').elements.enabled.onchange=mqttFields;
 async function loadMqtt(){const config=await api('/api/mqtt/config'),form=$('#mqtt-form');if(settingsDirty.has('mqtt')||restoreDrafts.has('mqtt'))return;form.elements.enabled.checked=config.enabled;form.elements.host.value=config.host||'';form.elements.port.value=config.port||1883;form.elements.username.value=config.username||'';form.elements.tls.checked=!!config.tls;mqttFields();$('#mqtt-status').textContent='Broker: '+config.status;}
 $('#mqtt-form').onsubmit=async event=>{event.preventDefault();const form=event.target,f=form.elements,data={enabled:f.enabled.checked,host:f.host.value,port:Number(f.port.value),username:f.username.value,tls:f.tls.checked};if(f.password.value)data.password=f.password.value;const button=form.querySelector('button');button.disabled=true;$('#mqtt-save').textContent='Saving…';
  if(restoreDrafts.has('mqtt')&&!restoreDrafts.get('mqtt').password_set&&!f.password.value)data.password='';if(!form.reportValidity()){button.disabled=false;return;}
- try{await api('/api/mqtt/config',data);finishRestoreScope('mqtt');f.password.required=false;f.password.value='';await loadMqtt();$('#mqtt-save').textContent='Settings saved. Local actions remain independent of the broker.';}catch(error){$('#mqtt-save').textContent=error.message;}finally{button.disabled=false;}
+ try{await api('/api/mqtt/config',data);finishRestoreScope('mqtt');f.password.required=false;f.password.value='';await loadMqtt();$('#mqtt-save').textContent='MQTT settings saved.';}catch(error){$('#mqtt-save').textContent=error.message;}finally{button.disabled=false;}
 };
 let templateRevision=null,templateDirty=false;
 $('#template-text').oninput=()=>{if(templateRevision===null)templateRevision=accessSnapshot?.revision;templateDirty=true;};
@@ -626,8 +792,8 @@ $('#keypad-remove').onclick=async()=>{
  try{await api('/api/keypad/remove',{device_id:keypad.address,generation:keypad.generation});credentialDirty=false;editingCredential=null;$('#credential-editor').hidden=true;await refreshKeypad();await refreshAccess();$('#keypad-remove-status').textContent='';showTab('ble');}
  catch(error){$('#keypad-remove-status').textContent=error.message;}finally{button.disabled=false;}
 };
-function startConsole(){if(consoleSource||!window.EventSource)return;consoleSource=new EventSource('/api/console/stream');$('#console-status').textContent='Connecting…';consoleSource.onopen=()=>{$('#console-status').textContent='Live';};consoleSource.addEventListener('boot',event=>{if(consoleBoot!==event.data){consoleBoot=event.data;outputStatusSnapshot=null;consoleSeq=0;consoleRows.length=0;$('#console-lines').textContent='';}});consoleSource.addEventListener('outputs',event=>{try{renderOutputStatus(JSON.parse(event.data));$('#output-live').textContent='Live commanded state. Physical feedback is not measured.';}catch{$('#output-live').textContent='Could not read live output status.';}});consoleSource.addEventListener('log',event=>{try{const line=JSON.parse(event.data);if(line.seq<=consoleSeq)return;consoleSeq=line.seq;scheduleLiveRefresh();consoleRows.push(Math.floor(line.uptime_ms/1000)+'s · '+line.text);while(consoleRows.length>48)consoleRows.shift();$('#console-lines').textContent=consoleRows.join('\n');}catch{$('#console-status').textContent='Invalid diagnostic message';}});consoleSource.addEventListener('notice',event=>{$('#console-status').textContent=event.data;});consoleSource.addEventListener('replaced',()=>{consoleSource?.close();consoleSource=null;$('#console-status').textContent='Console opened by another viewer. Press Connect to resume.';});consoleSource.onerror=()=>{$('#console-status').textContent='Reconnecting…';$('#output-live').textContent='Live connection interrupted. Showing the last reported state.';};}
-$('#console-connect').onclick=startConsole;$('#console-pause').onclick=()=>{consoleSource?.close();consoleSource=null;$('#console-status').textContent='Paused';};
+function startConsole(){if(consoleSource||!window.EventSource)return;consoleSource=new EventSource('/api/console/stream');$('#console-status').textContent='Connecting…';consoleSource.onopen=()=>{$('#console-status').textContent='Live';};consoleSource.addEventListener('boot',event=>{if(consoleBoot!==event.data){consoleBoot=event.data;outputStatusSnapshot=null;invalidateOutputReport();consoleSeq=0;consoleRows.length=0;$('#console-lines').textContent='';}});consoleSource.addEventListener('outputs',event=>{try{renderOutputStatus(JSON.parse(event.data),true);}catch{invalidateOutputReport();}});consoleSource.addEventListener('log',event=>{try{const line=JSON.parse(event.data);if(line.seq<=consoleSeq)return;consoleSeq=line.seq;scheduleLiveRefresh();consoleRows.push(Math.floor(line.uptime_ms/1000)+'s · '+line.text);while(consoleRows.length>48)consoleRows.shift();$('#console-lines').textContent=consoleRows.join('\n');}catch{$('#console-status').textContent='Invalid diagnostic message';}});consoleSource.addEventListener('notice',event=>{$('#console-status').textContent=event.data;});consoleSource.addEventListener('replaced',()=>{consoleSource?.close();consoleSource=null;invalidateOutputReport();$('#console-status').textContent='Console opened by another viewer. Press Connect to resume.';});consoleSource.onerror=()=>{$('#console-status').textContent='Reconnecting…';invalidateOutputReport();scheduleLiveRefresh();};}
+$('#console-connect').onclick=startConsole;$('#console-pause').onclick=()=>{consoleSource?.close();consoleSource=null;invalidateOutputReport();$('#console-status').textContent='Paused';};
 $('#settings-export').onclick=async()=>{try{const data=await api('/api/settings/export'),bytes=new Uint8Array(await downloadCompact());let binary='';for(let i=0;i<bytes.length;i+=1024)binary+=String.fromCharCode(...bytes.subarray(i,i+1024));data.sections.access_compact=btoa(binary);delete data.sections.access;data.access_encoding='skac-compact-v2-base64';data.access_embedded=true;const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=node('a');a.href=url;a.download='device-settings-redacted.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){$('#settings-message').textContent=error.message;}};
 const restoredSections=new Set();
 function finishRestoreScope(scope){settingsDirty.delete(scope);if(!restoreDrafts.delete(scope))return;restoredSections.add(scope);if(scope==='wifi')wifiFields();if(scope==='ap')apFields();if(scope==='auth')authFields();if(scope==='mqtt')mqttFields();renderSettingsReview();}
@@ -682,6 +848,8 @@ async function prepareSettingsScope(scope){
  }catch(error){$('#settings-message').textContent=error.message;}
 }
 $('#settings-dismiss').onclick=()=>{$('#settings-review').hidden=true;$('#settings-message').textContent=restoreDrafts.size?'Prepared forms are still unsaved. Save them explicitly, or reload to discard them.':'';};
+$('#settings-restore-open').onclick=()=>$('#settings-restore').click();
+$('#access-import-open').onclick=()=>$('#access-import').click();
 $('#settings-restore').onchange=async event=>{const file=event.target.files[0];if(!file)return;try{if(restoreDrafts.size)throw Error('Save prepared restore forms or reload to discard them before opening another file.');if(file.size>=65536)throw Error('Settings file too large.');reviewedSettings=validateSettingsFile(JSON.parse(await file.text()));restoredSections.clear();$('#settings-message').textContent='File checked. Restore sections independently; apply network/authentication changes last because they can disconnect this browser.';renderSettingsReview();}catch(error){$('#settings-message').textContent=error.message;}finally{event.target.value='';}};
 $('#access-export-json').onclick=async()=>{try{const config=await api('/api/access/config'),blob=new Blob([JSON.stringify(config,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=node('a');link.href=url;link.download='access-configuration.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);$('#access-config-status').textContent='Configuration exported without passwords or keys.';}catch(error){$('#access-config-status').textContent=error.message;}};
 async function downloadCompact(){const response=await fetch('/api/access/backup',{cache:'no-store'});if(!response.ok){let error;try{error=await response.json();}catch{}throw Error(error?.error||'Backup export failed');}return response.arrayBuffer();}
@@ -700,7 +868,7 @@ async function refreshVisible(){
  if(document.hidden||liveBusy)return;liveBusy=true;
  try{
   const tab=document.documentElement.dataset.activeTab;
-  if(tab==='outputs'&&consoleSource?.readyState===EventSource.OPEN&&outputStatusSnapshot&&accessSnapshot){if(outputStatusSnapshot.revision!==accessSnapshot.revision)await refreshAccess();return;}
+  if(tab==='outputs'&&outputStreamFresh()&&outputStatusSnapshot&&accessSnapshot){if(outputStatusSnapshot.revision!==accessSnapshot.revision)await refreshAccess();return;}
   if(['ble','keypad','associate','history'].includes(tab))await refreshKeypad();
   if(['keypad','history'].includes(tab))await refreshHistory();
   if(['keypad','outputs','actions','system'].includes(tab)){
@@ -710,9 +878,9 @@ async function refreshVisible(){
    if(status.capacity&&status.usage)$('#access-capacity').textContent='Controller: '+status.usage.credentials+'/'+status.capacity.credentials+' saved credentials · '+status.usage.rules+'/'+status.capacity.rules+' rules · '+status.usage.actions+'/'+status.capacity.actions+' shared actions';
    if(signature!==lastLiveState){lastLiveState=signature;await refreshAccess();}
   }
- }catch(error){$('#credential-feedback').textContent=error.message;}finally{liveBusy=false;}
+ }catch(error){if(!outputStreamFresh())invalidateOutputReport();showAccessError(error);}finally{liveBusy=false;}
 }
-addEventListener('visibilitychange',()=>{if(document.hidden){consoleSource?.close();consoleSource=null;}else{if(LIVE_TABS.includes(document.documentElement.dataset.activeTab))startConsole();scheduleLiveRefresh();}});
+addEventListener('visibilitychange',()=>{if(document.hidden){consoleSource?.close();consoleSource=null;invalidateOutputReport();}else{if(LIVE_TABS.includes(document.documentElement.dataset.activeTab))startConsole();scheduleLiveRefresh();}});
 setInterval(()=>{if(!document.hidden)refreshStatus();},15000);
 setInterval(()=>{if(document.documentElement.dataset.activeTab==='keypad')scheduleLiveRefresh();},4000);
 setInterval(()=>{if(document.documentElement.dataset.activeTab!=='keypad')scheduleLiveRefresh();},10000);
