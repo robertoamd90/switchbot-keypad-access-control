@@ -42,6 +42,8 @@ skac_result_t access_settings_validate(const access_settings_t *);
 // Disable only grants that use outputs whose pin, polarity or enabled state changed.
 void access_settings_revalidate_wiring(access_settings_t *candidate,
                                        const skac_config_t *previous);
+// Synchronize a live access profile with the generation in the pairing store.
+skac_result_t access_settings_bind_keypad(access_settings_t *, uint64_t keypad, uint32_t generation);
 // Native association removal: purge only this device's credentials and rules.
 skac_result_t access_settings_forget(access_settings_t *, uint64_t keypad);
 cJSON *access_board_export(const access_settings_t *);

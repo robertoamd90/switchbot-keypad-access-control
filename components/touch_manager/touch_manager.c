@@ -309,6 +309,14 @@ esp_err_t touch_manager_start(void)
         }else if(stored!=ESP_ERR_NVS_NOT_FOUND)state.storage_error=true;
         skac_crypto_zero(&records,sizeof(records));skac_crypto_zero(wire,sizeof(wire));nvs_close(settings);
     }else if(stored!=ESP_ERR_NVS_NOT_FOUND)state.storage_error=true;
+    // Pairing records are authoritative even before the first event after a reboot.
+    for(size_t i=0;i<state.keypad_count;i++) {
+        const touch_device_record_t *record=&state.keypads[i].record;
+        if(access_manager_reconcile_keypad(record->mac,record->generation)!=ESP_OK) {
+            state.storage_error=true;
+            return ESP_ERR_INVALID_STATE;
+        }
+    }
     // Change BLE interface only. Never alter Wi-Fi/AP MAC or the Mac's network.
     uint8_t address[6]; esp_err_t result=esp_read_mac(address,ESP_MAC_BT);
     if (result!=ESP_OK) return result;
@@ -514,10 +522,13 @@ static void pair_worker(void *argument)
     xSemaphoreGive(state.mutex);
     result=save_devices(&updated);
     if(result==ESP_OK) {
+        // Keep the new durable key even if access settings require recovery.
+        result=access_manager_reconcile_keypad(record->mac,record->generation);
+        error="Association saved; access settings could not be synchronized";
         xSemaphoreTake(state.mutex,portMAX_DELAY);
         skac_crypto_zero(&state.keypads[request->slot],sizeof(keypad_t));state.keypads[request->slot].record=*record;
         if(record->battery>=0)state.keypads[request->slot].battery_seen_ms=now_ms();
-        state.keypad_count=updated.count;state.storage_error=false;skac_console_emit(SKAC_DIAG_KEYPAD_ASSOCIATED,now_ms());
+        state.keypad_count=updated.count;state.storage_error=result!=ESP_OK;skac_console_emit(SKAC_DIAG_KEYPAD_ASSOCIATED,now_ms());
         xSemaphoreGive(state.mutex);
     }
     skac_crypto_zero(&updated,sizeof(updated));if(result!=ESP_OK)goto done;

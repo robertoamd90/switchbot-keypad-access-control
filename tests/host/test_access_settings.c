@@ -222,8 +222,34 @@ static void test_legacy_json_migration(void)
     assert(access_settings_restore(bad,SKAC_TARGET_ESP32C3,&restored)==SKAC_CORRUPT);
     cJSON_Delete(bad);
 }
+static void test_boot_pairing_generation(void)
+{
+    fixture();
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0,\"name\":\"Old lock\",\"enabled\":true,\"actions\":[1]}",NULL)==SKAC_OK);
+    settings.core.boot_id=42;
+    settings.core.keypad_count=(uint8_t)settings.device_count;
+    settings.core.revision=settings.revision;
+    for(size_t i=0;i<settings.device_count;i++) {
+        settings.core.keypads[i].keypad=settings.devices[i].id;
+        settings.core.keypads[i].generation=settings.devices[i].generation;
+    }
+    uint32_t revision=settings.revision;
+    const uint64_t id=settings.devices[0].id;
+    assert(access_settings_bind_keypad(&settings,id,6)==SKAC_OK);
+    assert(settings.revision==revision+1 && settings.devices[0].generation==6);
+    assert(!settings.devices[0].lock_name[0] && settings.core.policy.credential_count==1);
+    assert(settings.core.policy.credentials[0].key.keypad==settings.devices[1].id);
+    assert(settings.core.policy.rule_count==1 && settings.core.policy.action_count==2);
+    assert(settings.hardware.output_count==2 && access_settings_validate(&settings)==SKAC_OK);
+    restored=settings;
+    assert(access_settings_bind_keypad(&settings,id,6)==SKAC_OK);
+    assert(access_settings_bind_keypad(&settings,id,2)==SKAC_CONFLICT);
+    assert(memcmp(&restored,&settings,sizeof(settings))==0);
+}
+
 int main(void)
 {
+    test_boot_pairing_generation();
     test_board_template_excludes_outputs();
     test_output_lifecycle();
     test_restore_wiring_match();

@@ -670,6 +670,37 @@ static bool access_persist_load(nvs_handle_t nvs, const access_persist_manifest_
     free(chunk);
     return loaded;
 }
+static uint64_t keypad_id(const uint8_t mac[6])
+{
+    uint64_t id = 0;
+    for (int i = 5; i >= 0; --i)
+        id = (id << 8) | mac[i];
+    return id;
+}
+
+// Both edit and owner locks are held. Existing output states and timers stay intact.
+static skac_result_t bind_keypad_locked(uint64_t id, uint32_t generation)
+{
+    skac_result_t result = access_settings_bind_keypad(&app.settings, id, generation);
+    if (result == SKAC_OK) {
+        app.executor.policy_revision = app.settings.revision;
+        __atomic_store_n(&app.ingress_revision, app.settings.revision, __ATOMIC_RELEASE);
+    }
+    return result;
+}
+
+esp_err_t access_manager_reconcile_keypad(const uint8_t mac[6], uint32_t generation)
+{
+    if (!mac || !app.ready)
+        return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(app.edits, portMAX_DELAY);
+    xSemaphoreTake(app.mutex, portMAX_DELAY);
+    skac_result_t result = bind_keypad_locked(keypad_id(mac), generation);
+    xSemaphoreGive(app.mutex);
+    xSemaphoreGive(app.edits);
+    return result == SKAC_OK ? ESP_OK : ESP_ERR_INVALID_STATE;
+}
+
 static void process(input_t input)
 {
     xSemaphoreTake(app.mutex, portMAX_DELAY);
@@ -709,20 +740,12 @@ static void process(input_t input)
             xSemaphoreGive(app.mutex);
             return;
         }
-        if (skac_access_bind_keypad(&app.settings.core, input.keypad, input.generation,
-                                    app.settings.core.revision) != SKAC_OK) {
+        if (bind_keypad_locked(input.keypad, input.generation) != SKAC_OK) {
             __atomic_fetch_add(&app.dropped, 1, __ATOMIC_RELAXED);
             xSemaphoreGive(app.mutex);
             xSemaphoreGive(app.edits);
             return;
         }
-        if (slot == app.settings.device_count)
-            ++app.settings.device_count;
-        app.settings.devices[slot] =
-            (access_device_t){.id = input.keypad, .generation = input.generation};
-        app.settings.revision = (uint32_t)app.settings.core.revision;
-        app.executor.policy_revision = app.settings.core.revision;
-        __atomic_store_n(&app.ingress_revision, app.settings.revision, __ATOMIC_RELEASE);
         xSemaphoreGive(app.edits);
     }
     if (app.sequence == UINT64_MAX) {
@@ -987,9 +1010,7 @@ void access_manager_event(const uint8_t mac[6], uint32_t generation, unsigned me
 {
     if (!app.ready || !mac || !generation || method < 1 || method > 4)
         return;
-    uint64_t id = 0;
-    for (int i = 5; i >= 0; i--)
-        id = (id << 8) | mac[i];
+    const uint64_t id = keypad_id(mac);
     input_t input = {.keypad = id,
                      .generation = generation,
                      .reference = reference,
@@ -1531,8 +1552,7 @@ esp_err_t access_manager_edit(const cJSON *command, const char **error)
 esp_err_t access_manager_forget_keypad(const uint8_t mac[6])
 {
     if (!mac) return ESP_ERR_INVALID_ARG;
-    uint64_t id = 0;
-    for (int i = 5; i >= 0; --i) id = (id << 8) | mac[i];
+    const uint64_t id = keypad_id(mac);
     if (!id) return ESP_ERR_INVALID_ARG;
     const char *error = NULL;
     const esp_err_t result = change_settings(NULL, &error, id);
