@@ -128,10 +128,10 @@ static void test_delete_operations(void)
 
     settings = original;
     access_settings_init(&settings, SKAC_TARGET_ESP32C3);
-    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Temporary board\",\"gpio\":[3],\"reserved_gpio\":[]}") == SKAC_OK);
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Temporary board\",\"gpio\":[3],\"reserved_gpio\":[],\"led\":{\"gpio\":3,\"active_low\":true}}") == SKAC_OK);
     const uint32_t template_generation = settings.hardware.generation;
     assert(edit("{\"op\":\"delete_template\"}") == SKAC_OK);
-    assert(!settings.board.configured && !settings.board.gpio && !settings.board.reserved_gpio &&
+    assert(settings.hardware.led_gpio==SKAC_GPIO_UNUSED && !settings.board.configured && !settings.board.gpio && !settings.board.reserved_gpio &&
            settings.hardware.generation == template_generation + 1 &&
            settings.core.policy.hardware_generation == settings.hardware.generation);
     roundtrip();
@@ -179,29 +179,30 @@ int main(void)
     assert(edit("{\"op\":\"output\",\"index\":0,\"name\":\"No board\",\"gpio\":3,\"mode\":\"pulse\",\"active_low\":false,\"pulse_ms\":1000}")!=SKAC_OK);
     settings=copy;
     assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Public board A\",\"gpio\":[0,1,3,10],\"reserved_gpio\":[1]}")==SKAC_OK);
+    assert(edit("{\"op\":\"peripherals\",\"led_gpio\":10}")==SKAC_UNSUPPORTED);
     const uint64_t initial_generation = settings.hardware.generation;
     const uint32_t initial_revision = settings.revision;
-    assert(edit("{\"op\":\"peripherals\",\"led_gpio\":10,\"led_active_low\":true,\"button_gpio\":-1,\"button_active_low\":false}") == SKAC_OK);
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Public board A\",\"gpio\":[0,1,3,10],\"reserved_gpio\":[1],\"led\":{\"gpio\":10,\"active_low\":true},\"button\":null}") == SKAC_OK);
     assert(settings.hardware.led_gpio == 10 && settings.hardware.led_active_low &&
            settings.hardware.button_gpio == SKAC_GPIO_UNUSED &&
            settings.hardware.generation == initial_generation + 1u &&
            settings.revision == initial_revision + 1u);
     copy = settings;
-    assert(edit("{\"op\":\"peripherals\",\"led_gpio\":-2,\"led_active_low\":false,\"button_gpio\":-1,\"button_active_low\":false}") != SKAC_OK);
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Public board A\",\"gpio\":[0,1,3,10],\"reserved_gpio\":[1],\"led\":{\"gpio\":-2,\"active_low\":false},\"button\":null}") != SKAC_OK);
     settings = copy;
-    assert(edit("{\"op\":\"peripherals\",\"led_gpio\":10.5,\"led_active_low\":false,\"button_gpio\":-1,\"button_active_low\":false}") != SKAC_OK);
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Public board A\",\"gpio\":[0,1,3,10],\"reserved_gpio\":[1],\"led\":{\"gpio\":10.5,\"active_low\":false},\"button\":null}") != SKAC_OK);
     settings = copy;
-    assert(edit("{\"op\":\"peripherals\",\"led_gpio\":10,\"led_active_low\":\"true\",\"button_gpio\":-1,\"button_active_low\":false}") != SKAC_OK);
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Public board A\",\"gpio\":[0,1,3,10],\"reserved_gpio\":[1],\"led\":{\"gpio\":10,\"active_low\":\"true\"},\"button\":null}") != SKAC_OK);
     settings = copy;
-    assert(edit("{\"op\":\"peripherals\",\"led_gpio\":4,\"led_active_low\":false,\"button_gpio\":-1,\"button_active_low\":false}") == SKAC_CONFLICT);
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Public board A\",\"gpio\":[0,1,3,10],\"reserved_gpio\":[1],\"led\":{\"gpio\":4,\"active_low\":false},\"button\":null}") == SKAC_CONFLICT);
     settings = copy;
-    assert(edit("{\"op\":\"peripherals\",\"led_gpio\":1,\"led_active_low\":false,\"button_gpio\":-1,\"button_active_low\":false}") == SKAC_CONFLICT);
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Public board A\",\"gpio\":[0,1,3,10],\"reserved_gpio\":[1],\"led\":{\"gpio\":1,\"active_low\":false},\"button\":null}") == SKAC_CONFLICT);
     settings = copy;
-    assert(edit("{\"op\":\"peripherals\",\"led_gpio\":10,\"led_active_low\":false,\"button_gpio\":10,\"button_active_low\":false}") != SKAC_OK);
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Public board A\",\"gpio\":[0,1,3,10],\"reserved_gpio\":[1],\"led\":{\"gpio\":10,\"active_low\":false},\"button\":{\"gpio\":10,\"active_low\":false}}") != SKAC_OK);
     settings = copy;
-    assert(edit("{\"op\":\"peripherals\",\"led_gpio\":-1,\"led_active_low\":false,\"button_gpio\":-1,\"button_active_low\":false}") == SKAC_OK);
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Public board A\",\"gpio\":[0,1,3,10],\"reserved_gpio\":[1],\"led\":null,\"button\":null}") == SKAC_OK);
     assert(settings.hardware.led_gpio == SKAC_GPIO_UNUSED && !settings.hardware.led_active_low);
-    assert(edit("{\"op\":\"peripherals\",\"led_gpio\":10,\"led_active_low\":true,\"button_gpio\":-1,\"button_active_low\":false}") == SKAC_OK);
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Public board A\",\"gpio\":[0,1,3,10],\"reserved_gpio\":[1],\"led\":{\"gpio\":10,\"active_low\":true},\"button\":null}") == SKAC_OK);
     settings.device_count = 2;
     settings.devices[0] = (access_device_t){.id = UINT64_C(0xc00000000001), .generation = 1};
     settings.devices[1] = (access_device_t){.id = UINT64_C(0xc00000000002), .generation = 2};
@@ -209,7 +210,7 @@ int main(void)
                 "relay\",\"gpio\":3,\"mode\":\"pulse\",\"active_low\":true,\"pulse_ms\":1000}") ==
            SKAC_OK);
     copy = settings;
-    assert(edit("{\"op\":\"peripherals\",\"led_gpio\":3,\"led_active_low\":false,\"button_gpio\":-1,\"button_active_low\":false}") != SKAC_OK);
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Public board A\",\"gpio\":[0,1,3,10],\"reserved_gpio\":[1],\"led\":{\"gpio\":3,\"active_low\":false},\"button\":null}") != SKAC_OK);
     settings = copy;
     assert(edit("{\"op\":\"action\",\"id\":0,\"name\":\"Open test "
                 "gate\",\"kind\":\"pulse\",\"output\":0}") == SKAC_OK);
@@ -225,13 +226,13 @@ int main(void)
                 "\"method\":\"Lock\",\"reference\":0,\"name\":\"Test lock "
                 "button\",\"enabled\":true,\"actions\":[1]}") == SKAC_OK);
     copy = settings;
-    assert(edit("{\"op\":\"peripherals\",\"led_gpio\":-1,\"led_active_low\":false,\"button_gpio\":-1,\"button_active_low\":false}") == SKAC_OK);
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Public board A\",\"gpio\":[0,1,3,10],\"reserved_gpio\":[1],\"led\":null,\"button\":null}") == SKAC_OK);
     assert(settings.core.policy.credentials[0].enabled && settings.core.policy.rules[0].enabled);
-    assert(edit("{\"op\":\"peripherals\",\"led_gpio\":10,\"led_active_low\":true,\"button_gpio\":-1,\"button_active_low\":false}") == SKAC_OK);
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Public board A\",\"gpio\":[0,1,3,10],\"reserved_gpio\":[1],\"led\":{\"gpio\":10,\"active_low\":true},\"button\":null}") == SKAC_OK);
     assert(settings.core.policy.credentials[0].enabled && settings.core.policy.rules[0].enabled);
     cJSON *peripheral_snapshot = access_settings_export(&settings);
     assert(peripheral_snapshot);
-    assert(edit("{\"op\":\"peripherals\",\"led_gpio\":-1,\"led_active_low\":false,\"button_gpio\":-1,\"button_active_low\":false}") == SKAC_OK);
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Public board A\",\"gpio\":[0,1,3,10],\"reserved_gpio\":[1],\"led\":null,\"button\":null}") == SKAC_OK);
     cJSON *peripheral_restore = cJSON_CreateObject();
     assert(peripheral_restore && cJSON_AddStringToObject(peripheral_restore, "op", "restore") &&
            cJSON_AddItemToObject(peripheral_restore, "snapshot", peripheral_snapshot));
@@ -331,7 +332,8 @@ int main(void)
     settings.hardware.led_gpio = 10;
     settings.hardware.led_active_low = true;
     copy = settings;
-    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Excluded peripheral pin\",\"gpio\":[3],\"reserved_gpio\":[]}")==SKAC_CONFLICT);
+    assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Excluded peripheral pin\",\"gpio\":[3],\"reserved_gpio\":[]}")==SKAC_OK);
+    assert(settings.hardware.led_gpio==SKAC_GPIO_UNUSED); // omission removes the role
     settings=copy;
     assert(edit("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Reserved assigned pin\",\"gpio\":[3],\"reserved_gpio\":[3]}")==SKAC_CONFLICT);
     settings=copy;
@@ -346,6 +348,15 @@ int main(void)
     cJSON_DeleteItemFromObjectCaseSensitive(legacy,"peripherals");
     assert(access_settings_restore(legacy,SKAC_TARGET_ESP32C3,&copy)==SKAC_OK);
     assert(copy.hardware.led_gpio==SKAC_GPIO_UNUSED && copy.hardware.button_gpio==SKAC_GPIO_UNUSED);
+    cJSON *old_board=cJSON_GetObjectItemCaseSensitive(legacy,"board");
+    cJSON_DeleteItemFromObjectCaseSensitive(old_board,"led");
+    cJSON_DeleteItemFromObjectCaseSensitive(old_board,"button");
+    cJSON *old_roles=cJSON_AddObjectToObject(legacy,"peripherals");assert(old_roles);
+    cJSON_AddNumberToObject(old_roles,"led_gpio",10);cJSON_AddBoolToObject(old_roles,"led_active_low",true);
+    cJSON_AddNumberToObject(old_roles,"button_gpio",-1);cJSON_AddBoolToObject(old_roles,"button_active_low",false);
+    assert(access_settings_restore(legacy,SKAC_TARGET_ESP32C3,&copy)==SKAC_OK && copy.hardware.led_gpio==10);
+    cJSON_AddNullToObject(old_board,"led");
+    assert(access_settings_restore(legacy,SKAC_TARGET_ESP32C3,&copy)==SKAC_CORRUPT);
     cJSON_Delete(legacy);
     legacy=access_settings_export(&settings);assert(legacy);
     cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(legacy,"schema"),1);

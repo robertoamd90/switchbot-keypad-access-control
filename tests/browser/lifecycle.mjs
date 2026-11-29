@@ -30,7 +30,7 @@ async function until(expression){for(let i=0;i<150;i++){if(await evaluate(expres
 
 await call('Runtime.enable');await call('Page.enable');await call('Page.navigate',{url:base+'/#hardware'});
 await until(`typeof accessSnapshot!=='undefined'&&accessSnapshot?.credentials?.length===2`);await evaluate(`window.confirm=()=>true`);
-await until(`document.querySelector('#peripheral-led').options.length>1`);assert.equal(await evaluate(`peripheralRevision===accessSnapshot.revision`),true);
+assert.equal(await evaluate(`document.querySelector('#peripheral-form')===null`),true);
 await evaluate(`showTab('keypad/C0%3A00%3A00%3A00%3A00%3A01')`);
 await until(`document.querySelectorAll('#credential-list [data-credential]').length===1`);
 assert.equal(await evaluate(`document.querySelector('#device-title').textContent`),'Outside');
@@ -53,13 +53,21 @@ assert.equal(await evaluate(`document.querySelector('#template-text').value.ends
 await evaluate(`templateDirty=false;showTab('actions');openAction(null);document.querySelector('#action-form').elements.name.value='Disabled test action';document.querySelector('#action-form').elements.enabled.checked=false;document.querySelector('#action-form').requestSubmit()`);
 await until(`accessSnapshot.actions.some(action=>action.name==='Disabled test action')`);
 const state=await(await fetch(base+'/test/state')).json();assert.equal(state.posts.findLast(p=>p.path==='/api/access'&&p.data.op==='action').data.enabled,false);
-// Runtime peripheral drafts survive telemetry; assignment/removal is explicit.
-await evaluate(`showTab('hardware');loadPeripherals();document.querySelector('#peripheral-led').value='10';document.querySelector('#peripheral-form').dispatchEvent(new Event('input'));refreshAccess()`);
-assert.equal(await evaluate(`document.querySelector('#peripheral-led').value`),'10');
-await evaluate(`document.querySelector('#peripheral-form').requestSubmit()`);
-await until(`accessSnapshot.peripherals.led_gpio===10`);
-await evaluate(`document.querySelector('#peripheral-remove').click()`);
-await until(`accessSnapshot.peripherals.led_gpio===-1`);
+// Board-owned roles have one configuration surface; Apply preserves the JSON.
+await evaluate(`{showTab('hardware');loadHardwareTemplate();const t=JSON.parse(document.querySelector('#template-text').value);t.led={gpio:10,active_low:true};t.button=null;document.querySelector('#template-text').value=JSON.stringify(t);document.querySelector('#template-text').dispatchEvent(new Event('input'));refreshAccess();}`);
+assert.equal(await evaluate(`JSON.parse(document.querySelector('#template-text').value).led.gpio`),10);
+await evaluate(`document.querySelector('#template-apply').click()`);
+await until(`accessSnapshot.board.led?.gpio===10`);
+assert.deepEqual(await evaluate(`accessSnapshot.available_gpio`),[3]);
+await evaluate(`{const t=JSON.parse(document.querySelector('#template-text').value);t.led=null;document.querySelector('#template-text').value=JSON.stringify(t);document.querySelector('#template-text').dispatchEvent(new Event('input'));document.querySelector('#template-apply').click();}`);
+await until(`accessSnapshot.board.led===null`);
+assert.deepEqual(await evaluate(`accessSnapshot.available_gpio`),[3,10]);
+// A real capability/ownership exclusion is visible with a reason, not silently hidden.
+await evaluate(`accessSnapshot.gpio_unavailable=[{gpio:10,reason:'Input-only GPIO'}];openOutput(null)`);
+assert.equal(await evaluate(`document.querySelector('#output-form').elements.gpio.options.length`),2);
+assert.equal(await evaluate(`document.querySelector('#output-form').elements.gpio.options[1].disabled`),true);
+assert.match(await evaluate(`document.querySelector('#output-form').elements.gpio.options[1].textContent`),/Input-only GPIO/);
+await evaluate(`accessSnapshot.gpio_unavailable=[];document.querySelector('#output-cancel').click()`);
 // File review makes no writes and never supplies an omitted secret implicitly.
 const beforeReview=(await(await fetch(base+'/test/state')).json()).posts.length;
 await evaluate(`(async()=>{globalThis.restoreFixture=await api('/api/settings/export');reviewedSettings=validateSettingsFile(restoreFixture);renderSettingsReview();})()`);
@@ -111,7 +119,7 @@ await evaluate(`wifiForm.elements.password.value='public-network-fixture';wifiFo
 await until(`!restoreDrafts.has('wifi')`);
 for(const width of [320,390,1280]){await call('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width<600});for(const tab of ['hardware','actions','history']){await evaluate(`showTab('${tab}')`);assert.equal(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),true);}}
 await evaluate(`showTab('mqtt');refreshVisible()`);await until(`document.querySelector('#mqtt-delivery').textContent.includes('3 queued')`);assert.match(await evaluate(`document.querySelector('#mqtt-delivery').textContent`),/1 submitted \(unconfirmed\).*1 dropped/);
-assert.deepEqual(exceptions,[]);console.log('PASS streamed profile, stable credential rows, unsaved form, history paging/outcomes, board draft, disabled action save, mobile layouts, peripheral CRUD and reviewed restore/password handling');
+assert.deepEqual(exceptions,[]);console.log('PASS streamed profile, stable credential rows, unsaved form, history paging/outcomes, board draft, disabled action save, mobile layouts, template-owned LED/button lifecycle and reviewed restore/password handling');
 await call('Browser.close');ws.close();
 
 } finally {

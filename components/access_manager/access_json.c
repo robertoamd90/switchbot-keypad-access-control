@@ -67,6 +67,12 @@ static bool gpio_array(writer_t *w,uint64_t mask)
     }
     return literal(w,"]");
 }
+static bool role(writer_t *w,int pin,bool active_low)
+{
+    if(pin==SKAC_GPIO_UNUSED)return literal(w,"null");
+    return literal(w,"{\"gpio\":") && signed_number(w,pin) &&
+        literal(w,",\"active_low\":") && boolean(w,active_low) && literal(w,"}");
+}
 static bool board(writer_t *w,const access_settings_t *s)
 {
     if(!s->board.configured)return literal(w,"null");
@@ -74,7 +80,9 @@ static bool board(writer_t *w,const access_settings_t *s)
         literal(w,s->hardware.target==SKAC_TARGET_ESP32?"\"esp32\"":"\"esp32c3\"") &&
         literal(w,",\"name\":") && string(w,s->board.name,sizeof(s->board.name)) &&
         literal(w,",\"gpio\":") && gpio_array(w,s->board.gpio) &&
-        literal(w,",\"reserved_gpio\":") && gpio_array(w,s->board.reserved_gpio) && literal(w,"}");
+        literal(w,",\"reserved_gpio\":") && gpio_array(w,s->board.reserved_gpio) &&
+        literal(w,",\"led\":") && role(w,s->hardware.led_gpio,s->hardware.led_active_low) &&
+        literal(w,",\"button\":") && role(w,s->hardware.button_gpio,s->hardware.button_active_low) && literal(w,"}");
 }
 static const char *kind_text(skac_action_kind_t kind)
 {
@@ -98,11 +106,7 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
        !literal(&w,",\"revision\":") || !number(&w,s->revision) ||
        !literal(&w,",\"hardware_generation\":") || !number(&w,s->hardware.generation) ||
        !literal(&w,",\"board\":") || !board(&w,s) ||
-       !literal(&w,",\"peripherals\":{\"led_gpio\":") || !signed_number(&w,s->hardware.led_gpio) ||
-       !literal(&w,",\"led_active_low\":") || !boolean(&w,s->hardware.led_active_low) ||
-       !literal(&w,",\"button_gpio\":") || !signed_number(&w,s->hardware.button_gpio) ||
-       !literal(&w,",\"button_active_low\":") || !boolean(&w,s->hardware.button_active_low) ||
-       !literal(&w,"},\"devices\":["))return false;
+       !literal(&w,",\"devices\":["))return false;
     for(size_t i=0;i<s->device_count;i++){
         const access_device_t *d=&s->devices[i];char id[18];access_device_text(d->id,id);
         if((i && !literal(&w,",")) || !literal(&w,"{\"id\":") || !string(&w,id,sizeof(id)) ||

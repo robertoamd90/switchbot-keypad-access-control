@@ -34,15 +34,22 @@ bool access_view_write(access_json_callback_t write,void *ctx,bool config_only)
         if(ok)ok=emit(write,ctx,",\"available_gpio\":[");
         skac_hardware_policy_t policy=skac_hardware_native_policy(snapshot->board.gpio,snapshot->board.reserved_gpio,snapshot->board.configured);
         comma=false;
-        for(unsigned pin=0;ok&&pin<64;pin++)if(policy.output_gpio_mask&(UINT64_C(1)<<pin)){
-            skac_config_t test;skac_config_defaults(snapshot->hardware.target,&test);test.generation=1;test.output_count=1;test.outputs[0]=(skac_output_t){.gpio=(int8_t)pin,.mode=SKAC_OUTPUT_PULSE,.pulse_ms=1000,.name="Capability check"};
-            if(skac_hardware_validate(&test,&policy,NULL)==SKAC_OK){char number[8];snprintf(number,sizeof(number),"%s%u",comma?",":"",pin);ok=emit(write,ctx,number);comma=true;}
+        // Every declared pin remains visible. Only the template's reserved pins
+        // and its assigned roles are removed from relay choices, not a board blacklist.
+        uint64_t candidates=snapshot->board.gpio & ~snapshot->board.reserved_gpio;
+        if(snapshot->hardware.led_gpio>=0)candidates&=~(UINT64_C(1)<<snapshot->hardware.led_gpio);
+        if(snapshot->hardware.button_gpio>=0)candidates&=~(UINT64_C(1)<<snapshot->hardware.button_gpio);
+        for(unsigned pin=0;ok&&pin<64;pin++)if(candidates&(UINT64_C(1)<<pin)){
+            char number[8];snprintf(number,sizeof(number),"%s%u",comma?",":"",pin);ok=emit(write,ctx,number);comma=true;
         }
-        if(ok)ok=emit(write,ctx,"],\"available_input_gpio\":[");
+        if(ok)ok=emit(write,ctx,"],\"gpio_unavailable\":[");
         comma=false;
-        for(unsigned pin=0;ok&&pin<64;pin++)if(policy.valid_gpio_mask&(UINT64_C(1)<<pin)){
-            skac_config_t test;skac_config_defaults(snapshot->hardware.target,&test);test.button_gpio=(int8_t)pin;
-            if(skac_hardware_validate(&test,&policy,NULL)==SKAC_OK){char number[8];snprintf(number,sizeof(number),"%s%u",comma?",":"",pin);ok=emit(write,ctx,number);comma=true;}
+        for(unsigned pin=0;ok&&pin<64;pin++)if(candidates&(UINT64_C(1)<<pin)){
+            const uint64_t bit=UINT64_C(1)<<pin;
+            const char *reason=!(policy.valid_gpio_mask&bit)?"Not present on this chip":
+                (policy.platform_reserved_mask&bit)?"In use by flash, PSRAM or an active peripheral":
+                !(policy.output_gpio_mask&bit)?"Input-only GPIO":NULL;
+            if(reason){char row[160];snprintf(row,sizeof(row),"%s{\"gpio\":%u,\"reason\":\"%s\"}",comma?",":"",pin,reason);ok=emit(write,ctx,row);comma=true;}
         }
         if(ok)ok=emit(write,ctx,"]}");
     }

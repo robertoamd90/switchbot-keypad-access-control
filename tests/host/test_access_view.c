@@ -91,8 +91,10 @@ int main(void)
     assert(field(cJSON_GetArrayItem(rows,0),"reference")->valuedouble==5);
     assert(field(cJSON_GetArrayItem(rows,1),"reference")->valuedouble==6);
     assert(cJSON_IsTrue(field(cJSON_GetArrayItem(rows,1),"action_failed")));
-    const cJSON *pins=field(json,"available_gpio");assert(cJSON_GetArraySize(pins)==1 && cJSON_GetArrayItem(pins,0)->valuedouble==3);
-    const cJSON *inputs=field(json,"available_input_gpio");assert(cJSON_GetArraySize(inputs)==2 && cJSON_GetArrayItem(inputs,0)->valuedouble==0 && cJSON_GetArrayItem(inputs,1)->valuedouble==3);
+    const cJSON *pins=field(json,"available_gpio");assert(cJSON_GetArraySize(pins)==2 && cJSON_GetArrayItem(pins,0)->valuedouble==0 && cJSON_GetArrayItem(pins,1)->valuedouble==3);
+    const cJSON *blocked=field(json,"gpio_unavailable");assert(cJSON_GetArraySize(blocked)==1);
+    assert(field(cJSON_GetArrayItem(blocked,0),"gpio")->valuedouble==0);
+    assert(!strcmp(field(cJSON_GetArrayItem(blocked,0),"reason")->valuestring,"Input-only GPIO"));
     assert(field(field(json,"status"),"uptime_ms")->valuedouble==12345);
     assert(!strstr(sink.body,"password") && !strstr(sink.body,"token") && !strstr(sink.body,"encryption_key"));
     cJSON_Delete(json);free(sink.body);

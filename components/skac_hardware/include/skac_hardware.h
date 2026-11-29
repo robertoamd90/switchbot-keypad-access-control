@@ -9,6 +9,7 @@ typedef struct {
     uint64_t output_gpio_mask;
     uint64_t module_declared_mask;
     uint64_t extra_reserved_mask;
+    uint64_t platform_reserved_mask; // Actual SDK driver/memory ownership, not a board blacklist.
     bool module_confirmed;
 } skac_hardware_policy_t;
 typedef enum {

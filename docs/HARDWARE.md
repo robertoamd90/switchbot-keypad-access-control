@@ -1,50 +1,55 @@
-# Universal hardware configuration
+# Runtime board configuration
 
-Accepted: chip-specific, board-agnostic, runtime-configurable. Initial validation proposals are ESP32 and ESP32-C3. ESP32-S3/C6 are future candidates, not supported devices. The prototype has booted on the authorized ESP32-C3 SuperMini; physical relay safety and ESP32 hardware remain unvalidated. The pure validator and native capability adapter are now implemented; see IMPLEMENTATION_STATUS.md for results. ESP32-S2 is not a BLE keypad candidate because it lacks integrated Bluetooth; any additional SoC requires verified BLE, memory and IDF dependency review.
+ADR-031 is the accepted template/GPIO correction after checkpoint `3b99012`. It supersedes the separate LED/button setup flow and the static pin exclusions described below as history. Implementation and validation results belong in IMPLEMENTATION_STATUS.md; this documentation correction claims no new tests, builds or hardware result.
 
-## Firmware and templates
+Firmware remains chip-specific and board-agnostic: one source tree, binaries by SoC and necessary memory/layout, board wiring as runtime data. ESP32/C3 are initial validation targets; additional chips need their own BLE/memory/SDK validation. The current layout is `4m-dev-v2`, requiring at least 4 MB flash. No board-pin variant or guessed first-boot profile is introduced.
 
-Firmware identity is `(SoC, flash minimum, partition-layout ID, security/memory profile)`; board LED/relay pin differences never justify separate binaries. The current prototype uses the verified `4m-dev-v2` dual-slot layout and requires at least 4 MB flash. Full-capacity memory and power-interruption validation remain pending. C3 single-core behavior is a mandatory scheduling test case.
+## One editable board template
 
-Implemented board template schema 2 is `{schema:2,target:"esp32"|"esp32c3",name:"Board label",gpio:[...],reserved_gpio:[...]}`. `gpio` lists pins exposed by the actual board; `reserved_gpio` further excludes pins used by its wiring/peripherals. Neither array overrides chip memory/strap/debug/console or output-capability restrictions. The template contains no outputs, action types, pulse durations, credentials or MQTT settings. This corrects the earlier relay-profile template (superseded by ADR-028); it is not a Tasmota-format compatibility claim.
+Hardware → Board template owns board setup through editable/copyable JSON and explicit Apply. Schema 2 contains `name`, `target`, exposed `gpio`, board `reserved_gpio`, and optional `led` / `button` roles. Each role is `{gpio,active_low}`; null or omission means unassigned. There is no separate LED/button editor, Save operation or live `op:peripherals` path. Change or remove a role by editing and applying this same template.
 
-Hardware → Board template provides editable/copyable JSON text and explicit Apply. Hardware → Relay outputs separately maps logical output names to declared eligible GPIO and polarity/operating settings. Actions chooses a named logical output; it cannot select or declare GPIO. An unconfigured generic device exposes no relay GPIO choices. Hardware also configures optional status LED/recovery input GPIO and polarity, with individual removal. A community board catalog and electrical validation remain separate acceptance work. No board pin list is compiled into the application. Community templates are untrusted data and need provenance and physical validation.
+The template contains no outputs, rules, MQTT actions or pulse durations. Hardware separately maps named logical relay outputs to eligible GPIO/polarity/mode; Actions selects logical output names. An output request cannot declare board exposure. Generic first boot assigns no LED/button/relay, and catalog templates or newly described roles must never be enabled automatically on an existing device. Saved settings need explicit compatibility/migration handling, without erasing unrelated configuration.
 
-Generic first boot assigns no LED/button/relay. Administrator explicitly configures and validates hardware before enabling output rules. A connected web client is not needed afterward. Template loading never activates outputs or silently changes target.
+The supplied [SuperMini template](../hardware/templates/esp32c3-supermini.json) declares:
 
-## Capability policy
+```json
+{
+  "schema": 2,
+  "target": "esp32c3",
+  "name": "ESP32-C3 SuperMini",
+  "gpio": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 21],
+  "reserved_gpio": [],
+  "led": {"gpio": 8, "active_low": true},
+  "button": {"gpio": 9, "active_low": true}
+}
+```
 
-Hardware Manager owns reservations and validation, action executor owns operational output state. Validation must combine IDF SoC capability data with explicit module/board constraints; a numeric GPIO existing is insufficient.
+With these two roles and the C3 native USB console, the expected eleven relay choices are GPIO0–7,10,20,21. This is a declaration/validation expectation, not a physical relay result. Verify the actual PCB/variant and wiring before applying it. Other actual ownership or output conflicts must still be reported. Removing a role explicitly makes its exposed pad a relay candidate when otherwise available; changing a role does not define an access action.
 
-1. Verify schema, detected SoC/layout and known module requirements. Unknown reserved wiring stays unsafe pending declaration.
-2. Check output-capable versus input-only pins, digital availability, duplicate assignments, LED/button/relay conflicts and peripherals already in use.
-3. Reserve flash/PSRAM and module-internal pins, including memory variants that cannot be inferred from a generic SoC name.
-4. Account for strap levels and ROM/boot behavior; default-deny unsafe or uncertain pin uses. Any expert override needs a reviewed policy, never a generic bypass.
-5. Account for USB/USB-Serial-JTAG, JTAG, console and recovery paths; do not disable the only recovery mechanism by a template change.
-6. Verify polarity, safe inactive level, pulse bounds, mode and conflicting rules. Stage configuration and require explicit application; boot/update/restore repeat validation.
+## Capability and ownership checks
 
-Use official target/module datasheets and selected IDF GPIO capability definitions when implementing the tables; no unverified exhaustive pin list is provided here. Additional board wiring, attached loads, external pull-ups, level shifters and relay transistor behavior cannot be auto-detected. The admin must declare these constraints. Do not present the UI's capability check as an electrical safety certification.
+The template is the board exposure/reservation/role authority. Do not duplicate it with a hardcoded second board GPIO blacklist. Native validation must:
 
-## Relay safety and recovery
+1. Check schema/target, real SDK digital input/output capabilities, duplicate roles and relay/role conflicts. An input-only pad may serve a button, never an LED or relay output.
+2. Exclude actual flash/PSRAM use and active driver/console ownership, using the selected target's SDK/configuration and ownership information including `esp_gpio_is_reserved`.
+3. Enforce the template's declared exposure and `reserved_gpio`. A valid chip GPIO alone does not establish board exposure.
+4. Show declared but unavailable selector entries with concrete reasons, such as input-only, board-reserved, role/output conflict, memory use or active console/driver ownership. Do not hide an arbitrary firmware subset.
+5. Validate polarity, mode/pulse bounds and rule conflicts before explicit application; repeat relevant checks at boot and restore. Release old roles/outputs safely before transferring ownership.
 
-Keep arbitrary pins untouched on first boot. For explicitly configured safe pins, prepare the inactive output latch before enabling output drive, following target-specific APIs and measurement. External bias/driver circuitry must hold a non-activating relay state during power ramp, reset, ROM and bootloader; firmware cannot eliminate every glitch. Assess active-low boards, brownouts, reboot, OTA and cable reconnect with a scope/logic analyzer and isolated load. The appropriate fail-safe/fail-secure mechanical design is a deployment decision, not inferred from logical GPIO polarity.
+Strapping, pad-JTAG and UART labels alone are not blanket exclusions. They can require electrical care; they do not justify a second static whitelist or an “expert override” around actual ownership checks. This does not permit taking over an active console, flash bus or another configured driver.
 
-Implemented recovery: a configured input must be stably released before it can arm; a 50-ms-debounced three-second hold queues one AP request per press. The existing event task opens the configured AP outside the local decision mutex/worker. It does not erase Wi-Fi, authentication, pairing or rules and does not disable login. A stale request after configuration change is discarded. Without a button, normal AP/network recovery remains available. No BOOT pin is assumed and there is no factory-reset action on this input.
+The C3 target uses its native USB console, protecting GPIO18/19 while freeing UART GPIO20/21 when otherwise unowned. This is target-wide, not a SuperMini-specific build. ROM and an older installed bootloader can still use UART or affect pad levels before application startup. An application-only update does not change that bootloader. USB console selection does not guarantee quiet pads throughout power-up/reset.
 
-An assigned LED is solid when the local service is healthy, blinking in 500-ms phases during update/fault. Pins latch inactive before output direction. Changes release old LED/input assignments, and GPIO conflicts with relay outputs are rejected. LED/button-only changes preserve unrelated grants; relay wiring changes retain the existing review/disable behavior. Optional services use the existing worker, with no additional task. Runtime LED/input faults are reported separately; a partial hardware configuration failure remains a conservative latched access fault. Input-only GPIO34–39 on classic ESP32 require an external bias resistor; no internal pull is requested there.
+## Electrical safety and recovery
 
-The conservative policy still excludes ESP32-C3 GPIO8/9, so the SuperMini's built-in LED/BOOT are not assignable under this policy. Use an eligible declared external pin, or leave the roles unassigned. No implicit strap-pin exception or board-specific firmware is introduced. Physical electrical behavior, switch bounce and LED polarity remain hardware acceptance tests.
+Keep arbitrary pins untouched on generic first boot. For explicitly configured outputs/LEDs, latch inactive before enabling drive. External bias/driver circuitry must prevent unintended relay activation through power ramp, ROM, bootloader, reset and brownout; firmware cannot guarantee those intervals. Validate actual wiring/polarity and startup waveforms with an isolated load before any access deployment. Templates and SDK capability checks are not electrical certification.
 
-## Required validation record
+The retained optional recovery behavior requires a stable release before arming, 50-ms debounce and a three-second hold, with one AP request per press. Wi-Fi work uses the existing event task outside the local decision worker/mutex. Recovery preserves Wi-Fi/authentication/pairing/rules and never bypasses login or factory-resets the device. An LED is solid for local health and blinks in 500-ms phases during update/fault. The existing worker hosts these bounded services; classic ESP32 input-only GPIO34–39 require external bias rather than internal pulls. These behavior descriptions preserve the checkpoint's service contract and add no fresh physical evidence.
 
-Record SoC/revision, module, flash/PSRAM, board wiring, relay/power circuit, target/layout, firmware SHA, template/schema revision, measured startup/reset waveforms and all power/network failure results. Compilation alone never marks a board supported. Runtime templates need schema migration and compatibility tests across OTA.
+Board/template changes must preserve unrelated settings. Incompatible role/relay overlaps reject; assignments must be deliberately removed/reassigned instead of silently rewired. Relay-wiring changes retain explicit grant review. No template is automatically applied to a configured controller, and no firmware/source branch is selected by board name.
 
-## Implemented conservative validation policy (development)
+## Superseded development policy — historical only
 
-`skac_hardware` combines SDK-provided valid/output masks with mandatory target reservations and an explicit module-declared mask. Reservations cannot be overridden by a template/caller declaration. A completely unassigned configuration is valid without a module declaration; any assigned peripheral/output requires confirmed module eligibility. Extra runtime-peripheral reservations can only remove pins. The native facade reads exposure/reservations from the runtime board template. Selecting an output pin never declares it exposed. Mandatory SoC/peripheral reservations remain enforced. Native GPIO application now exists; no pins are selected on generic first boot.
+Before ADR-031, `skac_hardware` added fixed target exclusions for memory candidates, all strap pads, pad JTAG and UART console. The old C3 policy left only GPIO0/1/3/10 as relay choices and excluded the SuperMini LED8/BOOT9 roles. ADR-030 also placed LED/button setup in a separate form. Those choices and their earlier test results are historical evidence, not current authority or an acceptance requirement.
 
-ESP32 policy reserves GPIO6–11 and 16–17 for memory, GPIO0/2/5/12/15 for strapping, GPIO12–15 for JTAG and GPIO1/3 for UART console. ESP32-C3 policy reserves GPIO11 (VDD_SPI) and 12–17 for memory, GPIO2/8/9 for straps, GPIO4–7 and 18–19 for pad/USB JTAG and GPIO20/21 for console. This intentionally conservative development policy has no expert override. GPIO existence/output capability still comes from the selected SDK, not a board whitelist. Input-only pads may be eligible for a recovery input but never an LED/relay output, subject to module/peripheral reservations. This is not a statement that all remaining pads are electrically safe on an unknown board.
-
-Evidence: ESP-IDF v6.0.3 commit `76f5dedd9950a3012fee8fb7d5586df21fc67802`, docs/en/api-reference/peripherals/gpio/esp32.inc and esp32c3.inc; components/soc/<target>/include/soc/soc_caps.h and components/soc/<target>/register/soc/io_mux_reg.h. These SDK facts were independently summarized into policy, not derived from the unlicensed bridge. Runtime relay GPIO application and target-bound output template metadata are implemented. Optional LED/button assignment and recovery controls are implemented; module evidence and physical boot/role measurements remain pending.
-
-Persistence is access-profile schema 2, with the board description separate from logical output wiring and actions. Legacy schema 1 migrates only previously assigned GPIO into a named minimal profile; no other pins or board identity are guessed, and existing output/action/credential definitions are retained. A template excluding a currently assigned pin is rejected until the output is reassigned. A successful board change stops outputs and disables affected GPIO assignments for review.
+The prior policy inventory came from the pinned ESP-IDF v6.0.3 source and documented target facts, including GPIO capability/register headers. ADR-031 changes the policy interpretation: real capabilities and actual memory/driver ownership are checked, while board wiring and optional roles come from the template. It does not claim earlier tests validated this correction. Schema/migration/ownership diagnostics, target builds and authorized device results for this correction are tracked in IMPLEMENTATION_STATUS.md. Physical electrical/boot certification remains separate.

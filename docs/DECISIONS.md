@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control its applicability. Existing tests do not prove product completion.
+Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. ADR-031 supersedes earlier hardware-role setup and static GPIO exclusion policy. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control its applicability. Existing tests do not prove product completion.
 
 ## ADR-001 — Native local appliance
 
@@ -283,6 +283,8 @@ Resource/storage/history assumptions below are superseded by ADR-029; native ass
 
 ## ADR-028 — Board pin declarations are separate from output wiring and actions
 
+The board-versus-action separation remains accepted. Its restriction to exposure/reservations only is superseded by ADR-031, which adds optional LED/button roles to this same template and replaces the static GPIO exclusion policy.
+
 - **Status:** Accepted maintainer correction; supersedes the relay-only template portions of ADR-025/027. Unlink and text-editing decisions remain.
 - **Context:** Builds were correctly per SoC/layout, but the facade treated chosen relay pins as proof of board exposure and called relay configuration a hardware template. This omitted the runtime board layer.
 - **Alternatives:** Compiled board profiles (rejected), implicit exposure from relay pin requests (incorrect), or runtime board data separate from logical outputs/actions.
@@ -312,10 +314,19 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 
 ## ADR-030 — Optional hardware roles and reviewed nonsecret restore
 
-- **Status:** Implemented software increment; physical role/boot acceptance remains open.
+- **Status:** Historical implemented increment. ADR-031 supersedes the separate LED/button setup UI/live operation and inherited static GPIO exclusions; the reviewed settings-restoration contract and bounded runtime services remain relevant. Earlier evidence below does not validate ADR-031.
 - **Context:** The model already stored LED/button pins, but the product lacked their runtime UI/driver. Device backup restored access only, leaving other settings as references.
 - **Alternatives:** Board-specific firmware, a new hardware task, secret-bearing device clones or a multi-store transaction framework would add unnecessary coupling/risk.
 - **Decision:** Reuse chip/board validation, the existing local worker and SDK event task. Optional roles default to unused; recovery is a three-second AP request without reset/login bypass. Device file schema 2 offers explicit per-section review/save in existing BBB-derived forms, with excluded-password re-entry; access stays compact/validated and Touch keys are never imported. Complete disabled MQTT settings can be saved without connecting.
 - **Rationale:** Close practical lifecycles while retaining known services and predictable local processing; no network call is introduced into the decision worker.
 - **Evidence:** Focused synthetic driver/GPIO/event/MQTT and browser draft/password tests, pinned ESP32/C3 builds and C3 OTA/configuration evidence are recorded in IMPLEMENTATION_STATUS.md.
 - **Consequences:** No new native task or external dependency, no board variants/strap override or global NVS reset. Per-section saves are independent and can disconnect the browser; a complete secret/association migration and physical electrical proof are not claimed.
+
+## ADR-031 — Template-owned board roles and actual GPIO ownership
+
+- **Status:** Accepted maintainer correction, 2026-11-29, after checkpoint `3b99012`; implementation/evidence are tracked separately. Deliver this correction as a reviewable increment before unrelated feature work, then continue the accepted roadmap under existing authorization; no new approval or mandatory stop is introduced.
+- **Context:** Separate role controls fragmented board setup, while a second hardcoded GPIO exclusion list contradicted template authority and prevented legitimate SuperMini pins/roles from being used.
+- **Decision:** Editable schema-2 board JSON owns exposed `gpio`, `reserved_gpio` and optional `led:{gpio,active_low}` / `button:{gpio,active_low}`. Null/omission means unassigned. Remove the separate role editor and live `op:peripherals`. Keep logical outputs/actions separate, preserve compatible stored settings explicitly and never auto-enable a catalog template/new roles on an existing controller.
+- **Validation boundary:** The SDK checks real input/output capability, actual flash/PSRAM use and active driver/console ownership (including `esp_gpio_is_reserved`), plus assignment conflicts. No second board blacklist or blanket strap/pad-JTAG/UART ban. Unavailable declared selector pins show reasons. Physical wiring and boot levels remain the maintainer's declared/validated board constraints.
+- **C3 console/template:** Use native USB console for the C3 target, protecting GPIO18/19 and freeing UART20/21 when otherwise unowned. The supplied SuperMini template exposes GPIO0–10/20/21, has no extra board reservations and assigns LED8/button9 active-low: eleven expected relay choices. ROM/older bootloader pad activity remains an electrical limitation; no board binary or automatic bootloader rewrite follows.
+- **Evidence and limits:** This records the correction, not new test/build/hardware results. Historical static-policy/separate-UI evidence remains superseded. Focused validation, both builds and any separately authorized device update must be recorded in IMPLEMENTATION_STATUS.md; the documentation edit performs none of those operations.
