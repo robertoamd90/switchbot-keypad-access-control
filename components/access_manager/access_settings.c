@@ -525,7 +525,7 @@ static skac_result_t output_edit(access_settings_t *s,const cJSON *o,const char 
 }
 static skac_result_t output_delete(access_settings_t *s,const cJSON *o,const char **error)
 {
-    static char message[128];
+    static char message[160];
     const cJSON *name=field(o,"name");
     if(!cJSON_IsString(name))return SKAC_INVALID;
     const int found=output_by_name(&s->hardware,name->valuestring);

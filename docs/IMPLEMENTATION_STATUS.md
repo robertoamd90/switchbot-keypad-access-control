@@ -1,6 +1,15 @@
 # Implementation status and evidence
 
-## Current checkpoint — template authority corrected (2026-11-29)
+## Current checkpoint — four configuration domains and product UI (2026-11-29)
+
+ADR-033 is implemented: board template = how the board is built; outputs = what is connected; actions = what outputs do; keypads = who triggers actions. The schema-4 board template has no outputs; installation outputs have `output`/`delete_output` operations and a dedicated Outputs page (table with polarity, logical ON/OFF, commanded HIGH/LOW, SSE badges, create/edit/disable/delete). Actions is a table with in-row two-step Test, Edit and Delete; manual runs keep history origin `manual_test`. Navigation is Keypads, Outputs, Actions, History, System; System holds Hardware, Wi-Fi/AP, MQTT, Authentication, Backup, Firmware/OTA and Diagnostics sections, and old `#wifi`/`#mqtt`/`#hardware` links redirect. Binary SKAP v2 storage already kept outputs apart, so no NVS migration/erase is needed; schema 1–3 JSON restores keep outputs, actions, durations and mappings. The `action`/`credential` edit operations now validate before mutating (the earlier `access_lifecycle` CI failure).
+
+Validation (synthetic and compilation only, no device flashed, no physical output or relay validation):
+- **53/53 sanitizer host tests passed** (`scripts/test-host.sh`, ~60 s), including output create/rename/disable/delete, dependent-action and template-removal conflicts, template-with-outputs rejection, schema 3/4 export/restore and unaffected-state preservation.
+- The isolated Chrome lifecycle suite passes against the embedded HTML and synthetic API, including the flows above, live SSE state and 320/390/1280 px layouts; desktop, mobile and dark-mode screenshots were reviewed.
+- Pinned ESP-IDF v6.0.3 `4m-dev-v2` builds pass for ESP32 and ESP32-C3 with no warnings: ESP32 `skac.bin` **1403264 bytes** (26% app partition free), SHA256 `44fed38ab9c5eb3617ef6601ac6ef6126968b57665a2b624ad69f632161bec47`; C3 **1487408 bytes** (22% free), SHA256 `26eb4610f8785881a2f63084fb92e2fe1d2f79933f46704215e3496fa8d0acbb`.
+
+## Previous checkpoint — template authority corrected (2026-11-29)
 
 The maintainer's template/GPIO correction is implemented (ADR-031). LED and recovery button are optional `led`/`button` roles inside the editable board template; the separate controls/live operation are removed. Old checkpoint JSON is import-only. Removing the template releases its roles after outputs are removed. Hardware changes preserve unrelated credentials/actions; output wiring still needs explicit review. No compiled board profile or discretionary strap/JTAG/UART blacklist remains. The SDK's real capabilities and active flash/PSRAM/peripheral ownership are validated, with an explicit reason beside unavailable output choices. ESP32-C3 builds use the native USB console; UART20/21 can be declared by the template. ROM/bootloader levels and external wiring still require electrical validation.
 
