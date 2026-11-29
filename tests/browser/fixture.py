@@ -6,14 +6,14 @@ import json,time,os
 root=Path(__file__).resolve().parents[2]
 state={'account':False,'login_at':0,'login_fail':False,'step':0,'pair':False,'event':0,'posts':[]}
 keypads=[{'id':'C0:00:00:00:00:01','address':'C0:00:00:00:00:01','name':'Outside','model':'Keypad Touch','generation':1,'connected':False,'battery':78,'battery_age_ms':1200},{'id':'C0:00:00:00:00:02','address':'C0:00:00:00:00:02','name':'Inside','model':'Keypad Touch','generation':1,'connected':False,'battery':-1,'battery_age_ms':None}]
-access={'schema':3,'board':{'schema':3,'target':'esp32c3','name':'Public board A','gpio':[3,10],'reserved_gpio':[],'led':None,'button':None,'outputs':[{'name':'Gate relay','gpio':3,'active_low':True,'enabled':True}]},'revision':1,'target':'esp32c3','boot_id':'public-fixture','uptime_ms':10000,'mqtt_status':'not config','fault':False,'storage_error':False,'available_gpio':[3,10],'actions':[{'id':1,'name':'Open gate','kind':'pulse','output':'Gate relay','pulse_ms':1000,'topic':'','payload':''},{'id':2,'name':'Notify','kind':'mqtt','topic':'public/test','payload':'recognized'}],'credentials':[{'keypad':k['id'],'generation':1,'method':'Fingerprint','reference':4,'name':'Public finger' if i==0 else 'Other finger','enabled':True,'actions':[1],'last_event':1,'last_seen_ms':0} for i,k in enumerate(keypads)]}
+access={'schema':4,'board':{'schema':4,'target':'esp32c3','name':'Public board A','gpio':[3,4,10],'reserved_gpio':[],'led':None,'button':None},'outputs':[{'name':'Gate relay','gpio':3,'active_low':True,'enabled':True}],'gpio_unavailable':[],'revision':1,'target':'esp32c3','boot_id':'public-fixture','uptime_ms':10000,'mqtt_status':'not config','fault':False,'storage_error':False,'available_gpio':[3,4,10],'actions':[{'id':1,'name':'Open gate','kind':'pulse','output':'Gate relay','pulse_ms':1000,'topic':'','payload':''},{'id':2,'name':'Notify','kind':'mqtt','topic':'public/test','payload':'recognized'}],'credentials':[{'keypad':k['id'],'generation':1,'method':'Fingerprint','reference':4,'name':'Public finger' if i==0 else 'Other finger','enabled':True,'actions':[1],'last_event':1,'last_seen_ms':0} for i,k in enumerate(keypads)]}
 mqtt_config={'enabled':False,'host':'','port':1883,'username':'','tls':False,'password_set':False,'status':'not config'}
 def settings_file():
  return {'format':'skac-device-settings','schema':2,'complete':False,'target':'esp32c3','layout':'4m-dev-v2','restore_scopes':['access','wifi','ap','mqtt','auth'],'reference_only_scopes':['touch'],'sections':{'access':access,'network':{'wifi':{'ssid':'Restored network','password_set':True},'ap':{'ssid':'Restored AP','password_set':True,'enabled':False}},'mqtt':{'enabled':False,'host':'restored.example','port':1884,'username':'fixture-user','password_set':True,'tls':False},'auth':{'enabled':True,'username':'restored-admin','password_set':True},'touch':{'keypads':[]}}}
 def output_status():
  now=time.monotonic()
  if state.get('pulse_until',0) and now>=state['pulse_until']:state['output_on']=False;state['pulse_until']=0
- return {'boot_id':state.get('boot_id','public-fixture'),'revision':access['revision'],'uptime_ms':state.get('uptime_ms',10000),'armed':True,'fault':False,'updating':False,'outputs':[{'name':o['name'],'gpio':o['gpio'],'active_low':o['active_low'],'enabled':o.get('enabled',True),'logical_on':bool(state.get('output_on',False)),'command_known':True,'commanded_high':bool(state.get('output_on',False))!=o['active_low'],'fault':False,'pulse_active':bool(state.get('pulse_until',0)),'pulse_remaining_ms':max(0,(state.get('pulse_until',0)-now)*1000)} for o in access['board']['outputs']]}
+ return {'boot_id':state.get('boot_id','public-fixture'),'revision':access['revision'],'uptime_ms':state.get('uptime_ms',10000),'armed':True,'fault':False,'updating':False,'outputs':[{'name':o['name'],'gpio':o['gpio'],'active_low':o['active_low'],'enabled':o.get('enabled',True),'logical_on':bool(state.get('output_on',False)),'command_known':True,'commanded_high':bool(state.get('output_on',False))!=o['active_low'],'fault':False,'pulse_active':bool(state.get('pulse_until',0)),'pulse_remaining_ms':max(0,(state.get('pulse_until',0)-now)*1000)} for o in access['outputs']]}
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,*args):pass
  def do_GET(self):
@@ -31,7 +31,7 @@ class Handler(BaseHTTPRequestHandler):
    return
   if self.path=='/':body=(root/'components/web_manager/index.html').read_bytes();kind='text/html'
   else:
-   if self.path=='/api/access':data={'config':{k:v for k,v in access.items() if k not in ['available_gpio','boot_id','uptime_ms','mqtt_status','fault','storage_error']},'observations':[],'status':{**{k:access[k] for k in ['revision','boot_id','uptime_ms','mqtt_status','fault','storage_error']},**output_status()},'available_gpio':access['available_gpio']}
+   if self.path=='/api/access':data={'config':{k:v for k,v in access.items() if k not in ['available_gpio','gpio_unavailable','boot_id','uptime_ms','mqtt_status','fault','storage_error']},'observations':[],'status':{**{k:access[k] for k in ['revision','boot_id','uptime_ms','mqtt_status','fault','storage_error']},**output_status()},'available_gpio':access['available_gpio'],'gpio_unavailable':access['gpio_unavailable']}
    elif self.path=='/api/access/status':data={'revision':access['revision'],'sequence':state['event'],'boot_id':'public-fixture','capacity':{'credentials':64,'rules':68,'actions':32},'usage':{'credentials':2,'rules':2,'actions':2},'mqtt_status':'up','mqtt':{'queued':3,'submitted':1,'dropped':1},**output_status()}
    elif self.path.startswith('/api/history'):
     from urllib.parse import urlparse,parse_qs
@@ -67,7 +67,18 @@ class Handler(BaseHTTPRequestHandler):
     for credential in access['credentials']:
      if all(credential[k]==data[k] for k in ['keypad','generation','method','reference']):credential.update({k:data[k] for k in ['name','enabled','actions']})
    if data['op']=='template':
-    access['board']={k:data[k] for k in ['schema','target','name','gpio','reserved_gpio','led','button','outputs']};access['available_gpio']=[p for p in data['gpio'] if p not in data['reserved_gpio'] and all(not data.get(role) or data[role]['gpio']!=p for role in ['led','button'])]
+    if data.get('outputs'):
+     self.send_response(400);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Board templates do not contain outputs."}');access['revision']-=1;return
+    access['board']={k:data[k] for k in ['schema','target','name','gpio','reserved_gpio','led','button']};access['available_gpio']=[p for p in data['gpio'] if p not in data['reserved_gpio'] and all(not data.get(role) or data[role]['gpio']!=p for role in ['led','button'])]
+   if data['op']=='output':
+    row={'name':data['name'],'gpio':data['gpio'],'active_low':data['active_low'],'enabled':data.get('enabled',True)}
+    if data.get('original'):
+     access['outputs']=[row if o['name']==data['original'] else o for o in access['outputs']]
+     for a in access['actions']:
+      if a.get('output')==data['original']:a['output']=row['name']
+    else:access['outputs'].append(row)
+   if data['op']=='delete_output':access['outputs']=[o for o in access['outputs'] if o['name']!=data['name']]
+   if data['op']=='delete_action':access['actions']=[a for a in access['actions'] if a['id']!=data['id']]
    if data['op']=='action':
     row={k:v for k,v in data.items() if k not in ['revision','op']}
     if not row['id']:row['id']=max(a['id'] for a in access['actions'])+1;access['actions'].append(row)

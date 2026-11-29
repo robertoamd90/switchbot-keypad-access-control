@@ -28,10 +28,16 @@ async function evaluate(expression){const data=await call('Runtime.evaluate',{ex
 async function until(expression){for(let i=0;i<150;i++){if(await evaluate(expression))return;await new Promise(r=>setTimeout(r,30));}throw Error('Timed out: '+expression);}
 
 
+const posts=async()=>(await(await fetch(base+'/test/state')).json()).posts;
 await call('Runtime.enable');await call('Page.enable');await call('Page.navigate',{url:base+'/#hardware'});
 await until(`typeof accessSnapshot!=='undefined'&&accessSnapshot?.credentials?.length===2`);await evaluate(`window.confirm=()=>true`);
-assert.equal(await evaluate(`document.querySelector('#peripheral-form')===null&&document.querySelector('#output-form')===null`),true);
-await until(`document.querySelector('#output-status-list').textContent.includes('Logical OFF')`);
+// Legacy routes land in System; the main navigation has the five product domains.
+assert.equal(await evaluate(`location.hash+' '+document.documentElement.dataset.activeTab`),'#system/hardware system');
+assert.deepEqual(await evaluate(`[...document.querySelectorAll('nav button')].map(b=>b.dataset.tab)`),['ble','outputs','actions','history','system']);
+assert.equal(await evaluate(`['#tab-wifi','#tab-hardware','#tab-mqtt','#output-status-list','#action-test'].every(id=>document.querySelector(id)===null)`),true);
+assert.equal(await evaluate(`['hardware','wifi','ap','mqtt','auth','backup','firmware','diagnostics'].every(id=>document.querySelector('#tab-system #sys-'+id))`),true);
+await until(`document.querySelector('#template-text').value.includes('Public board A')`);
+assert.equal(await evaluate(`'outputs' in JSON.parse(document.querySelector('#template-text').value)`),false);
 await evaluate(`showTab('keypad/C0%3A00%3A00%3A00%3A00%3A01')`);
 await until(`document.querySelectorAll('#credential-list [data-credential]').length===1`);
 assert.equal(await evaluate(`document.querySelector('#device-title').textContent`),'Outside');
@@ -47,48 +53,83 @@ await until(`document.querySelector('#persistent-history').textContent.includes(
 assert.equal(await evaluate(`document.querySelector('#tab-history [data-history-prev]').disabled`),false);
 await evaluate(`document.querySelector('#tab-history [data-history-prev]').click()`);
 await until(`document.querySelector('#persistent-history').textContent.includes('At event 0')`);
-await evaluate(`showTab('hardware')`);
+await evaluate(`showTab('system/hardware')`);
 await until(`document.querySelector('#template-text').value.includes('Public board A')`);
 await evaluate(`document.querySelector('#template-text').value+=' ';document.querySelector('#template-text').dispatchEvent(new Event('input'));refreshAccess()`);
 assert.equal(await evaluate(`document.querySelector('#template-text').value.endsWith(' ')`),true);
-await evaluate(`templateDirty=false;showTab('actions');openAction(null);document.querySelector('#action-form').elements.name.value='Disabled test action';document.querySelector('#action-form').elements.enabled.checked=false;document.querySelector('#action-form').requestSubmit()`);
-await until(`accessSnapshot.actions.some(action=>action.name==='Disabled test action')`);
-const state=await(await fetch(base+'/test/state')).json();assert.equal(state.posts.findLast(p=>p.path==='/api/access'&&p.data.op==='action').data.enabled,false);
-// Board-owned roles have one configuration surface; Apply preserves the JSON.
-await evaluate(`{showTab('hardware');loadHardwareTemplate();const t=JSON.parse(document.querySelector('#template-text').value);t.led={gpio:10,active_low:true};t.button=null;document.querySelector('#template-text').value=JSON.stringify(t);document.querySelector('#template-text').dispatchEvent(new Event('input'));refreshAccess();}`);
+// The board template owns board roles only; applying it does not touch outputs.
+await evaluate(`{templateDirty=false;loadHardwareTemplate();const t=JSON.parse(document.querySelector('#template-text').value);t.led={gpio:10,active_low:true};t.button=null;document.querySelector('#template-text').value=JSON.stringify(t);document.querySelector('#template-text').dispatchEvent(new Event('input'));refreshAccess();}`);
 assert.equal(await evaluate(`JSON.parse(document.querySelector('#template-text').value).led.gpio`),10);
 await evaluate(`document.querySelector('#template-apply').click()`);
 await until(`accessSnapshot.board.led?.gpio===10`);
-assert.deepEqual(await evaluate(`accessSnapshot.available_gpio`),[3]);
+assert.deepEqual(await evaluate(`accessSnapshot.available_gpio`),[3,4]);
+assert.deepEqual(await evaluate(`accessSnapshot.outputs.map(o=>o.name)`),['Gate relay']);
 await evaluate(`{const t=JSON.parse(document.querySelector('#template-text').value);t.led=null;document.querySelector('#template-text').value=JSON.stringify(t);document.querySelector('#template-text').dispatchEvent(new Event('input'));document.querySelector('#template-apply').click();}`);
 await until(`accessSnapshot.board.led===null`);
-assert.deepEqual(await evaluate(`accessSnapshot.available_gpio`),[3,10]);
-// Only the template owns wiring; action duration and explicit manual execution are separate.
-assert.equal(await evaluate(`JSON.parse(document.querySelector('#template-text').value).outputs[0].name`),'Gate relay');
-assert.equal(await evaluate(`'pulse_ms' in JSON.parse(document.querySelector('#template-text').value).outputs[0]`),false);
-const beforeManual=(await(await fetch(base+'/test/state')).json()).posts.length;
-assert.equal((await(await fetch(base+'/test/state')).json()).posts.filter(p=>p.path==='/api/actions/test').length,0);
-await evaluate(`showTab('actions');openAction(accessSnapshot.actions.find(a=>a.id===1));document.querySelector('#action-form').elements.pulse_ms.value='9000';document.querySelector('#action-form').dispatchEvent(new Event('input'))`);
-assert.equal(await evaluate(`document.querySelector('#action-test').disabled`),true);
-assert.match(await evaluate(`document.querySelector('#action-test-hint').textContent`),/Unsaved/);
-await evaluate(`openAction(accessSnapshot.actions.find(a=>a.id===1));document.querySelector('#action-test').click()`);
-await until(`document.querySelector('#action-test-result').textContent.includes('manual test')`);
-let manualPosts=(await(await fetch(base+'/test/state')).json()).posts.slice(beforeManual);
+assert.deepEqual(await evaluate(`accessSnapshot.available_gpio`),[3,4,10]);
+let before=(await posts()).length;
+await evaluate(`{const t=JSON.parse(document.querySelector('#template-text').value);t.outputs=[{name:'Relay',gpio:4,active_low:false,enabled:true}];document.querySelector('#template-text').value=JSON.stringify(t);document.querySelector('#template-apply').click();}`);
+await until(`document.querySelector('#template-message').textContent.includes('do not contain outputs')`);
+assert.equal((await posts()).length,before);
+await evaluate(`templateDirty=false;loadHardwareTemplate()`);
+// Outputs: graphical create, edit, disable and delete with template-aware GPIO choices.
+await evaluate(`showTab('outputs')`);
+await until(`document.querySelectorAll('#output-rows tr').length===1&&document.querySelector('#output-rows [data-live-state]').textContent==='OFF'`);
+assert.match(await evaluate(`document.querySelector('#output-rows').textContent`),/Gate relay.*Used by Open gate.*3.*Active low.*OFF.*HIGH/);
+await evaluate(`document.querySelector('#output-new').click()`);
+assert.deepEqual(await evaluate(`[...document.querySelector('#output-gpio').options].map(o=>[o.value,o.disabled])`),[['',false],['3',true],['4',false],['10',false]]);
+assert.match(await evaluate(`document.querySelector('#output-gpio').options[1].textContent`),/used by Gate relay/);
+await evaluate(`{const f=document.querySelector('#output-form').elements;f.name.value='Buzzer';f.gpio.value='4';f.active_low.value='false';document.querySelector('#output-form').requestSubmit();}`);
+await until(`accessSnapshot.outputs.length===2&&document.querySelector('#output-editor').hidden`);
+let post=(await posts()).findLast(p=>p.path==='/api/access');
+assert.deepEqual(post.data,{op:'output',revision:post.data.revision,name:'Buzzer',gpio:4,active_low:false,enabled:true});
+await evaluate(`openOutput(accessSnapshot.outputs[1]);document.querySelector('#output-form').elements.enabled.checked=false;document.querySelector('#output-form').requestSubmit()`);
+await until(`accessSnapshot.outputs[1].enabled===false&&document.querySelector('#output-rows tr:nth-child(2) [data-live-state]').textContent==='Disabled'`);
+assert.equal((await posts()).findLast(p=>p.path==='/api/access').data.original,'Buzzer');
+before=(await posts()).length;
+await evaluate(`[...document.querySelectorAll('#output-rows tr')][0].querySelectorAll('button')[1].click()`);
+await until(`document.querySelector('#output-message').textContent.includes('used by Open gate')`);
+assert.equal((await posts()).length,before);
+await evaluate(`[...document.querySelectorAll('#output-rows tr')][1].querySelectorAll('button')[1].click()`);
+await until(`accessSnapshot.outputs.length===1&&document.querySelectorAll('#output-rows tr').length===1`);
+assert.deepEqual((await posts()).findLast(p=>p.path==='/api/access').data,{op:'delete_output',revision:post.data.revision+2,name:'Buzzer'});
+// Actions: compact table, row-level Test with inline confirmation and feedback.
+await evaluate(`showTab('actions');openAction(null);document.querySelector('#action-form').elements.name.value='Disabled test action';document.querySelector('#action-form').elements.enabled.checked=false;document.querySelector('#action-form').requestSubmit()`);
+await until(`accessSnapshot.actions.some(action=>action.name==='Disabled test action')&&document.querySelectorAll('#action-rows tr:not(.feedback-row)').length===3`);
+assert.equal((await posts()).findLast(p=>p.path==='/api/access'&&p.data.op==='action').data.enabled,false);
+assert.equal(await evaluate(`document.querySelector('[data-action-test="3"]').disabled`),true);
+assert.match(await evaluate(`document.querySelector('#action-rows tr').textContent`),/Open gate.*Pulse.*Gate relay.*1000 ms/);
+before=(await posts()).length;
+await evaluate(`document.querySelector('[data-action-test="1"]').click()`);
+assert.equal(await evaluate(`document.querySelector('[data-action-test="1"]').textContent`),'Run now');
+assert.equal((await posts()).length,before);
+await evaluate(`document.querySelector('[data-action-test="1"]').click()`);
+await until(`document.querySelector('[data-action-feedback="1"]').textContent.includes('manual test')`);
+let manualPosts=(await posts()).slice(before);
 assert.equal(manualPosts.length,1);assert.equal(manualPosts[0].path,'/api/actions/test');
-assert.deepEqual(manualPosts[0].data,{id:1,revision:await evaluate(`actionRevision`),confirm:true});
-await evaluate(`openAction(accessSnapshot.actions.find(a=>a.id===2));document.querySelector('#action-test').click()`);
-await until(`document.querySelector('#action-test-result').textContent.includes('MQTT queued (delivery unconfirmed)')`);
-await evaluate(`showTab('hardware')`);
-await until(`document.querySelector('#output-status-list').textContent.includes('GPIO 3')`);
+assert.deepEqual(manualPosts[0].data,{id:1,revision:await evaluate(`accessSnapshot.revision`),confirm:true});
+await until(`document.querySelector('#action-rows [data-live-state]').classList.contains('pulse')`);
+await evaluate(`document.querySelector('[data-action-test="2"]').click();document.querySelector('[data-action-test="2"]').click()`);
+await until(`document.querySelector('[data-action-feedback="2"]').textContent.includes('MQTT queued (delivery unconfirmed)')`);
+await evaluate(`[...document.querySelectorAll('#action-rows tr:not(.feedback-row)')][0].querySelectorAll('button')[2].click()`);
+await until(`document.querySelector('[data-action-feedback="1"]').textContent.includes('Assigned to')`);
+await evaluate(`[...document.querySelectorAll('#action-rows tr:not(.feedback-row)')][2].querySelectorAll('button')[2].click()`);
+await until(`accessSnapshot.actions.length===2`);
+// Live commanded state reaches the Outputs table through SSE without polling the profile.
+await evaluate(`showTab('outputs')`);
+await until(`document.querySelector('#output-rows [data-live-state]').textContent==='OFF'`);
 await new Promise(r=>setTimeout(r,500));
 const beforeSse=(await(await fetch(base+'/test/state')).json()).get_counts['/api/access'];
 await fetch(base+'/test/control',{method:'POST',body:JSON.stringify({output_on:true,pulse_until:0})});
-await until(`document.querySelector('#output-status-list').textContent.includes('Logical ON · commanded LOW')`);
+await until(`document.querySelector('#output-rows [data-live-state]').textContent==='ON'&&document.querySelector('#output-rows [data-live-command]').textContent==='LOW'`);
 assert.equal((await(await fetch(base+'/test/state')).json()).get_counts['/api/access'],beforeSse);
 await evaluate(`renderOutputStatus({...outputStatusSnapshot,boot_id:'rebooted-fixture',uptime_ms:10,outputs:outputStatusSnapshot.outputs.map(o=>({...o,logical_on:false,commanded_high:true,pulse_active:false,pulse_remaining_ms:0}))})`);
-assert.match(await evaluate(`document.querySelector('#output-status-list').textContent`),/Logical OFF · commanded HIGH/);
+assert.equal(await evaluate(`document.querySelector('#output-rows [data-live-state]').textContent+'/'+document.querySelector('#output-rows [data-live-command]').textContent`),'OFF/HIGH');
 await evaluate(`renderOutputStatus({...outputStatusSnapshot,uptime_ms:5,outputs:outputStatusSnapshot.outputs.map(o=>({...o,logical_on:true,commanded_high:false}))})`);
-assert.match(await evaluate(`document.querySelector('#output-status-list').textContent`),/Logical OFF · commanded HIGH/);
+assert.equal(await evaluate(`document.querySelector('#output-rows [data-live-state]').textContent+'/'+document.querySelector('#output-rows [data-live-command]').textContent`),'OFF/HIGH');
+await evaluate(`renderOutputStatus({...outputStatusSnapshot,uptime_ms:20,fault:true,outputs:outputStatusSnapshot.outputs.map(o=>({...o,fault:true}))})`);
+assert.equal(await evaluate(`document.querySelector('#output-rows [data-live-state]').textContent+'/'+document.querySelector('#output-health').hidden`),'Fault/false');
+await evaluate(`renderOutputStatus({...outputStatusSnapshot,uptime_ms:30,fault:false,outputs:outputStatusSnapshot.outputs.map(o=>({...o,fault:false}))})`);
 await evaluate(`renderHistory(document.querySelector('#persistent-history'),[{source:'manual_test',name:'Manual action test',actions:'Gate [Toggle]',decision:1,action_ids_known:true,action_ids:[1],action_outcomes:[1],uptime_ms:10000}])`);
 assert.match(await evaluate(`document.querySelector('#persistent-history').textContent`),/Manual action test/);
 assert.doesNotMatch(await evaluate(`document.querySelector('#persistent-history').textContent`),/ID undefined|Authorized/);
@@ -142,9 +183,11 @@ assert.equal(await evaluate(`wifiForm.elements.password.required`),true);
 assert.equal(await evaluate(`wifiForm.elements.ssid.value`),'Restored network');
 await evaluate(`wifiForm.elements.password.value='public-network-fixture';wifiForm.requestSubmit()`);
 await until(`!restoreDrafts.has('wifi')`);
-for(const width of [320,390,1280]){await call('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width<600});for(const tab of ['hardware','actions','history']){await evaluate(`showTab('${tab}')`);assert.equal(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),true);}}
-await evaluate(`showTab('mqtt');refreshVisible()`);await until(`document.querySelector('#mqtt-delivery').textContent.includes('3 queued')`);assert.match(await evaluate(`document.querySelector('#mqtt-delivery').textContent`),/1 submitted \(unconfirmed\).*1 dropped/);
-assert.deepEqual(exceptions,[]);console.log('PASS streamed profile, stable credential rows, unsaved form, history paging/outcomes, board draft, disabled action save, mobile layouts, template-owned physical outputs/roles, saved-action tests, live commanded SSE state and reviewed restore/password handling');
+const shots=process.env.SKAC_SCREENSHOTS;if(shots)await fs.mkdir(shots,{recursive:true});
+for(const width of [320,390,1280]){await call('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width<600});for(const tab of ['ble','outputs','actions','history','system']){await evaluate(`showTab('${tab}');scrollTo(0,0)`);await new Promise(r=>setTimeout(r,120));assert.equal(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),true,tab+' overflows at '+width);if(shots&&width!==320){const image=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width,height:await evaluate(`document.documentElement.scrollHeight`),scale:1}});await fs.writeFile(path.join(shots,`${tab}-${width}.png`),Buffer.from(image.data,'base64'));}}}
+if(shots){await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});for(const [tab,open] of [['outputs','openOutput(accessSnapshot.outputs[0])'],['actions','openAction(accessSnapshot.actions[0])']]){await evaluate(`showTab('${tab}');${open};document.documentElement.dataset.theme='dark'`);await new Promise(r=>setTimeout(r,400));const image=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:390,height:await evaluate(`document.documentElement.scrollHeight`),scale:1}});await fs.writeFile(path.join(shots,`${tab}-editor-dark-390.png`),Buffer.from(image.data,'base64'));await evaluate(`closeOutput();closeAction();applyTheme(theme)`);}}
+await evaluate(`showTab('system/mqtt');refreshVisible()`);await until(`document.querySelector('#mqtt-delivery').textContent.includes('3 queued')`);assert.match(await evaluate(`document.querySelector('#mqtt-delivery').textContent`),/1 submitted \(unconfirmed\).*1 dropped/);
+assert.deepEqual(exceptions,[]);console.log('PASS five-domain navigation, legacy routes, board template without outputs, output create/edit/disable/delete with GPIO choices, action table with row Test/Edit/Delete, live commanded SSE state, history paging, stable credential rows, mobile layouts and reviewed restore/password handling');
 await call('Browser.close');ws.close();
 
 } finally {
