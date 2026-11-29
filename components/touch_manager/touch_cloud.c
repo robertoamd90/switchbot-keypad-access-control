@@ -25,7 +25,7 @@ static void dispose(cJSON *item) { wipe_json(item); cJSON_Delete(item); }
 // Native setup admits one cloud worker at a time. Copy this safe diagnostic
 // into job status before releasing that admission; never include server bodies.
 static char cloud_error[200];
-static cJSON *post_bounded(const char *url, const cJSON *body, const char *token,
+static cJSON *post_bounded(const char *url, cJSON *body, const char *token,
                           size_t maximum, const char *operation, const char **error)
 {
     char *request=cJSON_PrintUnformatted(body), *response=NULL;
@@ -36,6 +36,11 @@ static cJSON *post_bounded(const char *url, const cJSON *body, const char *token
     const char *reason="not enough memory for request";
     cJSON *result=NULL, *envelope=NULL;
     esp_http_client_handle_t client=NULL;
+    // The serialized request is the only copy needed by the transport. Release
+    // the source tree before allocating HTTP/TLS state; login bodies contain
+    // the user's password and would otherwise remain live for the whole call.
+    dispose(body);
+    body=NULL;
     if (!request) goto done;
     const esp_http_client_config_t configuration={.url=url,.method=HTTP_METHOD_POST,
         .crt_bundle_attach=esp_crt_bundle_attach,.timeout_ms=8000,.buffer_size=1024,
@@ -125,6 +130,7 @@ static cJSON *post_bounded(const char *url, const cJSON *body, const char *token
     result=cJSON_DetachItemFromObjectCaseSensitive(envelope,"body");
     if (!cJSON_IsObject(result)) { dispose(result); result=NULL; }
 done:
+    dispose(body);
     if (client) { esp_http_client_close(client); esp_http_client_cleanup(client); }
     dispose(envelope);
     if (request) { skac_crypto_zero(request,strlen(request)); cJSON_free(request); }
@@ -149,10 +155,15 @@ esp_err_t touch_cloud_login(const char *email, const char *password, touch_cloud
 {
     static bool time_initialized;
     esp_err_t result=ESP_FAIL;
+    if (!session || !error) return ESP_ERR_INVALID_ARG;
     memset(session,0,sizeof(*session));
     char *token=session->token, *region=session->region;
     cJSON *request=NULL, *response=NULL;
     *error="Internet and a valid device clock are required for account setup";
+    if (!email || !password || !email[0] || !password[0]) {
+        *error="Account email and password are required";
+        return ESP_ERR_INVALID_ARG;
+    }
     if (!time_initialized) {
         esp_sntp_config_t configuration=ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
         if (esp_netif_sntp_init(&configuration)!=ESP_OK) goto done;
@@ -166,13 +177,14 @@ esp_err_t touch_cloud_login(const char *email, const char *password, touch_cloud
     cJSON_AddStringToObject(request,"grantType","password"); cJSON_AddStringToObject(request,"verifyCode","");
     *error="SwitchBot login rejected or unavailable; check account details and internet access";
     response=post_bounded("https://account.api.switchbot.net/account/api/v1/user/login",request,NULL,RESPONSE_MAX,"SwitchBot login",error);
-    dispose(request); request=NULL;
+    request=NULL;
     const cJSON *value=cJSON_GetObjectItemCaseSensitive(response,"access_token");
     if (!cJSON_IsString(value) || !value->valuestring[0] || strlen(value->valuestring)>=sizeof(session->token)) goto done;
     memcpy(token,value->valuestring,strlen(value->valuestring)); dispose(response); response=NULL;
     request=cJSON_CreateObject(); if (!request) goto done;
     *error="SwitchBot account profile request failed; check connectivity and retry";
     response=post_bounded("https://account.api.switchbot.net/account/api/v1/user/userinfo",request,token,RESPONSE_MAX,"SwitchBot profile",error);
+    request=NULL;
     if (!response) goto done;
     *error="SwitchBot account profile did not include a usable region";
     value=cJSON_GetObjectItemCaseSensitive(response,"botRegion");
@@ -191,8 +203,11 @@ esp_err_t touch_cloud_fetch_key(const touch_cloud_session_t *session, const uint
 {
     esp_err_t result=ESP_FAIL;
     char url[128], compact_mac[13];
-    cJSON *request=cJSON_CreateObject(), *response=NULL;
-    skac_crypto_zero(key,16); *slot=0;
+    cJSON *request=NULL, *response=NULL;
+    if (key) skac_crypto_zero(key,16);
+    if (slot) *slot=0;
+    if (!key || !slot || !error || !mac) return ESP_ERR_INVALID_ARG;
+    request=cJSON_CreateObject();
     *error="Account session unavailable; sign in again";
     if (!session || !session->token[0] || !session->region[0] || !request) goto done;
     for (size_t i=0;i<6;i++) snprintf(compact_mac+2*i,3,"%02X",mac[5-i]);
@@ -200,6 +215,7 @@ esp_err_t touch_cloud_fetch_key(const touch_cloud_session_t *session, const uint
     snprintf(url,sizeof(url),"https://wonderlabs.%s.api.switchbot.net/wonder/keys/v1/communicate",session->region);
     *error="Communication key unavailable; this Touch must belong to the SwitchBot account";
     response=post_bounded(url,request,session->token,RESPONSE_MAX,"SwitchBot key",error);
+    request=NULL;
     const cJSON *communication=cJSON_GetObjectItemCaseSensitive(response,"communicationKey");
     const cJSON *key_value=cJSON_GetObjectItemCaseSensitive(communication,"key");
     const cJSON *key_id=cJSON_GetObjectItemCaseSensitive(communication,"keyId");
@@ -234,13 +250,16 @@ static bool parse_mac(const char *text, uint8_t out[6])
 esp_err_t touch_cloud_devices(const touch_cloud_session_t *session,
     touch_cloud_device_t devices[TOUCH_ACCOUNT_DEVICES_MAX], size_t *count, const char **error)
 {
-    *count=0; *error="Could not load SwitchBot devices; retry the account connection";
+    if (count) *count=0;
+    if (!count || !devices || !error) return ESP_ERR_INVALID_ARG;
+    *error="Could not load SwitchBot devices; retry the account connection";
     char url[128];
+    if (!session || !session->region[0] || !session->token[0]) return ESP_ERR_INVALID_STATE;
     cJSON *request=cJSON_CreateObject(); if (!request) return ESP_ERR_NO_MEM;
     cJSON_AddStringToObject(request,"required_type","All");
     snprintf(url,sizeof(url),"https://wonderlabs.%s.api.switchbot.net/wonder/device/v3/getdevice",session->region);
     cJSON *response=post_bounded(url,request,session->token,32768,"SwitchBot devices",error);
-    dispose(request);
+    request=NULL;
     cJSON *items=cJSON_GetObjectItemCaseSensitive(response,"Items"), *item=NULL;
     esp_err_t result=ESP_FAIL;
     if (!cJSON_IsArray(items)) { if (response) *error="SwitchBot devices: response has no Items list"; goto done; }
@@ -261,7 +280,8 @@ done:
 esp_err_t touch_cloud_key(const char *email, const char *password, const uint8_t mac[6],
                          uint8_t key[16], uint8_t *slot, const char **error)
 {
-    touch_cloud_session_t session;
+    if (!key || !slot || !error || !mac) return ESP_ERR_INVALID_ARG;
+    touch_cloud_session_t session={0};
     esp_err_t result=touch_cloud_login(email,password,&session,error);
     if (result==ESP_OK) result=touch_cloud_fetch_key(&session,mac,key,slot,error);
     else { skac_crypto_zero(key,16); *slot=0; }

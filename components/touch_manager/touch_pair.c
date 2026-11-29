@@ -7,6 +7,7 @@
 #include "psa/crypto.h"
 #include <string.h>
 #include <stdatomic.h>
+#include "esp_log.h"
 
 static atomic_uint generation;
 static void *job(void) { return (void *)(uintptr_t)atomic_load(&generation); }
@@ -30,7 +31,13 @@ static bool wait_for(int immediate)
 static void drain(void) { while (xSemaphoreTake(link.complete,0)==pdTRUE) {} }
 static int gap(struct ble_gap_event *event, void *arg)
 {
-    if (!current(arg)) return 0;
+    if (!current(arg)) {
+        // The controller may report a successful connection after timeout or
+        // cancellation. Release that handle without touching a newer job.
+        if (event->type == BLE_GAP_EVENT_CONNECT && !event->connect.status)
+            ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        return 0;
+    }
     if (event->type==BLE_GAP_EVENT_CONNECT) {
         link.connected=event->connect.status==0;
         link.connection=event->connect.conn_handle;
@@ -126,7 +133,12 @@ esp_err_t touch_pair_run(uint8_t own_address_type, const ble_addr_t *target,
     if (skac_crypto_init()!=SKAC_OK || psa_import_key(&attributes,communication_key,16,&key)!=PSA_SUCCESS) goto done;
     if (progress) progress(1,"Connecting to your keypad");
     *error="Cannot connect to selected Touch; wake it and keep it nearby";
-    if (!wait_for(ble_gap_connect(own_address_type,target,8000,NULL,gap,job()))) goto done;
+    link.result = BLE_HS_ETIMEOUT;
+    const int started = ble_gap_connect(own_address_type,target,8000,NULL,gap,job());
+    if (!wait_for(started)) {
+        ESP_LOGW("touch", "central connect failed: start=%d completion=%d", started, link.result);
+        goto done;
+    }
     if (progress) progress(2,"Discovering keypad services");
     *error="Touch GATT service not available"; drain();
     if (!wait_for(ble_gattc_disc_svc_by_uuid(link.connection,&service.u,service_found,job()))) goto done;
@@ -168,8 +180,12 @@ done:
     if (link.connected) {
         drain(); ble_gap_terminate(link.connection,BLE_ERR_REM_USER_CONN_TERM);
         xSemaphoreTake(link.complete,pdMS_TO_TICKS(3000));
-    } else ble_gap_conn_cancel();
-    atomic_fetch_add(&generation,1); // Ignore callbacks arriving after timeout/teardown.
+        atomic_fetch_add(&generation,1);
+    } else {
+        // Invalidate before cancel: an already queued success is closed by gap().
+        atomic_fetch_add(&generation,1);
+        ble_gap_conn_cancel();
+    }
     psa_destroy_key(key); psa_reset_key_attributes(&attributes);
     skac_crypto_zero(link.iv,sizeof(link.iv)); link.have_iv=false;
     return result;

@@ -42,6 +42,22 @@ typedef struct {
     uint8_t mac[6];
     char name[TOUCH_NAME_SIZE];
 } event_t;
+typedef struct {
+    uint32_t requests, started, completed, stop_failures, start_failures, reset_aborts;
+    uint32_t blocked_not_ready, blocked_scanning, blocked_pairing;
+    uint32_t blocked_account_loading, blocked_connected;
+    uint32_t candidate_reports, nearby_overflow_reports;
+    uint64_t started_ms, last_duration_ms;
+    int last_stop_reason;
+} scan_metrics_t;
+typedef struct {
+    uint8_t mac[6];
+    uint32_t generation, rejected;
+    uint64_t battery_seen_ms;
+    int battery;
+    bool connected, event_seen;
+    char name[TOUCH_NAME_SIZE];
+} keypad_export_t;
 static struct {
     SemaphoreHandle_t mutex;
     bool ready, scanning, storage_error, pairing, removing, account_loading, account_ready;
@@ -55,6 +71,7 @@ static struct {
     bool event_seen, pair_failed;
     uint8_t address_type;
     uint16_t notify_handle;
+    scan_metrics_t scan_metrics;
     keypad_t keypads[TOUCH_KEYPADS_MAX];
     size_t keypad_count, pair_slot;
     uint8_t pair_mac[6];
@@ -183,6 +200,7 @@ static void discovered(const struct ble_gap_disc_desc *discovery)
     }
     if (!candidate) return;
     xSemaphoreTake(state.mutex,portMAX_DELAY);
+    if(state.scanning)++state.scan_metrics.candidate_reports;
     if(battery>=0)for(size_t i=0;i<state.keypad_count;i++)if(!memcmp(state.keypads[i].record.mac,discovery->addr.val,6)) {
         state.keypads[i].record.battery=battery;state.keypads[i].battery_seen_ms=now_ms();
     }
@@ -192,7 +210,7 @@ static void discovered(const struct ble_gap_disc_desc *discovery)
     if (index<NEARBY_MAX) {
         state.nearby[index]=(nearby_t){.address=discovery->addr,.rssi=discovery->rssi,.battery=battery};
         if (index==state.nearby_count) ++state.nearby_count;
-    }
+    } else ++state.scan_metrics.nearby_overflow_reports;
     xSemaphoreGive(state.mutex);
 }
 static int gap(struct ble_gap_event *event, void *arg)
@@ -201,7 +219,15 @@ static int gap(struct ble_gap_event *event, void *arg)
     switch (event->type) {
         case BLE_GAP_EVENT_DISC: discovered(&event->disc); break;
         case BLE_GAP_EVENT_DISC_COMPLETE:
-            xSemaphoreTake(state.mutex,portMAX_DELAY); state.scanning=false; xSemaphoreGive(state.mutex); break;
+            xSemaphoreTake(state.mutex,portMAX_DELAY);
+            if(state.scanning) {
+                state.scanning=false;
+                ++state.scan_metrics.completed;
+                state.scan_metrics.last_duration_ms=now_ms()-state.scan_metrics.started_ms;
+                state.scan_metrics.last_stop_reason=event->disc_complete.reason;
+                if(event->disc_complete.reason)++state.scan_metrics.stop_failures;
+            }
+            xSemaphoreGive(state.mutex); break;
         case BLE_GAP_EVENT_CONNECT:
             if(!event->connect.status) {
                 struct ble_gap_conn_desc descriptor;
@@ -245,9 +271,14 @@ static void synced(void)
 }
 static void reset(int reason)
 {
-    (void)reason;
     xSemaphoreTake(state.mutex,portMAX_DELAY);
-    state.ready=false;state.scanning=false;
+    state.ready=false;
+    if(state.scanning) {
+        state.scanning=false;
+        ++state.scan_metrics.reset_aborts;
+        state.scan_metrics.last_duration_ms=now_ms()-state.scan_metrics.started_ms;
+        state.scan_metrics.last_stop_reason=reason;
+    }
     for(size_t i=0;i<state.keypad_count;i++){state.keypads[i].connected=false;state.keypads[i].subscribed=false;skac_touch_clear(&state.keypads[i].session);}
     xSemaphoreGive(state.mutex);
 }
@@ -302,12 +333,32 @@ esp_err_t touch_manager_scan(void)
 {
     if (!state.mutex) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(state.mutex,portMAX_DELAY);
-    if (!state.ready || state.scanning || state.pairing || state.account_loading || connected_count()) { xSemaphoreGive(state.mutex); return ESP_ERR_INVALID_STATE; }
-    state.nearby_count=0; state.scanning=true; state.next_battery_scan_ms=now_ms()+300000;
+    ++state.scan_metrics.requests;
+    if (!state.ready) ++state.scan_metrics.blocked_not_ready;
+    else if (state.scanning) ++state.scan_metrics.blocked_scanning;
+    else if (state.pairing) ++state.scan_metrics.blocked_pairing;
+    else if (state.account_loading) ++state.scan_metrics.blocked_account_loading;
+    else if (connected_count()) ++state.scan_metrics.blocked_connected;
+    else goto start_scan;
+    xSemaphoreGive(state.mutex); return ESP_ERR_INVALID_STATE;
+start_scan:
+    state.nearby_count=0; state.scanning=true;
+    state.scan_metrics.started_ms=now_ms();
+    state.next_battery_scan_ms=state.scan_metrics.started_ms+300000;
+    ++state.scan_metrics.started;
     xSemaphoreGive(state.mutex);
     const struct ble_gap_disc_params parameters={.passive=0,.filter_duplicates=0,.itvl=160,.window=80};
     const int result=ble_gap_disc(state.address_type,5000,&parameters,gap,NULL);
-    if (result) { xSemaphoreTake(state.mutex,portMAX_DELAY); state.scanning=false; xSemaphoreGive(state.mutex); }
+    if (result) {
+        xSemaphoreTake(state.mutex,portMAX_DELAY);
+        if(state.scanning) {
+            state.scanning=false;
+            ++state.scan_metrics.start_failures;
+            state.scan_metrics.last_duration_ms=now_ms()-state.scan_metrics.started_ms;
+            state.scan_metrics.last_stop_reason=result;
+        }
+        xSemaphoreGive(state.mutex);
+    }
     return result ? ESP_FAIL : ESP_OK;
 }
 static void address_string(const ble_addr_t *address, char out[18])
@@ -566,42 +617,96 @@ cJSON *touch_manager_export(void)
     cJSON *root=cJSON_CreateObject();if(!root)return NULL;
     if(!state.mutex){cJSON_AddBoolToObject(root,"ready",false);return root;}
     nearby_t nearby[NEARBY_MAX];event_t events[EVENTS_MAX];size_t nearby_count,event_count;
-    touch_cloud_device_t account_devices[TOUCH_ACCOUNT_DEVICES_MAX];size_t account_count;
-    cJSON *keypads=cJSON_AddArrayToObject(root,"keypads");
+    char nearby_names[NEARBY_MAX][sizeof(state.devices[0].name)] = {{0}};
+    keypad_export_t keypads[TOUCH_KEYPADS_MAX];size_t keypad_count;
+    scan_metrics_t scan_metrics;
+    bool ready,scanning,connected,account_ready,account_loading,event_seen,pair_failed,pairing,storage_error;
+    unsigned pair_step;uint32_t rejected,generation;char pair_status[sizeof(state.pair_status)];
+    char paired_name[TOUCH_NAME_SIZE];size_t copy_count;
+    uint64_t snapshot_ms;
+    cJSON *keypad_array=cJSON_AddArrayToObject(root,"keypads");
     xSemaphoreTake(state.mutex,portMAX_DELAY);
-    cJSON_AddBoolToObject(root,"ready",state.ready);cJSON_AddBoolToObject(root,"paired",state.keypad_count>0);
-    cJSON_AddBoolToObject(root,"scanning",state.scanning);cJSON_AddBoolToObject(root,"connected",connected_count()>0);
-    cJSON_AddBoolToObject(root,"account_ready",state.account_ready);cJSON_AddBoolToObject(root,"account_loading",state.account_loading);
-    cJSON_AddStringToObject(root,"paired_name",state.keypad_count ? state.keypads[0].record.name : "Keypad Touch");
+    snapshot_ms=now_ms();ready=state.ready;scanning=state.scanning;connected=connected_count()>0;
+    account_ready=state.account_ready;account_loading=state.account_loading;event_seen=state.event_seen;
+    pair_failed=state.pair_failed;pairing=state.pairing;storage_error=state.storage_error;
+    pair_step=state.pair_step;rejected=state.rejected;keypad_count=state.keypad_count;
+    copy_count=keypad_count;
+    if(copy_count>TOUCH_KEYPADS_MAX)copy_count=TOUCH_KEYPADS_MAX;
+    for(size_t i=0;i<copy_count;i++) {
+        const keypad_t *source=&state.keypads[i];keypad_export_t *target=&keypads[i];
+        memcpy(target->mac,source->record.mac,sizeof(target->mac));
+        target->generation=source->record.generation;target->rejected=source->rejected;
+        target->battery_seen_ms=source->battery_seen_ms;target->battery=source->record.battery;
+        target->connected=source->connected;target->event_seen=source->event_seen;
+        snprintf(target->name,sizeof(target->name),"%s",source->record.name);
+    }
+    snprintf(paired_name,sizeof(paired_name),"%s",keypad_count ? state.keypads[0].record.name : "Keypad Touch");
+    generation=keypad_count ? state.keypads[0].record.generation : 0;
+    snprintf(pair_status,sizeof(pair_status),"%s",state.pair_status);
+    scan_metrics=state.scan_metrics;
+    nearby_count=state.nearby_count;event_count=state.event_count;
+    if(nearby_count>NEARBY_MAX)nearby_count=NEARBY_MAX;
+    if(event_count>EVENTS_MAX)event_count=EVENTS_MAX;
+    memcpy(nearby,state.nearby,nearby_count*sizeof(*nearby));
+    memcpy(events,state.events,event_count*sizeof(*events));
+    for(size_t i=0;i<nearby_count;i++) {
+        for(size_t j=0;j<state.device_count;j++) {
+            if(memcmp(state.devices[j].mac,nearby[i].address.val,6))continue;
+            memcpy(nearby_names[i],state.devices[j].name,sizeof(nearby_names[i]));
+            break;
+        }
+    }
+    xSemaphoreGive(state.mutex);
+
+    cJSON *scan=cJSON_AddObjectToObject(root,"ble_scan");
+    cJSON_AddBoolToObject(root,"ready",ready);cJSON_AddBoolToObject(root,"paired",keypad_count>0);
+    cJSON_AddBoolToObject(root,"scanning",scanning);cJSON_AddBoolToObject(root,"connected",connected);
+    if(scan) {
+        cJSON_AddNumberToObject(scan,"requests",scan_metrics.requests);
+        cJSON_AddNumberToObject(scan,"started",scan_metrics.started);
+        cJSON_AddNumberToObject(scan,"completed",scan_metrics.completed);
+        cJSON_AddNumberToObject(scan,"stop_failures",scan_metrics.stop_failures);
+        cJSON_AddNumberToObject(scan,"start_failures",scan_metrics.start_failures);
+        cJSON_AddNumberToObject(scan,"reset_aborts",scan_metrics.reset_aborts);
+        cJSON_AddNumberToObject(scan,"candidate_reports",scan_metrics.candidate_reports);
+        cJSON_AddNumberToObject(scan,"nearby_overflow_reports",scan_metrics.nearby_overflow_reports);
+        cJSON_AddNumberToObject(scan,"last_duration_ms",(double)scan_metrics.last_duration_ms);
+        cJSON_AddNumberToObject(scan,"last_stop_reason",scan_metrics.last_stop_reason);
+        cJSON_AddNumberToObject(scan,"blocked_not_ready",scan_metrics.blocked_not_ready);
+        cJSON_AddNumberToObject(scan,"blocked_scanning",scan_metrics.blocked_scanning);
+        cJSON_AddNumberToObject(scan,"blocked_pairing",scan_metrics.blocked_pairing);
+        cJSON_AddNumberToObject(scan,"blocked_account_loading",scan_metrics.blocked_account_loading);
+        cJSON_AddNumberToObject(scan,"blocked_connected",scan_metrics.blocked_connected);
+        if(scanning)cJSON_AddNumberToObject(scan,"active_duration_ms",(double)(snapshot_ms-scan_metrics.started_ms));
+    }
+    cJSON_AddBoolToObject(root,"account_ready",account_ready);cJSON_AddBoolToObject(root,"account_loading",account_loading);
+    cJSON_AddStringToObject(root,"paired_name",paired_name);
     char first_address[18]={0};
-    for(size_t i=0;i<state.keypad_count;i++) {
-        keypad_t *keypad=&state.keypads[i];ble_addr_t address={.type=keypad->record.address_type};memcpy(address.val,keypad->record.mac,6);
+    for(size_t i=0;i<copy_count;i++) {
+        keypad_export_t *keypad=&keypads[i];ble_addr_t address={0};memcpy(address.val,keypad->mac,6);
         char text[18];address_string(&address,text);if(!i)snprintf(first_address,sizeof(first_address),"%s",text);
-        cJSON *item=cJSON_CreateObject();cJSON_AddItemToArray(keypads,item);
-        cJSON_AddStringToObject(item,"id",text);cJSON_AddStringToObject(item,"address",text);cJSON_AddStringToObject(item,"name",keypad->record.name);
+        cJSON *item=cJSON_CreateObject();cJSON_AddItemToArray(keypad_array,item);
+        cJSON_AddStringToObject(item,"id",text);cJSON_AddStringToObject(item,"address",text);cJSON_AddStringToObject(item,"name",keypad->name);
         cJSON_AddStringToObject(item,"model","SwitchBot Keypad Touch");cJSON_AddBoolToObject(item,"connected",keypad->connected);
-        cJSON_AddNumberToObject(item,"generation",keypad->record.generation);cJSON_AddNumberToObject(item,"battery",keypad->record.battery);
+        cJSON_AddNumberToObject(item,"generation",keypad->generation);cJSON_AddNumberToObject(item,"battery",keypad->battery);
         cJSON_AddBoolToObject(item,"event_seen",keypad->event_seen);cJSON_AddNumberToObject(item,"rejected",keypad->rejected);
-        if(keypad->battery_seen_ms)cJSON_AddNumberToObject(item,"battery_age_ms",(double)(now_ms()-keypad->battery_seen_ms));
+        if(keypad->battery_seen_ms)cJSON_AddNumberToObject(item,"battery_age_ms",(double)(snapshot_ms-keypad->battery_seen_ms));
         else cJSON_AddNullToObject(item,"battery_age_ms");
     }
     cJSON_AddStringToObject(root,"paired_address",first_address);
-    cJSON_AddNumberToObject(root,"generation",state.keypad_count ? state.keypads[0].record.generation : 0);
+    cJSON_AddNumberToObject(root,"generation",generation);
     cJSON_AddNumberToObject(root,"keypad_capacity",TOUCH_KEYPADS_MAX);cJSON_AddNumberToObject(root,"connection_capacity",CONFIG_BT_NIMBLE_MAX_CONNECTIONS);
-    cJSON_AddNumberToObject(root,"pair_step",state.pair_step);cJSON_AddBoolToObject(root,"event_seen",state.event_seen);
-    cJSON_AddBoolToObject(root,"pair_failed",state.pair_failed);cJSON_AddBoolToObject(root,"pairing",state.pairing);
-    cJSON_AddStringToObject(root,"pair_status",state.pair_status);cJSON_AddBoolToObject(root,"storage_error",state.storage_error);
-    cJSON_AddNumberToObject(root,"rejected",state.rejected);
-    account_count=state.device_count;memcpy(account_devices,state.devices,sizeof(account_devices));
-    nearby_count=state.nearby_count;event_count=state.event_count;memcpy(nearby,state.nearby,sizeof(nearby));memcpy(events,state.events,sizeof(events));
-    xSemaphoreGive(state.mutex);
+    cJSON_AddNumberToObject(root,"pair_step",pair_step);cJSON_AddBoolToObject(root,"event_seen",event_seen);
+    cJSON_AddBoolToObject(root,"pair_failed",pair_failed);cJSON_AddBoolToObject(root,"pairing",pairing);
+    cJSON_AddStringToObject(root,"pair_status",pair_status);cJSON_AddBoolToObject(root,"storage_error",storage_error);
+    cJSON_AddNumberToObject(root,"rejected",rejected);
     cJSON *devices=cJSON_AddArrayToObject(root,"nearby"),*history=cJSON_AddArrayToObject(root,"events");
-    for(size_t i=0;i<nearby_count;i++)for(size_t j=0;j<account_count;j++)if(!memcmp(account_devices[j].mac,nearby[i].address.val,6)) {
+    for(size_t i=0;i<nearby_count;i++)if(nearby_names[i][0]) {
         char address[18];address_string(&nearby[i].address,address);
         cJSON *item=cJSON_CreateObject();cJSON_AddItemToArray(devices,item);cJSON_AddStringToObject(item,"id",address);
-        cJSON_AddStringToObject(item,"address",address);cJSON_AddStringToObject(item,"name",account_devices[j].name);
+        cJSON_AddStringToObject(item,"address",address);cJSON_AddStringToObject(item,"name",nearby_names[i]);
         cJSON_AddStringToObject(item,"model","SwitchBot Keypad family");cJSON_AddNumberToObject(item,"rssi",nearby[i].rssi);
-        cJSON_AddNumberToObject(item,"battery",nearby[i].battery);break;
+        cJSON_AddNumberToObject(item,"battery",nearby[i].battery);
     }
     static const char *methods[]={"unknown","PIN","NFC","Fingerprint","Lock"};
     for(size_t i=0;i<event_count;i++) {
@@ -620,4 +725,13 @@ bool touch_manager_healthy(void)
 {
     if(!state.mutex)return false;
     xSemaphoreTake(state.mutex,portMAX_DELAY);const bool healthy=state.ready&&!state.storage_error;xSemaphoreGive(state.mutex);return healthy;
+}
+
+bool touch_manager_setup_busy(void)
+{
+    if(!state.mutex)return false;
+    xSemaphoreTake(state.mutex,portMAX_DELAY);
+    const bool busy=state.account_loading||state.pairing;
+    xSemaphoreGive(state.mutex);
+    return busy;
 }
