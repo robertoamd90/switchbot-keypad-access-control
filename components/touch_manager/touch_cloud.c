@@ -4,6 +4,8 @@
 #include "skac_crypto.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "esp_netif_sntp.h"
 #include "cJSON.h"
 #include <stdlib.h>
@@ -45,6 +47,9 @@ static cJSON *post_bounded(const char *url, const cJSON *body, const char *token
         (token && esp_http_client_set_header(client,"authorization",token)!=ESP_OK)) goto done;
     const size_t length=strlen(request);
     reason="TLS/network connection failed";
+    ESP_LOGI("cloud","%s before TLS: free=%u internal=%u largest_internal=%u min_internal=%u",operation,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
     if (esp_http_client_open(client,(int)length)!=ESP_OK) goto done;
     size_t sent=0;
     reason="request upload interrupted";

@@ -12,8 +12,8 @@
 #include <string.h>
 // Real handler/cJSON, mocked SDK/network/auth state. Not HTTP wire/Basic crypto,
 // Wi-Fi, NVS or hardware proof. Actual base64/native APIs are compile-checked.
-const uint8_t fake_html_start[] asm("_binary_index_html_start")="html";
-const uint8_t fake_html_end[] asm("_binary_index_html_end")="";
+const uint8_t fake_html_start[] asm("_binary_index_html_gz_start")="html";
+const uint8_t fake_html_end[] asm("_binary_index_html_gz_end")="";
 const uint8_t handoff_start[] asm("_binary_wifi_handoff_html_start")="html";
 const uint8_t handoff_end[] asm("_binary_wifi_handoff_html_end")="";
 static httpd_uri_t routes[44];static size_t count;

@@ -33,8 +33,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #endif
-extern const uint8_t index_html_start[] asm("_binary_index_html_start");
-extern const uint8_t index_html_end[] asm("_binary_index_html_end");
+extern const uint8_t index_html_gz_start[] asm("_binary_index_html_gz_start");
+extern const uint8_t index_html_gz_end[] asm("_binary_index_html_gz_end");
 extern const uint8_t handoff_html_start[] asm("_binary_wifi_handoff_html_start");
 extern const uint8_t handoff_html_end[] asm("_binary_wifi_handoff_html_end");
 static bool send_auth_challenge(httpd_req_t *req)
@@ -377,7 +377,8 @@ static esp_err_t handle(httpd_req_t *req)
     if (enabled && !authenticate(req)) return ESP_OK;
     if (req->method==HTTP_GET && !strcmp(req->uri,"/")) {
         httpd_resp_set_type(req,"text/html");
-        return httpd_resp_send(req,(const char *)index_html_start,index_html_end-index_html_start);
+        httpd_resp_set_hdr(req,"Content-Encoding","gzip");
+        return httpd_resp_send(req,(const char *)index_html_gz_start,index_html_gz_end-index_html_gz_start);
     }
     if (req->method==HTTP_GET && !strcmp(req->uri,"/wifi-handoff")) {
         httpd_resp_set_type(req,"text/html");
