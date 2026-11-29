@@ -174,6 +174,7 @@ add_executable(test_access_view test_access_view.c ../../components/access_manag
 target_include_directories(test_access_view PRIVATE view_shim web_shim ../../components/mqtt_manager/include)
 target_link_libraries(test_access_view PRIVATE access_settings skac_hardware)
 target_compile_options(test_access_view PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+target_compile_definitions(test_access_view PRIVATE malloc=skac_view_test_malloc calloc=skac_view_test_calloc free=skac_view_test_free)
 if(SKAC_SANITIZERS)
  target_compile_options(test_access_view PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
  target_link_options(test_access_view PRIVATE -fsanitize=address,undefined)

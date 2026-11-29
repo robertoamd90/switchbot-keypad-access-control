@@ -1122,16 +1122,6 @@ cJSON *access_manager_status_export(void)
     return root;
 }
 
-bool access_manager_snapshot(access_settings_t *out)
-{
-    if (!app.ready || !out || !app.mutex)
-        return false;
-    xSemaphoreTake(app.mutex, portMAX_DELAY);
-    *out = app.settings;
-    xSemaphoreGive(app.mutex);
-    return true;
-}
-
 bool access_manager_read(bool (*reader)(const access_settings_t *settings, void *context), void *context)
 {
     if (!app.ready || !reader || !app.mutex)
@@ -1183,20 +1173,6 @@ static esp_err_t prepare_restored_profile(access_settings_t *candidate, uint32_t
                                           const skac_config_t *previous_hardware,
                                           const access_device_t *devices, size_t device_count,
                                           const char **error);
-
-bool access_manager_backup_stream(access_persist_write_fn write, void *context, size_t *written)
-{
-    if (!write || !written)
-        return false;
-    *written = 0;
-    access_settings_t *snapshot = malloc(sizeof(*snapshot));
-    if (!snapshot)
-        return false;
-    const bool ready = access_manager_snapshot(snapshot);
-    const bool encoded = ready && access_persist_encode_stream(snapshot, write, context, written);
-    free(snapshot);
-    return encoded;
-}
 
 esp_err_t access_manager_restore_stream(access_persist_read_fn read, void *context, size_t size,
                                         uint32_t expected_revision, bool validate_only,

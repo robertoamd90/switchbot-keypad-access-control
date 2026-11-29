@@ -7,6 +7,27 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "maximum_profile.h"
+
+// CMake maps this unit's and access_view.c's malloc/calloc/free here to inject failures.
+#undef malloc
+#undef calloc
+#undef free
+void *malloc(size_t);
+void *calloc(size_t,size_t);
+void free(void *);
+static size_t alloc_calls,alloc_fail_at,alloc_live;
+void *skac_view_test_malloc(size_t size)
+{
+    if(alloc_fail_at && ++alloc_calls==alloc_fail_at)return NULL;
+    void *p=malloc(size);if(p && alloc_fail_at)++alloc_live;return p;
+}
+void *skac_view_test_calloc(size_t count,size_t size)
+{
+    if(alloc_fail_at && ++alloc_calls==alloc_fail_at)return NULL;
+    void *p=calloc(count,size);if(p && alloc_fail_at)++alloc_live;return p;
+}
+void skac_view_test_free(void *p){if(p && alloc_fail_at)--alloc_live;free(p);}
 
 static access_settings_t live;
 static access_observed_t observations[SKAC_MAX_CREDENTIALS];
@@ -94,6 +115,53 @@ static void test_commanded_outputs(void)
     cJSON_Delete(json);state.count=SKAC_MAX_OUTPUTS+1;
     assert(!access_output_snapshot_json(&state,12000));
 }
+typedef struct {uint8_t data[ACCESS_PERSIST_MAX];size_t used,calls,fail_at;} bytes_t;
+static bool collect_bytes(void *context,const uint8_t *data,size_t size)
+{
+    bytes_t *out=context;++out->calls;
+    if(out->calls==out->fail_at)return false;
+    assert(size && out->used+size<=sizeof(out->data));
+    memcpy(out->data+out->used,data,size);out->used+=size;return true;
+}
+static void test_backup_capture(void)
+{
+    // The largest supported profile is captured without a settings copy and
+    // matches the canonical compact encoding byte for byte.
+    snapshot_ready=true;maximum_profile(&live,SKAC_TARGET_ESP32C3);assert(access_settings_validate(&live)==SKAC_OK);
+    static uint8_t expected[ACCESS_PERSIST_MAX];size_t expected_size=0,written=0;
+    assert(access_persist_encode(&live,expected,sizeof(expected),&expected_size));
+    static bytes_t out;memset(&out,0,sizeof(out));
+    assert(access_view_backup_write(collect_bytes,&out,&written));
+    assert(written==expected_size && out.used==expected_size && !memcmp(out.data,expected,expected_size));
+    assert(out.calls>1 && expected_size>4*496);
+    static access_settings_t restored;
+    assert(access_persist_decode(out.data,out.used,SKAC_TARGET_ESP32C3,&restored));
+    assert(restored.core.policy.credential_count==SKAC_MAX_CREDENTIALS && restored.core.policy.rule_count==SKAC_MAX_RULES);
+    const size_t calls=out.calls;
+    for(size_t failed=1;failed<=calls;failed++){
+        memset(&out,0,sizeof(out));out.fail_at=failed;written=1;
+        assert(!access_view_backup_write(collect_bytes,&out,&written) && written==0 && out.calls==failed);
+    }
+    // Every allocation failure happens before the first byte is sent and leaks nothing.
+    for(size_t failed=1;;failed++){
+        memset(&out,0,sizeof(out));alloc_calls=alloc_live=0;alloc_fail_at=failed;written=1;
+        const bool ok=access_view_backup_write(collect_bytes,&out,&written);
+        assert(!alloc_live);alloc_fail_at=0;
+        if(ok){assert(written==expected_size && failed>4);break;}
+        assert(!out.calls && written==0);
+    }
+    for(size_t failed=1;;failed++){
+        sink_t sink=sink_new();alloc_calls=alloc_live=0;alloc_fail_at=failed;
+        const bool ok=access_view_write(collect,&sink,true);
+        assert(!alloc_live);alloc_fail_at=0;
+        if(ok){free(sink.body);break;}
+        assert(!sink.calls);free(sink.body);
+    }
+    memset(&out,0,sizeof(out));snapshot_ready=false;
+    assert(!access_view_backup_write(collect_bytes,&out,&written) && !out.calls && written==0);
+    snapshot_ready=true;live.device_count=SKAC_MAX_KEYPADS+1;
+    assert(!access_view_backup_write(collect_bytes,&out,&written) && !out.calls && written==0);
+}
 int main(void)
 {
     test_commanded_outputs();
@@ -150,5 +218,6 @@ int main(void)
     free(sink.body);
     setup();status_ready=false;sink=sink_new();assert(!access_view_write(collect,&sink,false));free(sink.body);
     setup();snapshot_ready=false;sink=sink_new();assert(!access_view_write(collect,&sink,false) && !sink.calls);free(sink.body);
-    puts("PASS access view: stable configuration revision, generation-filtered observations, bounded rows and callback failures");return 0;
+    test_backup_capture();
+    puts("PASS access view: stable configuration revision, generation-filtered observations, bounded rows, compact backup capture and callback/allocation failures");return 0;
 }

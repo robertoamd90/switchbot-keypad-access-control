@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "device_backup.h"
 #include <string.h>
-#include <stdlib.h>
 #include "access_manager.h"
 #include "auth_manager.h"
 #include "mqtt_manager.h"
@@ -71,12 +70,26 @@ static bool add_touch_metadata(cJSON *sections)
     return true;
 }
 
+typedef struct { skac_target_t target; uint32_t revision; } access_identity_t;
+static bool read_identity(const access_settings_t *settings, void *context)
+{
+    access_identity_t *identity = context;
+    identity->target = settings->hardware.target;
+    identity->revision = settings->revision;
+    return true;
+}
 static cJSON *backup_access_metadata(void)
 {
-    access_settings_t *snapshot=malloc(sizeof(*snapshot));if(!snapshot)return NULL;
-    if(!access_manager_snapshot(snapshot)){free(snapshot);return NULL;}
-    const bool c3=snapshot->hardware.target==SKAC_TARGET_ESP32C3;free(snapshot);
-    cJSON *metadata=cJSON_CreateObject();if(metadata&&!cJSON_AddStringToObject(metadata,"target",c3?"esp32c3":"esp32")){cJSON_Delete(metadata);return NULL;}return metadata;
+    access_identity_t identity;
+    if (!access_manager_read(read_identity, &identity))
+        return NULL;
+    cJSON *metadata = cJSON_CreateObject();
+    if (metadata && !cJSON_AddStringToObject(metadata, "target",
+                                             identity.target == SKAC_TARGET_ESP32C3 ? "esp32c3" : "esp32")) {
+        cJSON_Delete(metadata);
+        return NULL;
+    }
+    return metadata;
 }
 static cJSON *export_settings(bool reference_only)
 {
@@ -192,15 +205,10 @@ esp_err_t device_backup_restore(const cJSON *backup, const char **error)
         *error = "Device settings file has an unsupported chip target";
         return ESP_ERR_INVALID_ARG;
     }
-    access_settings_t *current = malloc(sizeof(*current));
-    if (!current) {
-        *error = "Not enough memory to inspect current settings";
-        return ESP_ERR_NO_MEM;
-    }
-    const bool loaded = access_manager_snapshot(current);
-    const skac_target_t current_target = loaded ? current->hardware.target : SKAC_TARGET_ESP32;
-    const uint32_t revision = loaded ? current->revision : 0;
-    free(current);
+    access_identity_t identity = {.target = SKAC_TARGET_ESP32};
+    const bool loaded = access_manager_read(read_identity, &identity);
+    const skac_target_t current_target = identity.target;
+    const uint32_t revision = loaded ? identity.revision : 0;
     if (!loaded) {
         *error = "Current access configuration is unavailable";
         return ESP_ERR_INVALID_STATE;

@@ -10,7 +10,7 @@
 #include "touch_manager.h"
 #include "wifi_manager.h"
 
-bool access_manager_snapshot(access_settings_t *out){memset(out,0,sizeof(*out));out->hardware.target=SKAC_TARGET_ESP32C3;out->revision=7;return true;}
+bool access_manager_read(bool (*reader)(const access_settings_t *,void *),void *context){static access_settings_t live;memset(&live,0,sizeof(live));live.hardware.target=SKAC_TARGET_ESP32C3;live.revision=7;return reader(&live,context);}
 static unsigned access_edits, wifi_imports, auth_imports;
 static cJSON *last_command;
 

@@ -48,31 +48,40 @@ cJSON *access_output_snapshot_json(const access_output_snapshot_t *state,uint64_
        !cJSON_AddBoolToObject(root,"updating",state->updating)){cJSON_Delete(root);return NULL;}
     return root;
 }
-// The configuration is serialized under the settings lock into small blocks:
-// a full access_settings_t copy needs one ~17 KB contiguous block, which a
-// fragmented ESP32-C3 heap with BLE and Wi-Fi active often cannot provide.
+// Views and backups are serialized under the settings lock into small blocks,
+// then sent after unlocking: a full access_settings_t copy needs one ~17 KB
+// contiguous block, which a fragmented ESP32-C3 heap with BLE, Wi-Fi and web
+// clients active often cannot provide.
 typedef struct view_block {struct view_block *next;size_t used;char data[496];} view_block_t;
+typedef struct {view_block_t *head,*tail;} view_blocks_t;
+static bool blocks_append(view_blocks_t *b,const void *data,size_t size)
+{
+    const char *bytes=data;
+    while(size){
+        if(!b->tail || b->tail->used==sizeof(b->tail->data)){
+            view_block_t *block=malloc(sizeof(*block));
+            if(!block)return false;
+            block->next=NULL;block->used=0;
+            if(b->tail)b->tail->next=block;else b->head=block;
+            b->tail=block;
+        }
+        size_t n=sizeof(b->tail->data)-b->tail->used;if(n>size)n=size;
+        memcpy(b->tail->data+b->tail->used,bytes,n);b->tail->used+=n;bytes+=n;size-=n;
+    }
+    return true;
+}
+static void blocks_free(view_blocks_t *b)
+{
+    for(view_block_t *block=b->head,*next;block;block=next){next=block->next;free(block);}
+    b->head=b->tail=NULL;
+}
 typedef struct {
-    view_block_t *head,*tail;
+    view_blocks_t blocks;
     access_board_t board;int8_t led_gpio,button_gpio;size_t device_count;
     struct {uint64_t id;uint32_t generation;} devices[SKAC_MAX_KEYPADS];
 } view_capture_t;
 static bool capture_chunk(const char *data,size_t size,void *context)
-{
-    view_capture_t *c=context;
-    while(size){
-        if(!c->tail || c->tail->used==sizeof(c->tail->data)){
-            view_block_t *block=malloc(sizeof(*block));
-            if(!block)return false;
-            block->next=NULL;block->used=0;
-            if(c->tail)c->tail->next=block;else c->head=block;
-            c->tail=block;
-        }
-        size_t n=sizeof(c->tail->data)-c->tail->used;if(n>size)n=size;
-        memcpy(c->tail->data+c->tail->used,data,n);c->tail->used+=n;data+=n;size-=n;
-    }
-    return true;
-}
+{ return blocks_append(&((view_capture_t *)context)->blocks,data,size); }
 static bool capture_settings(const access_settings_t *s,void *context)
 {
     view_capture_t *c=context;
@@ -81,14 +90,29 @@ static bool capture_settings(const access_settings_t *s,void *context)
     for(size_t i=0;i<s->device_count;i++){c->devices[i].id=s->devices[i].id;c->devices[i].generation=s->devices[i].generation;}
     return access_json_write(s,capture_chunk,c);
 }
+typedef struct {view_blocks_t blocks;size_t size;} backup_capture_t;
+static bool capture_backup_chunk(void *context,const uint8_t *data,size_t size)
+{ return blocks_append(&((backup_capture_t *)context)->blocks,data,size); }
+static bool capture_backup(const access_settings_t *s,void *context)
+{ backup_capture_t *c=context;return access_persist_encode_stream(s,capture_backup_chunk,c,&c->size); }
+bool access_view_backup_write(access_persist_write_fn write,void *ctx,size_t *written)
+{
+    if(!write || !written)return false;
+    *written=0;
+    backup_capture_t capture={0};
+    bool ok=access_manager_read(capture_backup,&capture);
+    for(view_block_t *block=capture.blocks.head;ok&&block;block=block->next)ok=write(ctx,(const uint8_t *)block->data,block->used);
+    blocks_free(&capture.blocks);
+    if(ok)*written=capture.size;
+    return ok;
+}
 bool access_view_write(access_json_callback_t write,void *ctx,bool config_only)
 {
     view_capture_t *snapshot=calloc(1,sizeof(*snapshot));
     if(!snapshot)return false;
     bool ok=access_manager_read(capture_settings,snapshot)&&(config_only||emit(write,ctx,"{\"config\":"));
-    for(view_block_t *block=snapshot->head;ok&&block;block=block->next)ok=write(block->data,block->used,ctx);
-    for(view_block_t *block=snapshot->head,*next;block;block=next){next=block->next;free(block);}
-    snapshot->head=snapshot->tail=NULL;
+    for(view_block_t *block=snapshot->blocks.head;ok&&block;block=block->next)ok=write(block->data,block->used,ctx);
+    blocks_free(&snapshot->blocks);
     if(ok&&!config_only){
         ok=emit(write,ctx,",\"observations\":[");
         access_observed_t observed;bool comma=false;
