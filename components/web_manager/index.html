@@ -263,6 +263,8 @@ progress { display: block; width: 100%; margin-top: .75rem; }
 .editor-heading p { margin: .15rem 0 0; font-size: .85rem; }
 .card-intro { font-size: .88rem; margin-bottom: .75rem; }
 #access-capacity { display: block; margin-top: .15rem; font-size: .8rem; }
+.keypad-list{display:flex;flex-direction:column;border-top:1px solid var(--border)}.keypad-row{display:grid;grid-template-columns:minmax(0,1fr) 12rem 9rem auto;align-items:center;gap:.5rem 1.25rem;padding:.85rem .25rem;border-bottom:1px solid var(--border)}.keypad-row h3{margin:0 0 .15rem;font-size:1rem}.keypad-row-id{display:flex;flex-wrap:wrap;column-gap:.6rem}.keypad-row h3{flex-basis:100%}.keypad-row-id small{color:var(--text-muted);white-space:nowrap}.keypad-row:last-child{border-bottom:0}.keypad-row-state{display:flex;flex-wrap:wrap;gap:.35rem}.keypad-row-last{display:flex;flex-direction:column;font-size:.9rem}.keypad-row-last small{color:var(--text-muted);font-size:.72rem;text-transform:uppercase;letter-spacing:.04em}.keypad-row-actions{display:flex;gap:.5rem;justify-content:flex-end}.keypad-row .keypad-card-feedback{grid-column:1/-1;margin:0;font-size:.85rem}.keypad-row .keypad-card-feedback:empty{display:none}@media(max-width:720px){.keypad-row{grid-template-columns:minmax(0,1fr) auto;padding:.85rem 0}.keypad-row-last{grid-column:1}.keypad-row-actions{grid-column:1/-1;justify-content:stretch}.keypad-row-actions .btn{flex:1}.keypad-row-state{justify-content:flex-end}}
+.keypad-detail-summary{display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem 1rem}.keypad-detail-summary .keypad-summary-meta{gap:.25rem 1rem;color:var(--text-muted)}.keypad-detail-summary .keypad-summary-meta small{white-space:nowrap}
 </style><script>try{const mode=localStorage.getItem('skac-ui-theme')||'system';const dark=matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.dataset.theme=mode==='system'?(dark?'dark':'light'):mode;document.documentElement.style.colorScheme=document.documentElement.dataset.theme;const tab=location.hash.slice(1).split('/')[0];const legacy={wifi:'system',mqtt:'system',hardware:'system'};document.documentElement.dataset.activeTab=legacy[tab]||(['ble','outputs','actions','history','system','keypad','associate'].includes(tab)?tab:'ble');}catch{}</script></head><body>
 <header>
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>
@@ -478,12 +480,18 @@ function refreshKeypad(){if(!keypadRefreshPromise)keypadRefreshPromise=loadKeypa
 async function loadKeypad(){
  try{
   const k=await api('/api/keypad');keypadSnapshot=k;
-  const registered=k.keypads||[],cards=$('#registered-keypads');cards.classList.add('keypad-overview-grid');const overviewSignature=JSON.stringify(registered.map(device=>[device.id,device.address,device.name,device.model,device.generation,device.connected,device.battery,device.battery_age_ms==null?null:Math.floor(device.battery_age_ms/60000),k.ready,k.scanning,k.pairing,k.connected,(k.events||[]).filter(event=>event.keypad_id===(device.id||device.address)).at(-1)]));
+  const registered=k.keypads||[],cards=$('#registered-keypads');cards.classList.add('keypad-list');const overviewSignature=JSON.stringify(registered.map(device=>[device.id,device.address,device.name,device.model,device.generation,device.connected,device.battery,device.battery_age_ms==null?null:Math.floor(device.battery_age_ms/60000),k.ready,k.scanning,k.pairing,k.connected,(k.events||[]).filter(event=>event.keypad_id===(device.id||device.address)).at(-1)]));
   if(cards.dataset.signature!==overviewSignature){const focused=cards.contains(document.activeElement)?{key:document.activeElement.dataset.keypadFocus,id:document.activeElement.dataset.keypadId}:null;cards.dataset.signature=overviewSignature;cards.replaceChildren();
    for(const keypad of registered){
-    const row=document.createElement('article');row.className='keypad-card';renderDeviceSummary(row,keypad);
-    const controls=document.createElement('div');controls.className='keypad-card-actions';const key=keypad.id||keypad.address;const open=document.createElement('button');open.type='button';open.className='btn btn-primary';open.textContent='Open keypad';open.dataset.keypadFocus='open';open.dataset.keypadId=key;open.onclick=()=>showTab('keypad/'+encodeURIComponent(key));
-    const battery=document.createElement('button');battery.type='button';battery.className='btn btn-secondary';battery.textContent=k.scanning?'Refreshing…':'Refresh battery';battery.dataset.keypadFocus='battery';battery.dataset.keypadId=key;battery.disabled=!!k.scanning||!!k.pairing||!!k.connected;const feedback=document.createElement('p');feedback.className='keypad-card-feedback';feedback.setAttribute('role','status');battery.onclick=async()=>{try{await api('/api/keypad/scan',{});feedback.textContent='Listening for battery updates…';}catch(error){feedback.textContent=error.message;}};controls.append(open,battery);row.append(controls,feedback);cards.append(row);
+    const key=keypad.id||keypad.address,row=node('article',undefined,'keypad-row'),ready=!!k.ready,known=Number.isInteger(keypad.battery)&&keypad.battery>=0,age=keypad.battery_age_ms,last=(k.events||[]).filter(e=>e.keypad_id===key).at(-1);
+    const identity=node('div',undefined,'keypad-row-id');identity.append(node('h3',keypad.name||'Keypad Touch'),node('small',keypad.model||'SwitchBot Keypad Touch'),node('small',keypad.address,'mono'));
+    const state=node('div',undefined,'keypad-row-state');state.append(node('span',!ready?'BLE unavailable':keypad.connected?'Connected':'Ready','badge '+(!ready?'fault':keypad.connected?'on':'')));
+    const battery=node('span',known?'Battery '+keypad.battery+'%':'Battery —','badge');battery.title=known?'Battery reading '+(age==null?'saved previously':age<60000?'updated recently':Math.floor(age/60000)+' min ago'):'Battery level not received yet';state.append(battery);
+    const lastCell=node('div',undefined,'keypad-row-last');lastCell.append(node('small','Last detected'),node('span',last?defaultCredentialName(last):'No events yet',last?undefined:'muted'));
+    const controls=node('div',undefined,'keypad-row-actions'),refresh=node('button',k.scanning?'Refreshing…':'Refresh battery','btn btn-secondary btn-sm'),open=node('button','Open','btn btn-primary btn-sm');
+    refresh.type=open.type='button';refresh.dataset.keypadFocus='battery';open.dataset.keypadFocus='open';refresh.dataset.keypadId=open.dataset.keypadId=key;refresh.disabled=!!k.scanning||!!k.pairing||!!k.connected;open.setAttribute('aria-label','Open '+(keypad.name||'keypad'));open.onclick=()=>showTab('keypad/'+encodeURIComponent(key));
+    const feedback=node('p',undefined,'keypad-card-feedback');feedback.setAttribute('role','status');refresh.onclick=async()=>{try{await api('/api/keypad/scan',{});feedback.textContent='Listening for battery updates…';}catch(error){feedback.textContent=error.message;}};
+    controls.append(refresh,open);row.append(identity,state,lastCell,controls,feedback);cards.append(row);
    }
    if(focused){[...cards.querySelectorAll('[data-keypad-focus]')].find(button=>button.dataset.keypadFocus===focused.key&&button.dataset.keypadId===focused.id)?.focus({preventScroll:true});}
   }
@@ -536,24 +544,21 @@ function renderKeypadEvents(container,events){
  if(!events.length){const row=document.createElement('tr'),empty=node('td','No keypad events yet.');empty.colSpan=4;row.append(empty);body.append(row);}container.append(table);
 }
 function credentialKey(item){return [item.keypad,item.generation,item.method,item.reference].join('|');}
-function renderDeviceSummary(container,keypad,includeName=true){
- container.replaceChildren();const summary=node('div',undefined,'keypad-summary'+(includeName?'':' keypad-detail-summary'));
- const main=node('div',undefined,'keypad-summary-main');if(includeName)main.append(node('h3',keypad.name||'Keypad Touch'));
- const meta=node('div',undefined,'keypad-summary-meta');meta.append(node('small',keypad.model||'SwitchBot Keypad Touch'),node('small','MAC: '+keypad.address));main.append(meta);
- const badges=node('div',undefined,'keypad-summary-badges'+(includeName?'':' keypad-detail-badges'));
- const ready=!!keypadSnapshot?.ready,status=!ready?'BLE unavailable':keypad.connected?'Connected':'Ready';badges.append(node('span',status,'badge '+(!ready?'fault':keypad.connected?'on':'')));
- const age=keypad.battery_age_ms,known=Number.isInteger(keypad.battery)&&keypad.battery>=0;
- badges.append(node('span',known?'Battery '+keypad.battery+'%':'Battery unavailable','badge'));
- summary.append(main,badges);container.append(summary);
- if(known)container.append(node('small','Battery reading '+(age==null?'saved previously':age<60000?'updated recently':Math.floor(age/60000)+' min ago')));
- const last=(keypadSnapshot?.events||[]).filter(e=>e.keypad_id===(keypad.id||keypad.address)).at(-1);container.append(node('small',last?'Last detected: '+defaultCredentialName(last):'Last detected: no events yet'));
+function renderDeviceSummary(container,keypad){
+ container.replaceChildren();const summary=node('div',undefined,'keypad-detail-summary'),meta=node('div',undefined,'keypad-summary-meta'),badges=node('div',undefined,'keypad-summary-badges');
+ const last=(keypadSnapshot?.events||[]).filter(e=>e.keypad_id===(keypad.id||keypad.address)).at(-1);
+ meta.append(node('small',keypad.model||'SwitchBot Keypad Touch'),node('small',keypad.address,'mono'),node('small','Last detected: '+(last?defaultCredentialName(last):'no events yet')));
+ const ready=!!keypadSnapshot?.ready,age=keypad.battery_age_ms,known=Number.isInteger(keypad.battery)&&keypad.battery>=0;
+ badges.append(node('span',!ready?'BLE unavailable':keypad.connected?'Connected':'Ready','badge '+(!ready?'fault':keypad.connected?'on':'')));
+ const battery=node('span',known?'Battery '+keypad.battery+'%':'Battery —','badge');battery.title=known?'Battery reading '+(age==null?'saved previously':age<60000?'updated recently':Math.floor(age/60000)+' min ago'):'Battery level not received yet';badges.append(battery);
+ summary.append(meta,badges);container.append(summary);
 }
 function renderKeypadPage(){
  if(!activeKeypad||!keypadSnapshot)return;
  const keypad=(keypadSnapshot.keypads||[]).find(k=>(k.id||k.address)===activeKeypad);
  $('#device-title').textContent=keypad?.name||'Keypad unavailable';$('#keypad-remove').hidden=!keypad;$('#keypad-revoke').hidden=!keypad;
  if(!keypad){$('#device-summary').textContent='This keypad is no longer associated.';$('#credential-rows').replaceChildren();delete $('#credential-rows').dataset.signature;$('#credential-table').hidden=true;$('#credential-empty').hidden=true;return;}
- renderDeviceSummary($('#device-summary'),keypad,false);
+ renderDeviceSummary($('#device-summary'),keypad);
  const credentials=(accessSnapshot?.credentials||[]).filter(c=>c.keypad===activeKeypad&&c.generation===keypad.generation);
  const signature=JSON.stringify([activeKeypad,credentials.map(item=>[credentialKey(item),item.name,item.enabled,item.actions,item.action_failed]),accessSnapshot?.actions]);
  const table=$('#credential-table'),rows=$('#credential-rows');

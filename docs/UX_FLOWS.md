@@ -4,7 +4,7 @@ Accepted maintainer requirements. This governs the implemented prototype flow; c
 
 ## Keypads overview
 
-Each registered keypad has one self-contained card: friendly name, model/MAC, its own connection/readiness state, battery and reading age, last detected event, and an Open keypad action. Add keypad opens a dedicated association page. Do not show a singleton keypad status or battery-refresh control outside a device card. Controller Wi-Fi/AP status may remain global.
+Each registered keypad is one self-contained row in a compact list: friendly name, model/MAC, its own connection/readiness state, battery (reading age as a tooltip), last detected event, Refresh battery and Open. Add keypad opens a dedicated association page. Do not show a singleton keypad status or battery-refresh control outside a device card. Controller Wi-Fi/AP status may remain global.
 
 ## Individual keypad page
 
