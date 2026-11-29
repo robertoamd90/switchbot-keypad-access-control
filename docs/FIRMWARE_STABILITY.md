@@ -28,3 +28,18 @@ The correction in `c89f175` reconciles the loaded pairing records before BLE or 
 On the Relay running `3c3cc63`, account-ready was observed after a real login. Five of five BLE scans completed with eight candidate reports in total and no reported start, stop or reset errors. Candidate reports can repeat and do not count distinct devices or successful associations. With one open SSE client, five cycles creating, editing and deleting an unassigned disabled MQTT action passed (15/15 writes). The smallest sampled largest block was 19,456 B, below the old 26,608 B requirement. The access profile contents and pairings matched before and after the sequence, apart from the expected edit revision. No action was executed. A separate preflight declined to start a run while a Touch operation was active.
 
 Limits: submitted access-policy transactions still need enough total heap for their compact images and NVS staging. Live binary restore still uses a full candidate. These short measurements establish neither maximum-population latency nor sustained login/association reliability.
+
+## Handoff at firmware commit `e6da2c4`
+
+Draft PR #13 targets `feat/touch-beta`. Host regressions passed **59/59** under ASan/UBSan (63.73 s), and the embedded UI lifecycle passed in headless Chrome against the synthetic API. ESP-IDF 6.0.3 built both production targets. The staged source trees matched the checkout and the descriptors matched the built ELFs.
+
+| Target | App bytes | App ELF SHA-256 |
+| --- | ---: | --- |
+| ESP32 | 1,336,160 | `630861e2625686f99a876952a7030f1029384bb4ae7526fa6a812360e96c5a2c` |
+| ESP32-C3 | 1,420,592 | `c291a3e51618bd5759659448ff3ece60f65eb9b741bacfbe9392d58466d2115c` |
+
+The C3 validated the corrected image in slot 0x40000. Before any new event, revision 246 became 247 as expected. The entire application profile matched the expected reconciliation: no stale credential or Lock grants, the current pairing generation, and matching board, outputs and actions. The association identity and generation matched the pre-update values. Five subsequent create/edit/delete cycles with a disabled unassigned MQTT action and an open console passed **15/15 writes**, minimum sampled largest block 29,696 B, ending free/largest 45,584/32,768 B. Existing application settings and association matched after cleanup.
+
+The maintainer separately reports successful functional tests on the Relay AC X2. No per-operation counts or duration accompanied that report. The Relay's boot-lifetime minimum free heap reached **660 B** during the observed post-login workload on `3c3cc63`. The telemetry cannot assign that low-water mark to one specific operation. Peak headroom remains a release concern even with successful requests.
+
+**Resume validation.** Read `/api/system` and compare the running ELF with the table before labeling new measurements. Use `scripts/measure-stability.py http://<controller> --clients 2 --samples 121 --interval 5` for a repeatable read-only comparison. For repeated logins use the local UI, record attempts and failures including recovery; keep credentials on the controller's local setup page. Record BLE scan completion reasons, candidate counts and actual pairing outcomes separately. One physical Touch is shared: coordinate intentional reassociation with the maintainer because changing generation revokes that keypad’s prior mappings. Long-uptime repeatability, dense-profile edit timing, service outages/offline events, physical output behavior and power-loss recovery remain open. Keep real relay actuation and physical configuration export out of unattended runs.
