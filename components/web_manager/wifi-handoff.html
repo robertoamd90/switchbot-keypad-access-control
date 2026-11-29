@@ -4,11 +4,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>SKAC Wi-Fi Setup</title>
+  <title>Wi-Fi setup · SwitchBot Keypad Access Control</title>
   <script>
     (function () {
       try {
-        const saved = localStorage.getItem('bbb-ui-theme') || 'system';
+        const saved = localStorage.getItem('skac-ui-theme') || 'system';
         const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
         const resolved = saved === 'system' ? (prefersDark ? 'dark' : 'light') : saved;
         document.documentElement.setAttribute('data-theme', resolved);
@@ -31,7 +31,7 @@
       --warn-soft: #fff1d6;
       --err: #b91c1c;
       --err-soft: #fee2e2;
-      --shadow: 0 20px 50px rgba(15, 23, 42, .08);
+      --shadow: 0 1px 4px rgba(0,0,0,.08);
     }
     :root[data-theme="dark"] {
       color-scheme: dark;
@@ -47,14 +47,14 @@
       --warn-soft: #422006;
       --err: #fca5a5;
       --err-soft: #431407;
-      --shadow: 0 20px 50px rgba(0, 0, 0, .45);
+      --shadow: 0 1px 4px rgba(0,0,0,.45);
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       min-height: 100vh;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: linear-gradient(180deg, var(--bg-top) 0%, var(--bg) 100%);
+      background: var(--bg);
       color: var(--text);
       display: grid;
       place-items: center;
@@ -65,7 +65,7 @@
       width: min(100%, 34rem);
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 1.25rem;
+      border-radius: 10px;
       padding: 1.4rem;
       box-shadow: var(--shadow);
     }
@@ -77,7 +77,7 @@
       padding: 1rem;
     }
     .status { background: var(--accent-soft); color: var(--accent); }
-    .ready { display: none; background: var(--warn-soft); color: var(--warn); }
+    .ready { display: none; background: var(--panel); color: var(--text); }
     .error { display: none; background: var(--err-soft); color: var(--err); }
     .ip {
       display: inline-block;
@@ -87,42 +87,41 @@
       color: var(--text);
     }
     .actions { margin-top: 1rem; }
+    .actions a { overflow-wrap: anywhere; }
     .actions a {
       display: inline-block;
       background: var(--text);
       color: #fff;
       text-decoration: none;
       padding: .8rem 1rem;
-      border-radius: .8rem;
+      border-radius: 6px;
       font-weight: 600;
     }
     :root[data-theme="dark"] .actions a { color: #111827; }
     .muted { margin-top: .8rem; color: var(--muted); font-size: .95rem; }
-    .retry { color: inherit; }
+    a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
   </style>
 </head>
 <body>
   <main>
-    <h1>WiFi handoff in progress</h1>
-    <p>This page stays on the setup AP long enough to show the new device IP.</p>
+    <h1>Wi-Fi setup</h1>
+    <p>SwitchBot Keypad Access Control</p>
 
-    <div class="status" id="status-box">
-      <strong id="status-title">Connecting to your WiFi…</strong>
-      <p id="status-copy" class="muted">Waiting for DHCP to assign an IP address.</p>
+    <div class="status" id="status-box" role="status">
+      <strong id="status-title">Connecting to your Wi-Fi…</strong>
+      <p id="status-copy" class="muted">Waiting for a network address.</p>
     </div>
 
     <div class="ready" id="ready-box">
-      <strong>Connected successfully.</strong>
       <div class="ip" id="ip-text">...</div>
       <div class="actions">
-        <a id="ip-link" href="/">Open the device on the new IP</a>
+        <a id="ip-link" href="/">Open controller</a>
       </div>
-      <p class="muted">If the page does not open immediately, wait for your phone or computer to leave the SKAC setup network, then tap the button again.</p>
+      <p class="muted">Join the same Wi-Fi network, then open the controller.</p>
     </div>
 
     <div class="error" id="error-box">
-      <strong>Connection failed.</strong>
-      <p class="muted">The setup AP stays available so you can go back and try again.</p>
+      <p class="muted">Setup is still available on this network.</p>
       <div class="actions">
         <a class="retry" href="/">Return to setup</a>
       </div>
@@ -149,18 +148,18 @@
 
     function showReady(ip) {
       terminalState = true;
-      statusTitle.textContent = 'Ready to switch over';
+      statusTitle.textContent = 'Wi-Fi connected';
       statusCopy.textContent = 'The setup AP will close automatically in a few seconds.';
       readyBox.style.display = 'block';
       ipText.textContent = ip;
       ipLink.href = 'http://' + ip + '/';
-      ipLink.textContent = 'Open http://' + ip + '/';
+      ipLink.textContent = 'Open controller';
       completeHandoff();
     }
 
     function showError(message) {
       terminalState = true;
-      statusTitle.textContent = 'Could not join the WiFi network';
+      statusTitle.textContent = 'Could not connect';
       statusCopy.textContent = message;
       errorBox.style.display = 'block';
     }
@@ -178,19 +177,19 @@
         }
 
         if (data.wifi_error_latched || data.wifi === 'error') {
-          showError('The device could not join this WiFi network. Check SSID and password, then return to setup.');
+          showError('Check the network name and password, then try again.');
           return;
         }
 
         if (data.wifi === 'connecting') {
-          statusTitle.textContent = 'Connecting to your WiFi…';
-          statusCopy.textContent = 'Waiting for DHCP to assign an IP address.';
+          statusTitle.textContent = 'Connecting to your Wi-Fi…';
+          statusCopy.textContent = 'Waiting for a network address.';
         } else {
-          statusTitle.textContent = 'Waiting for the WiFi join to complete…';
-          statusCopy.textContent = 'The device is still negotiating the connection.';
+          statusTitle.textContent = 'Joining your network…';
+          statusCopy.textContent = 'Keep this page open.';
         }
       } catch (e) {
-        statusCopy.textContent = 'Waiting for the device to finish the handoff…';
+        statusCopy.textContent = 'Waiting for the controller…';
       }
 
       setTimeout(pollStatus, 700);
