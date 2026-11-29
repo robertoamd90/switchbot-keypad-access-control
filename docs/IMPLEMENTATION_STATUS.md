@@ -1,6 +1,10 @@
 # Implementation status and evidence
 
-## Current checkpoint — V1-31 configuration memory follow-up
+## Current stabilization branch
+
+The active work targets intermittent failures on the classic ESP32 Relay AC X2, using the C3 SuperMini as a regression reference. See [firmware stability measurements](FIRMWARE_STABILITY.md) for per-board evidence and outstanding physical tests.
+
+## Previous checkpoint — V1-31 configuration memory follow-up
 
 Measured read-only on the C3 SuperMini running `124c46c` (normal BLE/Wi-Fi, `/api/access/status` heap fields): idle free heap 50.7–51.4 KB with a 27.6–40.9 KB largest block; one open UI client 43.4 KB / 19,456 B; two clients (Keypads + Diagnostics) about 43 KB / 11,264–11,776 B. With two clients, backup export (`GET /api/access/backup`), settings export and a stale-revision edit probe all failed with out-of-memory errors; idle, all succeeded. Every failure left settings unchanged.
 

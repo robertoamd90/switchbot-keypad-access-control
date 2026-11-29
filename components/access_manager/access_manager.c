@@ -947,41 +947,35 @@ esp_err_t access_manager_start(skac_target_t target)
         if (!access_manifest_read(nvs, &manifest, &manifest_present)) {
             stored = ESP_FAIL;
         } else if (manifest_present) {
-            access_settings_t *candidate = malloc(sizeof(*candidate));
-            if (!candidate)
-                stored = ESP_ERR_NO_MEM;
-            else if (!access_persist_load(nvs, &manifest, target, candidate))
+            // Startup has exclusive ownership. A failed decode is discarded below
+            // before any GPIO configuration or worker can observe partial data.
+            if (!access_persist_load(nvs, &manifest, target, &app.settings))
                 stored = ESP_FAIL;
             else {
-                app.settings = *candidate;
                 loaded = true;
                 stored = ESP_OK;
                 __atomic_store_n(&app.storage_bytes, manifest.size, __ATOMIC_RELEASE);
                 __atomic_store_n(&app.storage_legacy, false, __ATOMIC_RELEASE);
             }
-            free(candidate);
         } else {
             size_t size = 0;
             stored = nvs_get_blob(nvs, "state", NULL, &size);
             if (stored == ESP_OK && size > 0 && size <= ACCESS_JSON_MAX) {
                 char *body = calloc(1, size + 1);
-                access_settings_t *candidate = malloc(sizeof(*candidate));
-                if (!body || !candidate) {
+                if (!body) {
                     stored = ESP_ERR_NO_MEM;
                 } else {
                     stored = nvs_get_blob(nvs, "state", body, &size);
                     cJSON *json = stored == ESP_OK ? cJSON_Parse(body) : NULL;
-                    if (!json || access_settings_restore(json, target, candidate) != SKAC_OK)
+                    if (!json || access_settings_restore(json, target, &app.settings) != SKAC_OK)
                         stored = ESP_FAIL;
                     else {
-                        app.settings = *candidate;
                         loaded = true;
                         __atomic_store_n(&app.storage_bytes, (uint32_t)size, __ATOMIC_RELEASE);
                         __atomic_store_n(&app.storage_legacy, true, __ATOMIC_RELEASE);
                     }
                     cJSON_Delete(json);
                 }
-                free(candidate);
                 free(body);
             } else if (stored == ESP_OK) {
                 stored = ESP_ERR_INVALID_SIZE;
