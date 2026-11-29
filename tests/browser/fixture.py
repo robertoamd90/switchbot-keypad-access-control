@@ -29,23 +29,30 @@ class Handler(BaseHTTPRequestHandler):
      time.sleep(.2)
    except OSError:pass
    return
-  if self.path=='/':body=(root/'components/web_manager/index.html').read_bytes();kind='text/html'
+  if self.path.split('?',1)[0]=='/':body=(root/'components/web_manager/index.html').read_bytes();kind='text/html'
+  elif self.path.split('?',1)[0]=='/wifi-handoff':body=(root/'components/web_manager/wifi-handoff.html').read_bytes();kind='text/html'
   else:
+   if state.get('scenario_error') and (self.path in ['/api/access','/api/keypad','/api/mqtt/config'] or self.path.startswith('/api/history')):
+    self.send_response(503);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Synthetic fixture error: service unavailable."}');return
    if self.path=='/api/access':data={'config':{k:v for k,v in access.items() if k not in ['available_gpio','gpio_unavailable','boot_id','uptime_ms','mqtt_status','fault','storage_error']},'observations':[],'status':{**{k:access[k] for k in ['revision','boot_id','uptime_ms','mqtt_status','fault','storage_error']},**output_status()},'available_gpio':access['available_gpio'],'gpio_unavailable':access['gpio_unavailable']}
    elif self.path=='/api/access/status':data={'revision':access['revision'],'sequence':state['event'],'boot_id':'public-fixture','capacity':{'credentials':64,'rules':68,'actions':32},'usage':{'credentials':2,'rules':2,'actions':2},'mqtt_status':'up','mqtt':{'queued':3,'submitted':1,'dropped':1},**output_status()}
    elif self.path.startswith('/api/history'):
     from urllib.parse import urlparse,parse_qs
-    offset=int(parse_qs(urlparse(self.path).query).get('offset',['0'])[0]);data={'count':24,'retention':32,'available_retention':[32,64],'next_offset':offset+8 if offset<16 else 0,'events':[{'id':str(i),'boot_id':'fixture','sequence':i,'method':3,'reference':i,'name':'At event '+str(i),'decision':1,'actions':'Notify','action_ids_known':True,'action_ids':[2],'action_outcomes':[3],'uptime_ms':i*1000} for i in range(offset,offset+8)]}
+    offset=int(parse_qs(urlparse(self.path).query).get('offset',['0'])[0]);empty=not access['credentials'] and not access['actions'];total=0 if empty else 12;events=[{'id':i+1,'boot_id':'fixture','sequence':i+1,'source':'keypad','keypad':'C0:00:00:00:00:01' if i%2==0 else 'C0:00:00:00:00:02','generation':1,'method':4 if i%2==0 else 3,'reference':1 if i%2==0 else 4,'name':'Front button' if i%2==0 else 'Public finger','decision':1 if i%3 else 2,'actions':'Notify' if i%2==0 else 'Open gate','action_ids_known':True,'action_ids':[2] if i%2==0 else [1],'action_outcomes':[3] if i%2==0 else [1 if i%3 else 0],'uptime_ms':1000*(i+1),'time_valid':True,'wall_time_ms':1795910400000+1000*i} for i in range(offset,min(offset+8,total))];data={'count':total,'retention':32,'available_retention':[32,64],'next_offset':offset+8 if offset+8<total else 0,'events':events}
    elif self.path=='/api/keypad':
     loading=bool(state['login_at'] and time.monotonic()-state['login_at']<1)
     if state['login_at'] and not loading:state['account']=True
-    data={'ready':True,'keypads':keypads,'paired':True,'connected':False,'scanning':False,'account_ready':state['account'],'account_loading':loading,'pairing':False,'pair_step':0,'pair_failed':False,'event_seen':False,'pair_status':'','nearby':[{'id':keypads[0]['id'],'address':keypads[0]['address'],'name':keypads[0]['name'],'battery':78}],'events':[]}
+    public_events=[] if state.get('scenario_error') else ([{'keypad_id':keypads[0]['id'],'keypad_name':keypads[0]['name'],'method':'Fingerprint','reference':4,'uptime_ms':1000,'verification':'GCM verified','time_valid':True,'wall_time_ms':1795910400000},{'keypad_id':keypads[0]['id'],'keypad_name':keypads[0]['name'],'method':'Lock','reference':None,'uptime_ms':2000,'verification':'GCM verified','time_valid':True,'wall_time_ms':1795910401000}] if keypads else [])
+    data={'ready':True,'keypads':keypads,'paired':bool(keypads),'connected':False,'scanning':False,'account_ready':state['account'],'account_loading':loading,'pairing':False,'pair_step':0,'pair_failed':False,'event_seen':False,'pair_status':'','nearby':[{'id':k['id'],'address':k['address'],'name':k['name'],'battery':k['battery']} for k in keypads],'events':public_events}
    elif self.path=='/api/wifi/scan':data=[{'ssid':'Public test network','rssi':-45}]
    elif self.path=='/api/system':data={'version':'0.1.0+4m-dev-v2','layout':'4m-dev-v2','ota_capacity':1900544,'running_offset':262144}
    elif self.path=='/api/mqtt/config':time.sleep(state.get('delay_mqtt',0));data=mqtt_config
    elif self.path=='/api/settings/export':data=settings_file()
    elif self.path=='/test/state':data=state
-   else:data={'/api/status':{'wifi':'up','ip':'192.0.2.1','ap':True},'/api/auth/config':{'enabled':False,'username':'','password_set':False},'/api/wifi/config':{'ssid':'Public test network','password_set':True},'/api/ap/config':{'ssid':'SKAC-test','enabled':True,'password_set':True}}.get(self.path,{})
+   else:
+    handoff=state.get('handoff_state')
+    status={'wifi':'connecting','ap':True} if handoff=='connecting' else {'wifi':'error','wifi_error_latched':True,'ap':True} if handoff=='failure' else {'wifi':'up','ip':'192.0.2.1','ap':True}
+    data={'/api/status':status,'/api/auth/config':{'enabled':False,'username':'','password_set':False},'/api/wifi/config':{'ssid':'Public test network','password_set':True},'/api/ap/config':{'ssid':'SKAC-test','enabled':True,'password_set':True}}.get(self.path,{})
    body=json.dumps(data).encode();kind='application/json'
   self.send_response(200);self.send_header('Content-Type',kind);self.end_headers();self.wfile.write(body)
  def do_POST(self):
@@ -55,6 +62,26 @@ class Handler(BaseHTTPRequestHandler):
    if data.get('bump_revision'):access['revision']+=1
    if data.get('mqtt_external_host'):mqtt_config['host']=data['mqtt_external_host'];mqtt_config['username']='current-user'
    state.update(data)
+  if self.path=='/test/scenario':
+   scenario=data.get('name','populated');state['scenario_error']=False;state['output_on']=False;state['pulse_until']=0;state['handoff_state']=None
+   keypads[:]=[{'id':'C0:00:00:00:00:01','address':'C0:00:00:00:00:01','name':'Outside','model':'Keypad Touch','generation':1,'connected':False,'battery':78,'battery_age_ms':1200},{'id':'C0:00:00:00:00:02','address':'C0:00:00:00:00:02','name':'Inside','model':'Keypad Touch','generation':1,'connected':False,'battery':-1,'battery_age_ms':None}]
+   access['outputs']=[{'name':'Gate relay','gpio':3,'active_low':True,'enabled':True}]
+   access['actions']=[{'id':1,'name':'Open gate','kind':'pulse','output':'Gate relay','pulse_ms':1000,'topic':'','payload':''},{'id':2,'name':'Notify','kind':'mqtt','topic':'public/test','payload':'recognized'}]
+   access['credentials']=[{'keypad':keypads[0]['id'],'generation':1,'method':'Fingerprint','reference':4,'name':'Public finger','enabled':True,'actions':[1],'last_event':1,'last_seen_ms':0},{'keypad':keypads[0]['id'],'generation':1,'method':'Lock','reference':1,'name':'Front button','enabled':True,'actions':[2],'last_event':0,'last_seen_ms':None}]
+   if len(keypads)>1:access['credentials'].append({'keypad':keypads[1]['id'],'generation':1,'method':'Fingerprint','reference':4,'name':'Other finger','enabled':True,'actions':[1],'last_event':1,'last_seen_ms':0})
+   state.update({'account':False,'login_at':0,'login_fail':False,'posts':[],'event':0})
+   if scenario=='empty':access['outputs']=[];access['actions']=[];access['credentials']=[];keypads.clear()
+   elif scenario=='handoff-connecting':state['handoff_state']='connecting'
+   elif scenario=='handoff-failure':state['handoff_state']='failure'
+   elif scenario=='long-names':
+    for i,k in enumerate(keypads):k['name']=('North entrance keypad with a deliberately long location label ' if i==0 else 'Rear service access keypad with a deliberately long location label ')
+    access['outputs'][0]['name']='Main north entrance electromagnetic lock output'
+    access['actions'][0]['name']='Unlock north entrance and keep unlocked briefly';access['actions'][0]['output']=access['outputs'][0]['name']
+    for c in access['credentials']:c['name']='Fingerprint used by the evening facilities supervisor'
+   elif scenario=='error':state['scenario_error']=True;state['login_fail']=True
+   elif scenario=='live':state['event']=0
+   if scenario=='editor':pass
+   self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":true}');return
   if self.path=='/api/keypad/account':
    if state['login_fail']:self.send_response(400);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Account connection failed. Try again."}');return
    state['login_at']=time.monotonic()

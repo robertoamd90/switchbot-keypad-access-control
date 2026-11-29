@@ -1,6 +1,12 @@
 # Implementation status and evidence
 
-## Current checkpoint — four configuration domains and product UI (2026-11-29)
+## Current checkpoint — embedded interface review (2026-11-29)
+
+On `feat/touch-beta`, `8b6a99c` aligns Wi-Fi handoff with the selected theme. `df927d3` brings keypad detail, credentials, history and System onto the shared responsive layout. Outputs and manual Test use existing configuration and runtime reports to indicate availability. ADR-033, the native APIs and storage formats are unchanged.
+
+The 53 sanitizer host tests and isolated Chrome lifecycle suite passed. Both pinned ESP-IDF builds completed (ESP32 app partition 25% free, ESP32-C3 21% free). This increment was not flashed. The browser fixture and screenshot runner are under `tests/browser/`; generated images are local review artifacts.
+
+## Previous checkpoint — four configuration domains and product UI (2026-11-29)
 
 ADR-033 is implemented: board template = how the board is built; outputs = what is connected; actions = what outputs do; keypads = who triggers actions. The schema-4 board template has no outputs; installation outputs have `output`/`delete_output` operations and a dedicated Outputs page (table with polarity, logical ON/OFF, commanded HIGH/LOW, SSE badges, create/edit/disable/delete). Actions is a table with in-row two-step Test, Edit and Delete; manual runs keep history origin `manual_test`. Navigation is Keypads, Outputs, Actions, History, System; System holds Hardware, Wi-Fi/AP, MQTT, Authentication, Backup, Firmware/OTA and Diagnostics sections, and old `#wifi`/`#mqtt`/`#hardware` links redirect. Binary SKAP v2 storage already kept outputs apart, so no NVS migration/erase is needed; schema 1–3 JSON restores keep outputs, actions, durations and mappings. The `action`/`credential` edit operations now validate before mutating (the earlier `access_lifecycle` CI failure).
 
