@@ -108,6 +108,13 @@ static void test_credential_action_and_lock_lifecycle(void)
     assert(settings.core.policy.action_count==1 && settings.core.policy.actions[0].kind==SKAC_ACTION_MQTT);
     assert(access_settings_validate(&settings)==SKAC_OK);
 }
+static void replace_keypad(cJSON *item,const char *from,const char *to)
+{
+    for(;item;item=item->next){
+        if(cJSON_IsString(item) && !strcmp(item->valuestring,from))assert(cJSON_SetValuestring(item,to));
+        replace_keypad(item->child,from,to);
+    }
+}
 static void test_restore_pairing_and_redaction_lifecycle(void)
 {
     fixture();
@@ -132,11 +139,28 @@ static void test_restore_pairing_and_redaction_lifecycle(void)
     assert(access_settings_edit(&settings,request,&error)==SKAC_CONFLICT);
     assert(error && strstr(error,"retain every currently associated keypad"));
     assert(!memcmp(&settings,&before,sizeof(settings)));
+    // The manager restores over its own private candidate with the same checks.
+    copy=settings;error=NULL;
+    assert(access_settings_restore_edit(&copy,request,&error)==SKAC_CONFLICT);
+    assert(error && strstr(error,"retain every currently associated keypad"));
+    cJSON_Delete(request);
+    cJSON *repaired=cJSON_Duplicate(snapshot,true);assert(repaired);
+    replace_keypad(repaired,"C0:00:00:00:00:02","C0:00:00:00:00:03");
+    request=cJSON_CreateObject();assert(request && cJSON_AddStringToObject(request,"op","restore") && cJSON_AddItemToObject(request,"snapshot",repaired));
+    copy=settings;assert(access_settings_restore_edit(&copy,request,&error)==SKAC_CONFLICT && strstr(error,"re-paired keypad"));
+    assert(access_settings_edit(&settings,request,&error)==SKAC_CONFLICT && !memcmp(&settings,&before,sizeof(settings)));
+    cJSON_DeleteItemFromObject(request,"snapshot");assert(cJSON_AddStringToObject(request,"snapshot","bad"));
+    copy=settings;assert(access_settings_restore_edit(&copy,request,&error)==SKAC_INVALID && strstr(error,"incompatible"));
+    cJSON_ReplaceItemInObject(request,"op",cJSON_CreateString("reset"));
+    copy=settings;assert(access_settings_restore_edit(&copy,request,&error)==SKAC_INVALID);
     cJSON_Delete(request);
 
     // Restore the complete validated profile through the edit API.
     cJSON *restore=cJSON_CreateObject();assert(restore && cJSON_AddStringToObject(restore,"op","restore") && cJSON_AddItemToObject(restore,"snapshot",snapshot));
+    copy=settings;assert(access_settings_restore_edit(&copy,restore,&error)==SKAC_OK);
+    assert(copy.revision==before.revision+1 && copy.hardware.generation==before.hardware.generation+1);
     assert(access_settings_edit(&settings,restore,&error)==SKAC_OK);
+    assert(!memcmp(&settings,&copy,sizeof(settings)));
     assert(settings.device_count==2 && settings.core.policy.credential_count==2 && settings.hardware.output_count==1);
     assert(!settings.core.policy.credentials[1].enabled);
     cJSON_Delete(restore);

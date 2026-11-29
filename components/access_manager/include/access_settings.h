@@ -47,5 +47,8 @@ skac_result_t access_settings_forget(access_settings_t *, uint64_t keypad);
 cJSON *access_board_export(const access_settings_t *);
 // Mutates a caller-owned candidate only. No persistence, drivers or authorization.
 skac_result_t access_settings_edit(access_settings_t *, const cJSON *, const char **error);
+// Applies an {"op":"restore"} command directly over a private candidate with the
+// same checks as the edit API. On failure the candidate is partial; discard it.
+skac_result_t access_settings_restore_edit(access_settings_t *, const cJSON *, const char **error);
 cJSON *access_settings_export(const access_settings_t *);
 skac_result_t access_settings_restore(const cJSON *, skac_target_t, access_settings_t *);

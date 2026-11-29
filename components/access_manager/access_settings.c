@@ -549,9 +549,54 @@ static skac_result_t output_delete(access_settings_t *s,const cJSON *o,const cha
     s->core.policy.hardware_generation=s->hardware.generation;
     return SKAC_OK;
 }
-// Legacy JSON restore is the only edit requiring a second private profile.
-// Keep it on the heap: a profile exceeds the native HTTP task's entire stack.
-static skac_result_t restore_edit_profile(access_settings_t *settings, const cJSON *snapshot,
+skac_result_t access_settings_restore_edit(access_settings_t *s, const cJSON *o, const char **error)
+{
+    *error = "Invalid configuration";
+    const cJSON *op = cJSON_IsObject(o) ? field(o, "op") : NULL;
+    if (!s || !cJSON_IsString(op) || strcmp(op->valuestring, "restore") ||
+        s->revision >= UINT32_MAX - 1)
+        return SKAC_INVALID;
+    const uint32_t revision = s->revision;
+    const skac_config_t previous = s->hardware;
+    access_device_t devices[SKAC_MAX_KEYPADS];
+    const size_t count = s->device_count;
+    memcpy(devices, s->devices, sizeof(devices));
+    if (previous.generation >= UINT32_MAX)
+        return SKAC_CAPACITY;
+    if (access_settings_restore(field(o, "snapshot"), previous.target, s) != SKAC_OK) {
+        *error = "Invalid or incompatible access configuration";
+        return SKAC_INVALID;
+    }
+    if (s->device_count != count) {
+        *error = "Configuration must retain every currently associated keypad.";
+        return SKAC_CONFLICT;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        bool known = false;
+        for (size_t j = 0; j < count; ++j)
+            known |= devices[j].id == s->devices[i].id &&
+                     devices[j].generation == s->devices[i].generation;
+        if (!known) {
+            *error = "Configuration references an unknown or re-paired keypad. Learn it again before restoring.";
+            return SKAC_CONFLICT;
+        }
+    }
+    access_settings_revalidate_wiring(s, &previous);
+    s->revision = revision;
+    s->hardware.generation = previous.generation + 1;
+    s->core.policy.hardware_generation = previous.generation + 1;
+    const skac_result_t result = access_settings_validate(s);
+    if (result == SKAC_OK)
+        ++s->revision;
+    else
+        *error = "Invalid configuration";
+    return result;
+}
+// The in-place edit API leaves its argument untouched on failure, so JSON
+// restore needs a second private profile here. The native manager restores
+// over its own candidate instead. Keep it on the heap: a profile exceeds the
+// native HTTP task's entire stack.
+static skac_result_t restore_edit_profile(access_settings_t *settings, const cJSON *o,
                                           const char **error)
 {
     access_settings_t *restored = malloc(sizeof(*restored));
@@ -559,21 +604,8 @@ static skac_result_t restore_edit_profile(access_settings_t *settings, const cJS
         *error = "Not enough memory for JSON restore. Use a compact .skac backup.";
         return SKAC_CAPACITY;
     }
-    skac_result_t result = access_settings_restore(snapshot, settings->hardware.target, restored);
-    if (result != SKAC_OK) {
-        *error = "Invalid or incompatible access configuration";
-    } else if (restored->device_count != settings->device_count) {
-        *error = "Configuration must retain every currently associated keypad.";
-        result = SKAC_CONFLICT;
-    } else {
-        for (size_t i = 0; i < restored->device_count; ++i) {
-            if (!device(settings, restored->devices[i].id, restored->devices[i].generation)) {
-                *error = "Configuration references an unknown or re-paired keypad. Learn it again before restoring.";
-                result = SKAC_CONFLICT;
-                break;
-            }
-        }
-    }
+    *restored = *settings;
+    const skac_result_t result = access_settings_restore_edit(restored, o, error);
     if (result == SKAC_OK)
         *settings = *restored;
     free(restored);
@@ -594,29 +626,22 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
         for(size_t i=0;i<s->core.policy.rule_count;i++)if(s->core.policy.rules[i].event_kind==SKAC_EVENT_LOCK&&s->core.policy.rules[i].keypad==id)s->core.policy.rules[i].enabled=false;
         ++s->revision;return SKAC_OK;
     }
-    if (!strcmp(op->valuestring, "reset") || !strcmp(op->valuestring, "restore")) {
+    if (!strcmp(op->valuestring, "restore"))
+        return restore_edit_profile(s, o, error);
+    if (!strcmp(op->valuestring, "reset")) {
         const uint32_t revision = s->revision;
         const uint64_t generation = s->hardware.generation;
         const skac_target_t target = s->hardware.target;
-        const skac_config_t previous = s->hardware;
         access_device_t devices[SKAC_MAX_KEYPADS];
         const size_t count = s->device_count;
         memcpy(devices, s->devices, sizeof(devices));
         if (generation >= UINT32_MAX)
             return SKAC_CAPACITY;
-        if (!strcmp(op->valuestring, "reset")) {
-            access_settings_init(s, target);
-            s->device_count = count;
-            memcpy(s->devices, devices, sizeof(devices));
-            for (size_t i = 0; i < count; i++)
-                s->devices[i].lock_name[0] = 0;
-        } else {
-            const cJSON *snapshot = field(o, "snapshot");
-            const skac_result_t restored_result = restore_edit_profile(s, snapshot, error);
-            if (restored_result != SKAC_OK)
-                return restored_result;
-            access_settings_revalidate_wiring(s,&previous);
-        }
+        access_settings_init(s, target);
+        s->device_count = count;
+        memcpy(s->devices, devices, sizeof(devices));
+        for (size_t i = 0; i < count; i++)
+            s->devices[i].lock_name[0] = 0;
         s->revision = revision;
         s->hardware.generation = generation + 1;
         s->core.policy.hardware_generation = generation + 1;

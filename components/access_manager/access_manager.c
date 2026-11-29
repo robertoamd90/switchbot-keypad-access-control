@@ -1397,7 +1397,12 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
         result = ESP_ERR_INVALID_STATE;
         goto done;
     }
+    // JSON restore overwrites this private candidate in place; a second 17 KB
+    // profile is not available on a fragmented ESP32-C3 heap.
+    const cJSON *operation = cJSON_GetObjectItemCaseSensitive(command, "op");
+    const bool restore = cJSON_IsString(operation) && !strcmp(operation->valuestring, "restore");
     if ((forgotten ? access_settings_forget(candidate, forgotten)
+         : restore ? access_settings_restore_edit(candidate, command, error)
                    : access_settings_edit(candidate, command, error)) != SKAC_OK) {
         result = ESP_ERR_INVALID_ARG;
         goto done;
