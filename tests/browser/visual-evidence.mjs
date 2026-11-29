@@ -96,7 +96,9 @@ try{
    if(scenario==='error'&&label==='keypads')await until(`document.querySelector('#keypad-state').textContent.includes('Synthetic fixture error')`);
    if(scenario==='live'&&label==='outputs')await until(`document.querySelector('[data-live-state]')?.textContent==='ON'`);
    if(scenario==='live'&&label==='keypad')await until(`document.querySelector('.detected-badge')?.textContent==='Just detected'`);
-   const wait=label==='keypad'?`document.querySelectorAll('#device-history tbody tr').length>0`:label==='history'?`document.querySelectorAll('#persistent-history tbody tr').length>0`:undefined;
+   const historyTarget=label==='keypad'?'device-history':label==='history'?'persistent-history':null;
+   // The error fixture fails /api/history, so the visible failure message is the expected state.
+   const wait=!historyTarget?undefined:scenario==='error'?`document.querySelector('#${historyTarget==='device-history'?'device-history-message':'history-message'}').textContent.includes('Synthetic fixture error')`:`document.querySelectorAll('#${historyTarget} tbody tr').length>0`;
    for(const width of [1440,390])for(const theme of themes)await capture(label,width,theme,scenario,{route,cropSelector:scenario==='error'&&label==='mqtt'?systemCrops.mqtt:undefined,wait});
   }
  }
@@ -125,7 +127,7 @@ try{
   await fetch(base+'/test/scenario',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:stateName})});
   for(const width of widths)for(const theme of themes){
    await call('Emulation.setDeviceMetricsOverride',{width,height:1050,deviceScaleFactor:1,mobile:width<600});
-   await evaluate(`localStorage.setItem('bbb-ui-theme',${JSON.stringify(theme)})`);
+   await evaluate(`localStorage.setItem('skac-ui-theme',${JSON.stringify(theme)})`);
    await call('Page.navigate',{url:base+'/wifi-handoff?visual-state='+stateName+'&theme='+theme+'&width='+width});
    await until(`document.readyState==='complete'&&document.querySelector('main')`);
    assert.equal(await evaluate(`document.documentElement.dataset.theme`),theme,`handoff ${stateName} ${theme} theme`);

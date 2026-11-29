@@ -19,34 +19,38 @@
   <style>
     :root {
       color-scheme: light;
-      --bg-top: #f9fbfd;
-      --bg: #f4f7fb;
-      --panel: #ffffff;
-      --border: #d6dfeb;
-      --text: #17324d;
-      --muted: #5c7289;
-      --accent: #0f766e;
-      --accent-soft: #d7f5f1;
-      --warn: #b45309;
-      --warn-soft: #fff1d6;
-      --err: #b91c1c;
-      --err-soft: #fee2e2;
+      --bg: #f0f2f5;
+      --surface: #fff;
+      --border: #e0e0e0;
+      --text: #222;
+      --muted: #606975;
+      --primary: #1a1a2e;
+      --on-primary: #fff;
+      --pending: #2563eb;
+      --pending-soft: #eff6ff;
+      --ok: #15803d;
+      --ok-soft: #ecfdf3;
+      --err: #bb3434;
+      --err-soft: #fdecec;
+      --focus: #285ec1;
       --shadow: 0 1px 4px rgba(0,0,0,.08);
     }
     :root[data-theme="dark"] {
       color-scheme: dark;
-      --bg-top: #0b1220;
       --bg: #111827;
-      --panel: #1f2937;
+      --surface: #1f2937;
       --border: #374151;
       --text: #e5e7eb;
-      --muted: #9ca3af;
-      --accent: #67e8f9;
-      --accent-soft: #0f3a46;
-      --warn: #fdba74;
-      --warn-soft: #422006;
-      --err: #fca5a5;
-      --err-soft: #431407;
+      --muted: #afbaca;
+      --primary: #93c5fd;
+      --on-primary: #111827;
+      --pending: #93c5fd;
+      --pending-soft: #172554;
+      --ok: #86efac;
+      --ok-soft: #12301f;
+      --err: #f99b9b;
+      --err-soft: #3b1518;
+      --focus: #9bc9ff;
       --shadow: 0 1px 4px rgba(0,0,0,.45);
     }
     * { box-sizing: border-box; }
@@ -58,61 +62,68 @@
       color: var(--text);
       display: grid;
       place-items: center;
-      padding: 1.5rem;
-      transition: background-color .2s ease, color .2s ease;
-    }
-    main {
-      width: min(100%, 34rem);
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 1.4rem;
-      box-shadow: var(--shadow);
-    }
-    h1 { margin: 0 0 .4rem; font-size: 1.45rem; }
-    p { margin: 0; line-height: 1.5; }
-    .status, .ready, .error {
-      margin-top: 1rem;
-      border-radius: 1rem;
       padding: 1rem;
     }
-    .status { background: var(--accent-soft); color: var(--accent); }
-    .ready { display: none; background: var(--panel); color: var(--text); }
-    .error { display: none; background: var(--err-soft); color: var(--err); }
-    .ip {
-      display: inline-block;
-      margin-top: .8rem;
-      font-size: 1.1rem;
-      font-weight: 700;
-      color: var(--text);
+    main {
+      width: min(100%, 26rem);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem;
+      box-shadow: var(--shadow);
     }
-    .actions { margin-top: 1rem; }
-    .actions a { overflow-wrap: anywhere; }
+    h1 { margin: 0; font-size: 1.15rem; }
+    .product { margin: .15rem 0 0; color: var(--muted); font-size: .85rem; }
+    p { margin: 0; line-height: 1.45; }
+    .status {
+      margin-top: 1rem;
+      padding: .8rem .9rem;
+      border-left: 3px solid var(--pending);
+      border-radius: 6px;
+      background: var(--pending-soft);
+    }
+    .status strong { display: flex; align-items: center; gap: .5rem; font-size: .95rem; }
+    .status strong::before { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: var(--pending); flex: none; }
+    .status.is-pending strong::before { animation: pulse 1.2s ease-in-out infinite; }
+    .status.is-ok { border-color: var(--ok); background: var(--ok-soft); }
+    .status.is-ok strong::before { background: var(--ok); }
+    .status.is-error { border-color: var(--err); background: var(--err-soft); }
+    .status.is-error strong::before { background: var(--err); }
+    .status .muted { margin-top: .25rem; }
+    @keyframes pulse { 50% { opacity: .3; } }
+    @media (prefers-reduced-motion: reduce) { .status.is-pending strong::before { animation: none; } }
+    .ready, .error { display: none; margin-top: 1rem; }
+    .ip-label { color: var(--muted); font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+    .ip { margin-top: .15rem; font: 600 1.15rem ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+    .actions { margin-top: .9rem; }
     .actions a {
-      display: inline-block;
-      background: var(--text);
-      color: #fff;
+      display: block;
+      text-align: center;
+      background: var(--primary);
+      color: var(--on-primary);
       text-decoration: none;
-      padding: .8rem 1rem;
+      padding: .7rem 1rem;
       border-radius: 6px;
       font-weight: 600;
+      overflow-wrap: anywhere;
     }
-    :root[data-theme="dark"] .actions a { color: #111827; }
-    .muted { margin-top: .8rem; color: var(--muted); font-size: .95rem; }
-    a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+    .muted { color: var(--muted); font-size: .875rem; }
+    .ready > .muted { margin-top: .75rem; }
+    a:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
   </style>
 </head>
 <body>
   <main>
     <h1>Wi-Fi setup</h1>
-    <p>SwitchBot Keypad Access Control</p>
+    <p class="product">SwitchBot Keypad Access Control</p>
 
-    <div class="status" id="status-box" role="status">
+    <div class="status is-pending" id="status-box" role="status">
       <strong id="status-title">Connecting to your Wi-Fi…</strong>
       <p id="status-copy" class="muted">Waiting for a network address.</p>
     </div>
 
     <div class="ready" id="ready-box">
+      <div class="ip-label">Controller address</div>
       <div class="ip" id="ip-text">...</div>
       <div class="actions">
         <a id="ip-link" href="/">Open controller</a>
@@ -129,6 +140,7 @@
   </main>
 
   <script>
+    const statusBox = document.getElementById('status-box');
     const statusTitle = document.getElementById('status-title');
     const statusCopy = document.getElementById('status-copy');
     const readyBox = document.getElementById('ready-box');
@@ -148,6 +160,7 @@
 
     function showReady(ip) {
       terminalState = true;
+      statusBox.className = 'status is-ok';
       statusTitle.textContent = 'Wi-Fi connected';
       statusCopy.textContent = 'The setup AP will close automatically in a few seconds.';
       readyBox.style.display = 'block';
@@ -159,6 +172,7 @@
 
     function showError(message) {
       terminalState = true;
+      statusBox.className = 'status is-error';
       statusTitle.textContent = 'Could not connect';
       statusCopy.textContent = message;
       errorBox.style.display = 'block';
