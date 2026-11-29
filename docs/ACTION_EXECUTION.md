@@ -4,7 +4,7 @@ The existing access planner and executor own local output actions. Protocol code
 
 ## Physical and action configuration
 
-The schema-3 board template is the only physical authority. It defines named outputs as `{name,gpio,active_low,enabled}` with board exposure, reservations and optional LED/button roles. It contains no actions, operating modes or pulse durations. Actions reference an output by name and own ON, OFF, TOGGLE, PULSE duration (1–60000 ms) or MQTT behavior. Multiple ordered actions may use the same output.
+The schema-4 board template describes board exposure, reservations and optional LED/button roles only (ADR-033). Installation outputs `{name,gpio,active_low,enabled}` are configured separately on the Outputs page; they have no operating mode or pulse duration. ON/OFF are logical states; the executor applies each output's polarity. Actions reference an output by name and own ON, OFF, TOGGLE, PULSE duration (1–60000 ms) or MQTT behavior. Multiple ordered actions may use the same output.
 
 ## Configuration lifecycle
 

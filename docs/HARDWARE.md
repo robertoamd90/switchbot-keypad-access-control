@@ -4,13 +4,15 @@ ADR-032 is the current physical authority and supersedes conflicting output owne
 
 Firmware remains chip-specific and board-agnostic: one source tree and binaries by SoC/layout, with board wiring stored as runtime data. ESP32/C3 are initial validation targets, not certified support. No board-specific firmware or guessed first-boot output is used.
 
-## One editable board template
+## Board template and outputs (ADR-033)
 
-Hardware → Board template is the only physical configuration editor. Its editable schema-3 JSON owns board `name`, `target`, exposed `gpio`, `reserved_gpio`, optional `led` and `button` roles, and named `outputs`. An output is `{name,gpio,active_low,enabled}`. The template contains no actions, rules, output modes or pulse durations. Apply validates the whole candidate and revision before changing hardware. There is no separate LED/button/output form or `delete_output` operation. The Hardware page also shows read-only live commanded status; it is not physical relay feedback.
+Board template = how the board is built. System → Hardware edits it as schema-4 JSON: board `name`, `target`, exposed `gpio`, `reserved_gpio` and optional integrated `led` and `button` roles with polarity. It is the only editor of board properties and contains no outputs, relays, wiring, actions, rules, modes or pulse durations, so one board model has one template whatever is connected. Apply validates the whole candidate and revision before changing hardware.
 
-The supplied [generic SuperMini template](../hardware/templates/esp32c3-supermini.json) declares board exposure and LED8/button9 active-low, with `outputs:[]`. Exposed pins are candidates only; this template makes no relay-pin selection. Match the actual board variant and wiring before adding outputs. Never apply a catalog template or enable newly described roles/outputs automatically on an existing controller.
+Outputs = what is connected. The Outputs page lists each installation output `{name,gpio,active_low,enabled}` with logical ON/OFF and commanded HIGH/LOW, and provides graphical create, edit, disable and delete. GPIO choices come from the template, real SoC capability and existing assignments. Outputs have no mode or pulse duration; live state is commanded, not physical relay feedback.
 
-Legacy profile JSON schema 1/2 outputs migrate into the board template. SKAP v1 migration carries compatible physical outputs into that template and moves legacy pulse durations into their corresponding actions. New compact access backups use SKAP v2; hardware configuration uses SKCF v2; history writes SKAH v3 and reads v1/v2. Preserve assignments, output identities and pairing when valid. Reject incompatible or ambiguous mappings without guessing GPIOs or wiping unrelated settings.
+The supplied [generic SuperMini template](../hardware/templates/esp32c3-supermini.json) declares board exposure and LED8/button9 active-low, with no outputs. Exposed pins are candidates only; this template makes no relay-pin selection. Match the actual board variant and wiring before adding outputs on the Outputs page. Never apply a catalog template or enable newly described roles/outputs automatically on an existing controller.
+
+Legacy profile JSON schema 1–3 outputs restore as installation outputs, separate from the board template. SKAP v1 migration carries compatible physical outputs over and moves legacy pulse durations into their corresponding actions. New compact access backups use SKAP v2; hardware configuration uses SKCF v2; history writes SKAH v3 and reads v1/v2. Preserve assignments, output identities and pairing when valid. Reject incompatible or ambiguous mappings without guessing GPIOs or wiping unrelated settings.
 
 ## Capability and ownership checks
 
