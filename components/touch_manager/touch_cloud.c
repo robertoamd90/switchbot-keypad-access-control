@@ -24,7 +24,7 @@ static void wipe_json(cJSON *item)
 static void dispose(cJSON *item) { wipe_json(item); cJSON_Delete(item); }
 // Native setup admits one cloud worker at a time. Copy this safe diagnostic
 // into job status before releasing that admission; never include server bodies.
-static char cloud_error[160];
+static char cloud_error[200];
 static cJSON *post_bounded(const char *url, const cJSON *body, const char *token,
                           size_t maximum, const char *operation, const char **error)
 {
@@ -32,6 +32,7 @@ static cJSON *post_bounded(const char *url, const cJSON *body, const char *token
     size_t capacity=0, received=0;
     int http_status=-1, api_status=-1;
     int64_t announced=-1;
+    unsigned pre_free=0, pre_largest=0;
     const char *reason="not enough memory for request";
     cJSON *result=NULL, *envelope=NULL;
     esp_http_client_handle_t client=NULL;
@@ -47,6 +48,8 @@ static cJSON *post_bounded(const char *url, const cJSON *body, const char *token
         (token && esp_http_client_set_header(client,"authorization",token)!=ESP_OK)) goto done;
     const size_t length=strlen(request);
     reason="TLS/network connection failed";
+    pre_free=(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    pre_largest=(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
     ESP_LOGI("cloud","%s before TLS: free=%u internal=%u largest_internal=%u min_internal=%u",operation,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
@@ -127,8 +130,9 @@ done:
     if (request) { skac_crypto_zero(request,strlen(request)); cJSON_free(request); }
     if (response) { skac_crypto_zero(response,capacity); free(response); }
     if (!result) {
-        snprintf(cloud_error,sizeof(cloud_error),"%s: %s (HTTP %d, API %d, bytes %u/%lld)",
-                 operation,reason,http_status,api_status,(unsigned)received,(long long)announced);
+        snprintf(cloud_error,sizeof(cloud_error),"%s: %s (HTTP %d, API %d, bytes %u/%lld, heap before TLS %u/%u, minimum %u)",
+                 operation,reason,http_status,api_status,(unsigned)received,(long long)announced,
+                 pre_free,pre_largest,(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
         *error=cloud_error;
     }
     return result;
