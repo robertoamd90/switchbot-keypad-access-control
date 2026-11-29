@@ -178,12 +178,12 @@ static bool board_read(const cJSON *o, skac_target_t target, access_board_t *boa
         if (!key || (strcmp(key,"schema") && strcmp(key,"target") && strcmp(key,"name") &&
             strcmp(key,"gpio") && strcmp(key,"reserved_gpio") && strcmp(key,"led") && strcmp(key,"button") && strcmp(key,"outputs") && strcmp(key,"op") && strcmp(key,"revision")))return false;
     }
-    if (!number(o,"schema",3,&schema) || (schema!=2 && schema!=3) || !cJSON_IsString(chip) ||
+    if (!number(o,"schema",4,&schema) || schema<2 || !cJSON_IsString(chip) ||
         strcmp(chip->valuestring,expected) || !text(o,"name",board->name,sizeof(board->name),true) ||
         !gpio_mask(field(o,"gpio"),&board->gpio) ||
         !gpio_mask(field(o,"reserved_gpio"),&board->reserved_gpio) ||
         (schema==3 && !cJSON_IsArray(field(o,"outputs"))) ||
-        (schema==2 && field(o,"outputs")) || field(o,"actions")) return false;
+        (schema!=3 && field(o,"outputs")) || field(o,"actions")) return false;
     board->configured=true;
     return true;
 }
@@ -192,7 +192,7 @@ cJSON *access_board_export(const access_settings_t *s)
     if (!s->board.configured) return cJSON_CreateNull();
     cJSON *o=cJSON_CreateObject();
     if (!o) return NULL;
-    if (!cJSON_AddNumberToObject(o,"schema",3) ||
+    if (!cJSON_AddNumberToObject(o,"schema",4) ||
         !cJSON_AddStringToObject(o,"target",s->hardware.target==SKAC_TARGET_ESP32?"esp32":"esp32c3") ||
         !cJSON_AddStringToObject(o,"name",s->board.name)) goto failed;
     cJSON *pins=cJSON_AddArrayToObject(o,"gpio"),*reserved=cJSON_AddArrayToObject(o,"reserved_gpio");
@@ -203,7 +203,6 @@ cJSON *access_board_export(const access_settings_t *s)
     }
     if(!role_export(o,"led",s->hardware.led_gpio,s->hardware.led_active_low) ||
        !role_export(o,"button",s->hardware.button_gpio,s->hardware.button_active_low))goto failed;
-    if(!output_list_export(o,&s->hardware))goto failed;
     return o;
 failed:
     cJSON_Delete(o);return NULL;
@@ -401,96 +400,153 @@ static int output_by_name(const skac_config_t *hardware,const char *name)
         if(!strcmp(hardware->outputs[i].name,name))return (int)i;
     return -1;
 }
-static bool gpio_action_uses_output(const access_settings_t *s,size_t output)
+static bool board_exposes(const access_board_t *board,int pin)
 {
-    for(size_t i=0;i<s->core.policy.action_count;i++)
-        if(s->core.policy.actions[i].kind!=SKAC_ACTION_MQTT &&
-           s->core.policy.actions[i].output_index==output)return true;
-    return false;
+    const uint64_t bit=UINT64_C(1)<<(unsigned)pin;
+    return (board->gpio&bit) && !(board->reserved_gpio&bit);
 }
+// The board template describes how the board is built. It never contains
+// installation outputs; existing outputs are kept and checked against it.
 static skac_result_t template_edit(access_settings_t *s,const cJSON *o,const char **error)
 {
-    uint32_t schema;
-    if(!number(o,"schema",3,&schema))return SKAC_INVALID;
+    static char message[128];
+    uint32_t schema=0;
     access_board_t board;
     if(!board_read(o,s->hardware.target,&board)) {
-        *error="Use a schema 3 board template with name, target, gpio, reserved_gpio, roles and outputs.";
+        *error="Use a schema 4 board template with name, target, gpio, reserved_gpio, led and button.";
+        return SKAC_INVALID;
+    }
+    (void)number(o,"schema",4,&schema);
+    if(schema==3 && cJSON_GetArraySize(field(o,"outputs"))) {
+        *error="Board templates do not contain outputs. Remove the outputs list and manage outputs on the Outputs page.";
         return SKAC_INVALID;
     }
     skac_config_t next=s->hardware;
-    if(!board_roles(o,&next))return SKAC_INVALID;
-    if(schema==3 && !output_list_read(field(o,"outputs"),&next)) {
-        *error="Each output needs a unique name of at most 31 bytes, exposed GPIO and active_low.";
+    if(!board_roles(o,&next)) {
+        *error="led and button must be null or {\"gpio\":n,\"active_low\":true|false}.";
         return SKAC_INVALID;
     }
     const int roles[]={next.led_gpio,next.button_gpio};
-    for(size_t i=0;i<2;i++)if(roles[i]!=SKAC_GPIO_UNUSED) {
-        const uint64_t bit=UINT64_C(1)<<(unsigned)roles[i];
-        if(!(board.gpio&bit) || (board.reserved_gpio&bit)) {
-            *error="This template excludes an assigned LED or button pin.";
-            return SKAC_CONFLICT;
-        }
-    }
-    for(size_t i=0;i<next.output_count;i++) {
-        const uint64_t bit=UINT64_C(1)<<(unsigned)next.outputs[i].gpio;
-        if(!(board.gpio&bit) || (board.reserved_gpio&bit)) {
-            *error="This template assigns an output outside exposed GPIO or on a reserved pin.";
-            return SKAC_CONFLICT;
-        }
-    }
-    if(skac_config_validate(&next)!=SKAC_OK) {
-        *error="This template has invalid or conflicting output and role wiring.";
+    for(size_t i=0;i<2;i++)if(roles[i]!=SKAC_GPIO_UNUSED && !board_exposes(&board,roles[i])) {
+        *error="The LED or button must use an exposed, unreserved GPIO.";
         return SKAC_CONFLICT;
     }
-    if(s->hardware.generation==UINT32_MAX) {
+    for(size_t i=0;i<next.output_count;i++)if(!board_exposes(&board,next.outputs[i].gpio)) {
+        snprintf(message,sizeof(message),"Output \"%.40s\" uses GPIO %d, which this template does not expose.",
+                 next.outputs[i].name,next.outputs[i].gpio);
+        *error=message;return SKAC_CONFLICT;
+    }
+    if(skac_config_validate(&next)!=SKAC_OK) {
+        *error="The LED or button conflicts with a configured output or cannot be used on this chip.";
+        return SKAC_CONFLICT;
+    }
+    if(s->hardware.generation>=UINT32_MAX) {
         *error="Hardware generation is exhausted.";return SKAC_CAPACITY;
-    }
-    int8_t remap[SKAC_MAX_OUTPUTS];bool matched[SKAC_MAX_OUTPUTS]={0};
-    for(size_t i=0;i<SKAC_MAX_OUTPUTS;i++)remap[i]=-1;
-    if(schema==3) {
-        // Resolve all stable names globally before considering GPIO rename fallback.
-        for(size_t old=0;old<s->hardware.output_count;old++)
-            for(size_t fresh=0;fresh<next.output_count;fresh++)
-                if(!matched[fresh] && !strcmp(s->hardware.outputs[old].name,next.outputs[fresh].name)) {
-                    remap[old]=(int8_t)fresh;matched[fresh]=true;break;
-                }
-        for(size_t old=0;old<s->hardware.output_count;old++)if(remap[old]<0)
-            for(size_t fresh=0;fresh<next.output_count;fresh++)
-                if(!matched[fresh] && s->hardware.outputs[old].gpio==next.outputs[fresh].gpio) {
-                    remap[old]=(int8_t)fresh;matched[fresh]=true;break;
-                }
-        for(size_t old=0;old<s->hardware.output_count;old++)
-            if(remap[old]<0 && gpio_action_uses_output(s,old)) {
-                static char message[128];
-                for(size_t a=0;a<s->core.policy.action_count;a++)
-                    if(s->core.policy.actions[a].kind!=SKAC_ACTION_MQTT && s->core.policy.actions[a].output_index==old) {
-                        snprintf(message,sizeof(message),"Output is still used by action: %.80s",s->actions[a].name);
-                        *error=message;break;
-                    }
-                return SKAC_CONFLICT;
-            }
-    } else {
-        // Schema 2 edits roles and pin declarations only; the existing outputs stay put.
-        for(size_t i=0;i<s->hardware.output_count;i++) {
-            const uint64_t bit=UINT64_C(1)<<(unsigned)s->hardware.outputs[i].gpio;
-            if(!(board.gpio&bit) || (board.reserved_gpio&bit)) {
-                *error="This template excludes an assigned output pin.";
-                return SKAC_CONFLICT;
-            }
-        }
-    }
-    const skac_config_t previous=s->hardware;
-    if(schema==3)for(size_t i=0;i<s->core.policy.action_count;i++) {
-        skac_action_t *action=&s->core.policy.actions[i];
-        if(action->kind!=SKAC_ACTION_MQTT && action->output_index<s->hardware.output_count &&
-           remap[action->output_index]>=0)action->output_index=(uint8_t)remap[action->output_index];
     }
     next.generation=s->hardware.generation+1u;
     s->board=board;
     s->hardware=next;
+    s->core.policy.hardware_generation=next.generation;
+    return SKAC_OK;
+}
+static const char *action_using_output(const access_settings_t *s,size_t output)
+{
+    for(size_t i=0;i<s->core.policy.action_count;i++)
+        if(s->core.policy.actions[i].kind!=SKAC_ACTION_MQTT &&
+           s->core.policy.actions[i].output_index==output)return s->actions[i].name;
+    return NULL;
+}
+// Outputs describe what the installation connects to the board.
+static skac_result_t output_edit(access_settings_t *s,const cJSON *o,const char **error)
+{
+    static char message[128];
+    const cJSON *member;
+    cJSON_ArrayForEach(member,o) {
+        const char *key=member->string;
+        if(!key || (strcmp(key,"op") && strcmp(key,"revision") && strcmp(key,"original") &&
+           strcmp(key,"name") && strcmp(key,"gpio") && strcmp(key,"active_low") && strcmp(key,"enabled")))
+            return SKAC_INVALID;
+    }
+    if(!s->board.configured) {
+        *error="Apply a board template in System before adding outputs.";
+        return SKAC_CONFLICT;
+    }
+    char original[SKAC_OUTPUT_NAME_SIZE]="";
+    const cJSON *previous_name=field(o,"original");
+    if(previous_name && !cJSON_IsNull(previous_name) &&
+       !text(o,"original",original,sizeof(original),false))return SKAC_INVALID;
+    size_t index=s->hardware.output_count;
+    if(original[0]) {
+        const int found=output_by_name(&s->hardware,original);
+        if(found<0) {*error="This output no longer exists. Refresh and try again.";return SKAC_NOT_FOUND;}
+        index=(size_t)found;
+    } else if(index>=SKAC_MAX_OUTPUTS) {
+        *error="Output limit reached.";return SKAC_CAPACITY;
+    }
+    skac_output_t output={0};
+    uint32_t gpio;
+    const cJSON *polarity=field(o,"active_low"),*enabled=field(o,"enabled");
+    if(!text(o,"name",output.name,sizeof(output.name),true) || !skac_label_valid(output.name,sizeof(output.name))) {
+        *error="Enter an output name of at most 31 bytes.";return SKAC_INVALID;
+    }
+    if(!number(o,"gpio",63,&gpio)) {*error="Select a GPIO.";return SKAC_INVALID;}
+    if(!cJSON_IsBool(polarity) || (enabled && !cJSON_IsBool(enabled)))return SKAC_INVALID;
+    output.gpio=(int8_t)gpio;
+    output.active_low=cJSON_IsTrue(polarity);
+    output.disabled=enabled && !cJSON_IsTrue(enabled);
+    for(size_t i=0;i<s->hardware.output_count;i++)
+        if(i!=index && !strcmp(s->hardware.outputs[i].name,output.name)) {
+            *error="Another output already uses this name.";return SKAC_CONFLICT;
+        }
+    if(!board_exposes(&s->board,output.gpio)) {
+        snprintf(message,sizeof(message),"GPIO %u is not available on this board template.",(unsigned)gpio);
+        *error=message;return SKAC_CONFLICT;
+    }
+    skac_config_t next=s->hardware;
+    next.outputs[index]=output;
+    if(index==next.output_count)++next.output_count;
+    if(skac_config_validate(&next)!=SKAC_OK) {
+        snprintf(message,sizeof(message),"GPIO %u cannot drive an output on this chip.",(unsigned)gpio);
+        for(size_t i=0;i<next.output_count;i++)if(i!=index && next.outputs[i].gpio==output.gpio)
+            snprintf(message,sizeof(message),"GPIO %u is already used by output \"%.40s\".",(unsigned)gpio,next.outputs[i].name);
+        if(next.led_gpio==output.gpio)snprintf(message,sizeof(message),"GPIO %u is the board status LED.",(unsigned)gpio);
+        if(next.button_gpio==output.gpio)snprintf(message,sizeof(message),"GPIO %u is the board button.",(unsigned)gpio);
+        *error=message;return SKAC_CONFLICT;
+    }
+    if(s->hardware.generation>=UINT32_MAX) {*error="Hardware generation is exhausted.";return SKAC_CAPACITY;}
+    const skac_config_t previous=s->hardware;
+    next.generation=previous.generation+1u;
+    s->hardware=next;
     s->core.policy.output_count=next.output_count;
     s->core.policy.hardware_generation=next.generation;
-    if(schema==3)access_settings_revalidate_wiring(s,&previous);
+    // Changed wiring, polarity or enable state disables the grants that use it for review.
+    access_settings_revalidate_wiring(s,&previous);
+    return SKAC_OK;
+}
+static skac_result_t output_delete(access_settings_t *s,const cJSON *o,const char **error)
+{
+    static char message[128];
+    const cJSON *name=field(o,"name");
+    if(!cJSON_IsString(name))return SKAC_INVALID;
+    const int found=output_by_name(&s->hardware,name->valuestring);
+    if(found<0) {*error="This output no longer exists. Refresh and try again.";return SKAC_NOT_FOUND;}
+    const size_t index=(size_t)found;
+    const char *user=action_using_output(s,index);
+    if(user) {
+        snprintf(message,sizeof(message),"Output is used by action \"%.80s\". Delete or change that action first.",user);
+        *error=message;return SKAC_CONFLICT;
+    }
+    if(s->hardware.generation>=UINT32_MAX) {*error="Hardware generation is exhausted.";return SKAC_CAPACITY;}
+    memmove(&s->hardware.outputs[index],&s->hardware.outputs[index+1],
+            (s->hardware.output_count-index-1u)*sizeof(skac_output_t));
+    memset(&s->hardware.outputs[--s->hardware.output_count],0,sizeof(skac_output_t));
+    for(size_t i=0;i<s->core.policy.action_count;i++) {
+        skac_action_t *action=&s->core.policy.actions[i];
+        if(action->kind!=SKAC_ACTION_MQTT && action->output_index>index)--action->output_index;
+    }
+    ++s->hardware.generation;
+    s->core.policy.output_count=s->hardware.output_count;
+    s->core.policy.hardware_generation=s->hardware.generation;
     return SKAC_OK;
 }
 // Legacy JSON restore is the only edit requiring a second private profile.
@@ -564,9 +620,12 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
         s->revision = revision;
         s->hardware.generation = generation + 1;
         s->core.policy.hardware_generation = generation + 1;
-    } else if (!strcmp(op->valuestring, "output") || !strcmp(op->valuestring, "delete_output")) {
-        *error="Edit named outputs in the board template JSON.";
-        return SKAC_UNSUPPORTED;
+    } else if (!strcmp(op->valuestring, "output")) {
+        const skac_result_t changed=output_edit(s,o,error);
+        if(changed!=SKAC_OK)return changed;
+    } else if (!strcmp(op->valuestring, "delete_output")) {
+        const skac_result_t removed=output_delete(s,o,error);
+        if(removed!=SKAC_OK)return removed;
     } else if (!strcmp(op->valuestring, "delete_action")) {
         uint32_t id;
         if (!number(o, "id", UINT32_MAX, &id))
@@ -601,19 +660,11 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
             return SKAC_NOT_FOUND;
         if (s->hardware.generation >= UINT32_MAX)
             return SKAC_CAPACITY;
-        for(size_t i=0;i<s->hardware.output_count;i++)if(gpio_action_uses_output(s,i)) {
-            for(size_t a=0;a<s->core.policy.action_count;a++)
-                if(s->core.policy.actions[a].kind!=SKAC_ACTION_MQTT && s->core.policy.actions[a].output_index==i) {
-                    static char message[128];
-                    snprintf(message,sizeof(message),"Board output is still used by action: %.75s",s->actions[a].name);
-                    *error=message;break;
-                }
+        if (s->hardware.output_count) {
+            *error = "Delete the configured outputs before removing the board template.";
             return SKAC_CONFLICT;
         }
         memset(&s->board, 0, sizeof(s->board));
-        memset(s->hardware.outputs,0,sizeof(s->hardware.outputs));
-        s->hardware.output_count=0;
-        s->core.policy.output_count=0;
         s->hardware.led_gpio=s->hardware.button_gpio=SKAC_GPIO_UNUSED;
         s->hardware.led_active_low=s->hardware.button_active_low=false;
         ++s->hardware.generation;
@@ -880,7 +931,7 @@ cJSON *access_settings_export(const access_settings_t *s)
     cJSON *root = cJSON_CreateObject();
     if (!root)
         return NULL;
-    if (!cJSON_AddNumberToObject(root, "schema", 3))
+    if (!cJSON_AddNumberToObject(root, "schema", 4))
         goto failed;
     if (!cJSON_AddStringToObject(root, "target",
                                  s->hardware.target == SKAC_TARGET_ESP32 ? "esp32" : "esp32c3"))
@@ -894,6 +945,7 @@ cJSON *access_settings_export(const access_settings_t *s)
     if (!cJSON_AddItemToObject(root,"board",board)) {
         cJSON_Delete(board);goto failed;
     }
+    if (!output_list_export(root,&s->hardware))goto failed;
     cJSON *devices = cJSON_AddArrayToObject(root, "devices"),
           *actions = cJSON_AddArrayToObject(root, "actions"),
           *credentials = cJSON_AddArrayToObject(root, "credentials");
@@ -991,7 +1043,7 @@ failed:
 skac_result_t access_settings_restore(const cJSON *root, skac_target_t target, access_settings_t *s)
 {
     uint32_t schema, revision, generation;
-    if (!number(root, "schema", 3, &schema) || (schema < 1 || schema > 3) ||
+    if (!number(root, "schema", 4, &schema) || schema < 1 ||
         !number(root, "revision", UINT32_MAX - 1, &revision) || !revision ||
         !number(root, "hardware_generation", UINT32_MAX, &generation) || !generation)
         return SKAC_CORRUPT;
@@ -1002,9 +1054,19 @@ skac_result_t access_settings_restore(const cJSON *root, skac_target_t target, a
     access_settings_init(s, target);
     char legacy_modes[SKAC_MAX_OUTPUTS]={0};
     uint32_t legacy_durations[SKAC_MAX_OUTPUTS]={0};
-    const cJSON *legacy_outputs=field(root,"outputs");
-    if(schema==3) {
-        if(legacy_outputs || field(root,"peripherals"))return SKAC_CORRUPT;
+    const cJSON *root_outputs=field(root,"outputs");
+    if(schema==4) {
+        // Board template and installation outputs are separate domains.
+        if(field(root,"peripherals"))return SKAC_CORRUPT;
+        const cJSON *board=field(root,"board");
+        uint32_t board_schema=0;
+        if(!board || (!cJSON_IsNull(board) &&
+           (field(board,"op") || field(board,"revision") || !number(board,"schema",4,&board_schema) || board_schema!=4 ||
+            !board_read(board,target,&s->board) || !board_roles(board,&s->hardware))) ||
+           !output_list_read(root_outputs,&s->hardware))return SKAC_CORRUPT;
+    } else if(schema==3) {
+        // Earlier exports embedded installation outputs in the board template.
+        if(root_outputs || field(root,"peripherals"))return SKAC_CORRUPT;
         const cJSON *board=field(root,"board");
         uint32_t board_schema=0;
         if(!board || (!cJSON_IsNull(board) &&
@@ -1017,7 +1079,7 @@ skac_result_t access_settings_restore(const cJSON *root, skac_target_t target, a
     }
     if(schema<3) {
         if(schema==1 && field(root,"board"))return SKAC_CORRUPT;
-        if(!legacy_outputs || !legacy_output_list_read(legacy_outputs,&s->hardware,legacy_modes,legacy_durations))return SKAC_CORRUPT;
+        if(!root_outputs || !legacy_output_list_read(root_outputs,&s->hardware,legacy_modes,legacy_durations))return SKAC_CORRUPT;
         if(schema==1) {
             for(size_t i=0;i<s->hardware.output_count;i++)
                 s->board.gpio|=UINT64_C(1)<<(unsigned)s->hardware.outputs[i].gpio;

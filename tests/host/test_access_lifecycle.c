@@ -19,7 +19,8 @@ static void fixture(void)
 {
     access_settings_init(&settings,SKAC_TARGET_ESP32C3);
     const char *error=NULL;
-    assert(edit("{\"op\":\"template\",\"schema\":3,\"target\":\"esp32c3\",\"name\":\"Lifecycle board\",\"gpio\":[3,4,8,9],\"reserved_gpio\":[],\"led\":{\"gpio\":8,\"active_low\":true},\"button\":{\"gpio\":9,\"active_low\":true},\"outputs\":[{\"name\":\"Gate\",\"gpio\":3,\"active_low\":false}]}",&error)==SKAC_OK);
+    assert(edit("{\"op\":\"template\",\"schema\":4,\"target\":\"esp32c3\",\"name\":\"Lifecycle board\",\"gpio\":[3,4,8,9],\"reserved_gpio\":[],\"led\":{\"gpio\":8,\"active_low\":true},\"button\":{\"gpio\":9,\"active_low\":true}}",&error)==SKAC_OK);
+    assert(edit("{\"op\":\"output\",\"name\":\"Gate\",\"gpio\":3,\"active_low\":false,\"enabled\":true}",&error)==SKAC_OK);
     settings.device_count=2;
     settings.devices[0]=(access_device_t){.id=UINT64_C(0xc00000000001),.generation=1};
     settings.devices[1]=(access_device_t){.id=UINT64_C(0xc00000000002),.generation=2};
@@ -94,8 +95,11 @@ static void test_credential_action_and_lock_lifecycle(void)
     assert(settings.core.policy.actions[1].mqtt_reference==2 && settings.core.policy.actions[1].disabled);
     assert(!strcmp(settings.actions[1].name,"Disabled notice"));
     assert(edit("{\"op\":\"delete_template\"}",&error)==SKAC_CONFLICT);
-    assert(strstr(error,"Gate open") && settings.board.configured);
+    assert(strstr(error,"outputs") && settings.board.configured);
+    assert(edit("{\"op\":\"delete_output\",\"name\":\"Gate\"}",&error)==SKAC_CONFLICT);
+    assert(strstr(error,"Gate open") && settings.hardware.output_count==1);
     assert(edit("{\"op\":\"delete_action\",\"id\":1}",&error)==SKAC_OK);
+    assert(edit("{\"op\":\"delete_output\",\"name\":\"Gate\"}",&error)==SKAC_OK);
     assert(settings.core.policy.action_count==1 && settings.core.policy.actions[0].id==3);
     assert(settings.core.policy.actions[0].mqtt_reference==1 && settings.core.policy.actions[0].disabled);
     assert(edit("{\"op\":\"delete_template\"}",&error)==SKAC_OK);

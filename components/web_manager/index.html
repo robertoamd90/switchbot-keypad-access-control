@@ -431,7 +431,7 @@ $('#credential-form').onsubmit=async event=>{
 };
 $('#credential-delete').onclick=async()=>{if(!editingCredential)return;if(!confirm('Delete this local SKAC mapping and its authorization rules? Shared actions and the credential stored in the physical keypad are kept. Present it again to rediscover an unconfigured reference.'))return;try{await api('/api/access',{op:'delete_credential',revision:credentialRevision,keypad:editingCredential.keypad,generation:editingCredential.generation,method:editingCredential.method,reference:editingCredential.reference});credentialDirty=false;editingCredential=null;$('#credential-editor').hidden=true;await refreshAccess();}catch(error){$('#credential-save').textContent=error.message;}};
 $('#template-delete').onclick=async()=>{const dependencies=accessSnapshot.actions.filter(a=>a.kind!=='mqtt');if(dependencies.length){$('#template-message').textContent='Reassign or delete these actions first: '+dependencies.map(a=>a.name).join(', ');return;}if(!confirm('Remove this board template and release all its output, LED and button assignments? No GPIO will be available until you apply another template.'))return;try{await api('/api/access',{op:'delete_template',revision:accessSnapshot.revision});templateDirty=false;await refreshAccess();syncHardwareTemplate();$('#template-message').textContent='Board template removed.';}catch(error){$('#template-message').textContent=error.message;}};
-function boardOutputs(){return accessSnapshot?.board?.outputs||[];}
+function boardOutputs(){return accessSnapshot?.outputs||[];}
 function actionLabel(action){return (action.enabled===false?'Disabled · ':'')+(action.kind==='mqtt'?'MQTT publish':action.kind==='pulse'?'GPIO Pulse · '+action.pulse_ms+' ms':action.kind==='on'?'GPIO ON':action.kind==='off'?'GPIO OFF':'GPIO Toggle');}
 let renderedSettings='';
 function renderActions(){
@@ -499,7 +499,7 @@ let templateRevision=null,templateDirty=false;
 $('#template-text').oninput=()=>{if(templateRevision===null)templateRevision=accessSnapshot?.revision;templateDirty=true;};
 function syncHardwareTemplate(){
  if(!accessSnapshot||templateDirty)return;
- const text=JSON.stringify(accessSnapshot.board||{schema:3,target:accessSnapshot.target,name:'My board',gpio:[],reserved_gpio:[],led:null,button:null,outputs:[]},null,2);
+ const text=JSON.stringify(accessSnapshot.board||{schema:4,target:accessSnapshot.target,name:'My board',gpio:[],reserved_gpio:[],led:null,button:null},null,2);
  if($('#template-text').value!==text)$('#template-text').value=text;
  templateRevision=accessSnapshot.revision;
 }

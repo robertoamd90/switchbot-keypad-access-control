@@ -76,14 +76,18 @@ static bool role(writer_t *w,int pin,bool active_low)
 static bool board(writer_t *w,const access_settings_t *s)
 {
     if(!s->board.configured)return literal(w,"null");
-    if(!literal(w,"{\"schema\":3,\"target\":") ||
+    if(!literal(w,"{\"schema\":4,\"target\":") ||
         !literal(w,s->hardware.target==SKAC_TARGET_ESP32?"\"esp32\"":"\"esp32c3\"") ||
         !literal(w,",\"name\":") || !string(w,s->board.name,sizeof(s->board.name)) ||
         !literal(w,",\"gpio\":") || !gpio_array(w,s->board.gpio) ||
         !literal(w,",\"reserved_gpio\":") || !gpio_array(w,s->board.reserved_gpio) ||
         !literal(w,",\"led\":") || !role(w,s->hardware.led_gpio,s->hardware.led_active_low) ||
-        !literal(w,",\"button\":") || !role(w,s->hardware.button_gpio,s->hardware.button_active_low) ||
-        !literal(w,",\"outputs\":["))return false;
+        !literal(w,",\"button\":") || !role(w,s->hardware.button_gpio,s->hardware.button_active_low))return false;
+    return literal(w,"}");
+}
+static bool outputs(writer_t *w,const access_settings_t *s)
+{
+    if(!literal(w,"["))return false;
     for(size_t i=0;i<s->hardware.output_count;i++) {
         const skac_output_t *v=&s->hardware.outputs[i];
         if((i && !literal(w,",")) || !literal(w,"{\"name\":") || !string(w,v->name,sizeof(v->name)) ||
@@ -91,7 +95,7 @@ static bool board(writer_t *w,const access_settings_t *s)
            !literal(w,",\"active_low\":") || !boolean(w,v->active_low) ||
            !literal(w,",\"enabled\":") || !boolean(w,!v->disabled) || !literal(w,"}"))return false;
     }
-    return literal(w,"]}");
+    return literal(w,"]");
 }
 static const char *kind_text(skac_action_kind_t kind)
 {
@@ -110,11 +114,12 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
        s->core.policy.rule_count>SKAC_MAX_RULES)return false;
     for(size_t i=0;i<s->core.policy.rule_count;i++)if(s->core.policy.rules[i].action_count>SKAC_RULE_ACTIONS)return false;
     writer_t w={callback,context};
-    if(!literal(&w,"{\"schema\":3,\"target\":") ||
+    if(!literal(&w,"{\"schema\":4,\"target\":") ||
        !literal(&w,s->hardware.target==SKAC_TARGET_ESP32?"\"esp32\"":"\"esp32c3\"") ||
        !literal(&w,",\"revision\":") || !number(&w,s->revision) ||
        !literal(&w,",\"hardware_generation\":") || !number(&w,s->hardware.generation) ||
        !literal(&w,",\"board\":") || !board(&w,s) ||
+       !literal(&w,",\"outputs\":") || !outputs(&w,s) ||
        !literal(&w,",\"devices\":["))return false;
     for(size_t i=0;i<s->device_count;i++){
         const access_device_t *d=&s->devices[i];char id[18];access_device_text(d->id,id);
