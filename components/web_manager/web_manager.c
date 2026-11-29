@@ -157,6 +157,7 @@ static void wipe_json(cJSON *root)
 static portMUX_TYPE s_console_stream_lock=portMUX_INITIALIZER_UNLOCKED;
 static uint32_t s_console_stream_generation;
 static uint64_t s_console_boot;
+static volatile uint32_t s_console_stream_active;
 typedef struct {
     httpd_req_t *req;
     uint32_t generation;
@@ -205,6 +206,14 @@ static void console_stream_close_all(void)
     portENTER_CRITICAL(&s_console_stream_lock);
     ++s_console_stream_generation;
     portEXIT_CRITICAL(&s_console_stream_lock);
+}
+
+// Ends every viewer and waits for its task, socket and stack to be released,
+// so the heap is free before account/pairing TLS starts.
+static void console_stream_quiesce(void)
+{
+    console_stream_close_all();
+    for (int waited = 0; waited < 40 && s_console_stream_active; ++waited) vTaskDelay(pdMS_TO_TICKS(50));
 }
 
 static void console_stream_task(void *arg)
@@ -285,6 +294,9 @@ done:
         ESP_LOGW("web", "console async request cleanup failed");
     }
     free(ctx);
+    portENTER_CRITICAL(&s_console_stream_lock);
+    --s_console_stream_active;
+    portEXIT_CRITICAL(&s_console_stream_lock);
     vTaskDelete(NULL);
 }
 
@@ -304,10 +316,14 @@ static esp_err_t handle_console_stream(httpd_req_t *req)
 
     portENTER_CRITICAL(&s_console_stream_lock);
     ctx->generation = ++s_console_stream_generation;
+    ++s_console_stream_active;
     portEXIT_CRITICAL(&s_console_stream_lock);
     ctx->req = async_req;
 
     if (xTaskCreate(console_stream_task, "console_sse", 4096, ctx, 5, NULL) != pdPASS) {
+        portENTER_CRITICAL(&s_console_stream_lock);
+        --s_console_stream_active;
+        portEXIT_CRITICAL(&s_console_stream_lock);
         free(ctx);
         httpd_req_async_handler_complete(async_req);
         return send_error(req,"Could not start diagnostic stream");
@@ -318,6 +334,7 @@ static esp_err_t handle_console_stream(httpd_req_t *req)
 
 #else
 static void console_stream_close_all(void){}
+static void console_stream_quiesce(void){}
 #endif
 #ifndef SKAC_HTTP_HOST_TEST
 #include "esp_heap_caps.h"
@@ -506,6 +523,7 @@ static esp_err_t handle(httpd_req_t *req)
             strlen(email->valuestring)>128 || strlen(password->valuestring)>128) {
             wipe_json(o); return send_error(req,"Enter your SwitchBot email and password (maximum 128 UTF-8 bytes each)");
         }
+        console_stream_quiesce();
         result=touch_manager_login(email->valuestring,password->valuestring);
         if (result!=ESP_OK) {
             wipe_json(o); return send_error(req,"Connect this controller to Wi-Fi and wait for BLE or any ongoing setup operation before signing in");
@@ -555,6 +573,7 @@ static esp_err_t handle(httpd_req_t *req)
         if (!cJSON_IsString(address)) {
             wipe_json(o); return send_error(req,"Select a keypad from your account");
         }
+        console_stream_quiesce();
         result=touch_manager_pair(address->valuestring);
         if (result!=ESP_OK) {
             wipe_json(o); return send_error(req,"Connect Wi-Fi, finish a fresh scan and select your nearby Touch; association may already be running");

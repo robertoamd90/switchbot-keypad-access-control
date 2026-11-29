@@ -452,8 +452,8 @@ function setWizard(step){wizardStep=step;for(const [name,index] of [['account',1
 $('#add-keypad').onclick=()=>{showTab('associate');wizardOpen=true;pairStarted=false;selectedDevice=null;$('#wizard').hidden=false;setWizard(wasAccountReady?2:1);$('#wizard').scrollIntoView({behavior:'smooth',block:'start'});};
 $('#account-back').onclick=async()=>{try{await api('/api/keypad/logout',{});wasAccountReady=false;selectedDevice=null;lastDevices='';setWizard(1);}catch(error){$('#pair-status').textContent=error.message;}};
 $('#account-login').onsubmit=async event=>{
- event.preventDefault();const form=event.target,data={email:form.elements.email.value,password:form.elements.password.value};form.elements.password.value='';accountSubmitting=true;setAccountBusy(true);$('#pair-status').textContent='Connecting to SwitchBot…';
- try{await api('/api/keypad/account',data);data.password='';}catch(error){$('#pair-status').textContent=error.message;setAccountBusy(false);}finally{data.password='';accountSubmitting=false;}
+ event.preventDefault();const form=event.target,data={email:form.elements.email.value,password:form.elements.password.value};form.elements.password.value='';accountSubmitting=true;setCloudQuiet(true);setAccountBusy(true);$('#pair-status').textContent='Connecting to SwitchBot…';
+ try{await api('/api/keypad/account',data);data.password='';}catch(error){$('#pair-status').textContent=error.message;setAccountBusy(false);setCloudQuiet(false);}finally{data.password='';accountSubmitting=false;}
 };
 $('#scan-keypads').onclick=async()=>{try{await api('/api/keypad/scan',{});lastDevices='';await refreshKeypad();}catch(error){$('#pair-status').textContent=error.message;}};
 function renderDevices(keypad){
@@ -470,11 +470,14 @@ function renderDevices(keypad){
 $('#pair-button').onclick=async()=>{
  if(!selectedDevice)return;
  $('#pair-button').disabled=true;$('#pair-status').textContent='Starting association…';
- try{await api('/api/keypad/pair',{device_id:selectedDevice.id});pairStarted=true;setWizard(3);$('#association-title').textContent='Associating '+selectedDevice.name;await refreshKeypad();}catch(error){$('#pair-status').textContent=error.message;$('#pair-button').disabled=false;}
+ try{setCloudQuiet(true);await api('/api/keypad/pair',{device_id:selectedDevice.id});pairStarted=true;setWizard(3);$('#association-title').textContent='Associating '+selectedDevice.name;await refreshKeypad();}catch(error){setCloudQuiet(false);$('#pair-status').textContent=error.message;$('#pair-button').disabled=false;}
 };
 $('#pair-retry').onclick=()=>{pairStarted=false;$('#pair-button').disabled=!selectedDevice;$('#scan-keypads').disabled=false;$('#account-back').disabled=false;setWizard(2);};
 async function closeWizard(){try{await api('/api/keypad/logout',{});wizardOpen=false;wasAccountReady=false;$('#wizard').hidden=true;setAccountBusy(false);const associated=selectedDevice&&(keypadSnapshot?.keypads||[]).some(k=>(k.id||k.address)===(selectedDevice.address||selectedDevice.id));showTab(associated?'keypad/'+encodeURIComponent(selectedDevice.address||selectedDevice.id):'ble');}catch(error){$('#pair-status').textContent=error.message;}}
 $('#wizard-done').onclick=closeWizard;$('#wizard-cancel').onclick=closeWizard;$('#association-back').onclick=closeWizard;$('#keypad-back').onclick=()=>showTab('ble');
+let cloudQuiet=false,cloudQuietSince=0;
+// The controller needs its scarce heap for TLS during account sign-in and pairing: drop the live stream and heavy polling until it finishes.
+function setCloudQuiet(quiet){if(quiet===cloudQuiet)return;cloudQuiet=quiet;cloudQuietSince=Date.now();if(quiet){consoleSource?.close();consoleSource=null;invalidateOutputReport();$('#console-status').textContent='Paused while connecting to SwitchBot';}else{if(LIVE_TABS.includes(document.documentElement.dataset.activeTab))startConsole();scheduleLiveRefresh();}}
 function setAccountBusy(busy){accountBusy=busy;$('#account-busy').hidden=!busy;$('#account-form').hidden=busy;$('#account-login').setAttribute('aria-busy',String(busy));$('#account-login-button').disabled=busy;}
 function refreshKeypad(){if(!keypadRefreshPromise)keypadRefreshPromise=loadKeypad().finally(()=>{keypadRefreshPromise=null;});return keypadRefreshPromise;}
 async function loadKeypad(){
@@ -497,6 +500,7 @@ async function loadKeypad(){
   }
   $('#keypad-state').textContent=registered.length?'':'No associated keypads. Add your first Keypad Touch to get started.';
   renderKeypadPage();
+  setCloudQuiet(accountSubmitting||!!k.account_loading||!!k.pairing);
   if(wizardOpen){
    $('#wizard-cancel').disabled=!!k.account_loading||!!k.pairing;$('#association-back').disabled=!!k.account_loading||!!k.pairing;setAccountBusy(accountSubmitting||!!k.account_loading);if(!k.account_loading&&k.account_ready)$('#account-login').elements.password.value='';$('#scan-keypads').disabled=!!k.scanning||!!k.pairing;
    if(k.account_ready&&!pairStarted)setWizard(2);
@@ -922,7 +926,7 @@ $('#keypad-remove').onclick=async()=>{
  try{await api('/api/keypad/remove',{device_id:keypad.address,generation:keypad.generation});credentialDirty=false;editingCredential=null;$('#credential-editor').hidden=true;await refreshKeypad();await refreshAccess();$('#keypad-remove-status').textContent='';showTab('ble');}
  catch(error){$('#keypad-remove-status').textContent=error.message;}finally{button.disabled=false;}
 };
-function startConsole(){if(consoleSource||!window.EventSource)return;consoleSource=new EventSource('/api/console/stream');$('#console-status').textContent='Connecting…';consoleSource.onopen=()=>{$('#console-status').textContent='Live';};consoleSource.addEventListener('boot',event=>{if(consoleBoot!==event.data){consoleBoot=event.data;outputStatusSnapshot=null;invalidateOutputReport();consoleSeq=0;consoleRows.length=0;$('#console-lines').textContent='';}});consoleSource.addEventListener('outputs',event=>{try{renderOutputStatus(JSON.parse(event.data),true);}catch{invalidateOutputReport();}});consoleSource.addEventListener('log',event=>{try{const line=JSON.parse(event.data);if(line.seq<=consoleSeq)return;consoleSeq=line.seq;scheduleLiveRefresh();consoleRows.push(Math.floor(line.uptime_ms/1000)+'s · '+line.text);while(consoleRows.length>48)consoleRows.shift();$('#console-lines').textContent=consoleRows.join('\n');}catch{$('#console-status').textContent='Invalid diagnostic message';}});consoleSource.addEventListener('notice',event=>{$('#console-status').textContent=event.data;});consoleSource.addEventListener('replaced',()=>{consoleSource?.close();consoleSource=null;invalidateOutputReport();$('#console-status').textContent='Console opened by another viewer. Press Connect to resume.';});consoleSource.onerror=()=>{$('#console-status').textContent='Reconnecting…';invalidateOutputReport();scheduleLiveRefresh();};}
+function startConsole(){if(consoleSource||cloudQuiet||!window.EventSource)return;consoleSource=new EventSource('/api/console/stream');$('#console-status').textContent='Connecting…';consoleSource.onopen=()=>{$('#console-status').textContent='Live';};consoleSource.addEventListener('boot',event=>{if(consoleBoot!==event.data){consoleBoot=event.data;outputStatusSnapshot=null;invalidateOutputReport();consoleSeq=0;consoleRows.length=0;$('#console-lines').textContent='';}});consoleSource.addEventListener('outputs',event=>{try{renderOutputStatus(JSON.parse(event.data),true);}catch{invalidateOutputReport();}});consoleSource.addEventListener('log',event=>{try{const line=JSON.parse(event.data);if(line.seq<=consoleSeq)return;consoleSeq=line.seq;scheduleLiveRefresh();consoleRows.push(Math.floor(line.uptime_ms/1000)+'s · '+line.text);while(consoleRows.length>48)consoleRows.shift();$('#console-lines').textContent=consoleRows.join('\n');}catch{$('#console-status').textContent='Invalid diagnostic message';}});consoleSource.addEventListener('notice',event=>{$('#console-status').textContent=event.data;});consoleSource.addEventListener('replaced',()=>{consoleSource?.close();consoleSource=null;invalidateOutputReport();$('#console-status').textContent='Console opened by another viewer. Press Connect to resume.';});consoleSource.onerror=()=>{if(cloudQuiet){consoleSource?.close();consoleSource=null;return;}$('#console-status').textContent='Reconnecting…';invalidateOutputReport();scheduleLiveRefresh();};}
 $('#console-connect').onclick=startConsole;$('#console-pause').onclick=()=>{consoleSource?.close();consoleSource=null;invalidateOutputReport();$('#console-status').textContent='Paused';};
 $('#settings-export').onclick=async()=>{try{const data=await api('/api/settings/export'),bytes=new Uint8Array(await downloadCompact());let binary='';for(let i=0;i<bytes.length;i+=1024)binary+=String.fromCharCode(...bytes.subarray(i,i+1024));data.sections.access_compact=btoa(binary);delete data.sections.access;data.access_encoding='skac-compact-v2-base64';data.access_embedded=true;const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=node('a');a.href=url;a.download='device-settings-redacted.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){$('#settings-message').textContent=error.message;}};
 const restoredSections=new Set();
@@ -997,6 +1001,8 @@ function scheduleLiveRefresh(){if(document.hidden||liveTimer)return;liveTimer=se
 async function refreshVisible(){
  if(document.hidden||liveBusy)return;liveBusy=true;
  try{
+  if(cloudQuiet&&Date.now()-cloudQuietSince>120000)setCloudQuiet(false);
+  if(cloudQuiet){await refreshKeypad();return;}
   const tab=document.documentElement.dataset.activeTab;
   if(tab==='outputs'&&outputStreamFresh()&&outputStatusSnapshot&&accessSnapshot){if(outputStatusSnapshot.revision!==accessSnapshot.revision)await refreshAccess();return;}
   if(['ble','keypad','associate','history'].includes(tab)||(tab==='system'&&systemSection==='diagnostics'))await refreshKeypad();
@@ -1011,7 +1017,7 @@ async function refreshVisible(){
  }catch(error){if(!outputStreamFresh())invalidateOutputReport();showAccessError(error);}finally{liveBusy=false;}
 }
 addEventListener('visibilitychange',()=>{if(document.hidden){consoleSource?.close();consoleSource=null;invalidateOutputReport();}else{if(LIVE_TABS.includes(document.documentElement.dataset.activeTab))startConsole();scheduleLiveRefresh();}});
-setInterval(()=>{if(!document.hidden)refreshStatus();},15000);
+setInterval(()=>{if(!document.hidden&&!cloudQuiet)refreshStatus();},15000);
 setInterval(()=>{if(document.documentElement.dataset.activeTab==='keypad')scheduleLiveRefresh();},4000);
 setInterval(()=>{if(document.documentElement.dataset.activeTab!=='keypad')scheduleLiveRefresh();},10000);
 setInterval(()=>{if(!document.hidden&&document.documentElement.dataset.activeTab==='associate')refreshKeypad();},2000);
