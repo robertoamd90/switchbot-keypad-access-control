@@ -97,7 +97,12 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
        !literal(&w,s->hardware.target==SKAC_TARGET_ESP32?"\"esp32\"":"\"esp32c3\"") ||
        !literal(&w,",\"revision\":") || !number(&w,s->revision) ||
        !literal(&w,",\"hardware_generation\":") || !number(&w,s->hardware.generation) ||
-       !literal(&w,",\"board\":") || !board(&w,s) || !literal(&w,",\"devices\":["))return false;
+       !literal(&w,",\"board\":") || !board(&w,s) ||
+       !literal(&w,",\"peripherals\":{\"led_gpio\":") || !signed_number(&w,s->hardware.led_gpio) ||
+       !literal(&w,",\"led_active_low\":") || !boolean(&w,s->hardware.led_active_low) ||
+       !literal(&w,",\"button_gpio\":") || !signed_number(&w,s->hardware.button_gpio) ||
+       !literal(&w,",\"button_active_low\":") || !boolean(&w,s->hardware.button_active_low) ||
+       !literal(&w,"},\"devices\":["))return false;
     for(size_t i=0;i<s->device_count;i++){
         const access_device_t *d=&s->devices[i];char id[18];access_device_text(d->id,id);
         if((i && !literal(&w,",")) || !literal(&w,"{\"id\":") || !string(&w,id,sizeof(id)) ||

@@ -1,6 +1,26 @@
 # Implementation status and evidence
 
-## Current quality and C3 memory correction — 2026-11-28
+## Checkpoint and immediate maintainer correction — 2026-11-29
+
+This checkpoint preserves the tested implementation, not approval of its interim Hardware UI. The maintainer explicitly requires LED/button board setup inside the template and rejects the extra firmware pin blacklist. The separate role controls and old conservative pin exclusions below are superseded. Next bounded correction: template owns board GPIO/role configuration; no hidden discretionary pin subset; SDK capability/actual-ownership errors are explicit. Then focused regression, both target builds and preserving C3 update. No further feature expansion before that review point. Credential maintenance remains a separate unfinished step.
+
+## Tested checkpoint — optional peripherals and reviewed restore
+
+Implemented LED/recovery-input GPIO and polarity editing/removal, board/SoC/conflict validation, backward-compatible profile serialization and runtime driver. Both roles default to unassigned. The driver has bounded state and shares the existing worker; only the existing SDK event task performs recovery AP work. Debounce is 50 ms and hold is three seconds, once per release/press; boot-held inputs and clock regression require release before arming. Recovery preserves settings/login. LED/button-only edits preserve unrelated relay grants; hardware transition errors remain conservative faults. Classic ESP32 input-only pads require external bias, and protected SuperMini GPIO8/9 remain unavailable.
+
+Device settings file schema 2 now offers reviewed per-section Wi-Fi/AP/MQTT/admin restoration through the actual existing forms/write APIs, plus compact access restore. Selection makes no changes, prepared identities/passwords survive delayed refreshes, imported enabled/renamed administrators require a fresh confirmed password, and ordinary auth disable ignores hidden mismatched drafts. Passwords/pairing keys are excluded, secrets in imports are rejected, and module saves are independent rather than an atomic clone. Disabled MQTT can persist all broker fields without connecting. Older files retain compatible access restoration.
+
+Validation: **51/51 local sanitizer host cases pass**, including synthetic driver/state, exact-source recovery-event lock/age checks and MQTT disabled/persistence/failure/zeroization tests. The portable copy adapter in the new MQTT harness avoids reliance on host-specific `strlcpy`. Reproducible browser tests pass direct Hardware entry, peripheral create/remove, dirty forms/original revisions, reviewed restore, password re-entry/confirmation, disabled-auth recovery, late MQTT GET and scan-selection preservation, plus mobile layouts. Both pinned native builds pass without warnings and retain the editor/codec stack guards. These are not physical role/relay proofs.
+
+Actual authorized C3 normal OTA reaches **ota_1 / 0x210000, VALID**. All prior access-profile fields and Wi-Fi/auth/MQTT/Touch metadata are preserved; an unassigned disabled MQTT action survives update and is deleted. Saving unassigned peripheral roles passes, no roles are enabled, and the controller's existing zero-output configuration remains zero. No backup, erasure, partition rewrite, network change or physical actuation occurred. Final free/largest/minimum heap sample is **52892/40960/31268 bytes**, settings/core **17368/9992**; the compact profile is **81 bytes**. Physical LED/button/wiring, populated load, outages and power cuts remain open.
+
+Normal images: ESP32 **1386240 bytes**, SHA256 `8e02506baf6b035bb6746e3dee1b46a33283d0159d3e9ecac409c871c25146a2`; ESP32-C3 **1472992 bytes**, SHA256 `2cb1b4ba87ee97b5e978c0664c6e6071596975a24ab6f07871d8ec149a8b0e95`. Source snapshots match, both lab options are OFF and the private local installer is regenerated. Later maintenance-codec tests are separate from these application images and do not imply a live credential-maintenance feature.
+
+The pinned opensb source/license and credential-command facts are now audited in KEYPAD_MAINTENANCE.md. Its reply verification omission is not adopted: an SKAC maintenance transport must verify supported GCM tags. No physical maintenance command was sent; command framing/metadata codec work is independent of native/device acceptance.
+
+## Earlier quality correction evidence
+
+### Quality and C3 memory correction — 2026-11-28
 
 ADR-029 supersedes earlier unconditional 128-credential/32-rule, RAM-only history and JSON-blob storage descriptions. Current limits are **64 saved credentials + four Lock assignments / 68 rules on ESP32-C3**, and **128 + four / 132 rules on ESP32 and default host tests**. Both retain 32 shared actions, four actions per assignment, eight logical outputs, four associations/three BLE links and a 128-action core plan. These are software limits, not full-load hardware certification. Live discovery retains 32 recent source-scoped observations and evicts the oldest; saved mappings remain persistent.
 
@@ -279,3 +299,5 @@ Final corrected normal builds (lab code OFF): esp32: 777936 bytes, SHA256 438eae
 
 
 Final normal images for the Touch diagnostic increment: C3 `1263520` bytes, SHA256 `11007b5c34d022b81c1a1df72d2e6fb8aa58eedd3bdce7750a60c5783bbb709b`; ESP32 `1184976` bytes, SHA256 `0c89573906d3ce1df0e047e426713240dd3300d9bd571cfca7439222c4e192f2`. Both built without warnings/errors and with HTTP/BLE lab options OFF. C3 component source snapshot matched local files before flashing; esptool verified normal image writes without backups or settings erase. Final normal serial boot confirmed BLE/web ready, no lab test execution and no observed boot fault during the short observation. This is not long-run/hardware pairing/STA/relay proof.
+
+Checkpoint capacity follow-through: actual C3 creation of 64 disabled synthetic credential mappings, 32 disabled shared MQTT actions and one configured-keypad Lock rule (65 rules) passes, including overflow/dependency rejection and complete cleanup. No output activation or publication and no device backup. Populated sample free/largest/minimum heap 52384/40960/18368 bytes; profile 8221 bytes. This tests counts with one Touch, not four-device concurrency, maximum-length fields, TLS/provisioning overlap or physical authorization.

@@ -32,7 +32,9 @@ static void populated(void)
 {
     access_settings_init(&settings,SKAC_TARGET_ESP32C3);
     settings.board.configured=true;strcpy(settings.board.name,"Board è \"public\"");
-    settings.board.gpio=(UINT64_C(1)<<3)|(UINT64_C(1)<<10);
+    settings.board.gpio=(UINT64_C(1)<<3)|(UINT64_C(1)<<10)|(UINT64_C(1)<<23);
+    settings.hardware.led_gpio=23;settings.hardware.led_active_low=true;
+    settings.hardware.button_gpio=-1;settings.hardware.button_active_low=false;
     settings.hardware.output_count=settings.core.policy.output_count=2;
     settings.hardware.outputs[0]=(skac_output_t){.gpio=3,.active_low=true,.mode=SKAC_OUTPUT_PULSE,.pulse_ms=750,.name="Gate è"};
     settings.hardware.outputs[1]=(skac_output_t){.gpio=10,.disabled=true,.mode=SKAC_OUTPUT_STATE,.name="Auxiliary"};

@@ -1,7 +1,7 @@
 idf_component_register(SRCS "access_view.c" "access_json.c" "access_manager.c" "access_settings.c" "access_persist.c" INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "../skac_access/private_include"
     REQUIRES skac_access espressif__cjson
-    PRIV_REQUIRES access_history app_update skac_console skac_executor skac_hardware esp_driver_gpio esp_timer nvs_flash mqtt_manager wifi_manager esp_hw_support)
+    PRIV_REQUIRES peripheral_manager esp_event access_history app_update skac_console skac_executor skac_hardware esp_driver_gpio esp_timer nvs_flash mqtt_manager wifi_manager esp_hw_support)
 
 # These helpers run on bounded native service stacks. A profile-sized local
 # must fail compilation rather than corrupt the HTTP stack during ordinary edits.

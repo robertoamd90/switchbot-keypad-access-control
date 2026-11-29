@@ -465,10 +465,10 @@ static esp_err_t handle(httpd_req_t *req)
     } else if (!strcmp(req->uri,"/api/mqtt/config")) {
         cJSON *on=cJSON_GetObjectItemCaseSensitive(o,"enabled"),*host=cJSON_GetObjectItemCaseSensitive(o,"host"),*port=cJSON_GetObjectItemCaseSensitive(o,"port"),*user=cJSON_GetObjectItemCaseSensitive(o,"username"),*pass=cJSON_GetObjectItemCaseSensitive(o,"password"),*tls=cJSON_GetObjectItemCaseSensitive(o,"tls");
         if(!cJSON_IsBool(on)){wipe_json(o);return send_error(req,"Choose whether MQTT is enabled");}
-        if(!cJSON_IsTrue(on)){result=mqtt_disconnect();}
+        if(!cJSON_IsTrue(on)&&!host){result=mqtt_disconnect();}
         else {
-            if(!cJSON_IsString(host)||!host->valuestring[0]||strlen(host->valuestring)>=128||strstr(host->valuestring,"://")||!cJSON_IsString(user)||strlen(user->valuestring)>=64||!cJSON_IsNumber(port)||port->valuedouble<1||port->valuedouble>65535||(double)(uint32_t)port->valuedouble!=port->valuedouble||!cJSON_IsBool(tls)||(pass&&(!cJSON_IsString(pass)||strlen(pass->valuestring)>=64))){wipe_json(o);return send_error(req,"Check broker hostname, port, username and password");}
-            result=mqtt_connect_api(host->valuestring,(uint32_t)port->valuedouble,user->valuestring,pass?pass->valuestring:"",cJSON_IsTrue(tls),pass!=NULL);
+            if(!cJSON_IsString(host)||(cJSON_IsTrue(on)&&!host->valuestring[0])||strlen(host->valuestring)>=128||strstr(host->valuestring,"://")||!cJSON_IsString(user)||strlen(user->valuestring)>=64||!cJSON_IsNumber(port)||port->valuedouble<1||port->valuedouble>65535||(double)(uint32_t)port->valuedouble!=port->valuedouble||!cJSON_IsBool(tls)||(pass&&(!cJSON_IsString(pass)||strlen(pass->valuestring)>=64))){wipe_json(o);return send_error(req,"Check broker hostname, port, username and password");}
+            result=mqtt_configure_api(host->valuestring,(uint32_t)port->valuedouble,user->valuestring,pass?pass->valuestring:"",cJSON_IsTrue(tls),pass!=NULL,cJSON_IsTrue(on));
         }
     } else if (!strcmp(req->uri,"/api/keypad/account")) {
         cJSON *email=cJSON_GetObjectItemCaseSensitive(o,"email"), *password=cJSON_GetObjectItemCaseSensitive(o,"password");

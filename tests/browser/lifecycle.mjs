@@ -22,14 +22,15 @@ try {
 const target=await (await fetch(`http://127.0.0.1:${port}/json/new?${base}/`,{method:'PUT'})).json();
 const ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j;});
 let next=0;const pending=new Map(),exceptions=[];
-ws.onmessage=event=>{const data=JSON.parse(event.data);if(data.method==='Runtime.exceptionThrown')exceptions.push(data.params.exceptionDetails.text);if(data.id){const [r,j]=pending.get(data.id);pending.delete(data.id);data.error?j(Error(JSON.stringify(data.error))):r(data.result);}};
-function call(method,params={}){return new Promise((r,j)=>{const id=++next;pending.set(id,[r,j]);ws.send(JSON.stringify({id,method,params}));});}
+ws.onmessage=event=>{const data=JSON.parse(event.data);if(data.method==='Runtime.exceptionThrown')exceptions.push(data.params.exceptionDetails.text);if(data.id&&pending.has(data.id)){const [r,j]=pending.get(data.id);pending.delete(data.id);data.error?j(Error(JSON.stringify(data.error))):r(data.result);}};
+function call(method,params={}){return new Promise((r,j)=>{const id=++next,timer=setTimeout(()=>{pending.delete(id);j(Error('Browser command timed out: '+method));},10000);pending.set(id,[value=>{clearTimeout(timer);r(value);},error=>{clearTimeout(timer);j(error);}]);ws.send(JSON.stringify({id,method,params}));});}
 async function evaluate(expression){const data=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(data.exceptionDetails)throw Error(JSON.stringify(data.exceptionDetails));return data.result.value;}
 async function until(expression){for(let i=0;i<150;i++){if(await evaluate(expression))return;await new Promise(r=>setTimeout(r,30));}throw Error('Timed out: '+expression);}
 
 
-await call('Runtime.enable');await call('Page.enable');
-await until(`accessSnapshot?.credentials?.length===2`);
+await call('Runtime.enable');await call('Page.enable');await call('Page.navigate',{url:base+'/#hardware'});
+await until(`typeof accessSnapshot!=='undefined'&&accessSnapshot?.credentials?.length===2`);await evaluate(`window.confirm=()=>true`);
+await until(`document.querySelector('#peripheral-led').options.length>1`);assert.equal(await evaluate(`peripheralRevision===accessSnapshot.revision`),true);
 await evaluate(`showTab('keypad/C0%3A00%3A00%3A00%3A00%3A01')`);
 await until(`document.querySelectorAll('#credential-list [data-credential]').length===1`);
 assert.equal(await evaluate(`document.querySelector('#device-title').textContent`),'Outside');
@@ -52,9 +53,65 @@ assert.equal(await evaluate(`document.querySelector('#template-text').value.ends
 await evaluate(`templateDirty=false;showTab('actions');openAction(null);document.querySelector('#action-form').elements.name.value='Disabled test action';document.querySelector('#action-form').elements.enabled.checked=false;document.querySelector('#action-form').requestSubmit()`);
 await until(`accessSnapshot.actions.some(action=>action.name==='Disabled test action')`);
 const state=await(await fetch(base+'/test/state')).json();assert.equal(state.posts.findLast(p=>p.path==='/api/access'&&p.data.op==='action').data.enabled,false);
+// Runtime peripheral drafts survive telemetry; assignment/removal is explicit.
+await evaluate(`showTab('hardware');loadPeripherals();document.querySelector('#peripheral-led').value='10';document.querySelector('#peripheral-form').dispatchEvent(new Event('input'));refreshAccess()`);
+assert.equal(await evaluate(`document.querySelector('#peripheral-led').value`),'10');
+await evaluate(`document.querySelector('#peripheral-form').requestSubmit()`);
+await until(`accessSnapshot.peripherals.led_gpio===10`);
+await evaluate(`document.querySelector('#peripheral-remove').click()`);
+await until(`accessSnapshot.peripherals.led_gpio===-1`);
+// File review makes no writes and never supplies an omitted secret implicitly.
+const beforeReview=(await(await fetch(base+'/test/state')).json()).posts.length;
+await evaluate(`(async()=>{globalThis.restoreFixture=await api('/api/settings/export');reviewedSettings=validateSettingsFile(restoreFixture);renderSettingsReview();})()`);
+assert.equal((await(await fetch(base+'/test/state')).json()).posts.length,beforeReview);
+assert.equal(await evaluate(`document.querySelectorAll('[data-restore-scope]').length`),5);
+assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,target:'esp32'});return false;}catch{return true;}})()`),true);
+assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,sections:{...restoreFixture.sections,auth:{...restoreFixture.sections.auth,password:'forbidden'}}});return false;}catch{return true;}})()`),true);
+await evaluate(`prepareSettingsScope('mqtt')`);
+assert.equal(await evaluate(`document.querySelector('#mqtt-form').elements.host.value`),'restored.example');
+assert.equal(await evaluate(`document.querySelector('#mqtt-form').elements.password.required`),true);
+await evaluate(`document.querySelector('#mqtt-form').requestSubmit()`);
+assert.equal((await(await fetch(base+'/test/state')).json()).posts.length,beforeReview);
+await evaluate(`document.querySelector('#mqtt-form').elements.password.value='public-fixture';document.querySelector('#mqtt-form').requestSubmit()`);
+await until(`!restoreDrafts.has('mqtt')`);
+const mqttPost=(await(await fetch(base+'/test/state')).json()).posts.findLast(p=>p.path==='/api/mqtt/config');assert.equal(mqttPost.data.enabled,false);assert.equal(mqttPost.data.host,'restored.example');assert.equal(mqttPost.data.password,'public-fixture');
+await evaluate(`prepareSettingsScope('auth')`);
+assert.equal(await evaluate(`admin.elements.password.required&&admin.elements.password_confirmation.required`),true);
+await evaluate(`admin.elements.password.value='one';admin.elements.password_confirmation.value='two';admin.requestSubmit()`);
+await until(`document.querySelector('#auth-message').textContent.includes('Passwords do not match')`);
+assert.equal((await(await fetch(base+'/test/state')).json()).posts.some(p=>p.path==='/api/auth/config'),false);
+// Disabled imported accounts still require a new password for a changed name.
+await evaluate(`restoreDrafts.delete('auth');reviewedSettings.sections.auth.enabled=false;prepareSettingsScope('auth')`);
+assert.equal(await evaluate(`!admin.elements.password.disabled&&admin.elements.password.required&&admin.elements.password_confirmation.required`),true);
+await evaluate(`admin.elements.password.value='public-admin-draft';admin.elements.password_confirmation.value='public-admin-draft';prepareSettingsScope('ap')`);
+await evaluate(`apForm.elements.password.value='public-ap-draft';apForm.elements.password_confirmation.value='public-ap-draft';document.querySelector('#wifi-clear').click()`);
+await until(`!settingsDirty.has('wifi')`);await evaluate(`loadSettings()`);
+assert.equal(await evaluate(`apForm.elements.ssid.value`),'Restored AP');assert.equal(await evaluate(`apForm.elements.password.value`),'public-ap-draft');
+assert.equal(await evaluate(`admin.elements.username.value`),'restored-admin');assert.equal(await evaluate(`admin.elements.password.value`),'public-admin-draft');
+// A late MQTT GET must preserve the newly reviewed identity and typed password.
+await fetch(base+'/test/control',{method:'POST',body:JSON.stringify({mqtt_external_host:'external-current.example',delay_mqtt:.2})});
+await evaluate(`globalThis.delayedMqtt=loadMqtt();prepareSettingsScope('mqtt')`);
+await evaluate(`document.querySelector('#mqtt-form').elements.password.value='public-mqtt-draft';delayedMqtt`);
+assert.equal(await evaluate(`document.querySelector('#mqtt-form').elements.host.value`),'restored.example');assert.equal(await evaluate(`document.querySelector('#mqtt-form').elements.password.value`),'public-mqtt-draft');
+// Scan selection is dirty even before typing and cannot be refreshed away.
+await evaluate(`selectSsid('Public scanned choice');wifiForm.elements.password.value='public-scan-draft';loadSettings()`);
+assert.equal(await evaluate(`wifiForm.elements.ssid.value`),'Public scanned choice');assert.equal(await evaluate(`wifiForm.elements.password.value`),'public-scan-draft');
+// Ordinary disable ignores mismatched fields that have been hidden/disabled.
+const authBefore=(await(await fetch(base+'/test/state')).json()).posts.filter(p=>p.path==='/api/auth/config').length;
+await evaluate(`restoreDrafts.delete('auth');admin.elements.password.value='one';admin.elements.password_confirmation.value='two';admin.elements.enabled.checked=false;authFields();admin.requestSubmit()`);
+await until(`document.querySelector('#auth-message').textContent.includes('Authentication disabled')`);
+const authPosts=(await(await fetch(base+'/test/state')).json()).posts.filter(p=>p.path==='/api/auth/config');assert.equal(authPosts.length,authBefore+1);assert.deepEqual(authPosts.at(-1).data,{enabled:false});
+assert.equal(await evaluate(`apForm.elements.ssid.value`),'Restored AP');assert.equal(await evaluate(`apForm.elements.password.value`),'public-ap-draft');
+await evaluate(`document.querySelector('#mqtt-form').requestSubmit()`);await until(`!restoreDrafts.has('mqtt')`);
+await evaluate(`apForm.requestSubmit()`);await until(`!restoreDrafts.has('ap')`);
+await evaluate(`prepareSettingsScope('wifi')`);
+assert.equal(await evaluate(`wifiForm.elements.password.required`),true);
+assert.equal(await evaluate(`wifiForm.elements.ssid.value`),'Restored network');
+await evaluate(`wifiForm.elements.password.value='public-network-fixture';wifiForm.requestSubmit()`);
+await until(`!restoreDrafts.has('wifi')`);
 for(const width of [320,390,1280]){await call('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width<600});for(const tab of ['hardware','actions','history']){await evaluate(`showTab('${tab}')`);assert.equal(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),true);}}
 await evaluate(`showTab('mqtt');refreshVisible()`);await until(`document.querySelector('#mqtt-delivery').textContent.includes('3 queued')`);assert.match(await evaluate(`document.querySelector('#mqtt-delivery').textContent`),/1 submitted \(unconfirmed\).*1 dropped/);
-assert.deepEqual(exceptions,[]);console.log('PASS streamed profile, stable credential rows, unsaved form, history paging/outcomes, board draft, disabled action save, mobile layouts');
+assert.deepEqual(exceptions,[]);console.log('PASS streamed profile, stable credential rows, unsaved form, history paging/outcomes, board draft, disabled action save, mobile layouts, peripheral CRUD and reviewed restore/password handling');
 await call('Browser.close');ws.close();
 
 } finally {

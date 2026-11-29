@@ -17,6 +17,16 @@ static bool number(const cJSON *o, const char *key, uint32_t max, uint32_t *out)
     *out = (uint32_t)v->valuedouble;
     return true;
 }
+static bool gpio_selection(const cJSON *o, const char *key, int8_t *out)
+{
+    const cJSON *value = field(o, key);
+    if (!cJSON_IsNumber(value) || !isfinite(value->valuedouble) ||
+        value->valuedouble < -1 || value->valuedouble > 63 ||
+        floor(value->valuedouble) != value->valuedouble)
+        return false;
+    *out = (int8_t)value->valuedouble;
+    return true;
+}
 static bool text(const cJSON *o, const char *key, char *out, size_t size, bool required)
 {
     const cJSON *v = field(o, key);
@@ -140,6 +150,15 @@ skac_result_t access_settings_validate(const access_settings_t *s)
     if ((s->board.configured && !skac_label_valid(s->board.name,sizeof(s->board.name))) ||
         (!s->board.configured && (s->board.gpio || s->board.reserved_gpio || s->hardware.output_count)))
         return SKAC_INVALID;
+    const int system_pins[] = {s->hardware.led_gpio, s->hardware.button_gpio};
+    for (size_t i = 0; i < 2; ++i) {
+        const int pin = system_pins[i];
+        if (pin == SKAC_GPIO_UNUSED)
+            continue;
+        if (!s->board.configured || !(s->board.gpio & (UINT64_C(1) << (unsigned)pin)) ||
+            (s->board.reserved_gpio & (UINT64_C(1) << (unsigned)pin)))
+            return SKAC_CONFLICT;
+    }
     for (size_t i=0;i<s->hardware.output_count;i++) {
         const uint64_t bit=UINT64_C(1)<<(unsigned)s->hardware.outputs[i].gpio;
         if (!(s->board.gpio&bit) || (s->board.reserved_gpio&bit))return SKAC_CONFLICT;
@@ -420,6 +439,11 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
     } else if (!strcmp(op->valuestring, "delete_template")) {
         if (!s->board.configured)
             return SKAC_NOT_FOUND;
+        if (s->hardware.led_gpio != SKAC_GPIO_UNUSED ||
+            s->hardware.button_gpio != SKAC_GPIO_UNUSED) {
+            *error = "Remove the LED and button pin assignments before deleting the board template.";
+            return SKAC_CONFLICT;
+        }
         if (s->hardware.output_count) {
             *error = "Remove all outputs before deleting the board template.";
             return SKAC_CONFLICT;
@@ -429,6 +453,43 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
         memset(&s->board, 0, sizeof(s->board));
         ++s->hardware.generation;
         s->core.policy.hardware_generation = s->hardware.generation;
+    } else if (!strcmp(op->valuestring, "peripherals")) {
+        int8_t led_gpio, button_gpio;
+        const cJSON *led_active_low = field(o, "led_active_low");
+        const cJSON *button_active_low = field(o, "button_active_low");
+        if (!gpio_selection(o, "led_gpio", &led_gpio) ||
+            !cJSON_IsBool(led_active_low) ||
+            !gpio_selection(o, "button_gpio", &button_gpio) ||
+            !cJSON_IsBool(button_active_low))
+            return SKAC_INVALID;
+        const int pins[] = {led_gpio, button_gpio};
+        for (size_t i = 0; i < 2; ++i) {
+            if (pins[i] == SKAC_GPIO_UNUSED)
+                continue;
+            const uint64_t bit = UINT64_C(1) << (unsigned)pins[i];
+            if (!s->board.configured || !(s->board.gpio & bit)) {
+                *error = "Choose LED and button pins exposed by the current board template.";
+                return SKAC_CONFLICT;
+            }
+            if (s->board.reserved_gpio & bit) {
+                *error = "The selected LED or button pin is reserved by the board template.";
+                return SKAC_CONFLICT;
+            }
+        }
+        if (s->hardware.generation == UINT32_MAX)
+            return SKAC_CAPACITY;
+        const bool changed = s->hardware.led_gpio != led_gpio ||
+            s->hardware.led_active_low != cJSON_IsTrue(led_active_low) ||
+            s->hardware.button_gpio != button_gpio ||
+            s->hardware.button_active_low != cJSON_IsTrue(button_active_low);
+        s->hardware.led_gpio = led_gpio;
+        s->hardware.led_active_low = cJSON_IsTrue(led_active_low);
+        s->hardware.button_gpio = button_gpio;
+        s->hardware.button_active_low = cJSON_IsTrue(button_active_low);
+        if (changed) {
+            ++s->hardware.generation;
+            s->core.policy.hardware_generation = s->hardware.generation;
+        }
     } else if (!strcmp(op->valuestring, "template")) {
         access_board_t board;
         if (!board_read(o,s->hardware.target,&board)) {
@@ -441,6 +502,16 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
             const uint64_t bit=UINT64_C(1)<<(unsigned)s->hardware.outputs[i].gpio;
             if (!(board.gpio&bit) || (board.reserved_gpio&bit)) {
                 *error="This template excludes an assigned output pin. Reassign that output before changing the board template.";
+                return SKAC_CONFLICT;
+            }
+        }
+        const int system_pins[] = {s->hardware.led_gpio, s->hardware.button_gpio};
+        for (size_t i = 0; i < 2; ++i) {
+            if (system_pins[i] == SKAC_GPIO_UNUSED)
+                continue;
+            const uint64_t bit = UINT64_C(1) << (unsigned)system_pins[i];
+            if (!(board.gpio & bit) || (board.reserved_gpio & bit)) {
+                *error = "This template excludes an assigned LED or button pin. Reassign that peripheral before changing the board template.";
                 return SKAC_CONFLICT;
             }
         }
@@ -701,6 +772,16 @@ cJSON *access_settings_export(const access_settings_t *s)
     if (!cJSON_AddItemToObject(root,"board",board)) {
         cJSON_Delete(board);goto failed;
     }
+    cJSON *peripherals = cJSON_CreateObject();
+    if (!peripherals ||
+        !cJSON_AddNumberToObject(peripherals, "led_gpio", s->hardware.led_gpio) ||
+        !cJSON_AddBoolToObject(peripherals, "led_active_low", s->hardware.led_active_low) ||
+        !cJSON_AddNumberToObject(peripherals, "button_gpio", s->hardware.button_gpio) ||
+        !cJSON_AddBoolToObject(peripherals, "button_active_low", s->hardware.button_active_low) ||
+        !cJSON_AddItemToObject(root, "peripherals", peripherals)) {
+        cJSON_Delete(peripherals);
+        goto failed;
+    }
     cJSON *devices = cJSON_AddArrayToObject(root, "devices"),
           *outputs = cJSON_AddArrayToObject(root, "outputs"),
           *actions = cJSON_AddArrayToObject(root, "actions"),
@@ -842,6 +923,23 @@ skac_result_t access_settings_restore(const cJSON *root, skac_target_t target, a
             s->board.configured=true;
             snprintf(s->board.name,sizeof(s->board.name),"Migrated assigned pins");
         }
+    }
+    const cJSON *peripherals = field(root, "peripherals");
+    if (peripherals) {
+        if (!cJSON_IsObject(peripherals))
+            return SKAC_CORRUPT;
+        cJSON *edit = cJSON_Duplicate(peripherals, true);
+        if (!edit)
+            return SKAC_CAPACITY;
+        if (!cJSON_AddStringToObject(edit, "op", "peripherals")) {
+            cJSON_Delete(edit);
+            return SKAC_CAPACITY;
+        }
+        const char *error = NULL;
+        const skac_result_t result = access_settings_edit(s, edit, &error);
+        cJSON_Delete(edit);
+        if (result != SKAC_OK)
+            return SKAC_CORRUPT;
     }
     const cJSON *devices = field(root, "devices");
     if (!cJSON_IsArray(devices) || cJSON_GetArraySize(devices) > (int)SKAC_MAX_KEYPADS)

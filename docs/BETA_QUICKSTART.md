@@ -21,3 +21,7 @@ Normal images keep `SKAC_DEVICE_HTTP_TEST` and `SKAC_DEVICE_BLE_TEST` OFF. Physi
 For the privately prepared browser installer, serve `build/installer` on localhost (for example `python3 -m http.server 8080 --bind 127.0.0.1 --directory build/installer`) and open http://localhost:8080. The server must remain running. Public hosting is not enabled. Use OTA for routine updates of an already configured controller.
 
 The board template contains no relay actions or timing. Actions selects only logical output names configured under Hardware. GPIO choices are restricted by the applied board template and chip capabilities; changing boards with the same chip/layout does not require a new binary. Old relay-only template JSON is rejected with a schema error; existing saved output settings migrate without erasure.
+
+Hardware also supports an optional status LED and three-second recovery-AP button. Leave unconnected roles “Not assigned”; classic ESP32 input-only pins need external bias, and protected built-in/strap pins remain unavailable. Recovery preserves authentication and all settings.
+
+System → Device settings backup exports redacted settings. “Review settings file” stages the file without changes: select access restore or prepare each network/MQTT/admin form, re-enter excluded passwords and Save explicitly. Apply network/admin changes last. A replacement controller must associate keypads separately; the file is not a secret-bearing clone.

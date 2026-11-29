@@ -30,7 +30,7 @@ mqtt_status_t mqtt_get_status(void){return MQTT_STATUS_DISABLED;}
 const char *mqtt_status_str(mqtt_status_t value){assert(value==MQTT_STATUS_DISABLED);return "disabled";}
 skac_hardware_policy_t skac_hardware_native_policy(uint64_t exposed,uint64_t reserved,bool configured)
 {
-    return (skac_hardware_policy_t){.target=SKAC_TARGET_ESP32C3,.valid_gpio_mask=(UINT64_C(1)<<3)|(UINT64_C(1)<<10),
+    return (skac_hardware_policy_t){.target=SKAC_TARGET_ESP32C3,.valid_gpio_mask=(UINT64_C(1)<<0)|(UINT64_C(1)<<3)|(UINT64_C(1)<<10),
         .output_gpio_mask=(UINT64_C(1)<<3)|(UINT64_C(1)<<10),.module_declared_mask=exposed,
         .extra_reserved_mask=reserved,.module_confirmed=configured};
 }
@@ -55,7 +55,7 @@ static bool collect(const char *data,size_t size,void *context)
 static void setup(void)
 {
     access_settings_init(&live,SKAC_TARGET_ESP32C3);live.revision=7;
-    live.board.configured=true;strcpy(live.board.name,"Public board");live.board.gpio=(UINT64_C(1)<<3)|(UINT64_C(1)<<10);
+    live.board.configured=true;strcpy(live.board.name,"Public board");live.board.gpio=(UINT64_C(1)<<0)|(UINT64_C(1)<<3)|(UINT64_C(1)<<10);
     live.board.reserved_gpio=UINT64_C(1)<<10;live.device_count=1;
     live.devices[0]=(access_device_t){.id=UINT64_C(0xc00000000001),.generation=1};
     live.core.policy.credential_count=1;
@@ -92,6 +92,7 @@ int main(void)
     assert(field(cJSON_GetArrayItem(rows,1),"reference")->valuedouble==6);
     assert(cJSON_IsTrue(field(cJSON_GetArrayItem(rows,1),"action_failed")));
     const cJSON *pins=field(json,"available_gpio");assert(cJSON_GetArraySize(pins)==1 && cJSON_GetArrayItem(pins,0)->valuedouble==3);
+    const cJSON *inputs=field(json,"available_input_gpio");assert(cJSON_GetArraySize(inputs)==2 && cJSON_GetArrayItem(inputs,0)->valuedouble==0 && cJSON_GetArrayItem(inputs,1)->valuedouble==3);
     assert(field(field(json,"status"),"uptime_ms")->valuedouble==12345);
     assert(!strstr(sink.body,"password") && !strstr(sink.body,"token") && !strstr(sink.body,"encryption_key"));
     cJSON_Delete(json);free(sink.body);

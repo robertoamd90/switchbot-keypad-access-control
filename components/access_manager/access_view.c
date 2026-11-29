@@ -38,6 +38,12 @@ bool access_view_write(access_json_callback_t write,void *ctx,bool config_only)
             skac_config_t test;skac_config_defaults(snapshot->hardware.target,&test);test.generation=1;test.output_count=1;test.outputs[0]=(skac_output_t){.gpio=(int8_t)pin,.mode=SKAC_OUTPUT_PULSE,.pulse_ms=1000,.name="Capability check"};
             if(skac_hardware_validate(&test,&policy,NULL)==SKAC_OK){char number[8];snprintf(number,sizeof(number),"%s%u",comma?",":"",pin);ok=emit(write,ctx,number);comma=true;}
         }
+        if(ok)ok=emit(write,ctx,"],\"available_input_gpio\":[");
+        comma=false;
+        for(unsigned pin=0;ok&&pin<64;pin++)if(policy.valid_gpio_mask&(UINT64_C(1)<<pin)){
+            skac_config_t test;skac_config_defaults(snapshot->hardware.target,&test);test.button_gpio=(int8_t)pin;
+            if(skac_hardware_validate(&test,&policy,NULL)==SKAC_OK){char number[8];snprintf(number,sizeof(number),"%s%u",comma?",":"",pin);ok=emit(write,ctx,number);comma=true;}
+        }
         if(ok)ok=emit(write,ctx,"]}");
     }
     free(snapshot);return ok;

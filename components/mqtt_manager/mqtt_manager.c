@@ -429,9 +429,12 @@ void mqtt_set_network_available(bool available)
     mqtt_connect_broker(host, port, user, pass, use_tls);
 }
 
-esp_err_t mqtt_connect_api(const char *host, uint32_t port, const char *username,
-                           const char *password, bool use_tls, bool password_provided)
+esp_err_t mqtt_configure_api(const char *host, uint32_t port, const char *username,
+                           const char *password, bool use_tls, bool password_provided, bool enabled)
 {
+    if (!host || !username || !password || strlen(host)>=128 || strlen(username)>=64 ||
+        strlen(password)>=64 || !port || port>65535 || (enabled && !host[0]) || strstr(host,"://"))
+        return ESP_ERR_INVALID_ARG;
     if (!ensure_runtime_state())
         return ESP_ERR_NO_MEM;
     char pass[64] = {0}, port_string[8];
@@ -454,14 +457,17 @@ esp_err_t mqtt_connect_api(const char *host, uint32_t port, const char *username
         if (result == ESP_OK)
             result = nvs_set_str(nvs, "tls", use_tls ? "1" : "0");
         if (result == ESP_OK)
-            result = nvs_set_u8(nvs, "enabled", 1);
+            result = nvs_set_u8(nvs, "enabled", enabled ? 1 : 0);
         if (result == ESP_OK) {
             result = nvs_commit(nvs);
         }
         nvs_close(nvs);
     }
     if (result == ESP_OK) {
-        if (s_network_available)
+        if (!enabled) {
+            destroy_client();
+            set_status(host[0] ? MQTT_STATUS_DISABLED : MQTT_STATUS_NOT_CONFIG);
+        } else if (s_network_available)
             mqtt_connect_broker_locked(host, port, username, pass, use_tls);
         else {
             destroy_client();
@@ -471,6 +477,12 @@ esp_err_t mqtt_connect_api(const char *host, uint32_t port, const char *username
     mbedtls_platform_zeroize(pass, sizeof(pass));
     xSemaphoreGive(s_op_mutex);
     return result;
+}
+
+esp_err_t mqtt_connect_api(const char *host, uint32_t port, const char *username,
+                           const char *password, bool use_tls, bool password_provided)
+{
+    return mqtt_configure_api(host, port, username, password, use_tls, password_provided, true);
 }
 
 esp_err_t mqtt_disconnect(void)

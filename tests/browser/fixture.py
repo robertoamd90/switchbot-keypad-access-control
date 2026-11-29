@@ -6,7 +6,10 @@ import json,time,os
 root=Path(__file__).resolve().parents[2]
 state={'account':False,'login_at':0,'login_fail':False,'step':0,'pair':False,'event':0,'posts':[]}
 keypads=[{'id':'C0:00:00:00:00:01','address':'C0:00:00:00:00:01','name':'Outside','model':'Keypad Touch','generation':1,'connected':False,'battery':78,'battery_age_ms':1200},{'id':'C0:00:00:00:00:02','address':'C0:00:00:00:00:02','name':'Inside','model':'Keypad Touch','generation':1,'connected':False,'battery':-1,'battery_age_ms':None}]
-access={'schema':2,'board':{'schema':2,'target':'esp32c3','name':'Public board A','gpio':[3,10],'reserved_gpio':[]},'revision':1,'target':'esp32c3','boot_id':'public-fixture','uptime_ms':10000,'mqtt_status':'not config','fault':False,'storage_error':False,'available_gpio':[3,10],'outputs':[{'index':0,'name':'Gate relay','gpio':3,'active_low':True,'mode':'pulse','pulse_ms':1000}],'actions':[{'id':1,'name':'Open gate','kind':'pulse','output':0,'topic':'','payload':''},{'id':2,'name':'Notify','kind':'mqtt','output':0,'topic':'public/test','payload':'recognized'}],'credentials':[{'keypad':k['id'],'generation':1,'method':'Fingerprint','reference':4,'name':'Public finger' if i==0 else 'Other finger','enabled':True,'actions':[1],'last_event':1,'last_seen_ms':0} for i,k in enumerate(keypads)]}
+access={'schema':2,'board':{'schema':2,'target':'esp32c3','name':'Public board A','gpio':[3,10],'reserved_gpio':[]},'revision':1,'peripherals':{'led_gpio':-1,'led_active_low':False,'button_gpio':-1,'button_active_low':False},'target':'esp32c3','boot_id':'public-fixture','uptime_ms':10000,'mqtt_status':'not config','fault':False,'storage_error':False,'available_gpio':[3,10],'outputs':[{'index':0,'name':'Gate relay','gpio':3,'active_low':True,'mode':'pulse','pulse_ms':1000}],'actions':[{'id':1,'name':'Open gate','kind':'pulse','output':0,'topic':'','payload':''},{'id':2,'name':'Notify','kind':'mqtt','output':0,'topic':'public/test','payload':'recognized'}],'credentials':[{'keypad':k['id'],'generation':1,'method':'Fingerprint','reference':4,'name':'Public finger' if i==0 else 'Other finger','enabled':True,'actions':[1],'last_event':1,'last_seen_ms':0} for i,k in enumerate(keypads)]}
+mqtt_config={'enabled':False,'host':'','port':1883,'username':'','tls':False,'password_set':False,'status':'not config'}
+def settings_file():
+ return {'format':'skac-device-settings','schema':2,'complete':False,'target':'esp32c3','layout':'4m-dev-v2','restore_scopes':['access','wifi','ap','mqtt','auth'],'reference_only_scopes':['touch'],'sections':{'access':access,'network':{'wifi':{'ssid':'Restored network','password_set':True},'ap':{'ssid':'Restored AP','password_set':True,'enabled':False}},'mqtt':{'enabled':False,'host':'restored.example','port':1884,'username':'fixture-user','password_set':True,'tls':False},'auth':{'enabled':True,'username':'restored-admin','password_set':True},'touch':{'keypads':[]}}}
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,*args):pass
  def do_GET(self):
@@ -30,7 +33,8 @@ class Handler(BaseHTTPRequestHandler):
     data={'ready':True,'keypads':keypads,'paired':True,'connected':False,'scanning':False,'account_ready':state['account'],'account_loading':loading,'pairing':False,'pair_step':0,'pair_failed':False,'event_seen':False,'pair_status':'','nearby':[{'id':keypads[0]['id'],'address':keypads[0]['address'],'name':keypads[0]['name'],'battery':78}],'events':[]}
    elif self.path=='/api/wifi/scan':data=[{'ssid':'Public test network','rssi':-45}]
    elif self.path=='/api/system':data={'version':'0.1.0+4m-dev-v2','layout':'4m-dev-v2','ota_capacity':1900544,'running_offset':262144}
-   elif self.path=='/api/mqtt/config':data={'enabled':False,'host':'','port':1883,'username':'','tls':False,'password_set':False,'status':'not config'}
+   elif self.path=='/api/mqtt/config':time.sleep(state.get('delay_mqtt',0));data=mqtt_config
+   elif self.path=='/api/settings/export':data=settings_file()
    elif self.path=='/test/state':data=state
    else:data={'/api/status':{'wifi':'up','ip':'192.0.2.1','ap':True},'/api/auth/config':{'enabled':False,'username':'','password_set':False},'/api/wifi/config':{'ssid':'Public test network','password_set':True},'/api/ap/config':{'ssid':'SKAC-test','enabled':True,'password_set':True}}.get(self.path,{})
    body=json.dumps(data).encode();kind='application/json'
@@ -40,6 +44,7 @@ class Handler(BaseHTTPRequestHandler):
   if self.path=='/test/control':
    if 'event' in data:access['credentials'][0]['last_event']=data['event'];access['credentials'][0]['last_seen_ms']=access['uptime_ms']
    if data.get('bump_revision'):access['revision']+=1
+   if data.get('mqtt_external_host'):mqtt_config['host']=data['mqtt_external_host'];mqtt_config['username']='current-user'
    state.update(data)
   if self.path=='/api/keypad/account':
    if state['login_fail']:self.send_response(400);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Account connection failed. Try again."}');return
@@ -54,9 +59,11 @@ class Handler(BaseHTTPRequestHandler):
      if all(credential[k]==data[k] for k in ['keypad','generation','method','reference']):credential.update({k:data[k] for k in ['name','enabled','actions']})
    if data['op']=='template':
     access['board']={k:data[k] for k in ['schema','target','name','gpio','reserved_gpio']};access['available_gpio']=[p for p in data['gpio'] if p not in data['reserved_gpio']]
+   if data['op']=='peripherals':access['peripherals']={k:data[k] for k in ['led_gpio','led_active_low','button_gpio','button_active_low']}
    if data['op']=='action':
     row={k:v for k,v in data.items() if k not in ['revision','op']}
     if not row['id']:row['id']=max(a['id'] for a in access['actions'])+1;access['actions'].append(row)
+  if self.path=='/api/mqtt/config':mqtt_config.update({k:v for k,v in data.items() if k!='password'});mqtt_config['password_set']=bool(data.get('password')) or mqtt_config.get('password_set',False)
   body=b'{"ok":true}';self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(body)
 server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
 print(server.server_port,flush=True)

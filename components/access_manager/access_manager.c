@@ -9,6 +9,8 @@
 #include "access_persist.h"
 #include "access_runtime_policy.h"
 #include "wifi_manager.h"
+#include "peripheral_manager.h"
+#include "esp_event.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -17,6 +19,7 @@
 #include "esp_timer.h"
 #include "esp_random.h"
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "nvs.h"
 #include <string.h>
@@ -54,6 +57,8 @@ static struct {
     QueueHandle_t events, publications;
     access_settings_t settings;
     skac_executor_t executor;
+    peripheral_manager_t peripherals;
+    bool peripheral_fault;
     observation_t observed[OBSERVED_MAX];
     size_t observed_count;
     uint64_t boot, sequence, owned_pins;
@@ -65,6 +70,19 @@ static struct {
     uint32_t storage_bytes;
     bool ready, storage_error, storage_legacy, updating;
 } app;
+ESP_EVENT_DEFINE_BASE(SKAC_RECOVERY_EVENTS);
+static bool recovery_event_ready;
+static void recovery_event_handler(void *context, esp_event_base_t base, int32_t id, void *data)
+{
+    (void)context;(void)base;(void)id;
+    if (!data || !app.ready) return;
+    uint32_t revision;memcpy(&revision,data,sizeof(revision));
+    xSemaphoreTake(app.mutex,portMAX_DELAY);
+    const bool current=revision==app.settings.revision && app.settings.hardware.button_gpio>=0 && !app.peripheral_fault;
+    xSemaphoreGive(app.mutex);
+    // Runs on the existing event task; never on the local decision worker.
+    if(current && !wifi_ap_is_active())wifi_start_ap();
+}
 static uint64_t now_ms(void) { return (uint64_t)esp_timer_get_time() / 1000; }
 static void count_up(uint32_t *count)
 {
@@ -197,6 +215,12 @@ static skac_result_t apply_settings(const access_settings_t *candidate)
             app.executor.fault = true;
             return SKAC_PROVIDER_ERROR;
         }
+        if (peripheral_manager_release(&app.peripherals) != SKAC_OK) {
+            app.peripheral_fault = true;
+            app.executor.armed = false;
+            app.executor.fault = true;
+            return SKAC_PROVIDER_ERROR;
+        }
         // Release pins that belonged to the previous output map only after the executor
         // has driven them inactive. Keep pins that remain assigned to any new output.
         if (app.executor.configured) {
@@ -229,6 +253,12 @@ static skac_result_t apply_settings(const access_settings_t *candidate)
             app.executor.fault = true;
             return SKAC_PROVIDER_ERROR;
         }
+        if (peripheral_manager_apply(&app.peripherals,&candidate->hardware,now_ms()) != SKAC_OK) {
+            app.peripheral_fault=true;app.executor.armed=false;app.executor.fault=true;
+            (void)skac_executor_disarm(&app.executor);
+            return SKAC_PROVIDER_ERROR;
+        }
+        app.peripheral_fault=false;
     } else
         app.executor.policy_revision = candidate->revision;
     if (!app.executor.armed && skac_executor_arm(&app.executor) != SKAC_OK) {
@@ -735,8 +765,18 @@ static void worker(void *arg)
         if (xQueueReceive(app.events, &input, pdMS_TO_TICKS(10)) == pdTRUE)
             process(input);
         xSemaphoreTake(app.mutex, portMAX_DELAY);
-        (void)skac_executor_tick(&app.executor, now_ms());
+        const uint64_t current=now_ms();
+        (void)skac_executor_tick(&app.executor,current);
+        bool recover=false;
+        const bool healthy=!app.executor.fault && !app.storage_error && !app.updating;
+        if(!app.peripheral_fault && peripheral_manager_tick(&app.peripherals,current,healthy,&recover)!=SKAC_OK){
+            app.peripheral_fault=true;
+            (void)peripheral_manager_release(&app.peripherals);
+        }
+        const uint32_t revision=app.settings.revision;
         xSemaphoreGive(app.mutex);
+        if(recover && (!recovery_event_ready || esp_event_post(SKAC_RECOVERY_EVENTS,1,&revision,sizeof(revision),0)!=ESP_OK))
+            ESP_LOGW("access","Recovery AP request unavailable; release the button and retry");
     }
 }
 static void mqtt_worker(void *arg)
@@ -792,6 +832,8 @@ esp_err_t access_manager_start(skac_target_t target)
     // Do not reinitialize its embedded core and erase hardware_generation.
     app.settings.core.boot_id = app.boot;
     skac_executor_init(&app.executor, app.boot);
+    peripheral_manager_init(&app.peripherals);
+    recovery_event_ready=esp_event_handler_register(SKAC_RECOVERY_EVENTS,1,recovery_event_handler,NULL)==ESP_OK;
     bool loaded = false;
     nvs_handle_t nvs;
     esp_err_t stored = nvs_open_from_partition("config", "access", NVS_READONLY, &nvs);
@@ -889,7 +931,7 @@ cJSON *access_manager_status_export(void)
         uint16_t credentials;
         uint8_t rules, actions, outputs;
         size_t keypads;
-        bool fault, storage_error, storage_legacy, updating;
+        bool fault, storage_error, storage_legacy, updating, peripheral_fault;
     } snapshot;
     xSemaphoreTake(app.mutex, portMAX_DELAY);
     snapshot.revision = app.settings.revision;
@@ -909,6 +951,7 @@ cJSON *access_manager_status_export(void)
     snapshot.keypads = app.settings.device_count;
     snapshot.fault = app.executor.fault;
     snapshot.storage_error = app.storage_error;
+    snapshot.peripheral_fault=app.peripheral_fault;
     snapshot.updating = app.updating;
     xSemaphoreGive(app.mutex);
     nvs_stats_t storage_stats = {0};
@@ -926,6 +969,8 @@ cJSON *access_manager_status_export(void)
         !cJSON_AddNumberToObject(root, "sequence", (double)snapshot.sequence) ||
         !cJSON_AddStringToObject(root, "boot_id", boot) ||
         !cJSON_AddBoolToObject(root, "fault", snapshot.fault) ||
+        !cJSON_AddBoolToObject(root,"peripheral_fault",snapshot.peripheral_fault) ||
+        !cJSON_AddBoolToObject(root,"recovery_ready",recovery_event_ready) ||
         !cJSON_AddBoolToObject(root, "storage_error", snapshot.storage_error) ||
         !cJSON_AddBoolToObject(root, "updating", snapshot.updating) ||
         !cJSON_AddStringToObject(root, "storage_format",

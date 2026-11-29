@@ -9,7 +9,7 @@
 #include "wifi_manager.h"
 
 #define DEVICE_BACKUP_FORMAT "skac-device-settings"
-#define DEVICE_BACKUP_SCHEMA 1
+#define DEVICE_BACKUP_SCHEMA 2
 // Keep aligned with PROJECT_VER and the OTA image compatibility check.
 #define DEVICE_BACKUP_LAYOUT "4m-dev-v2"
 
@@ -100,7 +100,7 @@ static cJSON *export_settings(bool reference_only)
         !cJSON_AddBoolToObject(root, "complete", false) ||
         !cJSON_AddStringToObject(root, "format", DEVICE_BACKUP_FORMAT) ||
         !cJSON_AddStringToObject(root, "description",
-                                 "Not a complete device clone. Only access settings can be restored; network, MQTT, authentication and keypad sections are reference-only.") ||
+                                 "Not a complete device clone. Restore access directly and review Wi-Fi, AP, MQTT and administrator settings in their normal forms. Re-enter excluded passwords; keypad pairing material is not included.") ||
         !cJSON_AddNumberToObject(root, "schema", DEVICE_BACKUP_SCHEMA) ||
         !cJSON_AddStringToObject(root, "layout", DEVICE_BACKUP_LAYOUT) ||
         !cJSON_AddStringToObject(root, "target", target->valuestring))
@@ -110,9 +110,10 @@ static cJSON *export_settings(bool reference_only)
     cJSON *reference_scopes = cJSON_AddArrayToObject(root, "reference_only_scopes");
     if (!restore_scopes || !reference_scopes ||
         !cJSON_AddItemToArray(restore_scopes, cJSON_CreateString("access")) ||
-        !cJSON_AddItemToArray(reference_scopes, cJSON_CreateString("network")) ||
-        !cJSON_AddItemToArray(reference_scopes, cJSON_CreateString("mqtt")) ||
-        !cJSON_AddItemToArray(reference_scopes, cJSON_CreateString("auth")) ||
+        !cJSON_AddItemToArray(restore_scopes, cJSON_CreateString("wifi")) ||
+        !cJSON_AddItemToArray(restore_scopes, cJSON_CreateString("ap")) ||
+        !cJSON_AddItemToArray(restore_scopes, cJSON_CreateString("mqtt")) ||
+        !cJSON_AddItemToArray(restore_scopes, cJSON_CreateString("auth")) ||
         !cJSON_AddItemToArray(reference_scopes, cJSON_CreateString("touch")) ||
         !cJSON_AddItemToObject(sections, "access", access))
         goto failed;
@@ -157,8 +158,10 @@ static bool is_scope_list(const cJSON *array, const char *const *expected, size_
 
 esp_err_t device_backup_restore(const cJSON *backup, const char **error)
 {
-    static const char *const restorable[] = {"access"};
-    static const char *const references[] = {"network", "mqtt", "auth", "touch"};
+    static const char *const old_restorable[] = {"access"};
+    static const char *const old_references[] = {"network", "mqtt", "auth", "touch"};
+    static const char *const restorable[] = {"access", "wifi", "ap", "mqtt", "auth"};
+    static const char *const references[] = {"touch"};
     if (!error)
         return ESP_ERR_INVALID_ARG;
     *error = NULL;
@@ -170,12 +173,17 @@ esp_err_t device_backup_restore(const cJSON *backup, const char **error)
                 *layout = member(backup, "layout"), *target = member(backup, "target"),
                 *sections = member(backup, "sections");
     if (!cJSON_IsString(format) || strcmp(format->valuestring, DEVICE_BACKUP_FORMAT) ||
-        !cJSON_IsNumber(schema) || schema->valuedouble != DEVICE_BACKUP_SCHEMA ||
+        !cJSON_IsNumber(schema) || (schema->valuedouble != 1 && schema->valuedouble != DEVICE_BACKUP_SCHEMA) ||
         !cJSON_IsBool(member(backup, "complete")) || cJSON_IsTrue(member(backup, "complete")) ||
         !cJSON_IsString(layout) || strcmp(layout->valuestring, DEVICE_BACKUP_LAYOUT) ||
         !cJSON_IsString(target) ||
-        !is_scope_list(member(backup, "restore_scopes"), restorable, 1) ||
-        !is_scope_list(member(backup, "reference_only_scopes"), references, 4) ||
+        !(schema->valuedouble == 1 ?
+            (is_scope_list(member(backup, "restore_scopes"), old_restorable, 1) &&
+             is_scope_list(member(backup, "reference_only_scopes"), old_references, 4)) :
+            (is_scope_list(member(backup, "restore_scopes"), restorable, 5) &&
+             is_scope_list(member(backup, "reference_only_scopes"), references, 1) &&
+             cJSON_IsString(member(backup, "restore_scope")) &&
+             !strcmp(member(backup, "restore_scope")->valuestring, "access"))) ||
         !cJSON_IsObject(sections) || !cJSON_IsObject(member(sections, "access"))) {
         *error = "Unsupported, incomplete or malformed device settings file";
         return ESP_ERR_INVALID_ARG;
@@ -184,23 +192,27 @@ esp_err_t device_backup_restore(const cJSON *backup, const char **error)
         *error = "Device settings file has an unsupported chip target";
         return ESP_ERR_INVALID_ARG;
     }
-    cJSON *current = access_manager_config_export();
+    access_settings_t *current = malloc(sizeof(*current));
     if (!current) {
+        *error = "Not enough memory to inspect current settings";
+        return ESP_ERR_NO_MEM;
+    }
+    const bool loaded = access_manager_snapshot(current);
+    const skac_target_t current_target = loaded ? current->hardware.target : SKAC_TARGET_ESP32;
+    const uint32_t revision = loaded ? current->revision : 0;
+    free(current);
+    if (!loaded) {
         *error = "Current access configuration is unavailable";
         return ESP_ERR_INVALID_STATE;
     }
-    const cJSON *current_target = member(current, "target"), *snapshot = member(sections, "access"),
-                *snapshot_target = member(snapshot, "target"),
-                *revision = member(current, "revision");
-    if (!cJSON_IsString(current_target) || strcmp(current_target->valuestring, target->valuestring) ||
-        !cJSON_IsString(snapshot_target) || strcmp(snapshot_target->valuestring, target->valuestring)) {
-        cJSON_Delete(current);
+    const cJSON *snapshot = member(sections, "access"), *snapshot_target = member(snapshot, "target");
+    const char *target_name = current_target == SKAC_TARGET_ESP32C3 ? "esp32c3" : "esp32";
+    if (strcmp(target_name, target->valuestring) || !cJSON_IsString(snapshot_target) ||
+        strcmp(snapshot_target->valuestring, target->valuestring)) {
         *error = "Device settings file targets a different chip";
         return ESP_ERR_INVALID_ARG;
     }
-    if (!cJSON_IsNumber(revision) || revision->valuedouble < 1 ||
-        revision->valuedouble >= UINT32_MAX || (double)(uint32_t)revision->valuedouble != revision->valuedouble) {
-        cJSON_Delete(current);
+    if (!revision || revision >= UINT32_MAX) {
         *error = "Current access configuration revision is invalid";
         return ESP_ERR_INVALID_STATE;
     }
@@ -208,18 +220,16 @@ esp_err_t device_backup_restore(const cJSON *backup, const char **error)
     cJSON *snapshot_copy = cJSON_Duplicate(snapshot, true);
     const bool command_ready = command && snapshot_copy &&
         cJSON_AddStringToObject(command, "op", "restore") &&
-        cJSON_AddNumberToObject(command, "revision", revision->valuedouble) &&
+        cJSON_AddNumberToObject(command, "revision", revision) &&
         cJSON_AddItemToObject(command, "snapshot", snapshot_copy);
     if (!command_ready) {
         cJSON_Delete(snapshot_copy);
         cJSON_Delete(command);
-        cJSON_Delete(current);
         *error = "Could not prepare access configuration restore";
         return ESP_ERR_NO_MEM;
     }
     const esp_err_t result = access_manager_edit(command, error);
     cJSON_Delete(command);
-    cJSON_Delete(current);
     if (result == ESP_OK)
         *error = NULL;
     else if (!*error)

@@ -10,7 +10,7 @@
 #include "touch_manager.h"
 #include "wifi_manager.h"
 
-bool access_manager_snapshot(access_settings_t *out){memset(out,0,sizeof(*out));out->hardware.target=SKAC_TARGET_ESP32C3;return true;}
+bool access_manager_snapshot(access_settings_t *out){memset(out,0,sizeof(*out));out->hardware.target=SKAC_TARGET_ESP32C3;out->revision=7;return true;}
 static unsigned access_edits, wifi_imports, auth_imports;
 static cJSON *last_command;
 
@@ -107,6 +107,8 @@ int main(void)
     cJSON_free(wire);
 
     const char *error = NULL;
+    assert(device_backup_restore(backup, &error) == ESP_ERR_INVALID_ARG && access_edits == 0);
+    assert(cJSON_AddStringToObject(backup,"restore_scope","access"));
     assert(device_backup_restore(backup, &error) == ESP_OK && error == NULL);
     assert(access_edits == 1 && wifi_imports == 0 && auth_imports == 0);
     assert(!strcmp(cJSON_GetObjectItemCaseSensitive(last_command, "op")->valuestring, "restore"));
@@ -131,7 +133,16 @@ int main(void)
     assert(device_backup_restore(bad, &error) == ESP_ERR_INVALID_ARG && access_edits == 1);
     cJSON_Delete(bad);
     assert(wifi_imports == 0 && auth_imports == 0);
+    cJSON *scopes=cJSON_GetObjectItemCaseSensitive(backup,"restore_scopes");
+    assert(cJSON_GetArraySize(scopes)==5);
+    assert(!strcmp(cJSON_GetArrayItem(scopes,1)->valuestring,"wifi"));
+    assert(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(backup,"reference_only_scopes"))==1);
+    cJSON *legacy=cJSON_Duplicate(backup,true);assert(legacy);
+    cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(legacy,"schema"),1);
+    cJSON_ReplaceItemInObjectCaseSensitive(legacy,"restore_scopes",cJSON_Parse("[\"access\"]"));
+    cJSON_ReplaceItemInObjectCaseSensitive(legacy,"reference_only_scopes",cJSON_Parse("[\"network\",\"mqtt\",\"auth\",\"touch\"]"));
+    assert(device_backup_restore(legacy,&error)==ESP_OK);cJSON_Delete(last_command);last_command=NULL;cJSON_Delete(legacy);
     cJSON_Delete(backup);
-    puts("PASS nonsecret reference-only envelope and scoped access restore validation");
+    puts("PASS reviewed-scope envelope, explicit access selection and legacy compatibility");
     return 0;
 }

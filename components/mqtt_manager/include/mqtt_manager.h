@@ -72,6 +72,12 @@ void mqtt_set_status_callback(mqtt_status_cb_t cb);
 esp_err_t mqtt_connect_api(const char *host, uint32_t port, const char *username,
                            const char *password, bool use_tls, bool password_provided);
 
+// Save all fields even while disabled, without initiating a broker connection.
+// Explicit password_provided distinguishes clearing a secret from preserving it.
+esp_err_t mqtt_configure_api(const char *host, uint32_t port, const char *username,
+                             const char *password, bool use_tls, bool password_provided,
+                             bool enabled);
+
 // Redacted administration snapshot. SKAC keeps one shared GPIO/MQTT action
 // catalogue in access_manager; BBB's separate action/backup tables are excluded.
 typedef enum { MQTT_EXPORT_VIEW_FE = 0 } mqtt_export_view_t;

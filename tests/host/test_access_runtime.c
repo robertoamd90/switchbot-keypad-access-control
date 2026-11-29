@@ -123,7 +123,10 @@ static void test_maximum_access_snapshot(void)
     access_settings_init(&settings, SKAC_TARGET_ESP32C3);
     settings.board.configured = true;
     fill(settings.board.name, sizeof(settings.board.name), 'B');
-    settings.board.gpio = UINT64_C(0xff);
+    settings.board.gpio = UINT64_C(0xff) | (UINT64_C(1) << 23);
+    settings.hardware.led_gpio = 23;
+    settings.hardware.led_active_low = true;
+    settings.hardware.button_gpio = SKAC_GPIO_UNUSED;
     settings.hardware.output_count = SKAC_MAX_OUTPUTS;
     settings.core.policy.output_count = SKAC_MAX_OUTPUTS;
     for (size_t i = 0; i < SKAC_MAX_OUTPUTS; i++) {
@@ -239,6 +242,10 @@ static void test_maximum_access_snapshot(void)
            restored.core.policy.rule_count == SKAC_MAX_RULES &&
            restored.core.policy.action_count == SKAC_MAX_ACTIONS &&
            restored.hardware.output_count == SKAC_MAX_OUTPUTS &&
+           restored.hardware.led_gpio == settings.hardware.led_gpio &&
+           restored.hardware.led_active_low == settings.hardware.led_active_low &&
+           restored.hardware.button_gpio == settings.hardware.button_gpio &&
+           restored.hardware.button_active_low == settings.hardware.button_active_low &&
            restored.hardware.outputs[0].disabled &&
            restored.device_count == SKAC_MAX_KEYPADS &&
            restored.core.policy.actions[31].id == settings.core.policy.actions[31].id &&

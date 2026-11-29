@@ -28,6 +28,8 @@ mqtt_status_t mqtt_get_status(void){return MQTT_STATUS_NOT_CONFIG;}
 const char *mqtt_status_str(mqtt_status_t status){(void)status;return "not config";}
 esp_err_t mqtt_disconnect(void){return ESP_OK;}
 esp_err_t mqtt_connect_api(const char *host,uint32_t port,const char *user,const char *pass,bool tls,bool provided){(void)host;(void)port;(void)user;(void)pass;(void)tls;(void)provided;return ESP_OK;}
+esp_err_t mqtt_configure_api(const char *host,uint32_t port,const char *user,const char *pass,bool tls,bool provided,bool enabled){(void)enabled;return mqtt_connect_api(host,port,user,pass,tls,provided);}
+
 static unsigned pair_requests,remove_requests;
 static esp_err_t remove_result=ESP_OK;
 esp_err_t touch_manager_remove(const char *address,uint32_t generation){assert(!strcmp(address,"AA:BB:CC:DD:EE:FF")&&generation==7);++remove_requests;return remove_result;}

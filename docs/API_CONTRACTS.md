@@ -18,18 +18,18 @@ Local HTTP uses optional default-off BBB authentication. When enabled, protected
 
 | Route | Current behavior |
 | --- | --- |
-| `GET /api/access` | Streamed `{config,observations,status,available_gpio}`. Configuration is one stable snapshot; later telemetry may advance. Clients must retain `config.revision` for edits. |
+| `GET /api/access` | Streamed `{config,observations,status,available_gpio,available_input_gpio}`. Configuration is one stable snapshot; later telemetry may advance. Clients must retain `config.revision` for edits. |
 | `GET /api/access/status` | Small revision/sequence/boot, usage/capacity, storage format/bounds/NVS space, heap/type-size and MQTT outcome counters. Values are observations, not certified capacity. |
 | `GET /api/access/config` | Streamed schema-2 JSON configuration, without stored secrets. |
-| `POST /api/access` | Current `revision` plus `output`, `delete_output`, `action`, `delete_action`, `credential`, `delete_credential`, `revoke_keypad`, `template`, `delete_template`, `reset` or legacy JSON `restore`. Dependencies/conflicts reject; no event injection. |
+| `POST /api/access` | Current `revision` plus `output`, `delete_output`, `action`, `delete_action`, `credential`, `delete_credential`, `revoke_keypad`, `peripherals`, `template`, `delete_template`, `reset` or legacy JSON `restore`. Dependencies/conflicts reject; no event injection. |
 | `GET /api/access/backup` | Streamed nonsecret compact access profile, download `access-configuration.skac`, maximum 24 KiB. |
 | `POST /api/access/backup/validate` | Binary profile with `application/octet-stream`, `If-Match` revision and a 15-second read deadline; validates without changing configuration. |
 | `POST /api/access/backup` | Same binary/revision contract; checks chip, device generations, pins and complete profile before recoverable persistence/application. Changed wiring disables affected grants for review. |
-| `GET /api/settings/export`, `POST /api/settings/restore` | Legacy redacted device-settings envelope. Only access is restorable; network/MQTT/auth/Touch sections are reference-only. It is not a device clone. Prefer compact access backup on C3. |
+| `GET /api/settings/export`, `POST /api/settings/restore` | Schema-2 redacted settings file declares access/Wi-Fi/AP/MQTT/auth scopes; Touch is reference-only. Access restores directly after validation, while network/auth scopes are reviewed in normal forms with explicit Save and required password re-entry. No atomic multi-store clone. Direct schema-2 JSON access restore requires `restore_scope:"access"`; schema-1 compatibility remains. |
 | `GET /api/history` | Eight newest-first records per page, optional `device` (12 hex MAC digits) and `offset`; response includes filtered `total`, `offset`, `next_offset` (0 means finished), retention/available options, loss/pending-save/storage status. |
 | `POST /api/history` | `op:retention` selects 32/64/128 only within heap/storage budgets; `op:clear` clears all or the specified `keypad` MAC. |
 | `GET /api/console/stream` | Fixed-code SSE, one viewer, boot identity/cursors, 48 RAM records and 30-second streams. Auth changes invalidate viewers. |
-| `GET/POST /api/mqtt/config` | Redacted settings; omitted password retains the stored value; optional verified TLS; no inbound action authorization. |
+| `GET/POST /api/mqtt/config` | Redacted settings; omitted password retains the stored value; explicit empty clears it. Complete fields persist even when disabled, without starting a client; the legacy `{enabled:false}` request only disables. Optional verified TLS; no inbound action authorization. |
 | `GET /api/system`, `POST /api/system/update` | Running slot/SDK state/layout/capacity; same-origin binary application upload checks chip/project/layout and SDK integrity. Reboot-task allocation precedes staging; errors abort/resume, success activates the inactive slot and notifies reboot. |
 
 Outputs contain name/GPIO/polarity/mode/duration/enabled; actions contain stable ID/name/kind/logical output or nonsecret topic/payload/enabled. Credentials contain source/generation/method/reference/name/enabled/action IDs. Template schema 2 contains board name/target/exposed GPIO/reservations only. It cannot define outputs/actions/timing, self-declare a requested output pin exposed or bypass SoC reservations. Hardware and Actions remain separate.
@@ -53,3 +53,9 @@ History defaults to 32 records; 64/128 require heap and NVS headroom for access 
 Protected-owner storage, grants/sessions and the KDF worker retain their documented internal boundaries in PROTECTED_STORAGE.md, AUTHENTICATION.md and AUTH_WORKER.md. They are not live V1 HTTP authentication or startup gates. Proposed factory/network reset semantics outside the current explicit routes are not implemented API promises.
 
 Native access-profile invariants also apply to compact restore: credential IDs exclude the reserved Lock namespace; credential/Lock rule IDs must match the facade selector; MQTT references match action-table positions. Reject a CRC-valid profile when these invariants fail, preventing hidden grants or provider destinations different from those displayed. JSON and compact restore both require the exact current keypad/generation set.
+
+## Optional hardware roles and reviewed settings restoration
+
+`peripherals` contains `led_gpio`, `led_active_low`, `button_gpio`, `button_active_low`; `-1` removes an assignment. `POST /api/access` uses `op:peripherals`, those four fields and the original revision. GPIO capability/conflict/board validation is shared with relays. Omitted peripheral objects in old JSON default to unused pins; compact v1 already includes these fields. GPIO-only capabilities and input capabilities are listed separately; no board pin assumptions or strapping override.
+
+Device settings imports are staged in browser memory, never applied on file selection. Each selected scope uses its existing validated/authenticated write route and reports success independently. A prepared or edited form cannot be overwritten by late settings reads. Wi-Fi/AP/MQTT passwords must be re-entered when the file requires them; imported enabled or renamed administrator identities require a new confirmed password, including renamed disabled accounts. Disabling ordinary authentication ignores hidden password drafts. Ordinary exports exclude all stored secrets; physical pairing/migration is not restored. A failed scope leaves other scopes untouched, and already saved scopes are not rolled back.

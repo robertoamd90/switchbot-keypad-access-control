@@ -67,15 +67,17 @@ PRELUDE = r'''
 #include "skac_access.h"
 #include "skac_executor.h"
 #include "skac_hardware.h"
+#include "peripheral_manager.h"
+#include "driver/gpio.h"
 
-typedef int gpio_num_t;
-#define GPIO_MODE_OUTPUT 1
 #define ESP_OK 0
 #define ESP_FAIL -1
 typedef int esp_err_t;
 typedef struct {
     access_settings_t settings;
     skac_executor_t executor;
+    peripheral_manager_t peripherals;
+    bool peripheral_fault;
     uint64_t owned_pins, boot;
     uint32_t ingress_revision;
 } app_state_t;
@@ -86,9 +88,12 @@ static gpio_event_t gpio_events[128];
 static size_t gpio_event_count;
 static int fail_level_pin=-1, fail_direction_pin=-1, fail_reset_pin=-1;
 static void record(char op,int pin,unsigned level){assert(gpio_event_count<128);gpio_events[gpio_event_count++]=(gpio_event_t){op,pin,level};}
-static esp_err_t gpio_set_level(gpio_num_t pin,uint32_t level){record('L',pin,level);return pin==fail_level_pin?ESP_FAIL:ESP_OK;}
-static esp_err_t gpio_set_direction(gpio_num_t pin,int mode){assert(mode==GPIO_MODE_OUTPUT);record('D',pin,0);return pin==fail_direction_pin?ESP_FAIL:ESP_OK;}
-static esp_err_t gpio_reset_pin(gpio_num_t pin){record('R',pin,0);return pin==fail_reset_pin?ESP_FAIL:ESP_OK;}
+esp_err_t gpio_set_level(gpio_num_t pin,uint32_t level){record('L',pin,level);return pin==fail_level_pin?ESP_FAIL:ESP_OK;}
+esp_err_t gpio_set_direction(gpio_num_t pin,gpio_mode_t mode){assert(mode==GPIO_MODE_OUTPUT||mode==GPIO_MODE_INPUT);record('D',pin,0);return pin==fail_direction_pin?ESP_FAIL:ESP_OK;}
+esp_err_t gpio_reset_pin(gpio_num_t pin){record('R',pin,0);return pin==fail_reset_pin?ESP_FAIL:ESP_OK;}
+int gpio_get_level(gpio_num_t pin){(void)pin;return 0;}
+int gpio_set_pull_mode(gpio_num_t pin,gpio_pull_mode_t mode){(void)pin;(void)mode;return ESP_OK;}
+static uint64_t now_ms(void){return 100;}
 static uint64_t bit(unsigned pin){return UINT64_C(1)<<pin;}
 static void clear_log(void){gpio_event_count=0;}
 static size_t event_at(char op,int pin,size_t start){for(size_t i=start;i<gpio_event_count;i++)if(gpio_events[i].op==op&&gpio_events[i].pin==pin)return i;return SIZE_MAX;}
@@ -102,7 +107,7 @@ skac_result_t skac_hardware_validate(const skac_config_t *config,const skac_hard
     if(!policy||policy->target!=config->target)return SKAC_INVALID;
     return skac_config_validate(config);
 }
-static void reset_fixture(void){memset(&app,0,sizeof(app));clear_log();fail_level_pin=fail_direction_pin=fail_reset_pin=-1;app.boot=99;assert(skac_executor_init(&app.executor,app.boot)==SKAC_OK);}
+static void reset_fixture(void){memset(&app,0,sizeof(app));clear_log();fail_level_pin=fail_direction_pin=fail_reset_pin=-1;app.boot=99;peripheral_manager_init(&app.peripherals);assert(skac_executor_init(&app.executor,app.boot)==SKAC_OK);}
 static access_settings_t fixture(uint32_t revision,uint64_t generation,const int *pins,const bool *active_low,const bool *disabled,size_t count){
     access_settings_t s;access_settings_init(&s,SKAC_TARGET_ESP32C3);s.revision=revision;s.board.configured=true;
     strcpy(s.board.name,"Synthetic board");s.board.gpio=bit(3)|bit(10);s.hardware.generation=generation;s.hardware.output_count=(uint8_t)count;
@@ -221,6 +226,8 @@ static const skac_action_providers_t providers={.write_output=write_output};
         c_path.write_text(program)
         includes = [
             ROOT / "components/access_manager/include",
+            ROOT / "components/peripheral_manager/include",
+            ROOT / "tests/host/peripheral_shim",
             ROOT / "components/skac_config/include",
             ROOT / "components/skac_access/include",
             ROOT / "components/skac_access/private_include",
@@ -235,6 +242,7 @@ static const skac_action_providers_t providers={.write_output=write_output};
             str(c_path),
             str(BUILD / "libaccess_settings.a"),
             str(BUILD / "libskac_executor.a"),
+            str(BUILD / "libperipheral_manager.a"),
             str(BUILD / "libskac_access.a"),
             str(BUILD / "libskac_config.a"),
             str(BUILD / "libskac_json.a"),
