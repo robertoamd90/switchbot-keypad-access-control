@@ -67,9 +67,10 @@ static cJSON *post_bounded(const char *url, const cJSON *body, const char *token
     if (http_status!=200) goto done;
     reason="response exceeds configured size limit";
     if (announced>(int64_t)maximum) goto done;
-    // Grow only as bytes arrive. Do not reserve the entire 32-KiB list buffer
-    // before a TLS handshake on a small MCU.
-    capacity=announced>0 && announced<2048 ? (size_t)announced+1 : 2048;
+    // A known length (already checked against the limit) is allocated once:
+    // doubling reallocs briefly need old+new blocks while TLS buffers are live.
+    // Unknown lengths still grow from 2 KiB as bytes arrive.
+    capacity=announced>0 ? (size_t)announced+1 : 2048;
     if (capacity>maximum+1) capacity=maximum+1;
     response=malloc(capacity);
     reason="not enough memory for response";
