@@ -50,6 +50,12 @@ static cJSON *post_bounded(const char *url, const cJSON *body, const char *token
     ESP_LOGI("cloud","%s before TLS: free=%u internal=%u largest_internal=%u min_internal=%u",operation,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    // Reserve the typical response buffer before TLS buffers fragment the heap.
+    capacity=maximum+1<8192 ? maximum+1 : 8192;
+    response=malloc(capacity);
+    reason="not enough memory for response";
+    if (!response) goto done;
+    reason="TLS/network connection failed";
     if (esp_http_client_open(client,(int)length)!=ESP_OK) goto done;
     size_t sent=0;
     reason="request upload interrupted";
@@ -70,11 +76,12 @@ static cJSON *post_bounded(const char *url, const cJSON *body, const char *token
     // A known length (already checked against the limit) is allocated once:
     // doubling reallocs briefly need old+new blocks while TLS buffers are live.
     // Unknown lengths still grow from 2 KiB as bytes arrive.
-    capacity=announced>0 ? (size_t)announced+1 : 2048;
-    if (capacity>maximum+1) capacity=maximum+1;
-    response=malloc(capacity);
-    reason="not enough memory for response";
-    if (!response) goto done;
+    if (announced>0 && (size_t)announced+1>capacity) {
+        char *larger=realloc(response,(size_t)announced+1);
+        reason="not enough memory for response";
+        if (!larger) goto done;
+        response=larger; capacity=(size_t)announced+1;
+    }
     // IDF parser completion can precede application consumption of its cache.
     // Always drain read(), with one extra byte solely for overflow detection.
     for (;;) {
