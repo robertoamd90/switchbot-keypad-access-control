@@ -1383,6 +1383,8 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
     access_settings_t *candidate = malloc(sizeof(*candidate));
     esp_err_t result = ESP_ERR_NO_MEM;
     if (!candidate) {
+        ESP_LOGW("access", "settings candidate %u B failed: free=%u largest=%u", (unsigned)sizeof(*candidate),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
         *error="Not enough contiguous memory to save configuration. Close other clients and retry; existing settings were not changed.";
         goto done;
     }
