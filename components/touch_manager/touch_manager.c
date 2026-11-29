@@ -361,12 +361,17 @@ static void login_worker(void *argument)
 {
     pair_request_t *request=argument;
     touch_cloud_session_t *session=calloc(1,sizeof(*session));
-    touch_cloud_device_t *devices=calloc(TOUCH_ACCOUNT_DEVICES_MAX,sizeof(*devices));
+    touch_cloud_device_t *devices=NULL;
     size_t count=0; const char *error="Not enough memory to connect the account";
     esp_err_t result=ESP_ERR_NO_MEM;
     pairing_status("Connecting to SwitchBot…");
-    if (session && devices) result=touch_cloud_login(request->email,request->password,session,&error);
+    if (session) result=touch_cloud_login(request->email,request->password,session,&error);
     skac_crypto_zero(request,sizeof(*request)); free(request);
+    if (result==ESP_OK) {
+        // Allocated after the login TLS session so it does not shrink that heap.
+        devices=calloc(TOUCH_ACCOUNT_DEVICES_MAX,sizeof(*devices));
+        result=devices ? ESP_OK : ESP_ERR_NO_MEM; error="Not enough memory to connect the account";
+    }
     if (result==ESP_OK) {
         pairing_status("Loading your devices…");
         result=touch_cloud_devices(session,devices,&count,&error);
@@ -379,6 +384,7 @@ static void login_worker(void *argument)
     }
     xSemaphoreGive(state.mutex);
     if (session) { skac_crypto_zero(session,sizeof(*session)); free(session); } free(devices);
+    ESP_LOGI("touch","login worker stack high-water: %u B unused of 6144",(unsigned)uxTaskGetStackHighWaterMark(NULL));
     pairing_status(error ? error : "Account connected. Looking for your nearby keypad…");
     if (result==ESP_OK) touch_manager_scan();
     vTaskDelete(NULL);
@@ -397,7 +403,7 @@ esp_err_t touch_manager_login(const char *email, const char *password)
     skac_crypto_zero(&state.account,sizeof(state.account));
     xSemaphoreGive(state.mutex);
     snprintf(request->email,sizeof(request->email),"%s",email); snprintf(request->password,sizeof(request->password),"%s",password);
-    if (xTaskCreate(login_worker,"touch-login",10240,request,4,NULL)!=pdPASS) {
+    if (xTaskCreate(login_worker,"touch-login",6144,request,4,NULL)!=pdPASS) {
         xSemaphoreTake(state.mutex,portMAX_DELAY); state.account_loading=false; xSemaphoreGive(state.mutex);
         skac_crypto_zero(request,sizeof(*request)); free(request); return ESP_ERR_NO_MEM;
     }
