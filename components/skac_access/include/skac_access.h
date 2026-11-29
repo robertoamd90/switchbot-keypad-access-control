@@ -42,7 +42,8 @@ typedef struct {
 } skac_credential_t;
 typedef enum {
     SKAC_ACTION_PULSE = 1, SKAC_ACTION_SET_ACTIVE = 2,
-    SKAC_ACTION_SET_INACTIVE = 3, SKAC_ACTION_MQTT = 4
+    SKAC_ACTION_SET_INACTIVE = 3, SKAC_ACTION_MQTT = 4,
+    SKAC_ACTION_TOGGLE = 5
 } skac_action_kind_t;
 typedef struct {
     uint32_t id;
@@ -50,6 +51,7 @@ typedef struct {
     uint8_t output_index; // logical output handle, never a GPIO number
     bool disabled; // default false preserves existing active actions
     uint16_t mqtt_reference; // nonzero provider reference; zero for GPIO
+    uint32_t pulse_ms; // required only for PULSE; otherwise zero
 } skac_action_t;
 typedef struct {
     uint32_t id;
@@ -65,7 +67,6 @@ typedef struct {
     uint64_t hardware_generation; // binds logical output indices to one hardware snapshot
     uint16_t credential_count;
     uint8_t action_count, rule_count, output_count;
-    skac_output_mode_t output_modes[SKAC_MAX_OUTPUTS];
     skac_credential_t credentials[SKAC_MAX_CREDENTIALS];
     skac_action_t actions[SKAC_MAX_ACTIONS];
     skac_rule_t rules[SKAC_MAX_RULES];

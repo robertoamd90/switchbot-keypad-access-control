@@ -113,9 +113,8 @@ static access_settings_t fixture(uint32_t revision,uint64_t generation,const int
     strcpy(s.board.name,"Synthetic board");s.board.gpio=bit(3)|bit(10);s.hardware.generation=generation;s.hardware.output_count=(uint8_t)count;
     s.core.policy.hardware_generation=generation;s.core.policy.output_count=(uint8_t)count;
     for(size_t i=0;i<count;i++){
-        s.hardware.outputs[i]=(skac_output_t){.gpio=(int8_t)pins[i],.active_low=active_low[i],.disabled=disabled[i],.mode=SKAC_OUTPUT_STATE};
+        s.hardware.outputs[i]=(skac_output_t){.gpio=(int8_t)pins[i],.active_low=active_low[i],.disabled=disabled[i]};
         snprintf(s.hardware.outputs[i].name,sizeof(s.hardware.outputs[i].name),"Relay%d",pins[i]);
-        s.core.policy.output_modes[i]=SKAC_OUTPUT_STATE;
     }
     assert(access_settings_validate(&s)==SKAC_OK);return s;
 }
@@ -153,7 +152,7 @@ static void test_delete_reassign_disable_release(void){
     assert(apply_settings(&reassign)==SKAC_OK);
     const size_t off10=event_at('L',10,0),reset10=event_at('R',10,0),new_level=event_at('L',3,0),new_dir=event_at('D',3,0);
     assert(off10<reset10&&gpio_events[off10].level==0&&event_at('R',3,0)==SIZE_MAX);
-    assert(reset10<new_level&&new_level<new_dir&&gpio_events[new_level].level==0);
+    assert(off10<new_level&&new_level<new_dir&&new_dir<reset10&&gpio_events[new_level].level==0);
     assert(app.owned_pins==bit(3)&&!app.executor.outputs[0].active);
 
     activate_output(0,3,3,3);assert(app.executor.outputs[0].active);
@@ -164,6 +163,22 @@ static void test_delete_reassign_disable_release(void){
     assert(disable_level<disable_reset&&gpio_events[disable_level].level==0);
     assert(app.owned_pins==0&&!app.executor.outputs[0].active&&!app.executor.outputs[0].uncertain);
     assert(event_at('L',3,disable_reset+1)==SIZE_MAX&&event_at('D',3,disable_reset+1)==SIZE_MAX);
+}
+static void test_unrelated_changes_and_pulses_preserve_state(void){
+    reset_fixture();const int pins[]={3,10};const bool polarity[]={true,false},disabled[]={false,false};
+    access_settings_t initial=fixture(1,1,pins,polarity,disabled,2);assert(apply_settings(&initial)==SKAC_OK);
+    activate_output(0,1,1,1);clear_log();
+    access_settings_t names_only=initial;names_only.revision=2;
+    assert(apply_settings(&names_only)==SKAC_OK && app.executor.outputs[0].active && !gpio_event_count);
+    skac_action_plan_t pulse={.event_id={99,2},.policy_revision=2,.hardware_generation=1,.decision=SKAC_DECISION_ALLOW,.count=1};
+    pulse.actions[0]=(skac_planned_action_t){.rule_id=1,.action={.id=2,.kind=SKAC_ACTION_PULSE,.output_index=1,.pulse_ms=750}};
+    skac_execution_report_t report;assert(skac_executor_submit(&app.executor,&pulse,20,&report)==SKAC_OK);
+    clear_log();names_only.revision=3;names_only.hardware.generation=2;names_only.core.policy.hardware_generation=2;
+    names_only.hardware.led_gpio=1;names_only.board.gpio|=bit(1);
+    assert(apply_settings(&names_only)==SKAC_OK);
+    assert(app.executor.outputs[0].active && app.executor.outputs[1].active && app.executor.outputs[1].pulse_deadline_ms==770);
+    assert(event_at('L',3,0)==SIZE_MAX && event_at('L',10,0)==SIZE_MAX);
+    assert(skac_executor_tick(&app.executor,770)==SKAC_OK && app.executor.outputs[0].active && !app.executor.outputs[1].active);
 }
 static void test_gpio_errors_fail_closed(void){
     const int pins[]={3};const bool polarity[]={false},disabled[]={false};
@@ -191,7 +206,7 @@ static void test_gpio_errors_fail_closed(void){
     assert(apply_settings(&saved)==SKAC_PROVIDER_ERROR&&gpio_event_count==attempts);
     assert(!memcmp(&app.settings,&saved,sizeof(saved)));
 }
-int main(void){test_safe_initial_latch();test_delete_reassign_disable_release();test_gpio_errors_fail_closed();puts("PASS extracted production GPIO lifecycle on synthetic GPIO 3/10; no physical GPIO use");return 0;}
+int main(void){test_safe_initial_latch();test_delete_reassign_disable_release();test_unrelated_changes_and_pulses_preserve_state();test_gpio_errors_fail_closed();puts("PASS extracted production GPIO lifecycle on synthetic GPIO 3/10; no physical GPIO use");return 0;}
 '''
 
 
@@ -209,8 +224,8 @@ def main() -> None:
         raise AssertionError("inactive level must be latched before output direction is enabled")
     if "if (output->disabled)" not in writer:
         raise AssertionError("production writer must skip disabled GPIO entities")
-    if functions[3].index("skac_executor_disarm") > functions[3].index("gpio_reset_pin"):
-        raise AssertionError("reconfiguration must disarm before releasing old pins")
+    if functions[3].index("skac_executor_reconfigure") > functions[3].index("gpio_reset_pin"):
+        raise AssertionError("affected outputs must be reconciled before releasing old pins")
 
     cache = (BUILD / "CMakeCache.txt").read_text()
     match = re.search(r"^SKAC_JSON_SOURCE:[^=]*=(.+)$", cache, re.MULTILINE)

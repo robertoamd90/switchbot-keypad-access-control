@@ -36,9 +36,6 @@ skac_result_t skac_access_policy_validate(const skac_access_policy_t *p)
         p->action_count > SKAC_MAX_ACTIONS || p->output_count > SKAC_MAX_OUTPUTS)
         return SKAC_INVALID;
     if (p->output_count && !p->hardware_generation) return SKAC_INVALID;
-    for (size_t i = 0; i < p->output_count; ++i)
-        if (p->output_modes[i] != SKAC_OUTPUT_PULSE && p->output_modes[i] != SKAC_OUTPUT_STATE)
-            return SKAC_UNSUPPORTED;
     for (size_t i = 0; i < p->credential_count; ++i) {
         const skac_credential_t *c = &p->credentials[i];
         if (!c->id || !c->key.keypad || !c->key.pairing_generation ||
@@ -54,14 +51,14 @@ skac_result_t skac_access_policy_validate(const skac_access_policy_t *p)
         for (size_t j = 0; j < i; ++j)
             if (a->id == p->actions[j].id) return SKAC_CONFLICT;
         if (a->kind == SKAC_ACTION_MQTT) {
-            if (!a->mqtt_reference || a->output_index) return SKAC_INVALID;
+            if (!a->mqtt_reference || a->output_index || a->pulse_ms) return SKAC_INVALID;
         } else {
             if (a->output_index >= p->output_count || a->mqtt_reference) return SKAC_INVALID;
-            const skac_output_mode_t mode = p->output_modes[a->output_index];
             if (a->kind == SKAC_ACTION_PULSE) {
-                if (mode != SKAC_OUTPUT_PULSE) return SKAC_CONFLICT;
-            } else if (a->kind == SKAC_ACTION_SET_ACTIVE || a->kind == SKAC_ACTION_SET_INACTIVE) {
-                if (mode != SKAC_OUTPUT_STATE) return SKAC_CONFLICT;
+                if (!a->pulse_ms || a->pulse_ms > SKAC_PULSE_MAX_MS) return SKAC_INVALID;
+            } else if (a->kind == SKAC_ACTION_SET_ACTIVE || a->kind == SKAC_ACTION_SET_INACTIVE ||
+                       a->kind == SKAC_ACTION_TOGGLE) {
+                if (a->pulse_ms) return SKAC_INVALID;
             } else return SKAC_UNSUPPORTED;
         }
     }
@@ -80,9 +77,7 @@ skac_result_t skac_access_policy_validate(const skac_access_policy_t *p)
             if (!action) return SKAC_INVALID;
             for (size_t b = 0; b < a; ++b) {
                 const skac_action_t *other = action_by_id(p, r->action_ids[b]);
-                if (action->id == other->id || (action->kind != SKAC_ACTION_MQTT &&
-                    other->kind != SKAC_ACTION_MQTT && action->output_index == other->output_index))
-                    return SKAC_CONFLICT;
+                if (action->id == other->id) return SKAC_CONFLICT;
             }
         }
         if (!r->enabled) continue;
@@ -92,15 +87,6 @@ skac_result_t skac_access_policy_validate(const skac_access_policy_t *p)
             if (!prev->enabled || !same_selector(r, prev)) continue;
             selector_actions += prev->action_count;
             if (selector_actions > SKAC_PLAN_ACTIONS) return SKAC_CAPACITY;
-            for (size_t a = 0; a < r->action_count; ++a) {
-                const skac_action_t *action = action_by_id(p, r->action_ids[a]);
-                if (action->kind == SKAC_ACTION_MQTT) continue;
-                for (size_t b = 0; b < prev->action_count; ++b) {
-                    const skac_action_t *other = action_by_id(p, prev->action_ids[b]);
-                    if (other->kind != SKAC_ACTION_MQTT && action->output_index == other->output_index)
-                        return SKAC_CONFLICT;
-                }
-            }
         }
     }
     return SKAC_OK;

@@ -39,6 +39,9 @@ void access_settings_init(access_settings_t *, skac_target_t);
 bool access_device_id(const char *, uint64_t *);
 void access_device_text(uint64_t, char out[18]);
 skac_result_t access_settings_validate(const access_settings_t *);
+// Disable only grants that use outputs whose pin, polarity or enabled state changed.
+void access_settings_revalidate_wiring(access_settings_t *candidate,
+                                       const skac_config_t *previous);
 // Native association removal: purge only this device's credentials and rules.
 skac_result_t access_settings_forget(access_settings_t *, uint64_t keypad);
 cJSON *access_board_export(const access_settings_t *);

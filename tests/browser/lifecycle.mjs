@@ -30,7 +30,8 @@ async function until(expression){for(let i=0;i<150;i++){if(await evaluate(expres
 
 await call('Runtime.enable');await call('Page.enable');await call('Page.navigate',{url:base+'/#hardware'});
 await until(`typeof accessSnapshot!=='undefined'&&accessSnapshot?.credentials?.length===2`);await evaluate(`window.confirm=()=>true`);
-assert.equal(await evaluate(`document.querySelector('#peripheral-form')===null`),true);
+assert.equal(await evaluate(`document.querySelector('#peripheral-form')===null&&document.querySelector('#output-form')===null`),true);
+await until(`document.querySelector('#output-status-list').textContent.includes('Logical OFF')`);
 await evaluate(`showTab('keypad/C0%3A00%3A00%3A00%3A00%3A01')`);
 await until(`document.querySelectorAll('#credential-list [data-credential]').length===1`);
 assert.equal(await evaluate(`document.querySelector('#device-title').textContent`),'Outside');
@@ -62,17 +63,41 @@ assert.deepEqual(await evaluate(`accessSnapshot.available_gpio`),[3]);
 await evaluate(`{const t=JSON.parse(document.querySelector('#template-text').value);t.led=null;document.querySelector('#template-text').value=JSON.stringify(t);document.querySelector('#template-text').dispatchEvent(new Event('input'));document.querySelector('#template-apply').click();}`);
 await until(`accessSnapshot.board.led===null`);
 assert.deepEqual(await evaluate(`accessSnapshot.available_gpio`),[3,10]);
-// A real capability/ownership exclusion is visible with a reason, not silently hidden.
-await evaluate(`accessSnapshot.gpio_unavailable=[{gpio:10,reason:'Input-only GPIO'}];openOutput(null)`);
-assert.equal(await evaluate(`document.querySelector('#output-form').elements.gpio.options.length`),2);
-assert.equal(await evaluate(`document.querySelector('#output-form').elements.gpio.options[1].disabled`),true);
-assert.match(await evaluate(`document.querySelector('#output-form').elements.gpio.options[1].textContent`),/Input-only GPIO/);
-await evaluate(`accessSnapshot.gpio_unavailable=[];document.querySelector('#output-cancel').click()`);
+// Only the template owns wiring; action duration and explicit manual execution are separate.
+assert.equal(await evaluate(`JSON.parse(document.querySelector('#template-text').value).outputs[0].name`),'Gate relay');
+assert.equal(await evaluate(`'pulse_ms' in JSON.parse(document.querySelector('#template-text').value).outputs[0]`),false);
+const beforeManual=(await(await fetch(base+'/test/state')).json()).posts.length;
+assert.equal((await(await fetch(base+'/test/state')).json()).posts.filter(p=>p.path==='/api/actions/test').length,0);
+await evaluate(`showTab('actions');openAction(accessSnapshot.actions.find(a=>a.id===1));document.querySelector('#action-form').elements.pulse_ms.value='9000';document.querySelector('#action-form').dispatchEvent(new Event('input'))`);
+assert.equal(await evaluate(`document.querySelector('#action-test').disabled`),true);
+assert.match(await evaluate(`document.querySelector('#action-test-hint').textContent`),/Unsaved/);
+await evaluate(`openAction(accessSnapshot.actions.find(a=>a.id===1));document.querySelector('#action-test').click()`);
+await until(`document.querySelector('#action-test-result').textContent.includes('manual test')`);
+let manualPosts=(await(await fetch(base+'/test/state')).json()).posts.slice(beforeManual);
+assert.equal(manualPosts.length,1);assert.equal(manualPosts[0].path,'/api/actions/test');
+assert.deepEqual(manualPosts[0].data,{id:1,revision:await evaluate(`actionRevision`),confirm:true});
+await evaluate(`openAction(accessSnapshot.actions.find(a=>a.id===2));document.querySelector('#action-test').click()`);
+await until(`document.querySelector('#action-test-result').textContent.includes('MQTT queued (delivery unconfirmed)')`);
+await evaluate(`showTab('hardware')`);
+await until(`document.querySelector('#output-status-list').textContent.includes('GPIO 3')`);
+await new Promise(r=>setTimeout(r,500));
+const beforeSse=(await(await fetch(base+'/test/state')).json()).get_counts['/api/access'];
+await fetch(base+'/test/control',{method:'POST',body:JSON.stringify({output_on:true,pulse_until:0})});
+await until(`document.querySelector('#output-status-list').textContent.includes('Logical ON · commanded LOW')`);
+assert.equal((await(await fetch(base+'/test/state')).json()).get_counts['/api/access'],beforeSse);
+await evaluate(`renderOutputStatus({...outputStatusSnapshot,boot_id:'rebooted-fixture',uptime_ms:10,outputs:outputStatusSnapshot.outputs.map(o=>({...o,logical_on:false,commanded_high:true,pulse_active:false,pulse_remaining_ms:0}))})`);
+assert.match(await evaluate(`document.querySelector('#output-status-list').textContent`),/Logical OFF · commanded HIGH/);
+await evaluate(`renderOutputStatus({...outputStatusSnapshot,uptime_ms:5,outputs:outputStatusSnapshot.outputs.map(o=>({...o,logical_on:true,commanded_high:false}))})`);
+assert.match(await evaluate(`document.querySelector('#output-status-list').textContent`),/Logical OFF · commanded HIGH/);
+await evaluate(`renderHistory(document.querySelector('#persistent-history'),[{source:'manual_test',name:'Manual action test',actions:'Gate [Toggle]',decision:1,action_ids_known:true,action_ids:[1],action_outcomes:[1],uptime_ms:10000}])`);
+assert.match(await evaluate(`document.querySelector('#persistent-history').textContent`),/Manual action test/);
+assert.doesNotMatch(await evaluate(`document.querySelector('#persistent-history').textContent`),/ID undefined|Authorized/);
 // File review makes no writes and never supplies an omitted secret implicitly.
 const beforeReview=(await(await fetch(base+'/test/state')).json()).posts.length;
 await evaluate(`(async()=>{globalThis.restoreFixture=await api('/api/settings/export');reviewedSettings=validateSettingsFile(restoreFixture);renderSettingsReview();})()`);
 assert.equal((await(await fetch(base+'/test/state')).json()).posts.length,beforeReview);
 assert.equal(await evaluate(`document.querySelectorAll('[data-restore-scope]').length`),5);
+for(const version of [1,2])assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${version}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));return validateSettingsFile(value)===value;})()`),true);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,target:'esp32'});return false;}catch{return true;}})()`),true);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,sections:{...restoreFixture.sections,auth:{...restoreFixture.sections.auth,password:'forbidden'}}});return false;}catch{return true;}})()`),true);
 await evaluate(`prepareSettingsScope('mqtt')`);
@@ -119,7 +144,7 @@ await evaluate(`wifiForm.elements.password.value='public-network-fixture';wifiFo
 await until(`!restoreDrafts.has('wifi')`);
 for(const width of [320,390,1280]){await call('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width<600});for(const tab of ['hardware','actions','history']){await evaluate(`showTab('${tab}')`);assert.equal(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),true);}}
 await evaluate(`showTab('mqtt');refreshVisible()`);await until(`document.querySelector('#mqtt-delivery').textContent.includes('3 queued')`);assert.match(await evaluate(`document.querySelector('#mqtt-delivery').textContent`),/1 submitted \(unconfirmed\).*1 dropped/);
-assert.deepEqual(exceptions,[]);console.log('PASS streamed profile, stable credential rows, unsaved form, history paging/outcomes, board draft, disabled action save, mobile layouts, template-owned LED/button lifecycle and reviewed restore/password handling');
+assert.deepEqual(exceptions,[]);console.log('PASS streamed profile, stable credential rows, unsaved form, history paging/outcomes, board draft, disabled action save, mobile layouts, template-owned physical outputs/roles, saved-action tests, live commanded SSE state and reviewed restore/password handling');
 await call('Browser.close');ws.close();
 
 } finally {

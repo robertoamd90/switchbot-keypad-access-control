@@ -36,9 +36,8 @@ static void populated(void)
     settings.hardware.led_gpio=23;settings.hardware.led_active_low=true;
     settings.hardware.button_gpio=-1;settings.hardware.button_active_low=false;
     settings.hardware.output_count=settings.core.policy.output_count=2;
-    settings.hardware.outputs[0]=(skac_output_t){.gpio=3,.active_low=true,.mode=SKAC_OUTPUT_PULSE,.pulse_ms=750,.name="Gate è"};
-    settings.hardware.outputs[1]=(skac_output_t){.gpio=10,.disabled=true,.mode=SKAC_OUTPUT_STATE,.name="Auxiliary"};
-    settings.core.policy.output_modes[0]=SKAC_OUTPUT_PULSE;settings.core.policy.output_modes[1]=SKAC_OUTPUT_STATE;
+    settings.hardware.outputs[0]=(skac_output_t){.gpio=3,.active_low=true,.name="Gate è"};
+    settings.hardware.outputs[1]=(skac_output_t){.gpio=10,.disabled=true,.name="Auxiliary"};
     settings.device_count=SKAC_MAX_KEYPADS;
     for(size_t i=0;i<SKAC_MAX_KEYPADS;i++){
         settings.devices[i].id=UINT64_C(0xc00000000001)+i;
@@ -52,9 +51,8 @@ static void populated(void)
         snprintf(settings.actions[i].topic,sizeof(settings.actions[i].topic),"public/action/%zu",i+1);
         strcpy(settings.actions[i].payload,"public fixture");
     }
-    settings.core.policy.actions[0].kind=SKAC_ACTION_PULSE;settings.core.policy.actions[0].mqtt_reference=0;
+    settings.core.policy.actions[0].kind=SKAC_ACTION_PULSE;settings.core.policy.actions[0].mqtt_reference=0;settings.core.policy.actions[0].pulse_ms=750;
     settings.core.policy.actions[1].kind=SKAC_ACTION_SET_INACTIVE;settings.core.policy.actions[1].output_index=1;settings.core.policy.actions[1].mqtt_reference=0;
-    settings.core.policy.actions[4].kind=SKAC_ACTION_SET_ACTIVE;settings.core.policy.actions[4].output_index=1;settings.core.policy.actions[4].mqtt_reference=0;
     settings.core.policy.credential_count=SKAC_MAX_CREDENTIALS;
     for(size_t i=0;i<SKAC_MAX_CREDENTIALS;i++){
         const access_device_t *d=&settings.devices[i%SKAC_MAX_KEYPADS];

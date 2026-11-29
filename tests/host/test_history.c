@@ -16,17 +16,30 @@ static access_history_record_t record(uint64_t n)
     snprintf(v.label,sizeof(v.label),"Credential %llu",(unsigned long long)n);
     strcpy(v.actions,"Gate: applied");return v;
 }
+static access_history_record_t manual_record(uint64_t n)
+{
+    access_history_record_t v=record(n);
+    v.keypad=0;v.generation=0;v.method=0;v.reference=0;v.manual_test=true;
+    v.decision=1;v.action_count=1;v.action_ids_known=true;v.action_ids[0]=77;
+    v.action_outcomes[0]=1;v.failed=false;
+    strcpy(v.label,"Front gate");strcpy(v.actions,"Front gate: applied");
+    return v;
+}
 static void test_ring(void)
 {
     assert(!access_history_ring_bytes(0) && !access_history_ring_bytes(33));
     access_history_ring_t *r=ring(32);
+    access_history_record_t v;
     for(uint64_t i=1;i<=40;i++){access_history_record_t v=record(i);assert(access_history_ring_append(r,&v));strcpy(v.label,"Changed later");}
     assert(r->count==32 && r->serial==40 && r->records[0].sequence==9);
     assert(!strcmp(r->records[31].label,"Credential 40"));
     assert(r->records[31].history_id==40 && !r->records[31].time_valid && !r->records[31].wall_time_ms);
     access_history_ring_clear(r,1);assert(r->count==16 && r->serial==40);
     for(size_t i=0;i<r->count;i++)assert(r->records[i].keypad==2);
-    access_history_record_t v=record(41);v.wall_time_ms=123;
+    v=manual_record(40);assert(access_history_ring_append(r,&v));
+    access_history_ring_clear(r,2);assert(r->count==1 && r->records[0].manual_test);
+    access_history_ring_clear(r,0);assert(!r->count);
+    v=record(41);v.wall_time_ms=123;
     assert(access_history_ring_append(r,&v));assert(!r->records[r->count-1].wall_time_ms);
     v=record(42);v.time_valid=true;v.wall_time_ms=1800000000000LL;
     assert(access_history_ring_append(r,&v));assert(r->records[r->count-1].time_valid);
@@ -34,7 +47,7 @@ static void test_ring(void)
     v=record(43);v.method=4;assert(!access_history_ring_append(r,&v));v.reference=0;assert(access_history_ring_append(r,&v));
     v=record(44);v.label[0]='\n';assert(!access_history_ring_append(r,&v));
     v=record(45);v.time_valid=true;assert(!access_history_ring_append(r,&v));
-    access_history_ring_clear(r,0);assert(!r->count && r->serial==43);
+    access_history_ring_clear(r,0);assert(!r->count && r->serial==44);
     assert(!access_history_ring_retention(r,64));free(r);
     r=ring(128);
     for(uint64_t i=1;i<=128;i++){v=record(i);assert(access_history_ring_append(r,&v));}
@@ -103,7 +116,7 @@ static void test_v1_compatibility(void)
     assert(access_history_record_encode(&r->records[0],current,sizeof(current)));
     memcpy(slot,current,20+208);slot[4]=1;slot[20+59]&=3;memset(slot+20+204,0,4);crc_write(slot,sizeof(slot));
     assert(access_history_record_decode(slot,sizeof(slot),&v) && !v.action_ids_known && v.action_count==4);
-    assert(access_history_record_encode(&v,current,sizeof(current)) && current[4]==2);
+    assert(access_history_record_encode(&v,current,sizeof(current)) && current[4]==3);
     assert(access_history_record_decode(current,ACCESS_HISTORY_RECORD_WIRE_SIZE,&v) && !v.action_ids_known);
     slot[20+204]=1;crc_write(slot,sizeof(slot));
     assert(!access_history_record_decode(slot,sizeof(slot),&v));
@@ -119,9 +132,57 @@ static void test_v1_compatibility(void)
     v=record(3);v.action_ids_known=false;assert(!access_history_ring_append(r,&v));
     v=record(3);v.action_outcomes[0]=7;assert(!access_history_ring_append(r,&v));
     v=record(3);v.action_outcomes[3]=1;assert(!access_history_ring_append(r,&v));
+    v=manual_record(3);assert(access_history_ring_append(r,&v));
+    assert(access_history_record_encode(&r->records[r->count-1],current,sizeof(current)) && current[4]==3);
+    assert(current[20+59]&8);
+    assert(access_history_record_decode(current,ACCESS_HISTORY_RECORD_WIRE_SIZE,&v) && v.manual_test && !v.keypad && !v.generation && !v.method && !v.reference);
+    v=manual_record(4);v.action_outcomes[0]=0;assert(!access_history_ring_append(r,&v));
+    v=manual_record(4);v.action_outcomes[0]=5;v.failed=false;assert(!access_history_ring_append(r,&v));
+    v=manual_record(4);v.action_ids_known=false;assert(!access_history_ring_append(r,&v));
+    v=manual_record(4);v.action_ids[0]=0;assert(!access_history_ring_append(r,&v));
+    v=manual_record(4);v.keypad=2;assert(!access_history_ring_append(r,&v));
+    v=manual_record(4);v.decision=2;assert(!access_history_ring_append(r,&v));
+    v=manual_record(4);v.decision=0;v.action_outcomes[0]=6;v.failed=true;assert(access_history_ring_append(r,&v));
+    assert(access_history_record_encode(&r->records[r->count-1],current,sizeof(current)));
+    current[20+59]|=0x10;crc_write(current,ACCESS_HISTORY_RECORD_WIRE_SIZE);assert(!access_history_record_decode(current,sizeof(current),&v));
+    v=manual_record(5);v.decision=0;v.action_outcomes[0]=0;v.failed=true;assert(access_history_ring_append(r,&v));
+    assert(access_history_record_encode(&r->records[r->count-1],current,sizeof(current)));
+    const bool blocked_decoded=access_history_record_decode(current,ACCESS_HISTORY_RECORD_WIRE_SIZE,&v);
+    assert(blocked_decoded && v.manual_test && v.decision==0 && v.failed && v.action_outcomes[0]==0);
+    v=manual_record(6);v.decision=0;v.action_outcomes[0]=0;v.failed=false;assert(!access_history_ring_append(r,&v));
+    free(decoded);free(r);
+}
+static void test_v2_compatibility_and_mixed_ring(void)
+{
+    access_history_ring_t *r=ring(32),*decoded=ring(32);uint8_t wire[ACCESS_HISTORY_RECORD_WIRE_SIZE];
+    access_history_record_t credential=record(1),manual=manual_record(2),out;
+    size_t n=0;
+    assert(access_history_ring_append(r,&credential) && access_history_ring_append(r,&manual));
+    uint8_t *bulk=malloc(24u+32u*224u);assert(bulk);
+    assert(access_history_encode(r,bulk,24u+32u*224u,&n));
+    assert(access_history_decode(bulk,n,decoded,32));
+    assert(decoded->records[0].manual_test==false && decoded->records[1].manual_test);
+    free(bulk);
+    // Re-tag the ordinary v3 slot as v2; old readers ignored the new origin bit.
+    assert(access_history_record_encode(&r->records[0],wire,sizeof(wire)));
+    wire[4]=2;wire[20+59]&=(uint8_t)~8u;crc_write(wire,sizeof(wire));
+    assert(access_history_record_decode(wire,sizeof(wire),&out) && !out.manual_test && out.keypad==credential.keypad);
+    wire[20+59]|=8;crc_write(wire,sizeof(wire));assert(!access_history_record_decode(wire,sizeof(wire),&out));
+    wire[20+59]&=(uint8_t)~8u;
+    wire[20+59]|=0x80;crc_write(wire,sizeof(wire));assert(!access_history_record_decode(wire,sizeof(wire),&out));
+    // v1 and v2 always decode without manual origin; the v1 reserved bit is invalid.
+    uint8_t legacy[ACCESS_HISTORY_RECORD_WIRE_V1_SIZE];
+    assert(access_history_record_encode(&r->records[0],wire,sizeof(wire)));
+    memcpy(legacy,wire,sizeof(legacy));legacy[4]=1;legacy[20+59]&=3;legacy[20+59]|=8;memset(legacy+20+204,0,4);crc_write(legacy,sizeof(legacy));
+    assert(!access_history_record_decode(legacy,sizeof(legacy),&out));
+    legacy[20+59]&=(uint8_t)~8u;crc_write(legacy,sizeof(legacy));
+    assert(access_history_record_decode(legacy,sizeof(legacy),&out) && !out.manual_test);
+    access_history_ring_clear(decoded,credential.keypad);
+    assert(decoded->count==1 && decoded->records[0].manual_test);
+    access_history_ring_clear(decoded,0);assert(decoded->count==0);
     free(decoded);free(r);
 }
 int main(void)
 {
-    test_ring();test_codec();test_v1_compatibility();puts("PASS history: bounded retention, immutable action IDs, v1 compatibility, scoped purge, time validity and corrupt/truncated codecs");return 0;
+    test_ring();test_codec();test_v1_compatibility();test_v2_compatibility_and_mixed_ring();puts("PASS history: bounded retention, immutable action IDs, v1/v2 compatibility, manual origin, scoped purge, time validity and corrupt/truncated codecs");return 0;
 }

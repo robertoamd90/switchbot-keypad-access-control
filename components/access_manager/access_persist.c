@@ -3,7 +3,7 @@
 #include "access_persist.h"
 #include <string.h>
 
-#define ACCESS_PERSIST_VERSION 1u
+#define ACCESS_PERSIST_VERSION 2u
 #define ACCESS_PERSIST_HEADER_SIZE 6u
 #define ACCESS_PERSIST_CRC_SIZE 4u
 
@@ -161,6 +161,7 @@ static void write_action(writer_t *w, const skac_action_t *action,
     write_u32(w, action->id);
     write_u8(w, (uint8_t)action->kind);
     write_u8(w, action->output_index);
+    write_u32(w, action->pulse_ms);
     write_bool(w, action->disabled);
     write_u16(w, action->mqtt_reference);
     write_string(w, info->name, sizeof(info->name));
@@ -205,8 +206,6 @@ bool access_persist_encode_stream(const access_settings_t *settings, access_pers
         write_pin(&w, output->gpio);
         write_bool(&w, output->active_low);
         write_bool(&w, output->disabled);
-        write_u8(&w, (uint8_t)output->mode);
-        write_u32(&w, output->pulse_ms);
         write_string(&w, output->name, sizeof(output->name));
     }
 
@@ -306,7 +305,7 @@ bool access_persist_decode_stream(size_t size, skac_target_t target, access_pers
     uint8_t magic[4];
     (void)read_bytes(&r, magic, sizeof(magic));
     const uint8_t version = read_u8(&r), encoded_target = read_u8(&r);
-    if (!r.ok || memcmp(magic, "SKAP", sizeof(magic)) || version != ACCESS_PERSIST_VERSION ||
+    if (!r.ok || memcmp(magic, "SKAP", sizeof(magic)) || (version != 1u && version != ACCESS_PERSIST_VERSION) ||
         encoded_target != (uint8_t)target ||
         (target != SKAC_TARGET_ESP32 && target != SKAC_TARGET_ESP32C3))
         return false;
@@ -330,16 +329,22 @@ bool access_persist_decode_stream(size_t size, skac_target_t target, access_pers
     if (!r.ok || settings->hardware.output_count > SKAC_MAX_OUTPUTS)
         return false;
     settings->core.policy.output_count = settings->hardware.output_count;
+    uint8_t legacy_modes[SKAC_MAX_OUTPUTS]={0};
+    uint32_t legacy_durations[SKAC_MAX_OUTPUTS]={0};
     for (size_t i = 0; i < settings->hardware.output_count; i++) {
         skac_output_t *output = &settings->hardware.outputs[i];
         if (!read_pin(&r, &output->gpio) || !read_bool(&r, &output->active_low) ||
             !read_bool(&r, &output->disabled))
             return false;
-        output->mode = (skac_output_mode_t)read_u8(&r);
-        output->pulse_ms = read_u32(&r);
+        if(version==1u) {
+            legacy_modes[i]=read_u8(&r);
+            legacy_durations[i]=read_u32(&r);
+            if((legacy_modes[i]!=1u && legacy_modes[i]!=2u) ||
+               (legacy_modes[i]==1u && (!legacy_durations[i] || legacy_durations[i]>SKAC_PULSE_MAX_MS)) ||
+               (legacy_modes[i]==2u && legacy_durations[i]))return false;
+        }
         if (!read_string(&r, output->name, sizeof(output->name)))
             return false;
-        settings->core.policy.output_modes[i] = output->mode;
     }
 
     settings->device_count = read_u8(&r);
@@ -362,8 +367,18 @@ bool access_persist_decode_stream(size_t size, skac_target_t target, access_pers
         action->id = read_u32(&r);
         action->kind = (skac_action_kind_t)read_u8(&r);
         action->output_index = read_u8(&r);
+        if(version==2u)action->pulse_ms=read_u32(&r);
         if (!read_bool(&r, &action->disabled))
             return false;
+        if(version==1u && action->kind!=SKAC_ACTION_MQTT) {
+            if(action->output_index>=settings->hardware.output_count)return false;
+            if(action->kind==SKAC_ACTION_PULSE) {
+                if(legacy_modes[action->output_index]!=1u)return false;
+                action->pulse_ms=legacy_durations[action->output_index];
+            } else if(action->kind==SKAC_ACTION_SET_ACTIVE || action->kind==SKAC_ACTION_SET_INACTIVE) {
+                if(legacy_modes[action->output_index]!=2u)return false;
+            } else return false;
+        }
         action->mqtt_reference = read_u16(&r);
         if (!read_string(&r, info->name, sizeof(info->name)) ||
             !read_string(&r, info->topic, sizeof(info->topic)) ||

@@ -26,6 +26,25 @@ esp_err_t access_manager_restore_stream(access_persist_read_fn read, void *conte
                                         uint32_t expected_revision, bool validate_only,
                                         const char **error);
 esp_err_t access_manager_edit(const cJSON *, const char **error);
+// Explicit administrator request. Only a saved ID + current revision is accepted;
+// no editor drafts or caller-supplied plan can reach the executor.
+esp_err_t access_manager_test_action(const cJSON *, cJSON **feedback, const char **error);
+
+typedef struct {
+    uint64_t boot_id;
+    uint64_t sampled_ms; // capture time, excluded from SSE change detection
+    uint32_t revision;
+    uint8_t count;
+    bool armed, fault, updating;
+    struct {
+        char name[SKAC_OUTPUT_NAME_SIZE];
+        int8_t gpio;
+        bool active_low, disabled, active, uncertain, driven;
+        uint64_t pulse_deadline_ms;
+    } outputs[SKAC_MAX_OUTPUTS];
+} access_output_snapshot_t;
+// Copies commanded executor state under its owner lock, never reads relay feedback.
+bool access_manager_output_snapshot(access_output_snapshot_t *);
 // Internal lifecycle operation, not an event injection or public policy command.
 esp_err_t access_manager_forget_keypad(const uint8_t mac[6]);
 

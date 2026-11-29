@@ -76,18 +76,27 @@ static bool role(writer_t *w,int pin,bool active_low)
 static bool board(writer_t *w,const access_settings_t *s)
 {
     if(!s->board.configured)return literal(w,"null");
-    return literal(w,"{\"schema\":2,\"target\":") &&
-        literal(w,s->hardware.target==SKAC_TARGET_ESP32?"\"esp32\"":"\"esp32c3\"") &&
-        literal(w,",\"name\":") && string(w,s->board.name,sizeof(s->board.name)) &&
-        literal(w,",\"gpio\":") && gpio_array(w,s->board.gpio) &&
-        literal(w,",\"reserved_gpio\":") && gpio_array(w,s->board.reserved_gpio) &&
-        literal(w,",\"led\":") && role(w,s->hardware.led_gpio,s->hardware.led_active_low) &&
-        literal(w,",\"button\":") && role(w,s->hardware.button_gpio,s->hardware.button_active_low) && literal(w,"}");
+    if(!literal(w,"{\"schema\":3,\"target\":") ||
+        !literal(w,s->hardware.target==SKAC_TARGET_ESP32?"\"esp32\"":"\"esp32c3\"") ||
+        !literal(w,",\"name\":") || !string(w,s->board.name,sizeof(s->board.name)) ||
+        !literal(w,",\"gpio\":") || !gpio_array(w,s->board.gpio) ||
+        !literal(w,",\"reserved_gpio\":") || !gpio_array(w,s->board.reserved_gpio) ||
+        !literal(w,",\"led\":") || !role(w,s->hardware.led_gpio,s->hardware.led_active_low) ||
+        !literal(w,",\"button\":") || !role(w,s->hardware.button_gpio,s->hardware.button_active_low) ||
+        !literal(w,",\"outputs\":["))return false;
+    for(size_t i=0;i<s->hardware.output_count;i++) {
+        const skac_output_t *v=&s->hardware.outputs[i];
+        if((i && !literal(w,",")) || !literal(w,"{\"name\":") || !string(w,v->name,sizeof(v->name)) ||
+           !literal(w,",\"gpio\":") || !signed_number(w,v->gpio) ||
+           !literal(w,",\"active_low\":") || !boolean(w,v->active_low) ||
+           !literal(w,",\"enabled\":") || !boolean(w,!v->disabled) || !literal(w,"}"))return false;
+    }
+    return literal(w,"]}");
 }
 static const char *kind_text(skac_action_kind_t kind)
 {
     return kind==SKAC_ACTION_PULSE?"pulse":kind==SKAC_ACTION_SET_ACTIVE?"on":
-        kind==SKAC_ACTION_SET_INACTIVE?"off":"mqtt";
+        kind==SKAC_ACTION_SET_INACTIVE?"off":kind==SKAC_ACTION_TOGGLE?"toggle":"mqtt";
 }
 static const char *method_text(skac_method_t method)
 {
@@ -101,7 +110,7 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
        s->core.policy.rule_count>SKAC_MAX_RULES)return false;
     for(size_t i=0;i<s->core.policy.rule_count;i++)if(s->core.policy.rules[i].action_count>SKAC_RULE_ACTIONS)return false;
     writer_t w={callback,context};
-    if(!literal(&w,"{\"schema\":2,\"target\":") ||
+    if(!literal(&w,"{\"schema\":3,\"target\":") ||
        !literal(&w,s->hardware.target==SKAC_TARGET_ESP32?"\"esp32\"":"\"esp32c3\"") ||
        !literal(&w,",\"revision\":") || !number(&w,s->revision) ||
        !literal(&w,",\"hardware_generation\":") || !number(&w,s->hardware.generation) ||
@@ -113,17 +122,6 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
            !literal(&w,",\"generation\":") || !number(&w,d->generation) ||
            !literal(&w,",\"lock_name\":") || !string(&w,d->lock_name,sizeof(d->lock_name)) || !literal(&w,"}"))return false;
     }
-    if(!literal(&w,"],\"outputs\":["))return false;
-    for(size_t i=0;i<s->hardware.output_count;i++){
-        const skac_output_t *v=&s->hardware.outputs[i];
-        if((i && !literal(&w,",")) || !literal(&w,"{\"index\":") || !number(&w,i) ||
-           !literal(&w,",\"name\":") || !string(&w,v->name,sizeof(v->name)) ||
-           !literal(&w,",\"gpio\":") || !signed_number(&w,v->gpio) ||
-           !literal(&w,",\"active_low\":") || !boolean(&w,v->active_low) ||
-           !literal(&w,",\"enabled\":") || !boolean(&w,!v->disabled) ||
-           !literal(&w,",\"mode\":") || !literal(&w,v->mode==SKAC_OUTPUT_PULSE?"\"pulse\"":"\"state\"") ||
-           !literal(&w,",\"pulse_ms\":") || !number(&w,v->pulse_ms) || !literal(&w,"}"))return false;
-    }
     if(!literal(&w,"],\"actions\":["))return false;
     for(size_t i=0;i<s->core.policy.action_count;i++){
         const skac_action_t *v=&s->core.policy.actions[i];const access_action_info_t *info=&s->actions[i];
@@ -132,7 +130,10 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
            !literal(&w,",\"name\":") || !string(&w,info->name,sizeof(info->name)) ||
            !literal(&w,",\"enabled\":") || !boolean(&w,!v->disabled) ||
            !literal(&w,",\"kind\":") || !string(&w,kind,strlen(kind)+1) ||
-           !literal(&w,",\"output\":") || !number(&w,v->output_index) ||
+           (v->kind!=SKAC_ACTION_MQTT &&
+            (!literal(&w,",\"output\":") || v->output_index>=s->hardware.output_count ||
+             !string(&w,s->hardware.outputs[v->output_index].name,sizeof(s->hardware.outputs[v->output_index].name)))) ||
+           (v->kind==SKAC_ACTION_PULSE && (!literal(&w,",\"pulse_ms\":") || !number(&w,v->pulse_ms))) ||
            !literal(&w,",\"topic\":") || !string(&w,info->topic,sizeof(info->topic)) ||
            !literal(&w,",\"payload\":") || !string(&w,info->payload,sizeof(info->payload)) || !literal(&w,"}"))return false;
     }

@@ -45,6 +45,14 @@ skac_result_t skac_executor_init(skac_executor_t *executor, uint64_t boot_id);
 skac_result_t skac_executor_configure(skac_executor_t *executor,
     const skac_config_t *config, const skac_hardware_policy_t *hardware,
     uint64_t policy_revision, const skac_action_providers_t *providers);
+// Apply a validated snapshot while retaining states and pulse deadlines for
+// outputs whose name (or renamed GPIO), GPIO, polarity, and enabled state match.
+// Changed/removed outputs are made inactive with the old provider/map before
+// switching to the new map; changed/new outputs are initialized inactive after.
+// Event high-water marks are never reset. A healthy armed executor stays armed.
+skac_result_t skac_executor_reconfigure(skac_executor_t *executor,
+    const skac_config_t *config, const skac_hardware_policy_t *hardware,
+    uint64_t policy_revision, const skac_action_providers_t *providers);
 skac_result_t skac_executor_arm(skac_executor_t *executor);
 skac_result_t skac_executor_disarm(skac_executor_t *executor);
 // Explicit fault acknowledgment is permitted only after safe inactive recovery;

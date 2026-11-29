@@ -75,11 +75,10 @@ static size_t longest_valid_prefix(const char *text,size_t limit){
 }
 static void check_one(const char *name,size_t capacity){
  assert(skac_label_valid(name,ACCESS_LABEL_SIZE));
- const size_t label_size=longest_valid_prefix(name,sizeof(app.settings.hardware.outputs[0].name)-1u);
- memcpy(app.settings.hardware.outputs[0].name,name,label_size);app.settings.hardware.outputs[0].name[label_size]=0;
- assert(skac_label_valid(app.settings.hardware.outputs[0].name,sizeof(app.settings.hardware.outputs[0].name)));
+ app.settings.core.policy.action_count=1;app.settings.core.policy.actions[0].id=1;
+ strcpy(app.settings.actions[0].name,name);
  skac_action_t action={.id=1,.kind=SKAC_ACTION_SET_ACTIVE,.output_index=0};
- char full[128];snprintf(full,sizeof(full),"%s [set active]",app.settings.hardware.outputs[0].name);
+ char full[128];snprintf(full,sizeof(full),"%s [ON]",app.settings.actions[0].name);
  char output[96];size_t used=0;memset(output,0xa5,sizeof(output));
  history_action_append(output,capacity,&used,&action);
  size_t expected=longest_valid_prefix(full,capacity-1);
@@ -89,13 +88,15 @@ static void check_one(const char *name,size_t capacity){
 static void test_multi_action_utf8(void){
  const char *first="Gate";
  const char *second="Étage🔐門禁訪客访问";
- app.settings.hardware.output_count=2;
+ app.settings.hardware.output_count=2;app.settings.core.policy.action_count=2;
+ app.settings.core.policy.actions[0].id=1;app.settings.core.policy.actions[1].id=2;
+ strcpy(app.settings.actions[0].name,first);strcpy(app.settings.actions[1].name,second);
  assert(strlen(first)<sizeof(app.settings.hardware.outputs[0].name));
  assert(strlen(second)<sizeof(app.settings.hardware.outputs[1].name));
  strcpy(app.settings.hardware.outputs[0].name,first);strcpy(app.settings.hardware.outputs[1].name,second);
  skac_action_t a={.id=1,.kind=SKAC_ACTION_SET_ACTIVE,.output_index=0};
  skac_action_t b={.id=2,.kind=SKAC_ACTION_SET_ACTIVE,.output_index=1};
- char full[160];snprintf(full,sizeof(full),"%s [set active], %s [set active]",first,second);
+ char full[160];snprintf(full,sizeof(full),"%s [ON], %s [ON]",first,second);
  for(size_t capacity=1;capacity<=96;capacity++){
   char output[96];size_t used=0;memset(output,0xa5,sizeof(output));
   history_action_append(output,capacity,&used,&a);history_action_append(output,capacity,&used,&b);

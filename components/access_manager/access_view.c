@@ -8,6 +8,46 @@
 #include <stdio.h>
 #include <string.h>
 static bool emit(access_json_callback_t write,void *ctx,const char *s){return write(s,strlen(s),ctx);}
+cJSON *access_output_array_json(const access_output_snapshot_t *state,uint64_t now)
+{
+    if(!state || state->count>SKAC_MAX_OUTPUTS)return NULL;
+    cJSON *array=cJSON_CreateArray();
+    if(!array)return NULL;
+    for(size_t i=0;i<state->count;i++){
+        cJSON *row=cJSON_CreateObject();
+        if(!row || !cJSON_AddItemToArray(array,row)){cJSON_Delete(row);goto failed;}
+        const uint64_t deadline=state->outputs[i].pulse_deadline_ms;
+        const bool known=state->outputs[i].driven && !state->outputs[i].uncertain;
+        if(!cJSON_AddStringToObject(row,"name",state->outputs[i].name) ||
+           !cJSON_AddNumberToObject(row,"gpio",state->outputs[i].gpio) ||
+           !cJSON_AddBoolToObject(row,"active_low",state->outputs[i].active_low) ||
+           !cJSON_AddBoolToObject(row,"enabled",!state->outputs[i].disabled) ||
+           !cJSON_AddBoolToObject(row,"logical_on",state->outputs[i].active) ||
+           !cJSON_AddBoolToObject(row,"command_known",known) ||
+           !(known?cJSON_AddBoolToObject(row,"commanded_high",state->outputs[i].active!=state->outputs[i].active_low):cJSON_AddNullToObject(row,"commanded_high")) ||
+           !cJSON_AddBoolToObject(row,"fault",state->fault || state->outputs[i].uncertain) ||
+           !cJSON_AddBoolToObject(row,"pulse_active",deadline!=0) ||
+           !cJSON_AddNumberToObject(row,"pulse_remaining_ms",(double)(deadline>now?deadline-now:0)))goto failed;
+    }
+    return array;
+failed:
+    cJSON_Delete(array);return NULL;
+}
+cJSON *access_output_snapshot_json(const access_output_snapshot_t *state,uint64_t now)
+{
+    if(!state)return NULL;
+    cJSON *root=cJSON_CreateObject(),*outputs=access_output_array_json(state,now);
+    if(!root || !outputs){cJSON_Delete(root);cJSON_Delete(outputs);return NULL;}
+    if(!cJSON_AddItemToObject(root,"outputs",outputs)){cJSON_Delete(outputs);cJSON_Delete(root);return NULL;}
+    char boot[17];snprintf(boot,sizeof(boot),"%016llx",(unsigned long long)state->boot_id);
+    if(!cJSON_AddStringToObject(root,"boot_id",boot) ||
+       !cJSON_AddNumberToObject(root,"revision",state->revision) ||
+       !cJSON_AddNumberToObject(root,"uptime_ms",(double)now) ||
+       !cJSON_AddBoolToObject(root,"armed",state->armed) ||
+       !cJSON_AddBoolToObject(root,"fault",state->fault) ||
+       !cJSON_AddBoolToObject(root,"updating",state->updating)){cJSON_Delete(root);return NULL;}
+    return root;
+}
 bool access_view_write(access_json_callback_t write,void *ctx,bool config_only)
 {
     access_settings_t *snapshot=malloc(sizeof(*snapshot));
@@ -27,7 +67,8 @@ bool access_view_write(access_json_callback_t write,void *ctx,bool config_only)
         }
         if(ok)ok=emit(write,ctx,"],\"status\":");
         cJSON *status=ok?access_manager_status_export():NULL;
-        if(status&&(!cJSON_AddNumberToObject(status,"uptime_ms",(double)(esp_timer_get_time()/1000))||!cJSON_AddStringToObject(status,"mqtt_status",mqtt_status_str(mqtt_get_status())))){cJSON_Delete(status);status=NULL;}
+        if(status && ((!cJSON_HasObjectItem(status,"uptime_ms") && !cJSON_AddNumberToObject(status,"uptime_ms",(double)(esp_timer_get_time()/1000))) ||
+                      (!cJSON_HasObjectItem(status,"mqtt_status") && !cJSON_AddStringToObject(status,"mqtt_status",mqtt_status_str(mqtt_get_status()))))){cJSON_Delete(status);status=NULL;}
         char *body=status?cJSON_PrintUnformatted(status):NULL;
         if(ok)ok=body&&emit(write,ctx,body);
         cJSON_Delete(status);cJSON_free(body);

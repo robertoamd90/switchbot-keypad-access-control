@@ -1,29 +1,10 @@
 {
-  "schema": 2,
+  "schema": 3,
   "target": "esp32c3",
   "name": "ESP32-C3 SuperMini",
-  "gpio": [
-    0,
-    1,
-    2,
-    3,
-    4,
-    5,
-    6,
-    7,
-    8,
-    9,
-    10,
-    20,
-    21
-  ],
+  "gpio": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 21],
   "reserved_gpio": [],
-  "led": {
-    "gpio": 8,
-    "active_low": true
-  },
-  "button": {
-    "gpio": 9,
-    "active_low": true
-  }
+  "led": {"gpio": 8, "active_low": true},
+  "button": {"gpio": 9, "active_low": true},
+  "outputs": []
 }

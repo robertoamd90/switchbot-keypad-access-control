@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. ADR-031 supersedes earlier hardware-role setup and static GPIO exclusion policy. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control its applicability. Existing tests do not prove product completion.
+Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. ADR-032 is the current physical/action authority, superseding conflicting output ownership in ADR-028/031 while retaining ADR-031 GPIO capability and active-ownership checks. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control applicability. Existing tests do not prove product completion.
 
 ## ADR-001 — Native local appliance
 
@@ -114,7 +114,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 
 ## ADR-012 — Version-bound local execution and fault-latched recovery
 
-- **Status:** Implemented generic executor with synthetic providers; native/runtime integration pending.
+- **Status:** Historical executor semantics; ADR-032 supersedes its output modes, pulse non-extension and same-output rejection details. Fault and bounded execution principles remain.
 - **Context:** Physical effects must not depend on optional networking; pulse retriggers, stale plans and ambiguous driver failures need deterministic semantics. Per-rule cross-provider completion order is not meaningful with asynchronous MQTT.
 - **Alternatives:** Synchronous mixed provider calls; one sleeping task per pulse; bounded single-owner GPIO-first execution with independent enqueue phase.
 - **Decision:** Prevalidate a whole plan against boot/sequence/policy/hardware/modes before effects; execute GPIO in plan-relative order, then MQTT enqueues in plan-relative order. Ignore active pulse retriggers; drive expiry by monotonic ticks. On GPIO error disarm, latch uncertainty/fault, skip remaining GPIO and attempt inactive shutdown. Recovery ticks never auto-clear/re-arm. Require advancing policy revision and canonical hardware-generation consistency for reconfiguration.
@@ -285,7 +285,7 @@ Resource/storage/history assumptions below are superseded by ADR-029; native ass
 
 The board-versus-action separation remains accepted. Its restriction to exposure/reservations only is superseded by ADR-031, which adds optional LED/button roles to this same template and replaces the static GPIO exclusion policy.
 
-- **Status:** Accepted maintainer correction; supersedes the relay-only template portions of ADR-025/027. Unlink and text-editing decisions remain.
+- **Status:** Historical board/output separation; ADR-032 supersedes its restriction of templates to exposure/reservations and its separate output editor. Unlink/text editing, named action references and per-SoC builds remain.
 - **Context:** Builds were correctly per SoC/layout, but the facade treated chosen relay pins as proof of board exposure and called relay configuration a hardware template. This omitted the runtime board layer.
 - **Alternatives:** Compiled board profiles (rejected), implicit exposure from relay pin requests (incorrect), or runtime board data separate from logical outputs/actions.
 - **Decision:** Schema-2 board JSON contains name, target, exposed `gpio` and `reserved_gpio` only. Hardware owns the board and output wiring; Actions references named logical outputs. Firmware uses the board/chip capability intersection, validates pins on the backend, and rejects templates with output/action/timing fields. No per-board build flag or source branch.
@@ -324,9 +324,19 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 
 ## ADR-031 — Template-owned board roles and actual GPIO ownership
 
-- **Status:** Accepted maintainer correction, 2026-11-29, after checkpoint `3b99012`; implementation/evidence are tracked separately. Deliver this correction as a reviewable increment before unrelated feature work, then continue the accepted roadmap under existing authorization; no new approval or mandatory stop is introduced.
+- **Status:** Historical role/capability correction. ADR-032 supersedes its schema-2 role-only template and separate physical-output ownership. Its SDK capability, actual memory and active peripheral/console ownership rules remain current.
 - **Context:** Separate role controls fragmented board setup, while a second hardcoded GPIO exclusion list contradicted template authority and prevented legitimate SuperMini pins/roles from being used.
 - **Decision:** Editable schema-2 board JSON owns exposed `gpio`, `reserved_gpio` and optional `led:{gpio,active_low}` / `button:{gpio,active_low}`. Null/omission means unassigned. Remove the separate role editor and live `op:peripherals`. Keep logical outputs/actions separate, preserve compatible stored settings explicitly and never auto-enable a catalog template/new roles on an existing controller.
 - **Validation boundary:** The SDK checks real input/output capability, actual flash/PSRAM use and active driver/console ownership (including `esp_gpio_is_reserved`), plus assignment conflicts. No second board blacklist or blanket strap/pad-JTAG/UART ban. Unavailable declared selector pins show reasons. Physical wiring and boot levels remain the maintainer's declared/validated board constraints.
 - **C3 console/template:** Use native USB console for the C3 target, protecting GPIO18/19 and freeing UART20/21 when otherwise unowned. The supplied SuperMini template exposes GPIO0–10/20/21, has no extra board reservations and assigns LED8/button9 active-low: eleven expected relay choices. ROM/older bootloader pad activity remains an electrical limitation; no board binary or automatic bootloader rewrite follows.
 - **Evidence and limits:** This records the correction, not new test/build/hardware results. Historical static-policy/separate-UI evidence remains superseded. Focused validation, both builds and any separately authorized device update must be recorded in IMPLEMENTATION_STATUS.md; the documentation edit performs none of those operations.
+
+## ADR-032 — Template-owned outputs and ordered action semantics
+
+- **Status:** Current maintainer correction. Implementation evidence and limitations are recorded separately in IMPLEMENTATION_STATUS.md.
+- **Context:** Separate hardware output forms duplicated board configuration, output-level pulse modes conflicted with action behavior, and unrelated edits could reset live output state.
+- **Decision:** Editable schema-3 board JSON is the sole physical authority: board name/target, exposed and reserved GPIO, optional LED/button roles, and named outputs `{name,gpio,active_low,enabled}`. Hardware is template editing plus read-only live commanded status; no parallel output/role form or `delete_output` operation exists. Actions refer to named outputs and own ON/OFF/TOGGLE/PULSE (per-action duration 1–60000 ms) or MQTT behavior. Ordered commands may target one output. PULSE sets ON and restarts the deadline; ON/OFF/TOGGLE cancel an older deadline even when the level is unchanged. The last command wins.
+- **Reconfiguration:** Validate before effects. Match outputs by exact name first, then unmatched rename by unchanged GPIO. Preserve state/deadline only when matched GPIO, polarity and enabled status are unchanged. Drive changed/removed enabled outputs inactive through the old map before switching; initialize changed/new enabled outputs inactive through the new map. Preserve unaffected output states/deadlines and event high-water marks. Provider failure latches fault/disarms and attempts conservative inactive recovery with the currently valid map.
+- **Manual Test/status:** `POST /api/actions/test` accepts a saved action ID, current configuration revision and explicit confirmation, then uses the normal executor guards. Draft actions are never run; history origin is `manual_test`. HTTP/SSE status samples executor state, including application boot ID/sample uptime, commanded HIGH/LOW, pulse remaining, disabled and fault state. It is not physical relay feedback. Development and automated tests never actuate real access hardware.
+- **Migration:** Legacy profile JSON schemas 1/2 and SKAP v1 output definitions migrate to the board template; old pulse durations move to corresponding actions. New backups use SKAP v2, hardware configuration uses SKCF v2, and history writes SKAH v3 while reading v1/v2. Preserve compatible assignments and pairing; never guess relay pins or auto-enable a template on an existing controller. The generic SuperMini template has `outputs:[]`.
+- **Validation boundary:** ADR-031's SDK GPIO capability, real flash/PSRAM and active peripheral/console ownership checks remain. No second board blacklist or blanket strap/JTAG/UART exclusions. This record adds no test, build or hardware evidence.

@@ -23,7 +23,7 @@ static bool write_gpio(void *context, uint8_t output, bool active)
 static bool enqueue(void *context, uint16_t reference, skac_event_id_t event, uint64_t revision)
 {
     fake_t *f=context;
-    assert(reference==4 && event.boot==99 && revision==1 && f->order_count<64);
+    assert(reference==4 && event.boot==99 && revision && f->order_count<64);
     f->order[f->order_count++]=200;
     ++f->mqtt_calls;
     return f->mqtt_available;
@@ -33,8 +33,8 @@ static skac_config_t config(void)
     skac_config_t c;
     skac_config_defaults(SKAC_TARGET_ESP32,&c);
     c.generation=5; c.output_count=2;
-    c.outputs[0]=(skac_output_t){.gpio=18,.mode=SKAC_OUTPUT_PULSE,.pulse_ms=250};
-    c.outputs[1]=(skac_output_t){.gpio=19,.mode=SKAC_OUTPUT_STATE};
+    c.outputs[0]=(skac_output_t){.gpio=18};
+    c.outputs[1]=(skac_output_t){.gpio=19};
     strcpy(c.outputs[0].name,"Pulse"); strcpy(c.outputs[1].name,"State");
     return c;
 }
@@ -50,7 +50,7 @@ static skac_action_plan_t plan(uint64_t sequence)
     p.actions[0]=(skac_planned_action_t){.rule_id=1,
         .action={.id=20,.kind=SKAC_ACTION_MQTT,.mqtt_reference=4}};
     p.actions[1]=(skac_planned_action_t){.rule_id=1,
-        .action={.id=10,.kind=SKAC_ACTION_PULSE,.output_index=0}};
+        .action={.id=10,.kind=SKAC_ACTION_PULSE,.output_index=0,.pulse_ms=250}};
     p.actions[2]=(skac_planned_action_t){.rule_id=2,
         .action={.id=30,.kind=SKAC_ACTION_SET_ACTIVE,.output_index=1}};
     return p;
@@ -79,19 +79,20 @@ static void test_pulses_and_offline(void)
     assert(f.writes==writes && report.count==0); // no duplicate actuation
     p=plan(2); f.mqtt_available=true;
     assert(skac_executor_submit(&x,&p,200,&report)==SKAC_OK);
-    assert(report.outcomes[1]==SKAC_ACTION_PULSE_IGNORED && x.outputs[0].pulse_deadline_ms==350);
+    assert(report.outcomes[1]==SKAC_ACTION_APPLIED && x.outputs[0].pulse_deadline_ms==450);
     assert(report.outcomes[0]==SKAC_ACTION_MQTT_QUEUED && f.writes==writes);
     assert(skac_executor_tick(&x,349)==SKAC_OK && f.levels[0]);
-    assert(skac_executor_tick(&x,350)==SKAC_OK && !f.levels[0] && f.levels[1]);
-    assert(skac_executor_tick(&x,349)==SKAC_INVALID);
+    assert(skac_executor_tick(&x,350)==SKAC_OK && f.levels[0] && f.levels[1]);
+    assert(skac_executor_tick(&x,450)==SKAC_OK && !f.levels[0] && f.levels[1]);
+    assert(skac_executor_tick(&x,449)==SKAC_INVALID);
     p=plan(3);
-    assert(skac_executor_submit(&x,&p,351,&report)==SKAC_OK && x.outputs[0].pulse_deadline_ms==601);
+    assert(skac_executor_submit(&x,&p,451,&report)==SKAC_OK && x.outputs[0].pulse_deadline_ms==701);
     assert(skac_executor_disarm(&x)==SKAC_OK && !f.levels[0] && !f.levels[1]);
     p=plan(4); writes=f.writes;
-    assert(skac_executor_submit(&x,&p,400,&report)==SKAC_CONFLICT && f.writes==writes);
+    assert(skac_executor_submit(&x,&p,452,&report)==SKAC_CONFLICT && f.writes==writes);
     assert(skac_executor_arm(&x)==SKAC_OK);
     p=plan(3);
-    assert(skac_executor_submit(&x,&p,400,&report)==SKAC_CONFLICT); // disarm does not reset sequence
+    assert(skac_executor_submit(&x,&p,453,&report)==SKAC_CONFLICT); // disarm does not reset sequence
 }
 static void test_admission(void)
 {
@@ -109,8 +110,8 @@ static void test_admission(void)
     assert(skac_executor_submit(&x,&p,100,&report)==SKAC_INVALID);
     p=plan(1); p.count=129;
     assert(skac_executor_submit(&x,&p,100,&report)==SKAC_INVALID);
-    p=plan(1); p.actions[2].action=p.actions[1].action;
-    assert(skac_executor_submit(&x,&p,100,&report)==SKAC_CONFLICT);
+    p=plan(1); p.actions[1].action.pulse_ms=0;
+    assert(skac_executor_submit(&x,&p,100,&report)==SKAC_INVALID);
     p=plan(1);
     assert(skac_executor_submit(&x,&p,UINT64_MAX-100,&report)==SKAC_CAPACITY);
     assert(f.writes==2 && f.mqtt_calls==0 && x.last_sequence==0);
@@ -125,10 +126,10 @@ static void test_admission(void)
     assert(x.policy_revision==1); // bad reconfiguration didn't mutate accepted map
     h=hardware();
     assert(skac_executor_configure(&x,&c,&h,1,&providers)==SKAC_CONFLICT);
-    c.outputs[0].pulse_ms=300; // same generation cannot hide hardware changes
+    strcpy(c.outputs[0].name,"Renamed"); // same generation cannot hide hardware changes
     assert(skac_executor_configure(&x,&c,&h,2,&providers)==SKAC_CONFLICT && f.writes==2);
     c.generation=6;
-    assert(skac_executor_configure(&x,&c,&h,2,&providers)==SKAC_OK && f.writes==4);
+    assert(skac_executor_configure(&x,&c,&h,2,&providers)==SKAC_OK && f.writes==2);
     assert(x.policy_revision==2 && x.config.generation==6);
 }
 static void test_driver_faults(void)
@@ -200,6 +201,99 @@ static void test_disabled_outputs(void)
     assert(skac_executor_tick(&x,101)==SKAC_OK && f.writes==1 && !f.levels[0]);
     assert(skac_executor_disarm(&x)==SKAC_OK && f.writes==1 && !f.levels[0]);
 }
+static skac_action_plan_t one_action(uint64_t sequence, skac_action_kind_t kind, uint32_t duration)
+{
+    skac_action_plan_t p={.event_id={.boot=99,.sequence=sequence},.policy_revision=1,
+        .hardware_generation=5,.decision=SKAC_DECISION_ALLOW,.count=1};
+    p.actions[0]=(skac_planned_action_t){.rule_id=1,
+        .action={.id=(uint32_t)sequence,.kind=kind,.output_index=0,.pulse_ms=duration}};
+    return p;
+}
+static void test_last_command_wins(void)
+{
+    skac_executor_t x; fake_t f; setup(&x,&f); skac_execution_report_t report;
+    skac_action_plan_t p=one_action(1,SKAC_ACTION_PULSE,250);
+    assert(skac_executor_submit(&x,&p,100,&report)==SKAC_OK && x.outputs[0].pulse_deadline_ms==350);
+    p=one_action(2,SKAC_ACTION_PULSE,1000);
+    assert(skac_executor_submit(&x,&p,125,&report)==SKAC_OK && x.outputs[0].pulse_deadline_ms==1125);
+    p=one_action(3,SKAC_ACTION_SET_ACTIVE,0);
+    assert(skac_executor_submit(&x,&p,150,&report)==SKAC_OK && f.levels[0] && !x.outputs[0].pulse_deadline_ms);
+    assert(skac_executor_tick(&x,400)==SKAC_OK && f.levels[0]); // ON canceled the old timer
+    p=one_action(4,SKAC_ACTION_TOGGLE,0);
+    assert(skac_executor_submit(&x,&p,401,&report)==SKAC_OK && !f.levels[0]);
+    p=one_action(5,SKAC_ACTION_TOGGLE,0);
+    assert(skac_executor_submit(&x,&p,402,&report)==SKAC_OK && f.levels[0]);
+    p=one_action(6,SKAC_ACTION_PULSE,50);
+    assert(skac_executor_submit(&x,&p,403,&report)==SKAC_OK && x.outputs[0].pulse_deadline_ms==453);
+    p=one_action(7,SKAC_ACTION_TOGGLE,0);
+    assert(skac_executor_submit(&x,&p,453,&report)==SKAC_OK && f.levels[0] && !x.outputs[0].pulse_deadline_ms);
+    p=one_action(8,SKAC_ACTION_SET_INACTIVE,0);
+    assert(skac_executor_submit(&x,&p,454,&report)==SKAC_OK && !f.levels[0]);
+    // Ordered commands on one output are both applied; the later OFF wins.
+    p=one_action(9,SKAC_ACTION_PULSE,20); p.count=2;
+    p.actions[1]=(skac_planned_action_t){.rule_id=2,
+        .action={.id=9,.kind=SKAC_ACTION_SET_INACTIVE,.output_index=0}};
+    assert(skac_executor_submit(&x,&p,455,&report)==SKAC_OK && !f.levels[0]);
+}
+static void test_reconfigure_preserves_runtime(void)
+{
+    skac_executor_t x; fake_t f; setup(&x,&f); skac_execution_report_t report;
+    skac_action_plan_t p=plan(1);
+    assert(skac_executor_submit(&x,&p,100,&report)==SKAC_OK);
+    const unsigned before=f.writes;
+    skac_config_t c=config();
+    c.generation=6;
+    skac_output_t swap=c.outputs[0]; c.outputs[0]=c.outputs[1]; c.outputs[1]=swap;
+    skac_hardware_policy_t h=hardware();
+    skac_action_providers_t providers={.context=&f,.write_output=write_gpio,.enqueue_mqtt=enqueue};
+    assert(skac_executor_reconfigure(&x,&c,&h,2,&providers)==SKAC_OK);
+    assert(f.writes==before && x.armed && x.last_sequence==1);
+    assert(x.outputs[0].active && x.outputs[0].pulse_deadline_ms==0); // State moved by name
+    assert(x.outputs[1].active && x.outputs[1].pulse_deadline_ms==350); // Pulse moved by name
+    strcpy(c.outputs[1].name,"Renamed pulse"); c.generation=7;
+    assert(skac_executor_reconfigure(&x,&c,&h,3,&providers)==SKAC_OK);
+    assert(f.writes==before && x.outputs[1].pulse_deadline_ms==350); // rename matched by GPIO
+    c.outputs[0].active_low=true; c.generation=8;
+    assert(skac_executor_reconfigure(&x,&c,&h,4,&providers)==SKAC_OK);
+    assert(f.writes==before+2 && !x.outputs[0].active && x.outputs[1].active &&
+           x.outputs[1].pulse_deadline_ms==350 && x.armed);
+    c.outputs[1].disabled=true; c.generation=9;
+    assert(skac_executor_reconfigure(&x,&c,&h,5,&providers)==SKAC_OK);
+    assert(f.writes==before+3 && !x.outputs[1].active && !x.outputs[1].pulse_deadline_ms &&
+           x.outputs[0].uncertain==false && x.armed);
+    // Invalid same-generation mutation is rejected without side effects.
+    const unsigned unchanged=f.writes; strcpy(c.outputs[0].name,"invalid");
+    assert(skac_executor_reconfigure(&x,&c,&h,6,&providers)==SKAC_CONFLICT);
+    assert(f.writes==unchanged && x.policy_revision==5);
+}
+static void test_reconfigure_provider_failures(void)
+{
+    skac_hardware_policy_t h=hardware();
+    skac_action_providers_t providers;
+    skac_execution_report_t report;
+    skac_config_t c;
+    skac_action_plan_t p;
+    skac_executor_t x; fake_t f;
+
+    setup(&x,&f); p=plan(1);
+    assert(skac_executor_submit(&x,&p,100,&report)==SKAC_OK);
+    c=config(); c.outputs[0].active_low=true; c.generation=6;
+    providers=(skac_action_providers_t){.context=&f,.write_output=write_gpio,.enqueue_mqtt=enqueue};
+    f.fail_at=f.writes+1; // old-map safe-off fails; retained output is still shut down
+    assert(skac_executor_reconfigure(&x,&c,&h,2,&providers)==SKAC_PROVIDER_ERROR);
+    assert(x.fault && !x.armed && x.config.generation==5 && x.policy_revision==1 &&
+           !f.levels[0] && !f.levels[1]);
+    const unsigned fault_writes=f.writes;f.fail_at=0;
+    assert(skac_executor_reconfigure(&x,&c,&h,2,&providers)==SKAC_CONFLICT && f.writes==fault_writes);
+
+    setup(&x,&f); p=plan(1);
+    assert(skac_executor_submit(&x,&p,100,&report)==SKAC_OK);
+    c=config(); c.outputs[0].active_low=true; c.generation=6;
+    f.fail_at=f.writes+2; // old-map safe-off passes; new-map initialization fails
+    assert(skac_executor_reconfigure(&x,&c,&h,2,&providers)==SKAC_PROVIDER_ERROR);
+    assert(x.fault && !x.armed && x.config.generation==6 && x.policy_revision==2 &&
+           !f.levels[0] && !f.levels[1]);
+}
 static void test_failed_initialization(void)
 {
     skac_executor_t x; fake_t f={.fail_at=1};
@@ -207,14 +301,16 @@ static void test_failed_initialization(void)
     skac_config_t c=config(); skac_hardware_policy_t h=hardware();
     skac_action_providers_t providers={.context=&f,.write_output=write_gpio};
     assert(skac_executor_configure(&x,&c,&h,1,&providers)==SKAC_PROVIDER_ERROR);
-    assert(x.fault && x.outputs[0].uncertain && !x.armed);
+    assert(x.fault && !x.outputs[0].uncertain && !x.armed);
     assert(skac_executor_arm(&x)==SKAC_CONFLICT);
     assert(skac_executor_tick(&x,1)==SKAC_PROVIDER_ERROR && !x.outputs[0].uncertain);
     assert(skac_executor_clear_fault(&x)==SKAC_OK && skac_executor_arm(&x)==SKAC_OK);
 }
 int main(void)
 {
-    test_pulses_and_offline(); test_admission(); test_driver_faults(); test_failed_initialization(); test_optional_providers(); test_disabled_outputs();
+    test_pulses_and_offline(); test_last_command_wins(); test_reconfigure_preserves_runtime();
+    test_reconfigure_provider_failures();
+    test_admission(); test_driver_faults(); test_failed_initialization(); test_optional_providers(); test_disabled_outputs();
     puts("PASS executor: offline GPIO phase, bounded pulses, admission/replay/version gates, disarm and fault recovery");
     return 0;
 }

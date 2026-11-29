@@ -157,7 +157,12 @@ static void wipe_json(cJSON *root)
 static portMUX_TYPE s_console_stream_lock=portMUX_INITIALIZER_UNLOCKED;
 static uint32_t s_console_stream_generation;
 static uint64_t s_console_boot;
-typedef struct {httpd_req_t *req;uint32_t generation;} console_stream_ctx_t;
+typedef struct {
+    httpd_req_t *req;
+    uint32_t generation;
+    bool outputs_sent;
+    access_output_snapshot_t outputs;
+} console_stream_ctx_t;
 static esp_err_t send_sse_event(httpd_req_t *req, const char *event_name, const char *data)
 {
     if (event_name && httpd_resp_send_chunk(req, "event: ", 7) != ESP_OK) return ESP_FAIL;
@@ -227,6 +232,23 @@ static void console_stream_task(void *arg)
     if(send_sse_event(req,"boot",boot)!=ESP_OK)goto done;
     const TickType_t expires=xTaskGetTickCount()+pdMS_TO_TICKS(30000);
     while (console_stream_is_owner(generation) && (int32_t)(expires-xTaskGetTickCount())>0) {
+        // Reuse the existing bounded SSE viewer. Only actual executor/config
+        // changes emit a snapshot; remaining pulse time is presentation-only.
+        access_output_snapshot_t outputs;
+        if(access_manager_output_snapshot(&outputs) &&
+           (!ctx->outputs_sent || outputs.boot_id!=ctx->outputs.boot_id || outputs.revision!=ctx->outputs.revision ||
+            outputs.count!=ctx->outputs.count || outputs.armed!=ctx->outputs.armed ||
+            outputs.fault!=ctx->outputs.fault || outputs.updating!=ctx->outputs.updating ||
+            memcmp(outputs.outputs,ctx->outputs.outputs,sizeof(outputs.outputs)))){
+            cJSON *state=access_output_snapshot_json(&outputs,outputs.sampled_ms);
+            char *payload=state?cJSON_PrintUnformatted(state):NULL;
+            cJSON_Delete(state);
+            if(!payload)goto done;
+            const esp_err_t sent=send_sse_event(req,"outputs",payload);
+            cJSON_free(payload);
+            if(sent!=ESP_OK)goto done;
+            ctx->outputs=outputs;ctx->outputs_sent=true;
+        }
         bool dropped = false;
         size_t count = skac_console_get_since(&cursor, lines, 8, &dropped);
         if (dropped && send_sse_event(req, "notice", "Some older log lines were dropped from the in-memory backlog.") != ESP_OK) {
@@ -450,7 +472,13 @@ static esp_err_t handle(httpd_req_t *req)
     if (!cJSON_IsObject(o)) { wipe_json(o); return send_error(req,"Invalid JSON object"); }
     esp_err_t result=ESP_ERR_INVALID_ARG;
     bool handoff=false;
-    if (!strcmp(req->uri,"/api/access")) {
+    if (!strcmp(req->uri,"/api/actions/test")) {
+        const char *error=NULL;cJSON *feedback=NULL;
+        result=access_manager_test_action(o,&feedback,&error);
+        wipe_json(o);
+        if(result!=ESP_OK){cJSON_Delete(feedback);return send_error(req,error?error:"Action test was not executed");}
+        send_cjson(req,feedback);return ESP_OK;
+    } else if (!strcmp(req->uri,"/api/access")) {
         const char *error=NULL;result=access_manager_edit(o,&error);
         if(result!=ESP_OK){wipe_json(o);return send_error(req,error?error:"Could not save access configuration");}
 #ifndef SKAC_HTTP_HOST_TEST
@@ -586,7 +614,7 @@ esp_err_t web_manager_start(void)
     config.max_uri_handlers=44;
     esp_err_t err=httpd_start(&server,&config); if (err!=ESP_OK) return err;
     static const char *get[]={"/","/wifi-handoff","/api/status","/api/wifi/config","/api/wifi/scan","/api/ap/config","/api/auth/config","/api/keypad","/api/access","/api/access/status","/api/history","/api/settings/export","/api/mqtt/config","/api/system","/api/console/stream","/api/access/config","/api/access/backup"};
-    static const char *post[]={"/api/access/backup","/api/access/backup/validate","/api/settings/restore","/api/history","/api/system/update","/api/access","/api/mqtt/config","/api/auth/config","/api/wifi/connect","/api/wifi/clear","/api/keypad/scan","/api/keypad/pair","/api/keypad/account","/api/keypad/logout","/api/keypad/remove","/api/ap/handoff/complete","/api/ap/config","/api/ap/start","/api/ap/stop"};
+    static const char *post[]={"/api/access/backup","/api/access/backup/validate","/api/settings/restore","/api/history","/api/system/update","/api/access","/api/actions/test","/api/mqtt/config","/api/auth/config","/api/wifi/connect","/api/wifi/clear","/api/keypad/scan","/api/keypad/pair","/api/keypad/account","/api/keypad/logout","/api/keypad/remove","/api/ap/handoff/complete","/api/ap/config","/api/ap/start","/api/ap/stop"};
     for (size_t i=0;i<sizeof(get)/sizeof(get[0]);++i) {
         httpd_uri_t route={.uri=get[i],.method=HTTP_GET,.handler=handle};
         err=httpd_register_uri_handler(server,&route); if (err!=ESP_OK) break;

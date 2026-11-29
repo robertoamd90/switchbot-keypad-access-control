@@ -10,7 +10,7 @@ static skac_config_t relay(skac_target_t target, int8_t pin)
     skac_config_t c;
     skac_config_defaults(target, &c);
     c.output_count = 1;
-    c.outputs[0] = (skac_output_t){.gpio=pin, .mode=SKAC_OUTPUT_PULSE, .pulse_ms=200};
+    c.outputs[0] = (skac_output_t){.gpio=pin};
     strcpy(c.outputs[0].name,"Relay");
     return c;
 }

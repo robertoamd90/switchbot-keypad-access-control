@@ -69,8 +69,34 @@ static cJSON *parse(const sink_t *sink)
 { cJSON *json=cJSON_Parse(sink->body);assert(json);return json; }
 static const cJSON *field(const cJSON *o,const char *key)
 { const cJSON *v=cJSON_GetObjectItemCaseSensitive(o,key);assert(v);return v; }
+static void test_commanded_outputs(void)
+{
+    access_output_snapshot_t state={.revision=9,.count=2,.armed=true};
+    strcpy(state.outputs[0].name,"Gate \"low\"");state.outputs[0].gpio=3;
+    state.outputs[0].active_low=true;state.outputs[0].active=true;state.outputs[0].driven=true;
+    state.outputs[0].pulse_deadline_ms=11000;
+    strcpy(state.outputs[1].name,"Auxiliary");state.outputs[1].gpio=10;
+    state.outputs[1].active=true;state.outputs[1].driven=true;
+    cJSON *json=access_output_snapshot_json(&state,10000);assert(json);
+    const cJSON *outputs=field(json,"outputs"),*low=cJSON_GetArrayItem(outputs,0),*high=cJSON_GetArrayItem(outputs,1);
+    assert(cJSON_GetArraySize(outputs)==2 && field(json,"revision")->valuedouble==9);
+    assert(cJSON_IsTrue(field(low,"logical_on")) && cJSON_IsFalse(field(low,"commanded_high")));
+    assert(cJSON_IsTrue(field(high,"logical_on")) && cJSON_IsTrue(field(high,"commanded_high")));
+    assert(cJSON_IsTrue(field(low,"pulse_active")) && field(low,"pulse_remaining_ms")->valuedouble==1000);
+    assert(!strcmp(field(low,"name")->valuestring,"Gate \"low\""));cJSON_Delete(json);
+    state.fault=true;state.outputs[0].uncertain=true;state.outputs[1].disabled=true;
+    state.outputs[1].driven=false;state.outputs[1].active=false;
+    json=access_output_snapshot_json(&state,12000);assert(json);outputs=field(json,"outputs");
+    low=cJSON_GetArrayItem(outputs,0);high=cJSON_GetArrayItem(outputs,1);
+    assert(cJSON_IsNull(field(low,"commanded_high")) && cJSON_IsTrue(field(low,"fault")));
+    assert(field(low,"pulse_remaining_ms")->valuedouble==0);
+    assert(cJSON_IsFalse(field(high,"enabled")) && cJSON_IsNull(field(high,"commanded_high")));
+    cJSON_Delete(json);state.count=SKAC_MAX_OUTPUTS+1;
+    assert(!access_output_snapshot_json(&state,12000));
+}
 int main(void)
 {
+    test_commanded_outputs();
     setup();sink_t sink=sink_new();
     assert(access_view_write(collect,&sink,true));
     cJSON *json=parse(&sink),*expected=access_settings_export(&live);

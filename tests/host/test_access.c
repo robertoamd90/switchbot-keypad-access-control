@@ -10,15 +10,13 @@ static skac_access_policy_t base_policy(void)
     skac_access_policy_t p = {0};
     p.hardware_generation = 5;
     p.output_count = 2;
-    p.output_modes[0] = SKAC_OUTPUT_PULSE;
-    p.output_modes[1] = SKAC_OUTPUT_STATE;
     p.credential_count = 1;
     p.credentials[0] = (skac_credential_t){.id=11,
         .key={.keypad=7,.pairing_generation=3,.method=SKAC_METHOD_FINGERPRINT,.device_reference=0},
         .enabled=true};
     strcpy(p.credentials[0].label,"Owner");
     p.action_count = 3;
-    p.actions[0] = (skac_action_t){.id=10,.kind=SKAC_ACTION_PULSE,.output_index=0};
+    p.actions[0] = (skac_action_t){.id=10,.kind=SKAC_ACTION_PULSE,.output_index=0,.pulse_ms=250};
     p.actions[1] = (skac_action_t){.id=20,.kind=SKAC_ACTION_MQTT,.mqtt_reference=4};
     p.actions[2] = (skac_action_t){.id=30,.kind=SKAC_ACTION_SET_INACTIVE,.output_index=1};
     p.rule_count = 2;
@@ -127,8 +125,16 @@ static void test_validation(void)
     assert(skac_access_policy_validate(&p)==SKAC_OK);
     p=base_policy(); p.actions[0].output_index=2;
     assert(skac_access_policy_validate(&p)==SKAC_INVALID);
-    p=base_policy(); p.actions[0].kind=SKAC_ACTION_SET_ACTIVE;
-    assert(skac_access_policy_validate(&p)==SKAC_CONFLICT);
+    p=base_policy(); p.actions[0].kind=SKAC_ACTION_SET_ACTIVE; p.actions[0].pulse_ms=0;
+    assert(skac_access_policy_validate(&p)==SKAC_OK);
+    p=base_policy(); p.actions[0].pulse_ms=SKAC_PULSE_MAX_MS+1u;
+    assert(skac_access_policy_validate(&p)==SKAC_INVALID);
+    p=base_policy(); p.actions[0].pulse_ms=0;
+    assert(skac_access_policy_validate(&p)==SKAC_INVALID);
+    p=base_policy(); p.action_count=4;
+    p.actions[3]=(skac_action_t){.id=40,.kind=SKAC_ACTION_TOGGLE,.output_index=0};
+    p.rules[0].action_count=2; p.rules[0].action_ids[1]=40;
+    assert(skac_access_policy_validate(&p)==SKAC_OK); // ordered same-output actions are allowed
     p=base_policy(); p.actions[1].mqtt_reference=0;
     assert(skac_access_policy_validate(&p)==SKAC_INVALID);
     p=base_policy(); p.actions[1].output_index=1;
@@ -140,9 +146,7 @@ static void test_validation(void)
     p=base_policy(); p.rules[0].action_count=5;
     assert(skac_access_policy_validate(&p)==SKAC_INVALID);
     p=base_policy(); p.rules[0].action_ids[0]=10;
-    assert(skac_access_policy_validate(&p)==SKAC_CONFLICT); // same-event overlapping GPIO
-    p.rules[0].enabled=false;
-    assert(skac_access_policy_validate(&p)==SKAC_OK);
+    assert(skac_access_policy_validate(&p)==SKAC_OK); // same output across rules is ordered
     p=base_policy(); p.rules[0].action_count=2; p.rules[0].action_ids[1]=20;
     assert(skac_access_policy_validate(&p)==SKAC_CONFLICT); // duplicate within rule
     skac_access_t core; p=base_policy(); setup(&core,&p);

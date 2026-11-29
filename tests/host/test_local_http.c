@@ -23,6 +23,11 @@ cJSON *access_manager_config_export(void){return cJSON_CreateObject();}
 cJSON *access_manager_export(void){return cJSON_CreateObject();}
 cJSON *access_manager_status_export(void){return cJSON_CreateObject();}
 esp_err_t access_manager_edit(const cJSON *o,const char **error){(void)o;(void)error;return ESP_OK;}
+static unsigned manual_tests;
+esp_err_t access_manager_test_action(const cJSON *o,cJSON **feedback,const char **error){
+    (void)o;(void)error;++manual_tests;*feedback=cJSON_CreateObject();
+    cJSON_AddBoolToObject(*feedback,"ok",true);cJSON_AddNumberToObject(*feedback,"outcome",1);return ESP_OK;
+}
 cJSON *mqtt_config_export(mqtt_export_view_t view){(void)view;return cJSON_CreateObject();}
 mqtt_status_t mqtt_get_status(void){return MQTT_STATUS_NOT_CONFIG;}
 const char *mqtt_status_str(mqtt_status_t status){(void)status;return "not config";}
@@ -79,13 +84,17 @@ cJSON *wifi_config_export(wifi_export_view_t v){(void)v;return cJSON_CreateObjec
 static httpd_req_t request(const char *uri,httpd_method_t method,const char *body,bool auth,const char *origin,const char *type){httpd_req_t r={.uri=uri,.method=method,.body=body,.content_len=body?strlen(body):0,.status=200,.authorization=auth?"Basic dXNlcjpwYXNzd29yZA==":NULL,.origin=origin,.host="192.168.4.1",.type=type};for(size_t i=0;i<count;++i)if(!strcmp(routes[i].uri,uri)&&routes[i].method==method){assert(routes[i].handler(&r)==ESP_OK);return r;}assert(false);return r;}
 int main(void)
 {
-    assert(web_manager_start()==ESP_OK&&count==36);
+    assert(web_manager_start()==ESP_OK&&count==37);
     httpd_req_t portal={.uri="/generate_204",.method=HTTP_GET};assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==302);
     portal.uri="/api/missing";assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==404);
     httpd_req_t r=request("/api/status",HTTP_GET,NULL,false,NULL,NULL);
     assert(r.status==200);
     r=request("/api/wifi/connect",HTTP_POST,"{\"ssid\":\"lab\",\"password\":\"fixture\"}",false,NULL,"application/json");
     assert(r.status==200&&saves==1); // no forced administrator setup
+    const char *manual="{\"id\":1,\"revision\":1,\"confirm\":true}";
+    r=request("/api/actions/test",HTTP_POST,manual,false,"http://attacker","application/json");assert(r.status==400&&!manual_tests);
+    r=request("/api/actions/test",HTTP_POST,manual,false,NULL,"text/plain");assert(r.status==400&&!manual_tests);
+    r=request("/api/actions/test",HTTP_POST,manual,false,"http://192.168.4.1","application/json");assert(r.status==200&&manual_tests==1);
     const char *pair="{\"device_id\":\"AA:BB:CC:DD:EE:FF\"}";
     r=request("/api/keypad/pair",HTTP_POST,"{}",false,NULL,"application/json"); assert(r.status==400&&!pair_requests);
     r=request("/api/keypad/pair",HTTP_POST,pair,false,"http://attacker","application/json"); assert(r.status==400&&!pair_requests);
@@ -118,6 +127,8 @@ int main(void)
     r=request("/api/auth/config",HTTP_POST,matching,false,"http://192.168.4.1","application/json");
     assert(r.status==200&&!fresh);
     r=request("/api/status",HTTP_GET,NULL,false,NULL,NULL);assert(r.status==401);
+    r=request("/api/actions/test",HTTP_POST,manual,false,NULL,"application/json");assert(r.status==401&&manual_tests==1);
+    r=request("/api/actions/test",HTTP_POST,manual,true,"http://192.168.4.1","application/json");assert(r.status==200&&manual_tests==2);
     const unsigned scans_before=scan_calls;r=request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);assert(r.status==401&&scan_calls==scans_before);
     r=request("/api/keypad/pair",HTTP_POST,pair,false,NULL,"application/json");assert(r.status==401&&pair_requests==1);
     r=request("/api/status",HTTP_GET,NULL,true,NULL,NULL);assert(r.status==200);

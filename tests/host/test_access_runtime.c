@@ -50,7 +50,7 @@ static void compact_selector_offsets(const uint8_t *data, size_t *credential_id,
     offset += 8u + 8u + 8u + 4u;
     const size_t outputs = data[offset++];
     for (size_t i = 0; i < outputs; ++i) {
-        offset += 1u + 1u + 1u + 1u + 4u;
+        offset += 1u + 1u + 1u;
         offset = skip_string(data, offset);
     }
     const size_t devices = data[offset++];
@@ -59,9 +59,9 @@ static void compact_selector_offsets(const uint8_t *data, size_t *credential_id,
         offset = skip_string(data, offset);
     }
     const size_t actions = data[offset++];
-    *first_mqtt_reference = offset + 7u;
+    *first_mqtt_reference = offset + 11u;
     for (size_t i = 0; i < actions; ++i) {
-        offset += 4u + 1u + 1u + 1u + 2u;
+        offset += 4u + 1u + 1u + 4u + 1u + 2u;
         offset = skip_string(data, offset);
         offset = skip_string(data, offset);
         offset = skip_string(data, offset);
@@ -104,6 +104,41 @@ static void write_u32_le(uint8_t *data, size_t offset, uint32_t value)
         data[offset + i] = (uint8_t)(value >> (i * 8u));
 }
 
+typedef struct {uint8_t bytes[512];size_t used;} compact_v1_writer_t;
+static void v1_u8(compact_v1_writer_t *w,uint8_t value){w->bytes[w->used++]=value;}
+static void v1_u16(compact_v1_writer_t *w,uint16_t value){v1_u8(w,(uint8_t)value);v1_u8(w,(uint8_t)(value>>8));}
+static void v1_u32(compact_v1_writer_t *w,uint32_t value){for(unsigned i=0;i<4;i++)v1_u8(w,(uint8_t)(value>>(i*8u)));}
+static void v1_u64(compact_v1_writer_t *w,uint64_t value){for(unsigned i=0;i<8;i++)v1_u8(w,(uint8_t)(value>>(i*8u)));}
+static void v1_string(compact_v1_writer_t *w,const char *text){const size_t n=strlen(text);assert(n<255);v1_u8(w,(uint8_t)n);memcpy(w->bytes+w->used,text,n);w->used+=n;}
+static size_t make_compact_v1(uint8_t *out)
+{
+    compact_v1_writer_t w={0};memcpy(w.bytes,"SKAP",4);w.used=4;v1_u8(&w,1);v1_u8(&w,SKAC_TARGET_ESP32C3);
+    v1_u32(&w,4);v1_u8(&w,1);v1_string(&w,"Legacy board");
+    v1_u64(&w,(UINT64_C(1)<<3)|(UINT64_C(1)<<4));v1_u64(&w,0);v1_u64(&w,7);
+    v1_u8(&w,UINT8_MAX);v1_u8(&w,0);v1_u8(&w,UINT8_MAX);v1_u8(&w,0);
+    v1_u8(&w,2);
+    v1_u8(&w,3);v1_u8(&w,0);v1_u8(&w,0);v1_u8(&w,1);v1_u32(&w,275);v1_string(&w,"Fast");
+    v1_u8(&w,4);v1_u8(&w,1);v1_u8(&w,0);v1_u8(&w,1);v1_u32(&w,1875);v1_string(&w,"Slow");
+    v1_u8(&w,0);v1_u8(&w,2);
+    v1_u32(&w,10);v1_u8(&w,SKAC_ACTION_PULSE);v1_u8(&w,0);v1_u8(&w,0);v1_u16(&w,0);
+    v1_string(&w,"Fast action");v1_string(&w,"");v1_string(&w,"");
+    v1_u32(&w,11);v1_u8(&w,SKAC_ACTION_PULSE);v1_u8(&w,1);v1_u8(&w,0);v1_u16(&w,0);
+    v1_string(&w,"Slow action");v1_string(&w,"");v1_string(&w,"");
+    v1_u16(&w,0);v1_u8(&w,0);memset(w.bytes+w.used,0,4);w.used+=4;
+    refresh_compact_crc(w.bytes,w.used);memcpy(out,w.bytes,w.used);return w.used;
+}
+
+static void test_compact_v1_migration(void)
+{
+    uint8_t bytes[512];const size_t size=make_compact_v1(bytes);access_settings_t settings;
+    assert(access_persist_decode(bytes,size,SKAC_TARGET_ESP32C3,&settings));
+    assert(settings.hardware.output_count==2 && settings.core.policy.action_count==2);
+    assert(settings.core.policy.actions[0].pulse_ms==275 && settings.core.policy.actions[1].pulse_ms==1875);
+    assert(access_settings_validate(&settings)==SKAC_OK);
+    bytes[4]=2;refresh_compact_crc(bytes,size); // v2 does not contain old output mode fields.
+    assert(!access_persist_decode(bytes,size,SKAC_TARGET_ESP32C3,&settings));
+}
+
 static void test_event_age(void)
 {
     assert(access_event_is_fresh(1000, 1000));
@@ -132,12 +167,9 @@ static void test_maximum_access_snapshot(void)
     for (size_t i = 0; i < SKAC_MAX_OUTPUTS; i++) {
         settings.hardware.outputs[i] = (skac_output_t){
             .gpio = (int8_t)i,
-            .mode = SKAC_OUTPUT_PULSE,
-            .pulse_ms = SKAC_PULSE_MAX_MS,
         };
         fill(settings.hardware.outputs[i].name, sizeof(settings.hardware.outputs[i].name), 'O');
         settings.hardware.outputs[i].name[SKAC_OUTPUT_NAME_SIZE - 2u] = (char)('0' + i);
-        settings.core.policy.output_modes[i] = SKAC_OUTPUT_PULSE;
     }
     settings.hardware.outputs[0].disabled = true;
     settings.device_count = SKAC_MAX_KEYPADS;
@@ -158,6 +190,13 @@ static void test_maximum_access_snapshot(void)
         fill(settings.actions[i].topic, sizeof(settings.actions[i].topic), 't');
         fill(settings.actions[i].payload, sizeof(settings.actions[i].payload), 'p');
     }
+    settings.core.policy.actions[0].kind=SKAC_ACTION_PULSE;
+    settings.core.policy.actions[0].output_index=0;
+    settings.core.policy.actions[0].mqtt_reference=0;
+    settings.core.policy.actions[0].pulse_ms=325;
+    settings.core.policy.actions[1].kind=SKAC_ACTION_TOGGLE;
+    settings.core.policy.actions[1].output_index=1;
+    settings.core.policy.actions[1].mqtt_reference=0;
     settings.core.policy.actions[SKAC_MAX_ACTIONS - 1u].disabled = true;
 
     settings.core.policy.credential_count = SKAC_MAX_CREDENTIALS;
@@ -250,6 +289,8 @@ static void test_maximum_access_snapshot(void)
            restored.device_count == SKAC_MAX_KEYPADS &&
            restored.core.policy.actions[31].id == settings.core.policy.actions[31].id &&
            restored.core.policy.actions[31].disabled == settings.core.policy.actions[31].disabled &&
+           restored.core.policy.actions[0].pulse_ms==325 &&
+           restored.core.policy.actions[1].kind==SKAC_ACTION_TOGGLE &&
            !strcmp(restored.actions[31].payload, settings.actions[31].payload));
     chunked_reader_t chunked = {.data = compact, .size = compact_bytes};
     access_settings_t streamed;
@@ -297,6 +338,7 @@ static void test_maximum_access_snapshot(void)
 int main(void)
 {
     test_event_age();
+    test_compact_v1_migration();
     test_maximum_access_snapshot();
     return 0;
 }

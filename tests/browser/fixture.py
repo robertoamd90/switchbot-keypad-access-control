@@ -6,24 +6,33 @@ import json,time,os
 root=Path(__file__).resolve().parents[2]
 state={'account':False,'login_at':0,'login_fail':False,'step':0,'pair':False,'event':0,'posts':[]}
 keypads=[{'id':'C0:00:00:00:00:01','address':'C0:00:00:00:00:01','name':'Outside','model':'Keypad Touch','generation':1,'connected':False,'battery':78,'battery_age_ms':1200},{'id':'C0:00:00:00:00:02','address':'C0:00:00:00:00:02','name':'Inside','model':'Keypad Touch','generation':1,'connected':False,'battery':-1,'battery_age_ms':None}]
-access={'schema':2,'board':{'schema':2,'target':'esp32c3','name':'Public board A','gpio':[3,10],'reserved_gpio':[],'led':None,'button':None},'revision':1,'target':'esp32c3','boot_id':'public-fixture','uptime_ms':10000,'mqtt_status':'not config','fault':False,'storage_error':False,'available_gpio':[3,10],'outputs':[{'index':0,'name':'Gate relay','gpio':3,'active_low':True,'mode':'pulse','pulse_ms':1000}],'actions':[{'id':1,'name':'Open gate','kind':'pulse','output':0,'topic':'','payload':''},{'id':2,'name':'Notify','kind':'mqtt','output':0,'topic':'public/test','payload':'recognized'}],'credentials':[{'keypad':k['id'],'generation':1,'method':'Fingerprint','reference':4,'name':'Public finger' if i==0 else 'Other finger','enabled':True,'actions':[1],'last_event':1,'last_seen_ms':0} for i,k in enumerate(keypads)]}
+access={'schema':3,'board':{'schema':3,'target':'esp32c3','name':'Public board A','gpio':[3,10],'reserved_gpio':[],'led':None,'button':None,'outputs':[{'name':'Gate relay','gpio':3,'active_low':True,'enabled':True}]},'revision':1,'target':'esp32c3','boot_id':'public-fixture','uptime_ms':10000,'mqtt_status':'not config','fault':False,'storage_error':False,'available_gpio':[3,10],'actions':[{'id':1,'name':'Open gate','kind':'pulse','output':'Gate relay','pulse_ms':1000,'topic':'','payload':''},{'id':2,'name':'Notify','kind':'mqtt','topic':'public/test','payload':'recognized'}],'credentials':[{'keypad':k['id'],'generation':1,'method':'Fingerprint','reference':4,'name':'Public finger' if i==0 else 'Other finger','enabled':True,'actions':[1],'last_event':1,'last_seen_ms':0} for i,k in enumerate(keypads)]}
 mqtt_config={'enabled':False,'host':'','port':1883,'username':'','tls':False,'password_set':False,'status':'not config'}
 def settings_file():
  return {'format':'skac-device-settings','schema':2,'complete':False,'target':'esp32c3','layout':'4m-dev-v2','restore_scopes':['access','wifi','ap','mqtt','auth'],'reference_only_scopes':['touch'],'sections':{'access':access,'network':{'wifi':{'ssid':'Restored network','password_set':True},'ap':{'ssid':'Restored AP','password_set':True,'enabled':False}},'mqtt':{'enabled':False,'host':'restored.example','port':1884,'username':'fixture-user','password_set':True,'tls':False},'auth':{'enabled':True,'username':'restored-admin','password_set':True},'touch':{'keypads':[]}}}
+def output_status():
+ now=time.monotonic()
+ if state.get('pulse_until',0) and now>=state['pulse_until']:state['output_on']=False;state['pulse_until']=0
+ return {'boot_id':state.get('boot_id','public-fixture'),'revision':access['revision'],'uptime_ms':state.get('uptime_ms',10000),'armed':True,'fault':False,'updating':False,'outputs':[{'name':o['name'],'gpio':o['gpio'],'active_low':o['active_low'],'enabled':o.get('enabled',True),'logical_on':bool(state.get('output_on',False)),'command_known':True,'commanded_high':bool(state.get('output_on',False))!=o['active_low'],'fault':False,'pulse_active':bool(state.get('pulse_until',0)),'pulse_remaining_ms':max(0,(state.get('pulse_until',0)-now)*1000)} for o in access['board']['outputs']]}
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,*args):pass
  def do_GET(self):
+  state.setdefault('get_counts',{})[self.path]=state.setdefault('get_counts',{}).get(self.path,0)+1
   if self.path=='/api/console/stream':
    self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
    try:
     self.wfile.write(b'event: boot\ndata: public-fixture\n\nevent: log\ndata: {"seq":1,"uptime_ms":1000,"text":"Local access services ready"}\n\n');self.wfile.flush()
-    for _ in range(30):time.sleep(1);self.wfile.write(b': heartbeat\n\n');self.wfile.flush()
+    last=None
+    for _ in range(150):
+     current=output_status();signature=json.dumps({**current,'outputs':[{**o,'pulse_remaining_ms':0} for o in current['outputs']]})
+     if signature!=last:self.wfile.write(('event: outputs\ndata: '+json.dumps(current)+'\n\n').encode());self.wfile.flush();last=signature
+     time.sleep(.2)
    except OSError:pass
    return
   if self.path=='/':body=(root/'components/web_manager/index.html').read_bytes();kind='text/html'
   else:
-   if self.path=='/api/access':data={'config':{k:v for k,v in access.items() if k not in ['available_gpio','boot_id','uptime_ms','mqtt_status','fault','storage_error']},'observations':[],'status':{k:access[k] for k in ['revision','boot_id','uptime_ms','mqtt_status','fault','storage_error']},'available_gpio':access['available_gpio']}
-   elif self.path=='/api/access/status':data={'revision':access['revision'],'sequence':state['event'],'boot_id':'public-fixture','capacity':{'credentials':64,'rules':68,'actions':32},'usage':{'credentials':2,'rules':2,'actions':2},'mqtt_status':'up','mqtt':{'queued':3,'submitted':1,'dropped':1}}
+   if self.path=='/api/access':data={'config':{k:v for k,v in access.items() if k not in ['available_gpio','boot_id','uptime_ms','mqtt_status','fault','storage_error']},'observations':[],'status':{**{k:access[k] for k in ['revision','boot_id','uptime_ms','mqtt_status','fault','storage_error']},**output_status()},'available_gpio':access['available_gpio']}
+   elif self.path=='/api/access/status':data={'revision':access['revision'],'sequence':state['event'],'boot_id':'public-fixture','capacity':{'credentials':64,'rules':68,'actions':32},'usage':{'credentials':2,'rules':2,'actions':2},'mqtt_status':'up','mqtt':{'queued':3,'submitted':1,'dropped':1},**output_status()}
    elif self.path.startswith('/api/history'):
     from urllib.parse import urlparse,parse_qs
     offset=int(parse_qs(urlparse(self.path).query).get('offset',['0'])[0]);data={'count':24,'retention':32,'available_retention':[32,64],'next_offset':offset+8 if offset<16 else 0,'events':[{'id':str(i),'boot_id':'fixture','sequence':i,'method':3,'reference':i,'name':'At event '+str(i),'decision':1,'actions':'Notify','action_ids_known':True,'action_ids':[2],'action_outcomes':[3],'uptime_ms':i*1000} for i in range(offset,offset+8)]}
@@ -58,10 +67,19 @@ class Handler(BaseHTTPRequestHandler):
     for credential in access['credentials']:
      if all(credential[k]==data[k] for k in ['keypad','generation','method','reference']):credential.update({k:data[k] for k in ['name','enabled','actions']})
    if data['op']=='template':
-    access['board']={k:data[k] for k in ['schema','target','name','gpio','reserved_gpio','led','button']};access['available_gpio']=[p for p in data['gpio'] if p not in data['reserved_gpio'] and all(not data.get(role) or data[role]['gpio']!=p for role in ['led','button'])]
+    access['board']={k:data[k] for k in ['schema','target','name','gpio','reserved_gpio','led','button','outputs']};access['available_gpio']=[p for p in data['gpio'] if p not in data['reserved_gpio'] and all(not data.get(role) or data[role]['gpio']!=p for role in ['led','button'])]
    if data['op']=='action':
     row={k:v for k,v in data.items() if k not in ['revision','op']}
     if not row['id']:row['id']=max(a['id'] for a in access['actions'])+1;access['actions'].append(row)
+    else:access['actions']=[row if a['id']==row['id'] else a for a in access['actions']]
+  if self.path=='/api/actions/test':
+   action=next(a for a in access['actions'] if a['id']==data['id']);kind=action['kind'];state['event']+=1
+   if kind=='pulse':state['output_on']=True;state['pulse_until']=time.monotonic()+action['pulse_ms']/1000
+   if kind=='on':state['output_on']=True;state['pulse_until']=0
+   if kind=='off':state['output_on']=False;state['pulse_until']=0
+   if kind=='toggle':state['output_on']=not state.get('output_on',False);state['pulse_until']=0
+   reply={'ok':True,'saved_action':True,'success':True,'id':action['id'],'revision':access['revision'],'outcome':3 if kind=='mqtt' else 1,'sequence':state['event'],'history_recorded':True}
+   body=json.dumps(reply).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(body);return
   if self.path=='/api/mqtt/config':mqtt_config.update({k:v for k,v in data.items() if k!='password'});mqtt_config['password_set']=bool(data.get('password')) or mqtt_config.get('password_set',False)
   body=b'{"ok":true}';self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(body)
 server=ThreadingHTTPServer(('127.0.0.1',0),Handler)

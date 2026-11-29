@@ -258,7 +258,8 @@ cJSON *access_history_export_for(uint64_t keypad_filter,unsigned offset)
         snprintf(keypad,sizeof(keypad),"%02X:%02X:%02X:%02X:%02X:%02X",(unsigned)(v->keypad>>40)&255u,(unsigned)(v->keypad>>32)&255u,(unsigned)(v->keypad>>24)&255u,(unsigned)(v->keypad>>16)&255u,(unsigned)(v->keypad>>8)&255u,(unsigned)v->keypad&255u);
         cJSON *o=cJSON_CreateObject();if(!o || !cJSON_AddItemToArray(events,o)){cJSON_Delete(o);goto failed;}
         if(!cJSON_AddStringToObject(o,"id",id) || !cJSON_AddStringToObject(o,"boot_id",boot) ||
-           !cJSON_AddStringToObject(o,"keypad",keypad) || !cJSON_AddNumberToObject(o,"generation",v->generation) ||
+           !(v->manual_test?cJSON_AddNullToObject(o,"keypad"):cJSON_AddStringToObject(o,"keypad",keypad)) ||
+           !cJSON_AddStringToObject(o,"source",v->manual_test?"manual_test":"credential") || !cJSON_AddNumberToObject(o,"generation",v->generation) ||
            !cJSON_AddNumberToObject(o,"sequence",(double)v->sequence) || !cJSON_AddNumberToObject(o,"uptime_ms",(double)v->uptime_ms) ||
            !cJSON_AddBoolToObject(o,"time_valid",v->time_valid) || !cJSON_AddNumberToObject(o,"wall_time_ms",(double)v->wall_time_ms) ||
            !cJSON_AddNumberToObject(o,"method",v->method) || !cJSON_AddNumberToObject(o,"reference",v->reference) ||

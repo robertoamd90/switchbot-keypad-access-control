@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SKAC_CONFIG_SCHEMA 1u
+#define SKAC_CONFIG_SCHEMA 2u
 #define SKAC_MAX_OUTPUTS 8u
 #define SKAC_OUTPUT_NAME_SIZE 32u
 #define SKAC_CONFIG_WIRE_MAX 352u
@@ -17,13 +17,10 @@ typedef enum {
     SKAC_NOT_FOUND, SKAC_STORAGE_ERROR, SKAC_CONFLICT, SKAC_CAPACITY, SKAC_PROVIDER_ERROR, SKAC_DENIED
 } skac_result_t;
 typedef enum { SKAC_TARGET_ESP32 = 1, SKAC_TARGET_ESP32C3 = 2 } skac_target_t;
-typedef enum { SKAC_OUTPUT_PULSE = 1, SKAC_OUTPUT_STATE = 2 } skac_output_mode_t;
 typedef struct {
     int8_t gpio;
     bool active_low;
     bool disabled; // Keep the entity configured, but do not initialize or actuate its GPIO.
-    skac_output_mode_t mode;
-    uint32_t pulse_ms;
     char name[SKAC_OUTPUT_NAME_SIZE];
 } skac_output_t;
 typedef struct {

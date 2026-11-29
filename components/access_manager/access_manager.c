@@ -8,6 +8,7 @@
 #include "access_history.h"
 #include "access_persist.h"
 #include "access_runtime_policy.h"
+#include "access_view.h"
 #include "wifi_manager.h"
 #include "peripheral_manager.h"
 #include "esp_event.h"
@@ -206,65 +207,48 @@ static skac_result_t apply_settings(const access_settings_t *candidate)
         app.executor.armed = false;
         return SKAC_PROVIDER_ERROR;
     }
-    const bool changed =
-        !app.executor.configured ||
-        memcmp(&candidate->hardware, &app.executor.config, sizeof(candidate->hardware));
-    if (changed) {
-        if (app.executor.configured && skac_executor_disarm(&app.executor) != SKAC_OK) {
-            app.executor.armed = false;
-            app.executor.fault = true;
-            return SKAC_PROVIDER_ERROR;
+    const bool roles_changed=!app.executor.configured ||
+        candidate->hardware.led_gpio!=app.executor.config.led_gpio ||
+        candidate->hardware.led_active_low!=app.executor.config.led_active_low ||
+        candidate->hardware.button_gpio!=app.executor.config.button_gpio ||
+        candidate->hardware.button_active_low!=app.executor.config.button_active_low;
+    if(roles_changed && peripheral_manager_release(&app.peripherals)!=SKAC_OK){
+        app.peripheral_fault=true;app.executor.armed=false;app.executor.fault=true;
+        if(app.executor.configured)(void)skac_executor_disarm(&app.executor);
+        return SKAC_PROVIDER_ERROR;
+    }
+    const skac_result_t configured=app.executor.configured?
+        skac_executor_reconfigure(&app.executor,&candidate->hardware,&hardware,candidate->revision,&providers):
+        skac_executor_configure(&app.executor,&candidate->hardware,&hardware,candidate->revision,&providers);
+    if(configured!=SKAC_OK){
+        app.executor.fault=true;app.executor.armed=false;
+        if(app.executor.configured)(void)skac_executor_disarm(&app.executor);
+        return SKAC_PROVIDER_ERROR;
+    }
+    // Reconfigure has already driven removed/changed outputs inactive with the
+    // old mapping. Release only pads no longer owned by an enabled output, before
+    // an optional system role takes over that pad. Retained outputs never flicker.
+    uint64_t retained=0;
+    for(size_t i=0;i<candidate->hardware.output_count;i++)
+        if(!candidate->hardware.outputs[i].disabled)
+            retained|=UINT64_C(1)<<(unsigned)candidate->hardware.outputs[i].gpio;
+    const uint64_t released=app.owned_pins & ~retained;
+    for(unsigned pin=0;pin<64;pin++)if(released&(UINT64_C(1)<<pin)){
+        if(gpio_reset_pin((gpio_num_t)pin)!=ESP_OK){
+            app.executor.fault=true;app.executor.armed=false;
+            (void)skac_executor_disarm(&app.executor);return SKAC_PROVIDER_ERROR;
         }
-        if (peripheral_manager_release(&app.peripherals) != SKAC_OK) {
-            app.peripheral_fault = true;
-            app.executor.armed = false;
-            app.executor.fault = true;
-            return SKAC_PROVIDER_ERROR;
-        }
-        // Release pins that belonged to the previous output map only after the executor
-        // has driven them inactive. Keep pins that remain assigned to any new output.
-        if (app.executor.configured) {
-            uint64_t retained = 0;
-            for (size_t i = 0; i < candidate->hardware.output_count; i++) {
-                const unsigned pin = (unsigned)candidate->hardware.outputs[i].gpio;
-                if (!candidate->hardware.outputs[i].disabled && pin < 64)
-                    retained |= UINT64_C(1) << pin;
-            }
-            const uint64_t released = app.owned_pins & ~retained;
-            for (unsigned pin = 0; pin < 64; pin++)
-                if (released & (UINT64_C(1) << pin)) {
-                    if (gpio_reset_pin((gpio_num_t)pin) != ESP_OK) {
-                        // The old pin was driven inactive, but its ownership could
-                        // not be released. Keep the executor disarmed and surface a
-                        // latched fault rather than leave the controller appearing
-                        // healthy with a partial hardware transition.
-                        app.executor.armed = false;
-                        app.executor.fault = true;
-                        return SKAC_PROVIDER_ERROR;
-                    }
-                    app.owned_pins &= ~(UINT64_C(1) << pin);
-                }
-        }
-        if (skac_executor_configure(&app.executor, &candidate->hardware, &hardware,
-                                    candidate->revision, &providers) != SKAC_OK) {
-            // Provider failures already latch this in the executor. Also latch
-            // conflicts or other activation errors from this native transition.
-            app.executor.armed = false;
-            app.executor.fault = true;
-            return SKAC_PROVIDER_ERROR;
-        }
-        if (peripheral_manager_apply(&app.peripherals,&candidate->hardware,now_ms()) != SKAC_OK) {
-            app.peripheral_fault=true;app.executor.armed=false;app.executor.fault=true;
-            (void)skac_executor_disarm(&app.executor);
-            return SKAC_PROVIDER_ERROR;
+        app.owned_pins&=~(UINT64_C(1)<<pin);
+    }
+    if(roles_changed){
+        if(peripheral_manager_apply(&app.peripherals,&candidate->hardware,now_ms())!=SKAC_OK){
+            app.peripheral_fault=true;app.executor.fault=true;app.executor.armed=false;
+            (void)skac_executor_disarm(&app.executor);return SKAC_PROVIDER_ERROR;
         }
         app.peripheral_fault=false;
-    } else
-        app.executor.policy_revision = candidate->revision;
-    if (!app.executor.armed && skac_executor_arm(&app.executor) != SKAC_OK) {
-        app.executor.armed = false;
-        app.executor.fault = true;
-        return SKAC_PROVIDER_ERROR;
+    }
+    if(!app.executor.armed && skac_executor_arm(&app.executor)!=SKAC_OK){
+        app.executor.fault=true;app.executor.armed=false;return SKAC_PROVIDER_ERROR;
     }
     const uint64_t consumed = app.settings.core.last_sequence,
                    monotonic = app.settings.core.last_monotonic_ms;
@@ -338,6 +322,89 @@ typedef struct {
     unsigned chunk_index;
     uint8_t *chunk;
 } access_persist_reader_t;
+static void history_action_append(char *out,size_t capacity,size_t *used,const skac_action_t *action);
+esp_err_t access_manager_test_action(const cJSON *request,cJSON **feedback,const char **error)
+{
+    if(feedback)*feedback=NULL;
+    if(error)*error="Action testing is unavailable.";
+    if(!feedback || !error || !request || !app.ready)return ESP_ERR_INVALID_STATE;
+    const cJSON *id=cJSON_GetObjectItemCaseSensitive(request,"id"),
+        *revision=cJSON_GetObjectItemCaseSensitive(request,"revision"),
+        *confirm=cJSON_GetObjectItemCaseSensitive(request,"confirm");
+    if(!cJSON_IsObject(request) || cJSON_GetArraySize(request)!=3 || !cJSON_IsTrue(confirm) ||
+       !cJSON_IsNumber(id) || !(id->valuedouble>=1 && id->valuedouble<=UINT32_MAX) ||
+       (double)(uint32_t)id->valuedouble!=id->valuedouble ||
+       !cJSON_IsNumber(revision) || !(revision->valuedouble>=1 && revision->valuedouble<UINT32_MAX) ||
+       (double)(uint32_t)revision->valuedouble!=revision->valuedouble){
+        *error="Confirm a saved action ID and current configuration revision; editor values cannot be tested.";
+        return ESP_ERR_INVALID_ARG;
+    }
+    if(xSemaphoreTake(app.edits,0)!=pdTRUE){*error="Configuration is changing. Retry the test.";return ESP_ERR_INVALID_STATE;}
+    // Allocate the bounded plan and feedback BEFORE an effect. The local event
+    // path continues to use its existing owned stack; no request plan is admitted.
+    skac_action_plan_t *plan=calloc(1,sizeof(*plan));
+    cJSON *reply=cJSON_CreateObject();
+    if(!plan || !reply || !cJSON_AddBoolToObject(reply,"ok",true) ||
+       !cJSON_AddBoolToObject(reply,"saved_action",true) ||
+       !cJSON_AddBoolToObject(reply,"success",false) ||
+       !cJSON_AddNumberToObject(reply,"id",id->valuedouble) ||
+       !cJSON_AddNumberToObject(reply,"revision",revision->valuedouble) ||
+       !cJSON_AddNumberToObject(reply,"outcome",0) ||
+       !cJSON_AddNumberToObject(reply,"sequence",0) ||
+       !cJSON_AddBoolToObject(reply,"history_recorded",false)){
+        free(plan);cJSON_Delete(reply);xSemaphoreGive(app.edits);
+        *error="Not enough memory to test this action. No action was run.";return ESP_ERR_NO_MEM;
+    }
+    esp_err_t result=ESP_ERR_INVALID_STATE;
+    access_history_record_t record={0};bool record_ready=false;
+    xSemaphoreTake(app.mutex,portMAX_DELAY);
+    if(app.settings.revision!=(uint32_t)revision->valuedouble){
+        *error="Configuration changed. Reload the saved action before testing.";goto done;
+    }
+    size_t index=app.settings.core.policy.action_count;
+    for(size_t i=0;i<app.settings.core.policy.action_count;i++)
+        if(app.settings.core.policy.actions[i].id==(uint32_t)id->valuedouble){index=i;break;}
+    if(index==app.settings.core.policy.action_count){*error="The saved action no longer exists.";goto done;}
+    if(app.sequence==UINT64_MAX){*error="Event sequence limit reached. Restart before testing.";goto done;}
+    const skac_action_t action=app.settings.core.policy.actions[index];
+    const uint64_t now=now_ms();
+    record=(access_history_record_t){.boot_id=app.boot,.sequence=++app.sequence,
+        .uptime_ms=now,.manual_test=true,.action_count=1,.action_ids_known=true,.failed=true};
+    record.action_ids[0]=action.id;snprintf(record.label,sizeof(record.label),"Manual action test");
+    size_t text_used=0;history_action_append(record.actions,sizeof(record.actions),&text_used,&action);
+    record_ready=true;
+    struct timeval wall;
+    if(gettimeofday(&wall,NULL)==0 && wall.tv_sec>=INT64_C(1704067200)){
+        record.time_valid=true;record.wall_time_ms=(int64_t)wall.tv_sec*INT64_C(1000)+wall.tv_usec/1000;
+    }
+    if(app.updating){*error="Firmware update in progress. Action testing is paused.";goto done;}
+    if(app.storage_error || app.executor.fault || !app.executor.armed){*error="Controller outputs are paused or faulted. Resolve the fault before testing.";goto done;}
+    if(action.disabled){*error="This saved action is disabled. Enable and save it before testing.";goto done;}
+    if(action.kind!=SKAC_ACTION_MQTT &&
+       (action.output_index>=app.settings.hardware.output_count || app.settings.hardware.outputs[action.output_index].disabled)){
+        *error="The output is disabled or unavailable in the board template.";goto done;
+    }
+    plan->event_id=(skac_event_id_t){app.boot,record.sequence};plan->decision=SKAC_DECISION_ALLOW;
+    plan->policy_revision=app.settings.revision;plan->hardware_generation=app.settings.hardware.generation;
+    plan->count=1;plan->actions[0]=(skac_planned_action_t){.rule_id=UINT32_MAX,.action=action};
+    app.dispatch_seen_ms=now;
+    skac_execution_report_t report={0};
+    const skac_result_t executed=skac_executor_submit(&app.executor,plan,now,&report);
+    record.decision=executed==SKAC_OK || report.count?SKAC_DECISION_ALLOW:SKAC_DENY_INVALID;
+    record.action_outcomes[0]=report.count?(uint8_t)report.outcomes[0]:SKAC_ACTION_NOT_RUN;
+    record.failed=executed!=SKAC_OK || record.action_outcomes[0]==SKAC_ACTION_MQTT_DROPPED ||
+        record.action_outcomes[0]==SKAC_ACTION_PROVIDER_FAILED || record.action_outcomes[0]==SKAC_ACTION_SKIPPED_FAULT;
+    cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(reply,"outcome"),record.action_outcomes[0]);
+    cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(reply,"sequence"),(double)record.sequence);
+    cJSON_SetBoolValue(cJSON_GetObjectItemCaseSensitive(reply,"success"),!record.failed);
+    result=ESP_OK;
+done:
+    xSemaphoreGive(app.mutex);xSemaphoreGive(app.edits);free(plan);
+    const bool recorded=record_ready && access_history_record(&record);
+    if(result==ESP_OK){cJSON_SetBoolValue(cJSON_GetObjectItemCaseSensitive(reply,"history_recorded"),recorded);*feedback=reply;}
+    else cJSON_Delete(reply);
+    return result;
+}
 static bool access_persist_load(nvs_handle_t nvs, const access_persist_manifest_t *manifest,
                                 skac_target_t target, access_settings_t *settings);
 static bool access_persist_read_chunk(void *context, uint8_t *out, size_t size)
@@ -540,25 +607,17 @@ persist_done:
 static void history_action_append(char *out, size_t capacity, size_t *used,
                                  const skac_action_t *action)
 {
-    const char *name = "Action";
-    const char *kind = "unknown";
-    if (action->kind == SKAC_ACTION_MQTT) {
-        kind = "MQTT publish";
-        for (size_t i = 0; i < app.settings.core.policy.action_count; i++)
-            if (app.settings.core.policy.actions[i].id == action->id) {
-                if (app.settings.actions[i].name[0])
-                    name = app.settings.actions[i].name;
-                break;
-            }
-    } else {
-        kind = action->kind == SKAC_ACTION_PULSE ? "pulse"
-               : action->kind == SKAC_ACTION_SET_ACTIVE ? "set active"
-               : action->kind == SKAC_ACTION_SET_INACTIVE ? "set inactive"
-                                                          : "GPIO";
-        if (action->output_index < app.settings.hardware.output_count &&
-            app.settings.hardware.outputs[action->output_index].name[0])
-            name = app.settings.hardware.outputs[action->output_index].name;
-    }
+    const char *name="Action";
+    char pulse[32];
+    snprintf(pulse,sizeof(pulse),"pulse %lu ms",(unsigned long)action->pulse_ms);
+    const char *kind=action->kind==SKAC_ACTION_PULSE?pulse:
+        action->kind==SKAC_ACTION_SET_ACTIVE?"ON":action->kind==SKAC_ACTION_SET_INACTIVE?"OFF":
+        action->kind==SKAC_ACTION_TOGGLE?"Toggle":action->kind==SKAC_ACTION_MQTT?"MQTT publish":"unknown";
+    for(size_t i=0;i<app.settings.core.policy.action_count;i++)
+        if(app.settings.core.policy.actions[i].id==action->id){
+            if(app.settings.actions[i].name[0])name=app.settings.actions[i].name;
+            break;
+        }
     if (*used >= capacity)
         return;
     const int written = snprintf(out + *used, capacity - *used, "%s%s [%s]",
@@ -918,6 +977,26 @@ void access_manager_event(const uint8_t mac[6], uint32_t generation, unsigned me
     if (xQueueSend(app.events, &input, 0) != pdTRUE)
         __atomic_fetch_add(&app.dropped, 1, __ATOMIC_RELAXED);
 }
+static void output_snapshot_locked(access_output_snapshot_t *snapshot)
+{
+    memset(snapshot,0,sizeof(*snapshot));snapshot->boot_id=app.boot;snapshot->sampled_ms=now_ms();
+    snapshot->revision=app.settings.revision;snapshot->count=app.executor.config.output_count;
+    snapshot->armed=app.executor.armed;snapshot->fault=app.executor.fault;snapshot->updating=app.updating;
+    for(size_t i=0;i<snapshot->count;i++){
+        const skac_output_t *config=&app.executor.config.outputs[i];
+        memcpy(snapshot->outputs[i].name,config->name,sizeof(config->name));
+        snapshot->outputs[i].gpio=config->gpio;snapshot->outputs[i].active_low=config->active_low;
+        snapshot->outputs[i].disabled=config->disabled;snapshot->outputs[i].active=app.executor.outputs[i].active;
+        snapshot->outputs[i].uncertain=app.executor.outputs[i].uncertain;
+        snapshot->outputs[i].driven=(app.owned_pins&(UINT64_C(1)<<(unsigned)config->gpio))!=0;
+        snapshot->outputs[i].pulse_deadline_ms=app.executor.outputs[i].pulse_deadline_ms;
+    }
+}
+bool access_manager_output_snapshot(access_output_snapshot_t *out)
+{
+    if(!out || !app.mutex || !app.ready || xSemaphoreTake(app.mutex,pdMS_TO_TICKS(20))!=pdTRUE)return false;
+    output_snapshot_locked(out);xSemaphoreGive(app.mutex);return true;
+}
 cJSON *access_manager_status_export(void)
 {
     if (!app.ready || !app.mutex)
@@ -953,6 +1032,8 @@ cJSON *access_manager_status_export(void)
     snapshot.storage_error = app.storage_error;
     snapshot.peripheral_fault=app.peripheral_fault;
     snapshot.updating = app.updating;
+    access_output_snapshot_t output_state;
+    output_snapshot_locked(&output_state);
     xSemaphoreGive(app.mutex);
     nvs_stats_t storage_stats = {0};
     const bool storage_stats_available = nvs_get_stats("config", &storage_stats) == ESP_OK;
@@ -975,7 +1056,7 @@ cJSON *access_manager_status_export(void)
         !cJSON_AddBoolToObject(root, "updating", snapshot.updating) ||
         !cJSON_AddStringToObject(root, "storage_format",
                                  snapshot.storage_legacy ? "legacy_json"
-                                 : snapshot.storage_bytes ? "compact_v1" : "none") ||
+                                 : snapshot.storage_bytes ? "compact" : "none") ||
         !cJSON_AddNumberToObject(root, "storage_used_bytes", (double)snapshot.storage_bytes) ||
         !cJSON_AddNumberToObject(root, "storage_limit_bytes",
                                  snapshot.storage_legacy ? (double)ACCESS_JSON_MAX
@@ -996,6 +1077,13 @@ cJSON *access_manager_status_export(void)
         cJSON_Delete(root);
         return NULL;
     }
+    cJSON *live_outputs=access_output_array_json(&output_state,output_state.sampled_ms);
+    if(!live_outputs || !cJSON_AddItemToObject(root,"outputs",live_outputs)){
+        cJSON_Delete(live_outputs);cJSON_Delete(root);return NULL;
+    }
+    if(!cJSON_AddNumberToObject(root,"uptime_ms",(double)output_state.sampled_ms) ||
+       !cJSON_AddStringToObject(root,"mqtt_status",mqtt_status_str(mqtt_get_status())) ||
+       !cJSON_AddBoolToObject(root,"armed",output_state.armed)){cJSON_Delete(root);return NULL;}
     cJSON *capacity = cJSON_AddObjectToObject(root, "capacity");
     cJSON *usage = cJSON_AddObjectToObject(root, "usage");
     if (!capacity || !usage ||
@@ -1183,7 +1271,7 @@ static bool firmware_pending_verify(void)
 }
 
 // The edit and binary-restore paths share the same storage, revision CAS,
-// output-disarm, activation and rollback sequence.
+// selective output activation and rollback sequence.
 static esp_err_t commit_candidate(access_settings_t *candidate, uint32_t expected,
                                   const cJSON *command, uint64_t forgotten,
                                   const char **error)
@@ -1205,10 +1293,7 @@ static esp_err_t commit_candidate(access_settings_t *candidate, uint32_t expecte
         *candidate = app.settings;
         result = ESP_ERR_INVALID_STATE;
         *error = "Configuration changed during save. Refresh and try again.";
-    } else if (((forgotten || memcmp(&candidate->core.policy, &app.settings.core.policy,
-                                    sizeof(candidate->core.policy))) &&
-                skac_executor_disarm(&app.executor) != SKAC_OK) ||
-               apply_settings(candidate) != SKAC_OK) {
+    } else if (apply_settings(candidate) != SKAC_OK) {
         *candidate = app.settings;
         result = ESP_FAIL;
         *error = "Output initialization failed; check wiring and device fault status.";
@@ -1285,33 +1370,7 @@ static esp_err_t prepare_restored_profile(access_settings_t *candidate, uint32_t
         *error = "Configuration generation limit reached.";
         return ESP_ERR_INVALID_STATE;
     }
-    bool rewired = previous_hardware->output_count != candidate->hardware.output_count;
-    for (size_t i = 0; i < previous_hardware->output_count &&
-                        i < candidate->hardware.output_count; i++) {
-        const skac_output_t *before = &previous_hardware->outputs[i];
-        const skac_output_t *after = &candidate->hardware.outputs[i];
-        if (before->gpio != after->gpio || before->active_low != after->active_low ||
-            before->disabled != after->disabled || before->mode != after->mode)
-            rewired = true;
-    }
-    if (rewired) {
-        for (size_t i = 0; i < candidate->core.policy.rule_count; i++) {
-            skac_rule_t *rule = &candidate->core.policy.rules[i];
-            bool affected = false;
-            for (size_t j = 0; j < rule->action_count; j++)
-                for (size_t k = 0; k < candidate->core.policy.action_count; k++) {
-                    const skac_action_t *action = &candidate->core.policy.actions[k];
-                    if (action->id == rule->action_ids[j] && action->kind != SKAC_ACTION_MQTT)
-                        affected = true;
-                }
-            if (affected) {
-                rule->enabled = false;
-                for (size_t j = 0; j < candidate->core.policy.credential_count; j++)
-                    if (candidate->core.policy.credentials[j].id == rule->credential_id)
-                        candidate->core.policy.credentials[j].enabled = false;
-            }
-        }
-    }
+    access_settings_revalidate_wiring(candidate,previous_hardware);
     candidate->revision = revision + 1u;
     candidate->hardware.generation = previous_hardware->generation + 1u;
     candidate->core.policy.hardware_generation = candidate->hardware.generation;

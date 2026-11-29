@@ -19,6 +19,8 @@ typedef struct {
     uint8_t action_outcomes[4];
     uint8_t method, decision, action_count;
     bool failed, time_valid, action_ids_known;
+    // Explicit administrator test of one saved action; has no keypad identity.
+    bool manual_test;
     char label[ACCESS_HISTORY_LABEL_SIZE], actions[ACCESS_HISTORY_ACTION_SIZE];
 } access_history_record_t;
 typedef struct {
