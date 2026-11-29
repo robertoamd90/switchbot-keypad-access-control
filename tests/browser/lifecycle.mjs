@@ -36,6 +36,16 @@ assert.equal(await evaluate(`location.hash+' '+document.documentElement.dataset.
 assert.deepEqual(await evaluate(`[...document.querySelectorAll('nav button')].map(b=>b.dataset.tab)`),['ble','outputs','actions','history','system']);
 assert.equal(await evaluate(`['#tab-wifi','#tab-hardware','#tab-mqtt','#output-status-list','#action-test'].every(id=>document.querySelector(id)===null)`),true);
 assert.equal(await evaluate(`['hardware','wifi','ap','mqtt','auth','backup','firmware','diagnostics'].every(id=>document.querySelector('#tab-system #sys-'+id))`),true);
+// System sections are exclusive panels with deep links, browser history and a remembered section.
+const visiblePanels=`[...document.querySelectorAll('.sys-panel')].filter(p=>p.offsetParent).map(p=>p.dataset.section).join()`;
+assert.equal(await evaluate(visiblePanels),'hardware');
+await evaluate(`document.querySelector('.subnav a[data-section=mqtt]').click()`);
+assert.equal(await evaluate(`location.hash+' '+${visiblePanels}+' '+document.querySelector('.subnav a[aria-current=page]').dataset.section`),'#system/mqtt mqtt mqtt');
+await evaluate(`history.back()`);await until(`location.hash==='#system/hardware'&&${visiblePanels}==='hardware'`);
+await evaluate(`showTab('outputs');showTab('system')`);assert.equal(await evaluate(`location.hash+' '+${visiblePanels}`),'#system/hardware hardware');
+await evaluate(`showTab('system/backup');showTab('history');showTab('system')`);assert.equal(await evaluate(`location.hash+' '+${visiblePanels}`),'#system/backup backup');
+await evaluate(`showTab('system/ap')`);assert.equal(await evaluate(`location.hash+' '+${visiblePanels}`),'#system/wifi wifi');
+await evaluate(`showTab('system/hardware')`);
 await until(`document.querySelector('#template-text').value.includes('Public board A')`);
 assert.equal(await evaluate(`'outputs' in JSON.parse(document.querySelector('#template-text').value)`),false);
 await evaluate(`showTab('keypad/C0%3A00%3A00%3A00%3A00%3A01')`);
@@ -45,6 +55,11 @@ await evaluate(`globalThis.firstRow=document.querySelector('#credential-rows [da
 await evaluate(`refreshAccess()`);
 assert.equal(await evaluate(`document.querySelector('#credential-rows [data-credential]')===firstRow`),true);
 assert.equal(await evaluate(`document.querySelector('#credential-form').elements.name.value`),'Unsaved name');
+// Unnamed detections get an editable default value (not a placeholder) without authorization or actions; saved names are kept.
+for(const [method,reference,expected] of [['PIN',11,'PIN 11'],['Fingerprint',12,'Fingerprint 12'],['NFC',1,'NFC 1'],['Lock',null,'Lock button']]){
+ assert.deepEqual(await evaluate(`(()=>{credentialDirty=false;openCredential({keypad:'C0:00:00:00:00:01',generation:accessSnapshot.credentials[0].generation,method:${JSON.stringify(method)},reference:${reference},name:'',enabled:false,actions:[]});const f=document.querySelector('#credential-form').elements;return [f.name.value,f.name.placeholder,f.enabled.checked,document.querySelectorAll('#credential-actions input:checked').length,document.querySelector('#credential-danger').hidden]})()`),[expected,'',false,0,true]);
+}
+assert.deepEqual(await evaluate(`(()=>{credentialDirty=false;const saved=accessSnapshot.credentials.find(c=>c.name);openCredential(saved);return [document.querySelector('#credential-form').elements.name.value===saved.name,document.querySelector('#credential-danger').hidden]})()`),[true,false]);
 await evaluate(`credentialDirty=false;showTab('history');refreshHistory()`);
 await until(`document.querySelectorAll('#persistent-history tbody tr').length===8`);
 assert.match(await evaluate(`document.querySelector('#persistent-history').textContent`),/queued/i);
@@ -103,6 +118,8 @@ assert.equal(await evaluate(`(()=>{const available=accessSnapshot.available_gpio
  accessSnapshot.available_gpio=available;renderOutputs();
  return blocked&&!document.querySelector('#output-new').disabled;})()`),true);
 // Actions: compact table, row-level Test with inline confirmation and feedback.
+// New actions suggest a name from type and output until the user edits it.
+assert.deepEqual(await evaluate(`(()=>{showTab('actions');openAction(null);const f=document.querySelector('#action-form').elements,out=f.output.value,names=[f.name.value];f.kind.value='on';f.kind.dispatchEvent(new Event('change'));names.push(f.name.value);f.name.value='Custom';f.name.dispatchEvent(new Event('input',{bubbles:true}));f.kind.value='toggle';f.kind.dispatchEvent(new Event('change'));names.push(f.name.value);closeAction();return names.map(n=>n.replace(out,'<out>'))})()`),['Pulse <out>','<out> ON','Custom']);
 await evaluate(`showTab('actions');openAction(null);document.querySelector('#action-form').elements.name.value='Disabled test action';document.querySelector('#action-form').elements.enabled.checked=false;document.querySelector('#action-form').requestSubmit()`);
 await until(`accessSnapshot.actions.some(action=>action.name==='Disabled test action')&&document.querySelectorAll('#action-rows tr:not(.feedback-row)').length===3`);
 assert.equal((await posts()).findLast(p=>p.path==='/api/access'&&p.data.op==='action').data.enabled,false);

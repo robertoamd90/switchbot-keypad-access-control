@@ -1,6 +1,10 @@
 # Implementation status and evidence
 
-## Current checkpoint — embedded interface review (2026-11-29)
+## Current checkpoint — frontend design and credential editor usability
+
+UI-only increment on `feat/touch-beta`; ADR-033, native APIs and storage formats are unchanged. System is split into exclusive subpages with deep links and browser history; cards follow their natural height, forms keep a readable width and tables use a wider content grid. Destructive controls are small outlined buttons in separated danger rows; the theme switch moved to the status bar. History shows compact two-line timestamps and pagers. The Wi-Fi handoff page uses the shared palette and a state-coloured status panel (a failure is no longer shown in a success colour). Credentials open with an editable default name (`PIN 11`, `Fingerprint 12`, `NFC 1`, `Lock button`) that never authorizes or selects actions; new actions suggest a name from type and output. The visual-evidence runner's stale theme key and its error-scenario history wait were corrected (it previously timed out). Validation is recorded in the commit/PR; nothing was flashed.
+
+## Previous checkpoint — embedded interface review (2026-11-29)
 
 On `feat/touch-beta`, `8b6a99c` aligns Wi-Fi handoff with the selected theme. `df927d3` brings keypad detail, credentials, history and System onto the shared responsive layout. Outputs and manual Test use existing configuration and runtime reports to indicate availability. ADR-033, the native APIs and storage formats are unchanged.
 
