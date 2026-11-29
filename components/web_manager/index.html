@@ -560,7 +560,7 @@ function renderKeypadPage(){
  if(!keypad){$('#device-summary').textContent='This keypad is no longer associated.';$('#credential-rows').replaceChildren();delete $('#credential-rows').dataset.signature;$('#credential-table').hidden=true;$('#credential-empty').hidden=true;return;}
  renderDeviceSummary($('#device-summary'),keypad);
  const credentials=(accessSnapshot?.credentials||[]).filter(c=>c.keypad===activeKeypad&&c.generation===keypad.generation);
- const signature=JSON.stringify([activeKeypad,credentials.map(item=>[credentialKey(item),item.name,item.enabled,item.actions,item.action_failed]),accessSnapshot?.actions]);
+ const signature=JSON.stringify([activeKeypad,!!accessSnapshot,credentials.map(item=>[credentialKey(item),item.name,item.enabled,item.actions,item.action_failed]),accessSnapshot?.actions]);
  const table=$('#credential-table'),rows=$('#credential-rows');
  if(rows.dataset.signature!==signature){const focusedKey=rows.contains(document.activeElement)?document.activeElement.closest('[data-credential]')?.dataset.credential:null;rows.dataset.signature=signature;rows.replaceChildren();
   for(const item of credentials){
@@ -576,9 +576,9 @@ function renderKeypadPage(){
    const controls=cell(undefined,undefined,'controls'),edit=smallButton('Edit','btn-secondary',()=>openCredential(accessSnapshot.credentials.find(value=>credentialKey(value)===row.dataset.credential)||item));edit.dataset.editCredential=row.dataset.credential;edit.setAttribute('aria-label','Edit '+(item.name||defaultCredentialName(item)));controls.append(edit);
    row.append(identity,actionCell,stateCell,lastCell,controls);rows.append(row);
   }
-  const empty=$('#credential-empty');empty.hidden=credentials.length>0;empty.textContent=credentials.length?'':'Present a fingerprint, PIN, NFC credential, or press Lock to identify it here.';table.hidden=!credentials.length;if(focusedKey)[...rows.querySelectorAll('[data-edit-credential]')].find(button=>button.dataset.editCredential===focusedKey)?.focus({preventScroll:true});
+  const empty=$('#credential-empty');empty.hidden=credentials.length>0;empty.textContent=credentials.length?'':accessSnapshot?'Present a fingerprint, PIN, NFC credential, or press Lock to identify it here.':'Loading credentials…';table.hidden=!credentials.length;if(focusedKey)[...rows.querySelectorAll('[data-edit-credential]')].find(button=>button.dataset.editCredential===focusedKey)?.focus({preventScroll:true});
  }
- $('#credential-feedback').textContent=accessSnapshot?.updating?'Outputs paused for firmware update.':accessSnapshot?.fault?'Output fault: actions are stopped. Check the wiring and controller status.':accessSnapshot?.storage_error?'Saved access settings could not be loaded. Outputs remain unconfigured.':'';
+ if(accessSnapshot)$('#credential-feedback').textContent=accessSnapshot.updating?'Outputs paused for firmware update.':accessSnapshot.fault?'Output fault: actions are stopped. Check the wiring and controller status.':accessSnapshot.storage_error?'Saved access settings could not be loaded. Outputs remain unconfigured.':'';
  updateHighlights();
 }
 let historyBusy=false,historySignature='',historyScope='',historyOffset=0,historyNext=0;

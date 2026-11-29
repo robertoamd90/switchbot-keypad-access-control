@@ -52,7 +52,8 @@ await evaluate(`showTab('keypad/C0%3A00%3A00%3A00%3A00%3A01')`);
 await until(`document.querySelectorAll('#credential-rows [data-credential]').length===1`);
 assert.equal(await evaluate(`document.querySelector('#device-title').textContent`),'Outside');
 // A failed first access load must be retried by the live poll even when the access status signature is unchanged.
-await evaluate(`(async()=>{await refreshVisible();accessSnapshot=null;accessLoaded=false;const rows=document.querySelector('#credential-rows');rows.replaceChildren();delete rows.dataset.signature;renderKeypadPage();await refreshVisible();})()`);
+await evaluate(`(async()=>{await refreshVisible();accessSnapshot=null;accessLoaded=false;const rows=document.querySelector('#credential-rows');rows.replaceChildren();delete rows.dataset.signature;renderKeypadPage();window.__loadingText=document.querySelector('#credential-empty').textContent;await refreshVisible();})()`);
+assert.equal(await evaluate(`window.__loadingText`),'Loading credentials…');
 assert.equal(await evaluate(`!!accessSnapshot&&document.querySelectorAll('#credential-rows [data-credential]').length===1&&!document.querySelector('#credential-table').hidden`),true);
 await evaluate(`globalThis.firstRow=document.querySelector('#credential-rows [data-credential]');firstRow.querySelector('button').click();document.querySelector('#credential-form').elements.name.value='Unsaved name';document.querySelector('#credential-form').dispatchEvent(new Event('input'));`);
 await evaluate(`refreshAccess()`);

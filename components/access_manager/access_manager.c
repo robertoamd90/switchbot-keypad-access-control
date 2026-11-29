@@ -1132,6 +1132,16 @@ bool access_manager_snapshot(access_settings_t *out)
     return true;
 }
 
+bool access_manager_read(bool (*reader)(const access_settings_t *settings, void *context), void *context)
+{
+    if (!app.ready || !reader || !app.mutex)
+        return false;
+    xSemaphoreTake(app.mutex, portMAX_DELAY);
+    const bool ok = reader(&app.settings, context);
+    xSemaphoreGive(app.mutex);
+    return ok;
+}
+
 size_t access_manager_observed_count(void)
 {
     if (!app.ready || !app.mutex)

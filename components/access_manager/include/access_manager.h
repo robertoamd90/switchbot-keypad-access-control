@@ -19,6 +19,8 @@ cJSON *access_manager_export(void); // Legacy handler shim only; native API stre
 #endif
 cJSON *access_manager_status_export(void);
 bool access_manager_snapshot(access_settings_t *out);
+// Runs a short CPU-only reader under the settings lock; avoids a full settings copy.
+bool access_manager_read(bool (*reader)(const access_settings_t *settings, void *context), void *context);
 size_t access_manager_observed_count(void);
 bool access_manager_observed_at(size_t index, access_observed_t *out);
 bool access_manager_backup_stream(access_persist_write_fn write, void *context, size_t *written);

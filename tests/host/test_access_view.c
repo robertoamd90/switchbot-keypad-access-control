@@ -12,8 +12,8 @@ static access_settings_t live;
 static access_observed_t observations[SKAC_MAX_CREDENTIALS];
 static size_t observation_count,observed_calls,status_calls;
 static bool snapshot_ready=true,status_ready=true,mutate_on_write,mutated;
-bool access_manager_snapshot(access_settings_t *out)
-{ if(!snapshot_ready)return false;*out=live;return true; }
+bool access_manager_read(bool (*reader)(const access_settings_t *,void *),void *context)
+{ if(!snapshot_ready)return false;return reader(&live,context); }
 bool access_manager_observed_at(size_t index,access_observed_t *out)
 {
     ++observed_calls;if(index>=observation_count)return false;*out=observations[index];return true;
@@ -101,6 +101,17 @@ int main(void)
     assert(access_view_write(collect,&sink,true));
     cJSON *json=parse(&sink),*expected=access_settings_export(&live);
     assert(expected && cJSON_Compare(json,expected,true));assert(!observed_calls && !status_calls);
+    cJSON_Delete(expected);cJSON_Delete(json);free(sink.body);
+
+    // Many credentials span several serialization blocks without a full settings copy.
+    setup();live.core.policy.credential_count=SKAC_MAX_CREDENTIALS;
+    for(size_t i=0;i<SKAC_MAX_CREDENTIALS;i++){
+        live.core.policy.credentials[i]=live.core.policy.credentials[0];live.core.policy.credentials[i].id=(uint32_t)i+1;
+        live.core.policy.credentials[i].key.device_reference=(uint32_t)i+1;snprintf(live.core.policy.credentials[i].label,sizeof(live.core.policy.credentials[i].label),"Credential %zu",i);
+    }
+    sink=sink_new();assert(access_view_write(collect,&sink,true));assert(sink.used>4*496);
+    json=parse(&sink);expected=access_settings_export(&live);
+    assert(expected && cJSON_Compare(json,expected,true));
     cJSON_Delete(expected);cJSON_Delete(json);free(sink.body);
 
     setup();observation_count=4;

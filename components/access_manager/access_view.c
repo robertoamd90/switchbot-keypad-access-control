@@ -48,12 +48,47 @@ cJSON *access_output_snapshot_json(const access_output_snapshot_t *state,uint64_
        !cJSON_AddBoolToObject(root,"updating",state->updating)){cJSON_Delete(root);return NULL;}
     return root;
 }
+// The configuration is serialized under the settings lock into small blocks:
+// a full access_settings_t copy needs one ~17 KB contiguous block, which a
+// fragmented ESP32-C3 heap with BLE and Wi-Fi active often cannot provide.
+typedef struct view_block {struct view_block *next;size_t used;char data[496];} view_block_t;
+typedef struct {
+    view_block_t *head,*tail;
+    access_board_t board;int8_t led_gpio,button_gpio;size_t device_count;
+    struct {uint64_t id;uint32_t generation;} devices[SKAC_MAX_KEYPADS];
+} view_capture_t;
+static bool capture_chunk(const char *data,size_t size,void *context)
+{
+    view_capture_t *c=context;
+    while(size){
+        if(!c->tail || c->tail->used==sizeof(c->tail->data)){
+            view_block_t *block=malloc(sizeof(*block));
+            if(!block)return false;
+            block->next=NULL;block->used=0;
+            if(c->tail)c->tail->next=block;else c->head=block;
+            c->tail=block;
+        }
+        size_t n=sizeof(c->tail->data)-c->tail->used;if(n>size)n=size;
+        memcpy(c->tail->data+c->tail->used,data,n);c->tail->used+=n;data+=n;size-=n;
+    }
+    return true;
+}
+static bool capture_settings(const access_settings_t *s,void *context)
+{
+    view_capture_t *c=context;
+    if(s->device_count>SKAC_MAX_KEYPADS)return false;
+    c->board=s->board;c->led_gpio=s->hardware.led_gpio;c->button_gpio=s->hardware.button_gpio;c->device_count=s->device_count;
+    for(size_t i=0;i<s->device_count;i++){c->devices[i].id=s->devices[i].id;c->devices[i].generation=s->devices[i].generation;}
+    return access_json_write(s,capture_chunk,c);
+}
 bool access_view_write(access_json_callback_t write,void *ctx,bool config_only)
 {
-    access_settings_t *snapshot=malloc(sizeof(*snapshot));
+    view_capture_t *snapshot=calloc(1,sizeof(*snapshot));
     if(!snapshot)return false;
-    if(!access_manager_snapshot(snapshot)){free(snapshot);return false;}
-    bool ok=(config_only||emit(write,ctx,"{\"config\":"))&&access_json_write(snapshot,write,ctx);
+    bool ok=access_manager_read(capture_settings,snapshot)&&(config_only||emit(write,ctx,"{\"config\":"));
+    for(view_block_t *block=snapshot->head;ok&&block;block=block->next)ok=write(block->data,block->used,ctx);
+    for(view_block_t *block=snapshot->head,*next;block;block=next){next=block->next;free(block);}
+    snapshot->head=snapshot->tail=NULL;
     if(ok&&!config_only){
         ok=emit(write,ctx,",\"observations\":[");
         access_observed_t observed;bool comma=false;
@@ -78,8 +113,8 @@ bool access_view_write(access_json_callback_t write,void *ctx,bool config_only)
         // Every declared pin remains visible. Only the template's reserved pins
         // and its assigned roles are removed from relay choices, not a board blacklist.
         uint64_t candidates=snapshot->board.gpio & ~snapshot->board.reserved_gpio;
-        if(snapshot->hardware.led_gpio>=0)candidates&=~(UINT64_C(1)<<snapshot->hardware.led_gpio);
-        if(snapshot->hardware.button_gpio>=0)candidates&=~(UINT64_C(1)<<snapshot->hardware.button_gpio);
+        if(snapshot->led_gpio>=0)candidates&=~(UINT64_C(1)<<snapshot->led_gpio);
+        if(snapshot->button_gpio>=0)candidates&=~(UINT64_C(1)<<snapshot->button_gpio);
         for(unsigned pin=0;ok&&pin<64;pin++)if(candidates&(UINT64_C(1)<<pin)){
             char number[8];snprintf(number,sizeof(number),"%s%u",comma?",":"",pin);ok=emit(write,ctx,number);comma=true;
         }
