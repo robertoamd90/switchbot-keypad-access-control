@@ -1,0 +1,4 @@
+# Classic ESP32 only: its usable 8-bit heap is ~4 KB smaller than the C3's
+# and the BLE controller reserves 56 KB, so the TLS handshake does not fit.
+# Static Wi-Fi RX buffers (1.6 KB each) 10 -> 6; RX_BA_WIN 6 stays within 2x.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
