@@ -5,7 +5,7 @@ Scope: owner-authorized, isolated SwitchBot Keypad Touch and classic ESP32 Relay
 
 ## Research question and source facts
 
-Does the physical Touch accept read-only NFC occupancy requests using this controller's existing shared key in slot `0x88`? The answer remains **INCONCLUSIVE: not physically tested**. No maintenance request, reassociation, credential modification or action was initiated by the agent while preparing/installing this image.
+Does the physical Touch accept read-only NFC occupancy requests using this controller's existing shared key in slot `0x88`? The answer remains **INCONCLUSIVE: the first maintainer-run attempt stopped before an NFC occupancy request**. No maintenance request, reassociation, credential modification or action was initiated by the agent while preparing/installing this image.
 
 The [pinned opensb reference](https://github.com/MyrikLD/opensb/tree/82febe1d71b8aaf646337a823bc46e7c07b6a7c0) describes an NFC existence request and a software sweep of slots 0–99. This is a library range, not verified physical capacity. See [KEYPAD_MAINTENANCE.md](KEYPAD_MAINTENANCE.md) for paths, license and limitations. Its decryption path omits reply-tag verification; this experiment retains SKAC's native verification and does not copy that behavior or upstream implementation/tests.
 
@@ -46,6 +46,28 @@ Local application-only artifact: `build/nfc-bench/skac-nfc-occupancy-esp32.bin` 
 After the maintainer explicitly requested installation, application-only OTA on the classic ESP32 Relay AC X2 succeeded. The device reported the expected app ELF digest above, validated OTA state `2`, unchanged `4m-dev-v2` layout and running application offset `0x210000` (previously `0x40000`). Hash comparisons of access configuration, Wi-Fi, AP, optional authentication and MQTT views matched across the restart; associated keypad address/name/generation matched as well. No settings content or pairing key was exported to the evidence record. The C3 was not flashed.
 
 **No occupancy experiment was initiated by the agent.** Device acceptance, rejection and slot contents remain unknown at the post-install verification checkpoint. The UI is ready for the maintainer's manual Scan NFC slots request. Successful native runtime events from earlier work and a successful OTA do not establish maintenance permission. A successful read would not establish write permission. No unexpected security weakness is claimed; any confirmed finding is intended for private reporting to SwitchBot.
+
+## First maintainer-run attempt
+
+The maintainer supplied the panel result after running the installed ESP32 experiment. This is user-reported hardware evidence, not an agent-observed BLE capture:
+
+| Observation | Reported value |
+| --- | --- |
+| Final result / elapsed time | INCONCLUSIVE / 5,679 ms |
+| Last clear response status | 2 |
+| Slots checked | 0 / 100 |
+| Verified replies / verification failures | 0 / 0 |
+| Occupied slots / candidate empty count | None reported / 0 |
+| Connection / GCM session at completion | Disconnected / Closed |
+| Free heap / largest free block | 41,756 / 31,744 bytes |
+| Boot minimum / minimum sampled during scan | 21,188 / 36,716 bytes |
+| Error | Malformed or ambiguous GCM session response for slot 0 |
+
+The source calls the occupancy encoder/write only after `scan_open_session` succeeds. This specific failure therefore occurs before slot 0's occupancy request, not in its reply parser. In this image, the handshake parser checks for exactly 20 response bytes before inspecting status/mode. The reported error with outer status 2 consequently implies a response of a different length; its exact length and other framing metadata were not retained. That deduction is from code and panel behavior, not a captured frame.
+
+Status 2 here is a session-opening response, so it must not be counted as an empty NFC slot. A short generic error reply is a plausible explanation, but its actual framing and cause are unknown. The result establishes neither acceptance nor an authorization rejection of NFC occupancy under key 0x88. No GCM occupancy verification was attempted, and zero failures does not mean successful authentication. Closed/disconnected are final cleanup states, not evidence that a session had previously opened successfully.
+
+No retry, alternative key, reassociation, card-data retrieval or mutation was initiated by the agent after this report. Any further diagnostic revision should retain only nonsecret response length/stage/status/mode metadata and keep the same stop/verification boundary; raw frames or nonces are unnecessary. The research question remains open.
 
 ## Installation and rollback
 
