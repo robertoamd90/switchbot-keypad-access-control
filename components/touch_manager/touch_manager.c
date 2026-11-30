@@ -441,30 +441,24 @@ static void pairing_status(const char *message)
 static void login_worker(void *argument)
 {
     pair_request_t *request=argument;
-    touch_cloud_session_t *session=calloc(1,sizeof(*session));
-    touch_cloud_device_t *devices=NULL;
-    size_t count=0; const char *error="Not enough memory to connect the account";
-    esp_err_t result=ESP_ERR_NO_MEM;
+    // account_loading gives this worker sole ownership of state.account and
+    // state.devices. Readers use them only after account_ready/device_count.
+    size_t count=0; const char *error=NULL;
     pairing_status("Connecting to SwitchBot…");
-    if (session) result=touch_cloud_login(request->email,request->password,session,&error);
+    esp_err_t result=touch_cloud_login(request->email,request->password,&state.account,&error);
     skac_crypto_zero(request,sizeof(*request)); free(request);
     if (result==ESP_OK) {
-        // Allocated after the login TLS session so it does not shrink that heap.
-        devices=calloc(TOUCH_ACCOUNT_DEVICES_MAX,sizeof(*devices));
-        result=devices ? ESP_OK : ESP_ERR_NO_MEM; error="Not enough memory to connect the account";
-    }
-    if (result==ESP_OK) {
         pairing_status("Loading your devices…");
-        result=touch_cloud_devices(session,devices,&count,&error);
+        result=touch_cloud_devices(&state.account,state.devices,&count,&error);
     }
     xSemaphoreTake(state.mutex,portMAX_DELAY);
-    state.account_loading=false;
     if (result==ESP_OK) {
-        state.account=*session; memcpy(state.devices,devices,count*sizeof(*devices));
         state.device_count=count; state.account_ready=true; state.account_expiry=now_ms()+600000;
+    } else {
+        skac_crypto_zero(&state.account,sizeof(state.account)); skac_crypto_zero(state.devices,sizeof(state.devices));
     }
+    state.account_loading=false;
     xSemaphoreGive(state.mutex);
-    if (session) { skac_crypto_zero(session,sizeof(*session)); free(session); } free(devices);
     ESP_LOGI("touch","login worker stack high-water: %u B unused of 6144",(unsigned)uxTaskGetStackHighWaterMark(NULL));
     pairing_status(error ? error : "Account connected. Looking for your nearby keypad…");
     if (result==ESP_OK) touch_manager_scan();
