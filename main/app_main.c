@@ -67,6 +67,7 @@ void app_main(void)
     if(err!=ESP_OK)ESP_LOGE("skac","Local action service unavailable; outputs remain inactive or faulted");
     err=touch_manager_start();
     if (err!=ESP_OK) ESP_LOGE("skac","Touch BLE unavailable; local configuration remains available");
+    access_manager_start_mqtt();
     err=web_manager_start();
     if (err!=ESP_OK) ESP_LOGE("skac","Local HTTP server unavailable");
     else {

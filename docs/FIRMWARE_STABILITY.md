@@ -2,6 +2,10 @@
 
 Base `48c4e4a`. The classic ESP32 Relay AC X2 is the primary target. The C3 SuperMini is the regression reference. Production readiness remains open.
 
+## Local access when MQTT startup fails
+
+The controller starts the local event worker and initializes Touch before allocating the optional MQTT publication queue and worker. If MQTT runtime initialization, queue allocation or task creation fails, MQTT actions are dropped for that boot. Local keypad processing, GPIO actions in the same rule and pulse deadlines continue. A worker allocation failure releases its unused queue. The next boot uses the saved MQTT configuration for a fresh startup attempt. Evidence is synthetic only: host tests `access_startup_faults` (init, queue and task failure injection against the production functions) and `mqtt_configure` (boot init results); full host suite 62/62 and both firmware builds pass. Not exercised on hardware.
+
 ## Baseline before updates
 
 Read-only responses from the configured boards on 2026-11-29. Both report `0.1.0+4m-dev-v2`, layout `4m-dev-v2`, validated OTA slot at 0x40000. This firmware reports a shared version and no build digest, so its exact Git commit cannot be inferred from that endpoint.

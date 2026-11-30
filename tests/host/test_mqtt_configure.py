@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the production MQTT config update with typed in-memory SDK mocks."""
+"""Exercise MQTT configuration and initialization with in-memory SDK mocks."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -71,6 +71,8 @@ typedef enum { MQTT_STATUS_NOT_CONFIG, MQTT_STATUS_DISABLED, MQTT_STATUS_WAITING
 #define ESP_ERR_INVALID_ARG 0x102
 #define ESP_ERR_NO_MEM 0x105
 #define NVS_READWRITE 1
+#define NVS_READONLY 0
+#define ESP_LOGE(...) ((void)0)
 #define portMAX_DELAY UINT32_MAX
 static size_t fixture_strlcpy(char *dst,const char *src,size_t cap){size_t len=strlen(src);if(cap){size_t copy=len<cap-1?len:cap-1;memcpy(dst,src,copy);dst[copy]=0;}return len;}
 #define strlcpy fixture_strlcpy
@@ -92,7 +94,32 @@ static int xSemaphoreTake(SemaphoreHandle_t mutex,uint32_t timeout){assert(mutex
 static int xSemaphoreGive(SemaphoreHandle_t mutex){assert(mutex==s_op_mutex&&lock_depth==1);--lock_depth;return 1;}
 static bool ensure_runtime_state(void){return runtime_ready;}
 static void load_saved_password(char *out,size_t size){strlcpy(out,saved_password,size);}
-static esp_err_t nvs_open(const char *name,int mode,nvs_handle_t *handle){assert(!strcmp(name,"mqtt")&&mode==NVS_READWRITE);++open_calls;if(open_result==ESP_OK){*handle=(void *)1;memset(staged_host,0,sizeof(staged_host));memset(staged_port,0,sizeof(staged_port));memset(staged_user,0,sizeof(staged_user));memset(staged_password,0,sizeof(staged_password));memset(staged_tls,0,sizeof(staged_tls));staged_enabled=0;}return open_result;}
+static esp_err_t nvs_open(const char *name,int mode,nvs_handle_t *handle){
+    assert(!strcmp(name,"mqtt") && (mode==NVS_READWRITE || mode==NVS_READONLY));
+    ++open_calls;
+    if(open_result!=ESP_OK)return open_result;
+    *handle=(void *)1;
+    if(mode==NVS_READWRITE){
+        memset(staged_host,0,sizeof(staged_host));
+        memset(staged_port,0,sizeof(staged_port));
+        memset(staged_user,0,sizeof(staged_user));
+        memset(staged_password,0,sizeof(staged_password));
+        memset(staged_tls,0,sizeof(staged_tls));
+        staged_enabled=0;
+    }
+    return ESP_OK;
+}
+static esp_err_t nvs_get_u8(nvs_handle_t h,const char *key,uint8_t *value){
+    assert(h==(void *)1 && !strcmp(key,"enabled"));
+    *value=(uint8_t)durable_enabled;
+    return ESP_OK;
+}
+static bool load_credentials(char *host,size_t h,char *port,size_t p,char *user,size_t u,
+                             char *pass,size_t s,bool *tls){
+    strlcpy(host,durable_host,h); strlcpy(port,durable_port,p); strlcpy(user,durable_user,u);
+    strlcpy(pass,durable_password,s); *tls=!strcmp(durable_tls,"1");
+    return host[0] && port[0];
+}
 static esp_err_t nvs_set_str(nvs_handle_t handle,const char *key,const char *value){assert(handle==(void *)1);++set_calls;if(fail_set_at==(int)set_calls)return ESP_FAIL;char *dst=NULL;size_t cap=0;if(!strcmp(key,"host")){dst=staged_host;cap=sizeof(staged_host);}else if(!strcmp(key,"port")){dst=staged_port;cap=sizeof(staged_port);}else if(!strcmp(key,"user")){dst=staged_user;cap=sizeof(staged_user);}else if(!strcmp(key,"pass")){dst=staged_password;cap=sizeof(staged_password);}else if(!strcmp(key,"tls")){dst=staged_tls;cap=sizeof(staged_tls);}else assert(false);strlcpy(dst,value,cap);return ESP_OK;}
 static esp_err_t nvs_set_u8(nvs_handle_t handle,const char *key,uint8_t value){assert(handle==(void *)1&&!strcmp(key,"enabled"));++set_calls;if(fail_set_at==(int)set_calls)return ESP_FAIL;staged_enabled=value;return ESP_OK;}
 static esp_err_t nvs_commit(nvs_handle_t handle){assert(handle==(void *)1);++commit_calls;if(commit_result!=ESP_OK)return commit_result;strlcpy(durable_host,staged_host,sizeof(durable_host));strlcpy(durable_port,staged_port,sizeof(durable_port));strlcpy(durable_user,staged_user,sizeof(durable_user));strlcpy(durable_password,staged_password,sizeof(durable_password));strlcpy(durable_tls,staged_tls,sizeof(durable_tls));durable_enabled=staged_enabled;return ESP_OK;}
@@ -105,6 +132,19 @@ static void reset_case(void){lock_depth=open_calls=close_calls=commit_calls=set_
 '''
 
 TESTS = r'''
+static void test_boot_init(void){
+    reset_case();
+    assert(mqtt_init() && s_status==MQTT_STATUS_DISABLED);
+    durable_enabled=1;
+    assert(mqtt_init() && s_status==MQTT_STATUS_NOT_CONFIG);
+    strcpy(durable_host,"broker.local");
+    strcpy(durable_port,"1883");
+    assert(mqtt_init() && s_status==MQTT_STATUS_WAITING_NET);
+    runtime_ready=false;
+    assert(!mqtt_init() && s_status==MQTT_STATUS_ERROR);
+    assert(durable_enabled==1 && !strcmp(durable_host,"broker.local"));
+    assert(set_calls==0 && commit_calls==0 && connect_calls==0 && open_calls==close_calls);
+}
 static esp_err_t update(const char *host,const char *user,const char *password,bool pass_provided,bool enabled){return mqtt_configure_api(host,1883,user,password,false,pass_provided,enabled);}
 static void test_disabled_saves_without_connect(void){reset_case();s_network_available=true;assert(update("broker.local","operator","new-secret",true,false)==ESP_OK);assert(!strcmp(durable_host,"broker.local")&&!strcmp(durable_port,"1883")&&!strcmp(durable_user,"operator")&&!strcmp(durable_password,"new-secret")&&!strcmp(durable_tls,"0")&&durable_enabled==0);assert(connect_calls==0&&destroy_calls==1&&s_status==MQTT_STATUS_DISABLED&&lock_depth==0);assert(zeroize_calls==1&&zeroize_all_zero);}
 static void test_enabled_waits_or_connects(void){reset_case();assert(update("broker.local","operator","pw",true,true)==ESP_OK);assert(connect_calls==0&&destroy_calls==1&&s_status==MQTT_STATUS_WAITING_NET);reset_case();s_network_available=true;assert(update("broker.local","operator","pw",true,true)==ESP_OK);assert(connect_calls==1&&destroy_calls==0&&s_status==MQTT_STATUS_NOT_CONFIG);assert(zeroize_calls==1&&zeroize_all_zero&&lock_depth==0);}
@@ -114,13 +154,13 @@ static void test_validation_and_storage_failure_do_not_mutate_client(void){reset
  reset_case();s_network_available=true;fail_set_at=3;assert(update("broker.local","operator","pw",true,true)==ESP_FAIL);assert(connect_calls==0&&destroy_calls==0&&status_calls==0&&lock_depth==0&&close_calls==1&&commit_calls==0&&zeroize_calls==1&&zeroize_all_zero);
  reset_case();s_network_available=true;commit_result=ESP_FAIL;assert(update("broker.local","operator","pw",true,true)==ESP_FAIL);assert(connect_calls==0&&destroy_calls==0&&status_calls==0&&lock_depth==0&&close_calls==1&&zeroize_calls==1&&zeroize_all_zero);
 }
-int main(void){test_disabled_saves_without_connect();test_enabled_waits_or_connects();test_password_preserve_and_explicit_clear();test_validation_and_storage_failure_do_not_mutate_client();puts("PASS extracted MQTT config persistence/runtime lifecycle (mock NVS only)");return 0;}
+int main(void){test_boot_init();test_disabled_saves_without_connect();test_enabled_waits_or_connects();test_password_preserve_and_explicit_clear();test_validation_and_storage_failure_do_not_mutate_client();puts("PASS extracted MQTT config persistence/runtime lifecycle (mock NVS only)");return 0;}
 '''
 
 
 def main() -> None:
     source = SOURCE.read_text()
-    function = extract_function(source, "esp_err_t mqtt_configure_api(")
+    function = extract_function(source, "bool mqtt_init(") + "\n" + extract_function(source, "esp_err_t mqtt_configure_api(")
     with tempfile.TemporaryDirectory(prefix="skac-mqtt-configure-") as tmp:
         c_path = Path(tmp) / "test_mqtt_configure.c"
         binary = Path(tmp) / "test_mqtt_configure"

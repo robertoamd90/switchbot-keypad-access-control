@@ -359,7 +359,7 @@ struct cJSON *mqtt_config_export(mqtt_export_view_t view)
     return mqtt;
 }
 
-void mqtt_init(void)
+bool mqtt_init(void)
 {
     nvs_handle_t settings;
     uint8_t enabled = 1;
@@ -369,15 +369,15 @@ void mqtt_init(void)
     }
     if (!enabled) {
         set_status(MQTT_STATUS_DISABLED);
-        return;
+        return true;
     }
     if (!ensure_runtime_state()) {
-        set_status(mqtt_error_status());
+        set_status(MQTT_STATUS_ERROR);
         ESP_LOGE(TAG, "runtime init failed");
-        return;
+        return false;
     }
 
-    char host[128] = {}, port_str[8] = {}, user[64] = {}, pass[64] = {};
+    char host[128] = {0}, port_str[8] = {0}, user[64] = {0}, pass[64] = {0};
     bool use_tls = false;
     if (load_credentials(host, sizeof(host), port_str, sizeof(port_str), user, sizeof(user), pass,
                          sizeof(pass), &use_tls)) {
@@ -385,6 +385,7 @@ void mqtt_init(void)
     } else {
         set_status(MQTT_STATUS_NOT_CONFIG);
     }
+    return true;
 }
 
 void mqtt_set_network_available(bool available)

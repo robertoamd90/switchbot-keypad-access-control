@@ -132,7 +132,7 @@ static bool enqueue_mqtt(void *context, uint16_t reference, skac_event_id_t even
                          uint64_t revision)
 {
     (void)context;
-    if (!reference || reference > app.settings.core.policy.action_count ||
+    if (!app.publications || !reference || reference > app.settings.core.policy.action_count ||
         revision != __atomic_load_n(&app.ingress_revision, __ATOMIC_ACQUIRE) ||
         mqtt_get_status() != MQTT_STATUS_UP) {
         count_up(&app.mqtt_dropped);
@@ -885,7 +885,7 @@ static void worker(void *arg)
 }
 static void mqtt_worker(void *arg)
 {
-    (void)arg;
+    QueueHandle_t queue = arg;
     bool network = false;
     publication_t publication;
     for (;;) {
@@ -895,7 +895,7 @@ static void mqtt_worker(void *arg)
             network = available;
             mqtt_set_network_available(network);
         }
-        if (xQueueReceive(app.publications, &publication, pdMS_TO_TICKS(250)) == pdTRUE) {
+        if (xQueueReceive(queue, &publication, pdMS_TO_TICKS(250)) == pdTRUE) {
             const uint64_t current = now_ms();
             // MQTT is an optional online output. Never retain a local backlog for reconnect.
             const bool online = network && mqtt_get_status() == MQTT_STATUS_UP;
@@ -925,8 +925,7 @@ esp_err_t access_manager_start(skac_target_t target)
     app.mutex = xSemaphoreCreateMutex();
     app.edits = xSemaphoreCreateMutex();
     app.events = xQueueCreate(EVENT_QUEUE_MAX, sizeof(input_t));
-    app.publications = xQueueCreate(MQTT_QUEUE_MAX, sizeof(publication_t));
-    if (!app.mutex || !app.edits || !app.events || !app.publications)
+    if (!app.mutex || !app.edits || !app.events)
         return ESP_ERR_NO_MEM;
     access_settings_init(&app.settings, target);
     app.boot = ((uint64_t)esp_random() << 32) | esp_random();
@@ -991,14 +990,35 @@ esp_err_t access_manager_start(skac_target_t target)
         app.storage_error = true;
         return ESP_FAIL;
     }
-    mqtt_init();
-    if (xTaskCreate(worker, "local-access", 6144, NULL, 6, NULL) != pdPASS ||
-        xTaskCreate(mqtt_worker, "mqtt-output", 4096, NULL, 3, NULL) != pdPASS)
+    if (xTaskCreate(worker, "local-access", 6144, NULL, 6, NULL) != pdPASS)
         return ESP_ERR_NO_MEM;
     app.ready = true;
     skac_console_emit(SKAC_DIAG_FOUNDATION_READY, now_ms());
     return ESP_OK;
 }
+
+void access_manager_start_mqtt(void)
+{
+    if (!app.ready || !mqtt_init())
+        return;
+
+    QueueHandle_t queue = xQueueCreate(MQTT_QUEUE_MAX, sizeof(publication_t));
+    if (!queue) {
+        ESP_LOGW("access", "MQTT output queue unavailable for this boot");
+        return;
+    }
+    if (xTaskCreate(mqtt_worker, "mqtt-output", 4096, queue, 3, NULL) != pdPASS) {
+        vQueueDelete(queue);
+        ESP_LOGW("access", "MQTT output worker unavailable for this boot");
+        return;
+    }
+    // Local events may already be arriving. Publish the queue to the executor
+    // only after its consumer exists, under the same lock used for dispatch.
+    xSemaphoreTake(app.mutex, portMAX_DELAY);
+    app.publications = queue;
+    xSemaphoreGive(app.mutex);
+}
+
 void access_manager_event(const uint8_t mac[6], uint32_t generation, unsigned method,
                           uint32_t reference)
 {

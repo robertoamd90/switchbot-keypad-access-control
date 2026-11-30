@@ -35,10 +35,9 @@ typedef void (*mqtt_status_cb_t)(mqtt_status_t status);
 void mqtt_connect_broker(const char *host, uint32_t port, const char *username,
                          const char *password, bool use_tls);
 
-// Initializes MQTT: auto-connects to the broker using saved NVS credentials.
-// Loads runtime state and saved configuration without blocking boot.
-// Call once from app_main.
-void mqtt_init(void);
+// Loads the saved broker configuration. Disabled or unconfigured is a valid
+// startup state; false means the MQTT runtime could not be initialized.
+bool mqtt_init(void);
 
 // Informs MQTT whether the network is currently available.
 // When the network comes up, MQTT may start or resume a background connection attempt.

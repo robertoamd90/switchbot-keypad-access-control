@@ -10,6 +10,8 @@ typedef struct {
     bool failed;
 } access_observed_t;
 esp_err_t access_manager_start(skac_target_t);
+// Called once during boot, after local access and Touch initialization.
+void access_manager_start_mqtt(void);
 // Called only by the native transport after successful supported verification.
 // Copies to a fixed queue without waiting. No caller-controlled assurance flag.
 void access_manager_event(const uint8_t mac[6], uint32_t generation, unsigned method,
