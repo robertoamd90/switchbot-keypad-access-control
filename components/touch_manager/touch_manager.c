@@ -377,8 +377,8 @@ start_scan:
     state.next_battery_scan_ms=state.scan_metrics.started_ms+300000;
     ++state.scan_metrics.started;
     xSemaphoreGive(state.mutex);
-    const struct ble_gap_disc_params parameters={.passive=0,.filter_duplicates=0,.itvl=160,.window=80};
-    const int result=ble_gap_disc(state.address_type,5000,&parameters,gap,NULL);
+    const struct ble_gap_disc_params parameters={.passive=0,.filter_duplicates=0,.itvl=72,.window=48};
+    const int result=ble_gap_disc(state.address_type,8000,&parameters,gap,NULL);
     if (result) {
         xSemaphoreTake(state.mutex,portMAX_DELAY);
         if(state.scanning) {
