@@ -70,10 +70,16 @@ static bool load_saved_password(char *out,size_t n){strlcpy(out,pass_saved,n);re
 static esp_err_t nvs_open(const char *name,int mode,nvs_handle_t *h){(void)mode;assert(!strcmp(name,"mqtt")&&lock_depth==1);*h=(void *)1;return ESP_OK;}
 static esp_err_t nvs_get_u8(nvs_handle_t h,const char *k,uint8_t *v){(void)h;assert(!strcmp(k,"enabled")&&lock_depth==1);*v=enabled_saved;return ESP_OK;}
 static esp_err_t nvs_set_u8(nvs_handle_t h,const char *k,uint8_t v){(void)h;assert(!strcmp(k,"enabled"));enabled_saved=v;return ESP_OK;}
-static esp_err_t nvs_set_str(nvs_handle_t h,const char *k,const char *v){(void)h;
-    if(!strcmp(k,"host"))strlcpy(host_saved,v,sizeof(host_saved));else if(!strcmp(k,"port"))strlcpy(port_saved,v,sizeof(port_saved));
-    else if(!strcmp(k,"user"))strlcpy(user_saved,v,sizeof(user_saved));else if(!strcmp(k,"pass"))strlcpy(pass_saved,v,sizeof(pass_saved));
-    else if(!strcmp(k,"tls"))strlcpy(tls_saved,v,sizeof(tls_saved));else assert(false);return ESP_OK;}
+static esp_err_t nvs_set_str(nvs_handle_t h,const char *k,const char *v){
+    (void)h;
+    if(!strcmp(k,"host")){strlcpy(host_saved,v,sizeof(host_saved));}
+    else if(!strcmp(k,"port")){strlcpy(port_saved,v,sizeof(port_saved));}
+    else if(!strcmp(k,"user")){strlcpy(user_saved,v,sizeof(user_saved));}
+    else if(!strcmp(k,"pass")){strlcpy(pass_saved,v,sizeof(pass_saved));}
+    else if(!strcmp(k,"tls")){strlcpy(tls_saved,v,sizeof(tls_saved));}
+    else{assert(false);}
+    return ESP_OK;
+}
 static esp_err_t nvs_commit(nvs_handle_t h){(void)h;return ESP_OK;}
 static void nvs_close(nvs_handle_t h){(void)h;}
 static bool load_credentials(char *host,size_t hn,char *port,size_t pn,char *user,size_t un,char *pass,size_t sn,bool *tls){
