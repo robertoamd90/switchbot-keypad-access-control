@@ -265,7 +265,18 @@ const shots=process.env.SKAC_SCREENSHOTS;if(shots)await fs.mkdir(shots,{recursiv
 for(const width of [320,390,1280]){await call('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width<600});for(const tab of ['ble','outputs','actions','history','system']){await evaluate(`showTab('${tab}');scrollTo(0,0)`);await new Promise(r=>setTimeout(r,120));assert.equal(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),true,tab+' overflows at '+width);if(shots&&width!==320){const image=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width,height:await evaluate(`document.documentElement.scrollHeight`),scale:1}});await fs.writeFile(path.join(shots,`${tab}-${width}.png`),Buffer.from(image.data,'base64'));}}}
 if(shots){await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});for(const [tab,open] of [['outputs','openOutput(accessSnapshot.outputs[0])'],['actions','openAction(accessSnapshot.actions[0])']]){await evaluate(`showTab('${tab}');${open};document.documentElement.dataset.theme='dark'`);await new Promise(r=>setTimeout(r,400));const image=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:390,height:await evaluate(`document.documentElement.scrollHeight`),scale:1}});await fs.writeFile(path.join(shots,`${tab}-editor-dark-390.png`),Buffer.from(image.data,'base64'));await evaluate(`closeOutput();closeAction();applyTheme(theme)`);}}
 await evaluate(`showTab('system/mqtt');refreshVisible()`);await until(`document.querySelector('#mqtt-delivery').textContent.includes('3 queued')`);assert.match(await evaluate(`document.querySelector('#mqtt-delivery').textContent`),/1 submitted \(unconfirmed\).*1 dropped/);
-assert.deepEqual(exceptions,[]);console.log('PASS five-domain navigation, legacy routes, board template without outputs, output create/edit/disable/delete with GPIO choices, action table with row Test/Edit/Delete, live commanded SSE state, history paging, stable credential rows, explicit credential authorization on Save, mobile layouts and reviewed restore/password handling');
+// A direct Wi-Fi page reload reads the saved hostname before starting a slow scan.
+await evaluate(`const savedNtp=ntpForm.elements.ntp_server;
+ savedNtp.value='time.fixture.test';savedNtp.dispatchEvent(new Event('input',{bubbles:true}));ntpForm.requestSubmit()`);
+await until(`document.querySelector('#toast-ntp').textContent==='NTP server saved.' && ntpForm.elements.ntp_server.value==='time.fixture.test'`);
+await evaluate(`history.replaceState(null,'','#system/wifi');api('/test/control',{wifi_requests:[],delay_wifi_scan:1.5})`);
+const previousPage=await evaluate(`performance.timeOrigin`);
+await call('Page.reload',{ignoreCache:true});
+await until(`performance.timeOrigin!==${previousPage} && document.querySelector('#ntp-server')?.value==='time.fixture.test'`);
+await until(`document.querySelector('#wifi-scan')?.textContent==='Scanning…'`);
+const wifiRequests=(await(await fetch(base+'/test/state')).json()).wifi_requests;
+assert.deepEqual(wifiRequests.slice(0,2),['/api/wifi/config','/api/wifi/scan']);
+assert.deepEqual(exceptions,[]);console.log('PASS five-domain navigation, legacy routes, board template without outputs, output create/edit/disable/delete with GPIO choices, action table with row Test/Edit/Delete, live commanded SSE state, history paging, stable credential rows, explicit credential authorization on Save, mobile layouts and reviewed restore/password handling and saved NTP on reload');
 await call('Browser.close');ws.close();
 
 } finally {

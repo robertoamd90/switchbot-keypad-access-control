@@ -18,6 +18,7 @@ class Handler(BaseHTTPRequestHandler):
  def log_message(self,*args):pass
  def do_GET(self):
   state.setdefault('get_counts',{})[self.path]=state.setdefault('get_counts',{}).get(self.path,0)+1
+  if self.path in ('/api/wifi/config','/api/wifi/scan'):state.setdefault('wifi_requests',[]).append(self.path)
   if self.path=='/api/console/stream':
    self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
    try:
@@ -46,7 +47,8 @@ class Handler(BaseHTTPRequestHandler):
     if state['login_at'] and not loading:state['account']=True
     public_events=[] if state.get('scenario_error') else ([{'keypad_id':keypads[0]['id'],'keypad_name':keypads[0]['name'],'method':'Fingerprint','reference':4,'uptime_ms':1000,'verification':'GCM verified','time_valid':True,'wall_time_ms':1795910400000},{'keypad_id':keypads[0]['id'],'keypad_name':keypads[0]['name'],'method':'Lock','reference':None,'uptime_ms':2000,'verification':'GCM verified','time_valid':True,'wall_time_ms':1795910401000}] if keypads else [])
     data={'ready':True,'keypads':keypads,'paired':bool(keypads),'connected':False,'scanning':False,'account_ready':state['account'],'account_loading':loading,'pairing':False,'pair_step':0,'pair_failed':False,'event_seen':False,'pair_status':'','nearby':[{'id':k['id'],'address':k['address'],'name':k['name'],'battery':k['battery']} for k in keypads],'events':public_events}
-   elif self.path=='/api/wifi/scan':data=[{'ssid':'Public test network','rssi':-45}]
+   elif self.path=='/api/wifi/scan':
+    time.sleep(state.get('delay_wifi_scan',0));data=[{'ssid':'Public test network','rssi':-45}]
    elif self.path=='/api/system':data={'version':'0.1.0+4m-dev-v2','layout':'4m-dev-v2','ota_capacity':1900544,'running_offset':262144}
    elif self.path=='/api/mqtt/config':time.sleep(state.get('delay_mqtt',0));data=mqtt_config
    elif self.path=='/api/settings/export':data=settings_file()

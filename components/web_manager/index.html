@@ -301,13 +301,13 @@ progress { display: block; width: 100%; margin-top: .75rem; }
 <form id="wifi"><label for="wifi-ssid">Network name</label><input id="wifi-ssid" name="ssid" type="text" required maxlength="32" autocomplete="off" placeholder="Select below or type a hidden network">
 <label for="wifi-pass">Password</label><input id="wifi-pass" name="password" type="password" maxlength="64" autocomplete="off" placeholder="Leave blank to keep the saved password">
 <label class="check"><input type="checkbox" data-show="wifi">Show password</label><label class="check"><input name="open_network" type="checkbox">Open network (no password)</label>
-<div class="row"><button class="btn btn-primary">Connect</button><button id="wifi-scan" type="button" class="btn btn-secondary">Scan networks</button></div></form>
+<div class="row"><button class="btn btn-primary">Connect</button><button id="wifi-scan" type="button" class="btn btn-secondary" disabled>Scan networks</button></div></form>
 <div id="scan-results" hidden><p class="list-caption">Available networks <small>· select to fill in</small></p><div id="scan-list" class="scan-list"></div></div><div id="toast-wifi" class="toast" role="status" aria-live="polite"></div>
 <div class="danger-zone"><p><strong>Forget network</strong><small>The configuration AP stays available.</small></p><button id="wifi-clear" type="button" class="btn btn-danger btn-sm">Clear &amp; disconnect</button></div></section>
 <section class="card"><h2>Clock synchronization</h2>
-<form id="ntp"><label for="ntp-server">NTP server</label><input id="ntp-server" name="ntp_server" type="text" required maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="pool.ntp.org">
+<form id="ntp"><label for="ntp-server">NTP server</label><input id="ntp-server" name="ntp_server" type="text" required maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Loading saved server…" disabled>
 <small class="hint">Enter a hostname or IPv4 address, including a server on your local network.</small>
-<button class="btn btn-primary">Save NTP server</button></form><div id="toast-ntp" class="toast" role="status"></div></section>
+<button class="btn btn-primary" disabled>Save NTP server</button></form><div id="toast-ntp" class="toast" role="status"></div></section>
 <section id="sys-ap" class="card"><div class="section-heading"><h2>Configuration access point</h2><div class="row"><button id="ap-start" class="btn btn-secondary btn-sm" type="button">Start AP</button><button id="ap-stop" class="btn btn-secondary btn-sm" type="button">Stop AP</button></div></div><p class="muted">While connected to the AP, open <strong>192.168.4.1</strong>. Keypads keep working while the AP is on.</p>
 <form id="ap"><label class="check"><input name="enabled" type="checkbox">Always on</label><label for="ap-ssid">AP network name</label><input id="ap-ssid" name="ssid" type="text" required maxlength="32">
 <label for="ap-password">New AP password</label><input id="ap-password" name="password" type="password" minlength="8" maxlength="63" placeholder="Leave blank to keep current">
@@ -342,7 +342,7 @@ const VALID_TABS=['ble','outputs','actions','history','system','keypad','associa
 let activeKeypad='',keypadSnapshot=null,accessSnapshot=null,editingCredential=null,credentialRevision=0,actionRevision=0,credentialDirty=false,actionId=0,accountBusy=false,accountSubmitting=false,currentRoute='',accessBoot='',accessLoaded=false;
 const seenEvents=new Map(),highlights=new Map();let consoleSource=null,consoleBoot='',consoleSeq=0;const consoleRows=[];
 const status=$('#status'),admin=$('#admin'),wifiForm=$('#wifi'),apForm=$('#ap'),ntpForm=$('#ntp');
-let storedPassword=false,storedUsername='',storedSSID='',storedWifiPassword=false,wifiScanning=false;
+let storedPassword=false,storedUsername='',storedSSID='',storedWifiPassword=false,wifiScanning=false,initialSettingsLoading=true;
 let accessRefreshPromise=null,keypadRefreshPromise=null;
 const restoreDrafts=new Map(),settingsDirty=new Set();let reviewedSettings=null;
 let wizardOpen=false,wizardStep=1,pairStarted=false,selectedDevice=null,lastDevices='',wasAccountReady=false;
@@ -378,7 +378,7 @@ function showTab(route){
   renderKeypadPage();
  }
  if(name==='associate'){wizardOpen=true;$('#wizard').hidden=false;}
- if(name==='system'){const section=parts[1];systemSection=section;for(const panel of document.querySelectorAll('.sys-panel'))panel.classList.toggle('active',panel.dataset.section===section);for(const link of document.querySelectorAll('.subnav a')){if(link.dataset.section===section)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');}syncHardwareTemplate();loadMqtt().catch(error=>{$('#mqtt-save').textContent=error.message;});if(section==='wifi'&&!restoreDrafts.has('wifi')&&$('#scan-results').hidden)wifiScan();if(routeChanged)requestAnimationFrame(()=>systemAnchor?document.getElementById(systemAnchor)?.scrollIntoView({block:'start'}):scrollTo(0,0));}
+ if(name==='system'){const section=parts[1];systemSection=section;for(const panel of document.querySelectorAll('.sys-panel'))panel.classList.toggle('active',panel.dataset.section===section);for(const link of document.querySelectorAll('.subnav a')){if(link.dataset.section===section)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');}syncHardwareTemplate();if(section==='mqtt'&&!initialSettingsLoading)loadMqtt().catch(error=>{$('#mqtt-save').textContent=error.message;});scanWifiOnEntry();if(routeChanged)requestAnimationFrame(()=>systemAnchor?document.getElementById(systemAnchor)?.scrollIntoView({block:'start'}):scrollTo(0,0));}
  if(['outputs','actions'].includes(name)){paintOutputStates();refreshAccess();}
  if(LIVE_TABS.includes(name)){startConsole();scheduleLiveRefresh();}
 }
@@ -410,8 +410,11 @@ function wifiFields(){const f=wifiForm.elements;f.password.disabled=f.open_netwo
 wifiForm.elements.ssid.oninput=wifiFields;wifiForm.elements.open_network.onchange=wifiFields;
 function rssiClass(rssi){return rssi>=-60?'good':rssi>=-75?'ok':'weak';}
 function selectSsid(ssid){settingsDirty.add('wifi');if(wifiForm.elements.ssid.value!==ssid)wifiForm.elements.password.value='';wifiForm.elements.ssid.value=ssid;wifiForm.elements.open_network.checked=false;wifiFields();wifiForm.elements.password.focus();toast('toast-wifi',true,'Selected '+ssid);}
+function scanWifiOnEntry(){
+ if(!initialSettingsLoading&&currentRoute==='system/wifi'&&!restoreDrafts.has('wifi')&&$('#scan-results').hidden)wifiScan();
+}
 async function wifiScan(){
- if(wifiScanning)return;wifiScanning=true;const button=$('#wifi-scan');button.disabled=true;button.textContent='Scanning…';$('#scan-results').hidden=true;
+ if(initialSettingsLoading||wifiScanning)return;wifiScanning=true;const button=$('#wifi-scan');button.disabled=true;button.textContent='Scanning…';$('#scan-results').hidden=true;
  try{
   const networks=await api('/api/wifi/scan');if(!Array.isArray(networks))throw Error('Invalid scan result. Try again.');
   const list=$('#scan-list');list.replaceChildren();const seen=new Set();
@@ -458,13 +461,31 @@ ntpForm.onsubmit=async event=>{
  finally{field.disabled=button.disabled=false;}
 };
 async function loadSettings(){
- const [auth,wifi,ap]=await Promise.all([api('/api/auth/config'),api('/api/wifi/config'),api('/api/ap/config')]);
+ const ntp=ntpForm.elements.ntp_server;
+ let wifiError;
+ try{
+  const wifi=await api('/api/wifi/config');
+  storedSSID=wifi.ssid||'';storedWifiPassword=!!wifi.password_set;$('#wifi-current').textContent=storedSSID?'Saved network: '+storedSSID:'No saved network';
+  if(!settingsDirty.has('wifi')&&!restoreDrafts.has('wifi'))wifiForm.elements.ssid.value=storedSSID;wifiFields();
+  if(typeof wifi.ntp_server!=='string'||!wifi.ntp_server)throw Error('Saved NTP server unavailable.');
+  if(!settingsDirty.has('ntp')&&!restoreDrafts.has('ntp'))ntp.value=wifi.ntp_server;
+  if(ntp.hasAttribute('placeholder')){
+   ntp.removeAttribute('placeholder');
+   ntp.disabled=ntpForm.querySelector('button').disabled=false;
+   $('#toast-ntp').style.display='none';
+  }
+ }catch(error){
+  wifiError=error;
+  if(ntp.hasAttribute('placeholder')){
+   ntp.placeholder='Saved server unavailable';
+   toast('toast-ntp',false,'Could not load the saved NTP server. Reload to try again.');
+  }
+ }
+ const [auth,ap]=await Promise.all([api('/api/auth/config'),api('/api/ap/config')]);
  storedPassword=auth.password_set;storedUsername=auth.username||'';$('#auth-state').textContent=auth.enabled?'On':'Off';$('#auth-state').className='badge'+(auth.enabled?' on':'');
  if(!settingsDirty.has('auth')&&!restoreDrafts.has('auth')){admin.elements.enabled.checked=auth.enabled;admin.elements.username.value=storedUsername;}authFields();
- storedSSID=wifi.ssid||'';storedWifiPassword=!!wifi.password_set;$('#wifi-current').textContent=storedSSID?'Saved network: '+storedSSID:'No saved network';
- if(!settingsDirty.has('wifi')&&!restoreDrafts.has('wifi'))wifiForm.elements.ssid.value=storedSSID;wifiFields();
- if(!settingsDirty.has('ntp')&&!restoreDrafts.has('ntp'))ntpForm.elements.ntp_server.value=wifi.ntp_server||'pool.ntp.org';
  if(!settingsDirty.has('ap')&&!restoreDrafts.has('ap')){apForm.elements.ssid.value=ap.ssid||'';apForm.elements.enabled.checked=!!ap.enabled;apForm.elements.open_network.checked=!ap.password_set;}apFields();
+ if(wifiError)throw wifiError;
 }
 function setWizard(step){wizardStep=step;for(const [name,index] of [['account',1],['select',2],['progress',3],['test',4]])$('#wizard-'+name).hidden=index!==step;document.querySelectorAll('.steps li').forEach(item=>{item.classList.toggle('current',Number(item.dataset.step)===step);if(Number(item.dataset.step)===step)item.setAttribute('aria-current','step');else item.removeAttribute('aria-current');});}
 $('#add-keypad').onclick=()=>{showTab('associate');wizardOpen=true;pairStarted=false;selectedDevice=null;$('#wizard').hidden=false;setWizard(wasAccountReady?2:1);$('#wizard').scrollIntoView({behavior:'smooth',block:'start'});};
@@ -1029,7 +1050,16 @@ async function loadFirmware(){try{firmwareInfo=await api('/api/system');$('#firm
 $('#firmware-form').onsubmit=event=>{event.preventDefault();const file=$('#firmware-file').files[0];if(!file||!firmwareInfo)return;if(file.size>firmwareInfo.ota_capacity){$('#firmware-status').textContent='Image is too large for this device.';return;}if(!confirm('Update firmware and restart this controller? Outputs stop during the update and restart.'))return;const button=event.target.querySelector('button'),progress=$('#firmware-progress');button.disabled=true;progress.hidden=false;progress.value=0;$('#firmware-status').textContent='Uploading firmware…';const request=new XMLHttpRequest();request.open('POST','/api/system/update');request.setRequestHeader('Content-Type','application/octet-stream');request.timeout=120000;request.upload.onprogress=event=>{if(event.lengthComputable)progress.value=100*event.loaded/event.total;};request.onload=()=>{let result;try{result=JSON.parse(request.responseText);}catch{}if(request.status===200&&result?.ok){$('#firmware-status').textContent=result.restarting?'Update accepted. Restarting…':'Update staged. Restart the controller to activate it.';if(result.restarting)setTimeout(()=>location.reload(),8000);}else{$('#firmware-status').textContent=result?.error||'Update failed. Current firmware remains selected.';button.disabled=false;}};request.onerror=request.ontimeout=()=>{$('#firmware-status').textContent='Connection interrupted. Check the controller before retrying.';button.disabled=false;};request.send(file);};
 let liveTimer=null,liveBusy=false,lastLiveState='';
 const initialRoute=location.hash.slice(1);showTab(initialRoute);
-(async()=>{let settingsLoaded=false;for(const step of [loadSettings,refreshStatus,refreshKeypad,refreshAccess,loadMqtt,loadFirmware]){try{await step();if(step===loadSettings)settingsLoaded=true;}catch(error){status.textContent=error.message;}}if(settingsLoaded&&!initialRoute&&!storedSSID)showTab('system/wifi');})();
+(async()=>{
+ let settingsLoaded=false;
+ try{await loadSettings();settingsLoaded=true;}catch(error){status.textContent=error.message;}
+ initialSettingsLoading=false;
+ $('#wifi-scan').disabled=false;
+ if(settingsLoaded&&!initialRoute&&!storedSSID)showTab('system/wifi');else scanWifiOnEntry();
+ for(const step of [refreshStatus,refreshKeypad,refreshAccess,loadMqtt,loadFirmware]){
+  try{await step();}catch(error){status.textContent=error.message;}
+ }
+})();
 function scheduleLiveRefresh(){if(document.hidden||liveTimer)return;liveTimer=setTimeout(()=>{liveTimer=null;refreshVisible();},350);}
 async function refreshVisible(){
  if(document.hidden||liveBusy)return;liveBusy=true;
