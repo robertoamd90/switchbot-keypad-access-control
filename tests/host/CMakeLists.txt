@@ -193,6 +193,17 @@ if(SKAC_SANITIZERS)
  target_link_options(test_access_view PRIVATE -fsanitize=address,undefined)
 endif()
 add_test(NAME access_view COMMAND test_access_view)
+# Diagnostic for stability finding #3: prints host-synthetic pulse latency and
+# mutex hold measurements; asserts behavior only, never host timing thresholds.
+add_executable(test_pulse_latency test_pulse_latency.c ../../components/access_manager/access_view.c ../../components/access_manager/access_json.c)
+target_include_directories(test_pulse_latency PRIVATE view_shim web_shim ../../components/mqtt_manager/include)
+target_link_libraries(test_pulse_latency PRIVATE access_settings skac_executor skac_hardware Threads::Threads)
+target_compile_options(test_pulse_latency PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+if(SKAC_SANITIZERS)
+ target_compile_options(test_pulse_latency PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+ target_link_options(test_pulse_latency PRIVATE -fsanitize=address,undefined)
+endif()
+add_test(NAME pulse_latency COMMAND test_pulse_latency)
 
 add_test(NAME history_budget COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_history_budget.py)
 
