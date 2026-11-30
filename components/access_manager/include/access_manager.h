@@ -52,6 +52,11 @@ esp_err_t access_manager_forget_keypad(const uint8_t mac[6]);
 // Explicit administrator-initiated update maintenance: safe inactive outputs.
 esp_err_t access_manager_pause_outputs(bool paused);
 
+// Temporary NFC bench gate: rejects active/uncertain outputs, pauses actions
+// without GPIO writes and restores the prior armed state. No settings are saved.
+esp_err_t access_manager_nfc_bench_begin(void);
+esp_err_t access_manager_nfc_bench_end(void);
+
 // Nonsecret access-only configuration export; no Wi-Fi/admin/pair keys or tokens.
 cJSON *access_manager_config_export(void);
 

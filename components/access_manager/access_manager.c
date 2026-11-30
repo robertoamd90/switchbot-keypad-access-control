@@ -70,6 +70,8 @@ static struct {
     uint8_t mqtt_last_outcome;
     uint32_t storage_bytes;
     bool ready, storage_error, storage_legacy, updating;
+    bool nfc_bench, nfc_bench_was_armed;
+    uint64_t nfc_bench_cutoff;
 } app;
 ESP_EVENT_DEFINE_BASE(SKAC_RECOVERY_EVENTS);
 static bool recovery_event_ready;
@@ -166,7 +168,8 @@ static bool mqtt_publication_still_valid(void *context)
     const publication_t *publication = context;
     char ip[16];
     const bool online = wifi_get_sta_ip(ip, sizeof(ip));
-    return access_mqtt_publication_is_valid(
+    return !__atomic_load_n(&app.nfc_bench, __ATOMIC_ACQUIRE) &&
+        access_mqtt_publication_is_valid(
         publication->received_ms, now_ms(), publication->revision,
         __atomic_load_n(&app.ingress_revision, __ATOMIC_ACQUIRE), online);
 }
@@ -178,6 +181,7 @@ static bool mqtt_try_edit_lock(void *context)
 static int mqtt_publish_under_edit_lock(void *context)
 {
     const publication_t *publication = context;
+    if (__atomic_load_n(&app.nfc_bench, __ATOMIC_ACQUIRE)) return -1;
     return mqtt_publish(publication->topic, publication->payload,
                         mqtt_publication_still_valid, (void *)publication);
 }
@@ -706,7 +710,8 @@ static void process(input_t input)
     xSemaphoreTake(app.mutex, portMAX_DELAY);
     const uint64_t received_at = now_ms();
     // Do not let delayed queue entries bind a keypad or reach policy evaluation.
-    if (!access_event_is_fresh(input.seen, received_at)) {
+    if (app.nfc_bench || input.seen <= app.nfc_bench_cutoff ||
+        !access_event_is_fresh(input.seen, received_at)) {
         __atomic_fetch_add(&app.dropped, 1, __ATOMIC_RELAXED);
         xSemaphoreGive(app.mutex);
         return;
@@ -1002,7 +1007,8 @@ esp_err_t access_manager_start(skac_target_t target)
 void access_manager_event(const uint8_t mac[6], uint32_t generation, unsigned method,
                           uint32_t reference)
 {
-    if (!app.ready || !mac || !generation || method < 1 || method > 4)
+    if (!app.ready || __atomic_load_n(&app.nfc_bench, __ATOMIC_ACQUIRE) ||
+        !mac || !generation || method < 1 || method > 4)
         return;
     const uint64_t id = keypad_id(mac);
     input_t input = {.keypad = id,
@@ -1564,6 +1570,39 @@ esp_err_t access_manager_pause_outputs(bool paused)
     app.updating = paused;
     xSemaphoreGive(app.mutex);
     return result == SKAC_OK ? ESP_OK : ESP_FAIL;
+}
+
+// Experimental branch only. Reuse the existing maintenance admission checks;
+// reject active outputs rather than changing the installation's physical state.
+esp_err_t access_manager_nfc_bench_begin(void)
+{
+    if (!app.ready || xSemaphoreTake(app.edits, 0) != pdTRUE) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(app.mutex, portMAX_DELAY);
+    bool idle = !app.updating && !app.nfc_bench && !app.executor.fault;
+    for (size_t i=0; i<app.executor.config.output_count; ++i)
+        if (app.executor.outputs[i].active || app.executor.outputs[i].uncertain ||
+            app.executor.outputs[i].pulse_deadline_ms) idle=false;
+    if (idle) {
+        app.nfc_bench_was_armed=app.executor.armed;
+        app.executor.armed=false; // No provider calls: all outputs are already inactive.
+        app.updating=true;
+        __atomic_store_n(&app.nfc_bench,true,__ATOMIC_RELEASE);
+        xQueueReset(app.events);xQueueReset(app.publications);
+    }
+    xSemaphoreGive(app.mutex);xSemaphoreGive(app.edits);
+    return idle ? ESP_OK : ESP_ERR_INVALID_STATE;
+}
+esp_err_t access_manager_nfc_bench_end(void)
+{
+    xSemaphoreTake(app.mutex,portMAX_DELAY);
+    if (!app.nfc_bench) {xSemaphoreGive(app.mutex);return ESP_ERR_INVALID_STATE;}
+    xQueueReset(app.events);xQueueReset(app.publications);
+    app.nfc_bench_cutoff=now_ms(); // Never execute delayed pre-test work on resume.
+    const skac_result_t result=app.nfc_bench_was_armed ? skac_executor_arm(&app.executor) : SKAC_OK;
+    app.updating=false;
+    __atomic_store_n(&app.nfc_bench,false,__ATOMIC_RELEASE);
+    xSemaphoreGive(app.mutex);
+    return result==SKAC_OK ? ESP_OK : ESP_FAIL;
 }
 
 cJSON *access_manager_config_export(void)

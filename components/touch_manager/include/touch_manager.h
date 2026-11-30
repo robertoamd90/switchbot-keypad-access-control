@@ -14,6 +14,8 @@ esp_err_t touch_manager_pair(const char *address);
 esp_err_t touch_manager_remove(const char *address, uint32_t generation);
 // Snapshots expose device names/MAC, status and normalized references,
 // never communication keys, nonces, frames, account passwords or tokens.
+esp_err_t touch_manager_nfc_scan(const char *address, uint32_t generation);
+bool touch_manager_nfc_scan_busy(void);
 cJSON *touch_manager_export(void);
 bool touch_manager_healthy(void);
 bool touch_manager_setup_busy(void);

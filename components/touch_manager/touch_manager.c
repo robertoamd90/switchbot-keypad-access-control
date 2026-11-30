@@ -14,6 +14,7 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "nvs.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
@@ -72,6 +73,12 @@ static struct {
     uint8_t address_type;
     uint16_t notify_handle;
     scan_metrics_t scan_metrics;
+    bool nfc_running, nfc_have_result;
+    touch_nfc_scan_report_t nfc_report;
+    char nfc_device[18];
+    uint32_t nfc_generation;
+    uint64_t nfc_started_ms, nfc_elapsed_ms;
+    size_t nfc_min_free_heap;
     keypad_t keypads[TOUCH_KEYPADS_MAX];
     size_t keypad_count, pair_slot;
     uint8_t pair_mac[6];
@@ -107,7 +114,7 @@ static void expire_connection(void *argument)
         state.account_ready=false;state.device_count=0;skac_crypto_zero(&state.account,sizeof(state.account));
     }
     const bool scan=state.ready && state.keypad_count && !state.scanning && !state.pairing &&
-        !state.account_loading && !connected_count() && now_ms()>=state.next_battery_scan_ms;
+        !state.account_loading && !state.nfc_running && !connected_count() && now_ms()>=state.next_battery_scan_ms;
     xSemaphoreGive(state.mutex);
     for(size_t i=0;i<count;i++)ble_gap_terminate(expired[i],BLE_ERR_REM_USER_CONN_TERM);
     if(scan)touch_manager_scan();
@@ -117,7 +124,7 @@ static void advertise(void)
     xSemaphoreTake(state.mutex,portMAX_DELAY);
     // Reserve one connection for the active provisioning client. Existing
     // keypad links continue; there is no global single-keypad connected gate.
-    const bool available=state.ready && state.keypad_count &&
+    const bool available=state.ready && !state.nfc_running && state.keypad_count &&
         connected_count()+(state.pairing ? 1u : 0u)<CONFIG_BT_NIMBLE_MAX_CONNECTIONS;
     xSemaphoreGive(state.mutex);
     if(!available) {if(ble_gap_adv_active())ble_gap_adv_stop();return;}
@@ -236,7 +243,7 @@ static int gap(struct ble_gap_event *event, void *arg)
                 xSemaphoreTake(state.mutex,portMAX_DELAY);
                 for(size_t i=0;i<state.keypad_count;i++) {
                     keypad_t *keypad=&state.keypads[i];
-                    if(!keypad->removing && !(state.pairing && i==state.pair_slot) &&
+                    if(!state.nfc_running && !keypad->removing && !(state.pairing && i==state.pair_slot) &&
                        !memcmp(descriptor.peer_id_addr.val,keypad->record.mac,6) && !keypad->connected) {
                         keypad->connection=event->connect.conn_handle;keypad->connected=true;keypad->subscribed=false;
                         skac_touch_begin(&keypad->session,keypad->record.key,nonce,now_ms());accepted=true;break;
@@ -344,7 +351,7 @@ esp_err_t touch_manager_scan(void)
     ++state.scan_metrics.requests;
     if (!state.ready) ++state.scan_metrics.blocked_not_ready;
     else if (state.scanning) ++state.scan_metrics.blocked_scanning;
-    else if (state.pairing) ++state.scan_metrics.blocked_pairing;
+    else if (state.pairing || state.nfc_running) ++state.scan_metrics.blocked_pairing;
     else if (state.account_loading) ++state.scan_metrics.blocked_account_loading;
     else if (connected_count()) ++state.scan_metrics.blocked_connected;
     else goto start_scan;
@@ -455,7 +462,7 @@ esp_err_t touch_manager_login(const char *email, const char *password)
     char ip[16]; if (!wifi_get_sta_ip(ip,sizeof(ip))) return ESP_ERR_INVALID_STATE;
     pair_request_t *request=calloc(1,sizeof(*request)); if (!request) return ESP_ERR_NO_MEM;
     xSemaphoreTake(state.mutex,portMAX_DELAY);
-    if (!state.ready || state.pairing || state.account_loading || state.scanning) {
+    if (!state.ready || state.nfc_running || state.pairing || state.account_loading || state.scanning) {
         xSemaphoreGive(state.mutex); free(request); return ESP_ERR_INVALID_STATE;
     }
     state.account_loading=true; state.account_ready=false; state.device_count=0;
@@ -562,7 +569,7 @@ esp_err_t touch_manager_pair(const char *address)
     for(size_t i=0;i<state.keypad_count;i++)if(!memcmp(state.keypads[i].record.mac,request->target.val,6)){request->slot=i;break;}
     const bool target_connected=request->slot<state.keypad_count && state.keypads[request->slot].connected;
     if(!found || !state.ready || !state.account_ready || now_ms()>=state.account_expiry || state.account_loading ||
-       state.pairing || state.removing || state.storage_error || state.scanning || target_connected || request->slot>=TOUCH_KEYPADS_MAX ||
+       state.nfc_running || state.pairing || state.removing || state.storage_error || state.scanning || target_connected || request->slot>=TOUCH_KEYPADS_MAX ||
        connected_count()>=CONFIG_BT_NIMBLE_MAX_CONNECTIONS) {
         xSemaphoreGive(state.mutex);free(request);return ESP_ERR_INVALID_STATE;
     }
@@ -580,7 +587,7 @@ esp_err_t touch_manager_remove(const char *address,uint32_t generation)
     touch_devices_t records={0};size_t slot;uint16_t connection=BLE_HS_CONN_HANDLE_NONE;
     uint8_t mac[6]={0};
     xSemaphoreTake(state.mutex,portMAX_DELAY);
-    if(state.pairing || state.removing || state.account_loading) {
+    if(state.nfc_running || state.pairing || state.removing || state.account_loading) {
         xSemaphoreGive(state.mutex);return ESP_ERR_INVALID_STATE;
     }
     for(slot=0;slot<state.keypad_count;slot++) {
@@ -613,6 +620,10 @@ esp_err_t touch_manager_remove(const char *address,uint32_t generation)
                 memset(&state.events[state.event_count],0,sizeof(event_t));
             } else ++i;
         }
+        if(!strcmp(state.nfc_device,address)) {
+            memset(&state.nfc_report,0,sizeof(state.nfc_report));state.nfc_have_result=false;
+            state.nfc_device[0]=0;state.nfc_generation=0;
+        }
         if(!memcmp(state.pair_mac,mac,6)) {
             memset(state.pair_mac,0,6);state.event_seen=false;state.pair_status[0]=0;state.pair_failed=false;
         }
@@ -623,10 +634,120 @@ esp_err_t touch_manager_remove(const char *address,uint32_t generation)
     if(result==ESP_OK)advertise();
     return result;
 }
+typedef struct {
+    ble_addr_t target;
+    uint8_t key[16], own_address_type;
+} nfc_request_t;
+static void nfc_update(const touch_nfc_scan_report_t *report)
+{
+    const size_t free_heap=heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    xSemaphoreTake(state.mutex,portMAX_DELAY);
+    state.nfc_report=*report;
+    if(free_heap<state.nfc_min_free_heap)state.nfc_min_free_heap=free_heap;
+    state.nfc_elapsed_ms=now_ms()-state.nfc_started_ms;
+    xSemaphoreGive(state.mutex);
+}
+static void nfc_worker(void *argument)
+{
+    nfc_request_t *request=argument;
+    // This exclusively reserves the same central adapter as provisioning.
+    // No runtime session or credential parser is used for scan replies.
+    if(ble_gap_adv_active())ble_gap_adv_stop();
+    touch_nfc_scan_report_t report={0};
+    (void)touch_nfc_scan_run(request->own_address_type,&request->target,request->key,&report,nfc_update);
+    skac_crypto_zero(request,sizeof(*request));free(request);
+    if(access_manager_nfc_bench_end()!=ESP_OK) {
+        report.outcome=TOUCH_NFC_SCAN_INCONCLUSIVE;
+        snprintf(report.error,sizeof(report.error),"Scan ended; normal action processing could not resume");
+    }
+    nfc_update(&report);
+    xSemaphoreTake(state.mutex,portMAX_DELAY);state.nfc_running=false;xSemaphoreGive(state.mutex);
+    advertise();
+    skac_crypto_zero(&report,sizeof(report));vTaskDelete(NULL);
+}
+esp_err_t touch_manager_nfc_scan(const char *address,uint32_t generation)
+{
+    if(!state.mutex || !address || strlen(address)!=17 || !generation)return ESP_ERR_INVALID_ARG;
+    nfc_request_t *request=calloc(1,sizeof(*request));if(!request)return ESP_ERR_NO_MEM;
+    xSemaphoreTake(state.mutex,portMAX_DELAY);
+    size_t slot;
+    for(slot=0;slot<state.keypad_count;slot++) {
+        ble_addr_t peer={0};memcpy(peer.val,state.keypads[slot].record.mac,6);
+        char candidate[18];address_string(&peer,candidate);
+        if(!strcmp(address,candidate))break;
+    }
+    if(slot==state.keypad_count || state.keypads[slot].record.generation!=generation ||
+       !state.ready || state.storage_error || state.nfc_running || state.pairing ||
+       state.removing || state.account_loading || state.scanning || connected_count()) {
+        xSemaphoreGive(state.mutex);free(request);return ESP_ERR_INVALID_STATE;
+    }
+    state.nfc_running=true;
+    request->target.type=state.keypads[slot].record.address_type;
+    memcpy(request->target.val,state.keypads[slot].record.mac,6);
+    memcpy(request->key,state.keypads[slot].record.key,16);request->own_address_type=state.address_type;
+    xSemaphoreGive(state.mutex);
+    // An active/uncertain output is a rejection, never implicitly switched off.
+    const esp_err_t paused=access_manager_nfc_bench_begin();
+    if(paused!=ESP_OK) {
+        xSemaphoreTake(state.mutex,portMAX_DELAY);state.nfc_running=false;xSemaphoreGive(state.mutex);
+        skac_crypto_zero(request,sizeof(*request));free(request);advertise();return paused;
+    }
+    xSemaphoreTake(state.mutex,portMAX_DELAY);
+    memset(&state.nfc_report,0,sizeof(state.nfc_report));state.nfc_report.outcome=TOUCH_NFC_SCAN_RUNNING;
+    state.nfc_have_result=true;snprintf(state.nfc_device,sizeof(state.nfc_device),"%s",address);
+    state.nfc_generation=generation;state.nfc_started_ms=now_ms();state.nfc_elapsed_ms=0;
+    state.nfc_min_free_heap=heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    xSemaphoreGive(state.mutex);
+    if(xTaskCreate(nfc_worker,"touch-nfc-bench",6144,request,4,NULL)!=pdPASS) {
+        skac_crypto_zero(request,sizeof(*request));free(request);
+        (void)access_manager_nfc_bench_end();
+        xSemaphoreTake(state.mutex,portMAX_DELAY);state.nfc_running=false;
+        state.nfc_report.outcome=TOUCH_NFC_SCAN_INCONCLUSIVE;
+        snprintf(state.nfc_report.error,sizeof(state.nfc_report.error),"Not enough memory to start scan; no request sent");
+        xSemaphoreGive(state.mutex);advertise();return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+bool touch_manager_nfc_scan_busy(void)
+{
+    if(!state.mutex)return false;
+    xSemaphoreTake(state.mutex,portMAX_DELAY);const bool busy=state.nfc_running;xSemaphoreGive(state.mutex);return busy;
+}
+static void nfc_export(cJSON *root)
+{
+    touch_nfc_scan_report_t report;bool running,have;char device[18];uint32_t generation;
+    uint64_t elapsed;size_t minimum;
+    xSemaphoreTake(state.mutex,portMAX_DELAY);
+    have=state.nfc_have_result;report=state.nfc_report;running=state.nfc_running;
+    memcpy(device,state.nfc_device,sizeof(device));generation=state.nfc_generation;
+    elapsed=running ? now_ms()-state.nfc_started_ms : state.nfc_elapsed_ms;minimum=state.nfc_min_free_heap;
+    xSemaphoreGive(state.mutex);
+    if(!have){cJSON_AddNullToObject(root,"nfc_scan");return;}
+    cJSON *scan=cJSON_AddObjectToObject(root,"nfc_scan");if(!scan)return;
+    static const char *outcomes[]={"RUNNING","PASS","FAIL","INCONCLUSIVE"};
+    cJSON_AddStringToObject(scan,"device_id",device);cJSON_AddNumberToObject(scan,"generation",generation);
+    cJSON_AddBoolToObject(scan,"running",running);cJSON_AddStringToObject(scan,"result",outcomes[report.outcome]);
+    cJSON_AddStringToObject(scan,"phase",report.phase);cJSON_AddStringToObject(scan,"error",report.error);
+    cJSON_AddBoolToObject(scan,"connected",report.connected);cJSON_AddBoolToObject(scan,"session_open",report.gcm_session_open);
+    cJSON_AddNumberToObject(scan,"scanned",report.scanned);cJSON_AddNumberToObject(scan,"total",100);
+    cJSON_AddNumberToObject(scan,"empty_count",report.empty_count);
+    cJSON_AddNumberToObject(scan,"verified_replies",report.verified_replies);
+    cJSON_AddNumberToObject(scan,"verification_failures",report.verification_failures);
+    if(report.have_status)cJSON_AddNumberToObject(scan,"last_status",report.last_status);else cJSON_AddNullToObject(scan,"last_status");
+    cJSON_AddNumberToObject(scan,"elapsed_ms",(double)elapsed);
+    cJSON_AddNumberToObject(scan,"free_heap",heap_caps_get_free_size(MALLOC_CAP_8BIT));
+    cJSON_AddNumberToObject(scan,"largest_free_block",heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+    cJSON_AddNumberToObject(scan,"minimum_free_heap",heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT));
+    cJSON_AddNumberToObject(scan,"scan_min_free_heap",minimum);
+    cJSON *occupied=cJSON_AddArrayToObject(scan,"occupied");
+    for(size_t i=0;i<report.occupied_count && i<100;i++)cJSON_AddItemToArray(occupied,cJSON_CreateNumber(report.occupied[i]));
+}
+
 cJSON *touch_manager_export(void)
 {
     cJSON *root=cJSON_CreateObject();if(!root)return NULL;
     if(!state.mutex){cJSON_AddBoolToObject(root,"ready",false);return root;}
+    nfc_export(root);
     nearby_t nearby[NEARBY_MAX];event_t events[EVENTS_MAX];size_t nearby_count,event_count;
     char nearby_names[NEARBY_MAX][sizeof(state.devices[0].name)] = {{0}};
     keypad_export_t keypads[TOUCH_KEYPADS_MAX];size_t keypad_count;
@@ -742,7 +863,7 @@ bool touch_manager_setup_busy(void)
 {
     if(!state.mutex)return false;
     xSemaphoreTake(state.mutex,portMAX_DELAY);
-    const bool busy=state.account_loading||state.pairing;
+    const bool busy=state.account_loading||state.pairing||state.nfc_running;
     xSemaphoreGive(state.mutex);
     return busy;
 }

@@ -441,6 +441,8 @@ static esp_err_t handle(httpd_req_t *req)
     if (auth_manager_status()!=ESP_OK) { send_auth_challenge(req); return ESP_OK; }
     const bool enabled=auth_manager_is_enabled();
     if (enabled && !authenticate(req)) return ESP_OK;
+    if(req->method==HTTP_POST && touch_manager_nfc_scan_busy())
+        return send_error(req,"NFC scan is running; wait for cleanup before changing settings or testing actions");
     if (req->method==HTTP_GET && !strcmp(req->uri,"/")) {
         httpd_resp_set_type(req,"text/html");
         httpd_resp_set_hdr(req,"Content-Encoding","gzip");
@@ -592,6 +594,18 @@ static esp_err_t handle(httpd_req_t *req)
         }
     } else if (!strcmp(req->uri,"/api/keypad/logout")) {
         result=touch_manager_logout();
+    } else if (!strcmp(req->uri,"/api/keypad/nfc-scan")) {
+        const cJSON *address=cJSON_GetObjectItemCaseSensitive(o,"device_id"),
+                    *generation=cJSON_GetObjectItemCaseSensitive(o,"generation");
+        if(!cJSON_IsString(address) || !cJSON_IsNumber(generation) ||
+           generation->valuedouble<1 || generation->valuedouble>UINT32_MAX ||
+           generation->valuedouble!=(double)(uint32_t)generation->valuedouble) {
+            wipe_json(o);return send_error(req,"Refresh the selected paired keypad before scanning NFC slots");
+        }
+        result=touch_manager_nfc_scan(address->valuestring,(uint32_t)generation->valuedouble);
+        if(result!=ESP_OK) {
+            wipe_json(o);return send_error(req,"Scan could not start. Wake the keypad and retry when BLE, setup and firmware update are idle and outputs are inactive.");
+        }
     } else if (!strcmp(req->uri,"/api/keypad/remove")) {
         const cJSON *address=cJSON_GetObjectItemCaseSensitive(o,"device_id"),
                     *generation=cJSON_GetObjectItemCaseSensitive(o,"generation");
@@ -708,7 +722,7 @@ esp_err_t web_manager_start(void)
     config.max_uri_handlers=44;
     esp_err_t err=httpd_start(&server,&config); if (err!=ESP_OK) return err;
     static const char *get[]={"/","/wifi-handoff","/api/status","/api/wifi/config","/api/wifi/scan","/api/ap/config","/api/auth/config","/api/keypad","/api/access","/api/access/status","/api/history","/api/settings/export","/api/mqtt/config","/api/system","/api/console/stream","/api/access/config","/api/access/backup"};
-    static const char *post[]={"/api/access/backup","/api/access/backup/validate","/api/settings/restore","/api/history","/api/system/update","/api/access","/api/actions/test","/api/mqtt/config","/api/auth/config","/api/wifi/connect","/api/wifi/config","/api/wifi/clear","/api/keypad/scan","/api/keypad/pair","/api/keypad/account","/api/keypad/logout","/api/keypad/remove","/api/ap/handoff/complete","/api/ap/config","/api/ap/start","/api/ap/stop"};
+    static const char *post[]={"/api/access/backup","/api/access/backup/validate","/api/settings/restore","/api/history","/api/system/update","/api/access","/api/actions/test","/api/mqtt/config","/api/auth/config","/api/wifi/connect","/api/wifi/config","/api/wifi/clear","/api/keypad/scan","/api/keypad/pair","/api/keypad/account","/api/keypad/logout","/api/keypad/remove","/api/keypad/nfc-scan","/api/ap/handoff/complete","/api/ap/config","/api/ap/start","/api/ap/stop"};
     for (size_t i=0;i<sizeof(get)/sizeof(get[0]);++i) {
         httpd_uri_t route={.uri=get[i],.method=HTTP_GET,.handler=handle};
         err=httpd_register_uri_handler(server,&route); if (err!=ESP_OK) break;

@@ -35,6 +35,7 @@ skac_result_t skac_touch_receive(skac_touch_session_t *session,
 
 // Narrow native-wire GCM adapter: AES128, 96-bit nonce, empty AAD, 16-bit tag.
 // Buffers must not alias. Plaintext is released ONLY after prefix verification.
+// Zero-length messages still require a valid tag. Buffers remain non-NULL.
 // Output capacities are fixed at 16 bytes; errors clear both outputs.
 skac_result_t skac_touch_seal(const uint8_t key[16], const uint8_t nonce[12],
     const uint8_t *plain, size_t length, uint8_t cipher[16], uint8_t tag[2]);

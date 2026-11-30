@@ -35,7 +35,13 @@ esp_err_t mqtt_disconnect(void){return ESP_OK;}
 esp_err_t mqtt_connect_api(const char *host,uint32_t port,const char *user,const char *pass,bool tls,bool provided){(void)host;(void)port;(void)user;(void)pass;(void)tls;(void)provided;return ESP_OK;}
 esp_err_t mqtt_configure_api(const char *host,uint32_t port,const char *user,const char *pass,bool tls,bool provided,bool enabled){(void)enabled;return mqtt_connect_api(host,port,user,pass,tls,provided);}
 
-static unsigned pair_requests,remove_requests;
+static unsigned pair_requests,remove_requests,nfc_requests;
+static bool nfc_busy;
+static esp_err_t nfc_result=ESP_OK;
+bool touch_manager_nfc_scan_busy(void){return nfc_busy;}
+esp_err_t touch_manager_nfc_scan(const char *address,uint32_t generation){
+    assert(!strcmp(address,"AA:BB:CC:DD:EE:FF")&&generation==7);++nfc_requests;return nfc_result;
+}
 static esp_err_t remove_result=ESP_OK;
 esp_err_t touch_manager_remove(const char *address,uint32_t generation){assert(!strcmp(address,"AA:BB:CC:DD:EE:FF")&&generation==7);++remove_requests;return remove_result;}
 esp_err_t touch_manager_scan(void){return ESP_OK;}
@@ -92,7 +98,7 @@ cJSON *wifi_config_export(wifi_export_view_t v){(void)v;return cJSON_CreateObjec
 static httpd_req_t request(const char *uri,httpd_method_t method,const char *body,bool auth,const char *origin,const char *type){httpd_req_t r={.uri=uri,.method=method,.body=body,.content_len=body?strlen(body):0,.status=200,.authorization=auth?"Basic dXNlcjpwYXNzd29yZA==":NULL,.origin=origin,.host="192.168.4.1",.type=type};for(size_t i=0;i<count;++i)if(!strcmp(routes[i].uri,uri)&&routes[i].method==method){assert(routes[i].handler(&r)==ESP_OK);return r;}assert(false);return r;}
 int main(void)
 {
-    assert(web_manager_start()==ESP_OK&&count==38);
+    assert(web_manager_start()==ESP_OK&&count==39);
     httpd_req_t portal={.uri="/generate_204",.method=HTTP_GET};assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==302);
     portal.uri="/api/missing";assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==404);
     httpd_req_t r=request("/api/status",HTTP_GET,NULL,false,NULL,NULL);
@@ -113,6 +119,18 @@ int main(void)
     r=request("/api/keypad/pair",HTTP_POST,pair,false,"http://192.168.4.1","application/json");
     assert(r.status==200&&pair_requests==1&&!strstr(r.response,"public-fixture"));
     const char *remove="{\"device_id\":\"AA:BB:CC:DD:EE:FF\",\"generation\":7}";
+    r=request("/api/keypad/nfc-scan",HTTP_POST,"{}",false,NULL,"application/json");assert(r.status==400&&!nfc_requests);
+    r=request("/api/keypad/nfc-scan",HTTP_POST,"{\"device_id\":\"AA:BB:CC:DD:EE:FF\",\"generation\":1.5}",false,NULL,"application/json");assert(r.status==400&&!nfc_requests);
+    r=request("/api/keypad/nfc-scan",HTTP_POST,remove,false,"http://attacker","application/json");assert(r.status==400&&!nfc_requests);
+    r=request("/api/keypad/nfc-scan",HTTP_POST,remove,false,NULL,"text/plain");assert(r.status==400&&!nfc_requests);
+    r=request("/api/keypad/nfc-scan",HTTP_POST,remove,false,NULL,"application/json");assert(r.status==200&&nfc_requests==1);
+    nfc_result=ESP_ERR_INVALID_STATE;
+    r=request("/api/keypad/nfc-scan",HTTP_POST,remove,false,NULL,"application/json");assert(r.status==400&&nfc_requests==2);
+    nfc_result=ESP_OK;nfc_busy=true;
+    r=request("/api/keypad/nfc-scan",HTTP_POST,remove,false,NULL,"application/json");assert(r.status==400&&nfc_requests==2);
+    r=request("/api/actions/test",HTTP_POST,manual,false,NULL,"application/json");assert(r.status==400&&manual_tests==1);
+    r=request("/api/keypad/remove",HTTP_POST,remove,false,NULL,"application/json");assert(r.status==400&&!remove_requests);
+    nfc_busy=false;
     r=request("/api/keypad/remove",HTTP_POST,"{}",false,NULL,"application/json");assert(r.status==400&&!remove_requests);
     r=request("/api/keypad/remove",HTTP_POST,"{\"device_id\":\"AA:BB:CC:DD:EE:FF\",\"generation\":1.5}",false,NULL,"application/json");assert(r.status==400&&!remove_requests);
     r=request("/api/keypad/remove",HTTP_POST,remove,false,"http://attacker","application/json");assert(r.status==400&&!remove_requests);
@@ -139,6 +157,8 @@ int main(void)
     r=request("/api/auth/config",HTTP_POST,matching,false,"http://192.168.4.1","application/json");
     assert(r.status==200&&!fresh);
     r=request("/api/status",HTTP_GET,NULL,false,NULL,NULL);assert(r.status==401);
+    r=request("/api/keypad/nfc-scan",HTTP_POST,remove,false,NULL,"application/json");assert(r.status==401&&nfc_requests==2);
+    r=request("/api/keypad/nfc-scan",HTTP_POST,remove,true,NULL,"application/json");assert(r.status==200&&nfc_requests==3);
     r=request("/api/actions/test",HTTP_POST,manual,false,NULL,"application/json");assert(r.status==401&&manual_tests==1);
     r=request("/api/actions/test",HTTP_POST,manual,true,"http://192.168.4.1","application/json");assert(r.status==200&&manual_tests==2);
     const unsigned scans_before=scan_calls;r=request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);assert(r.status==401&&scan_calls==scans_before);

@@ -1,0 +1,52 @@
+# Temporary NFC occupancy interoperability bench
+
+Branch: `exp/nfc-occupancy-bench`, based on `feat/touch-beta` commit `42b8992`.
+Scope: owner-authorized, isolated SwitchBot Keypad Touch and classic ESP32 Relay AC X2. This experiment is not merged into the development branch. The maintainer subsequently explicitly authorized the experimental OTA installation; the installation evidence is recorded below.
+
+## Research question and source facts
+
+Does the physical Touch accept read-only NFC occupancy requests using this controller's existing shared key in slot `0x88`? The answer remains **INCONCLUSIVE: not physically tested**. No maintenance request, reassociation, credential modification or action was initiated by the agent while preparing/installing this image.
+
+The [pinned opensb reference](https://github.com/MyrikLD/opensb/tree/82febe1d71b8aaf646337a823bc46e7c07b6a7c0) describes an NFC existence request and a software sweep of slots 0–99. This is a library range, not verified physical capacity. See [KEYPAD_MAINTENANCE.md](KEYPAD_MAINTENANCE.md) for paths, license and limitations. Its decryption path omits reply-tag verification; this experiment retains SKAC's native verification and does not copy that behavior or upstream implementation/tests.
+
+The logical body is the existing read group/NFC category/existence subcommand plus slot. Only session opening and that request are reachable from the scan. Packet/card-data retrieval and PIN/NFC mutation codecs are not invoked. No new account authentication, administrative key or provisioning is used.
+
+## Running the test after installation approval
+
+Open the already-paired keypad's dedicated page. Below credential mappings, **Scan NFC slots** automatically selects its address and current pairing generation. Wake the Touch and keep it nearby; do not present credentials during the scan. Only one controller should actively communicate with the shared lab Touch at a time.
+
+The firmware refuses stale/unknown devices, active BLE/setup/OTA work and active or uncertain outputs. It temporarily pauses action admission without changing GPIO levels or saving settings. Manual actions and configuration writes are refused during the test. BLE runtime advertising is restored after the central operation ends; action processing resumes with its prior armed state. Queued pre-test access/MQTT work is discarded rather than replayed. Pairings, Wi-Fi and credential mappings are preserved.
+
+Each slot uses a fresh native GCM session followed by one occupancy request, sequentially. This avoids assuming how this firmware advances a nonce across independent requests. There is no retry under another key, mode fallback or continuation after explicit rejection. Every counted reply, including zero-ciphertext replies, must pass the existing 16-bit GCM tag-prefix check. Plaintext is wiped and never exported. The clear status byte is outside the protocol's empty AAD and is **not authenticated by that check**.
+
+Requests await bounded BLE operations; the scan loop has a 180-second budget, plus an in-flight operation and cleanup. An absent response, disconnect, unsupported mode, malformed or ambiguous reply stops the sweep and cannot establish an authorization denial. Unexpected notifications stop attribution rather than being treated as another slot's reply. Cleanup closes/cancels the central connection, invalidates callbacks, wipes temporary protocol material and releases the worker. The two shared central-transport semaphores are reused with provisioning and remain allocated; no per-slot task or heap allocation is introduced.
+
+## Interpreting the panel
+
+- **PASS:** the complete 100-slot sweep returned understood, tag-verified replies and at least one occupied slot was reported. This is interoperability evidence under the reference's status interpretation, not a guarantee of status authenticity or write permission.
+- **FAIL:** an explicit device rejection or local GCM verification/construction failure stopped the test. The error distinguishes these causes. A bad tag is not proof of an authorization rejection. Session rejection status is unauthenticated.
+- **INCONCLUSIVE:** transport timeout, unsupported or unexpected response, ambiguity, incomplete scan or unconfirmed cleanup. An all-status-`2` sweep is inconclusive: the reference treats bare status `2` as empty but its generic enum also calls it ERROR.
+
+The empty count is the number of tag-verified **candidate empty** replies under that reference convention; occupied IDs are slot indices, never card contents or a claim that they equal runtime credential references. Status `2` with an unexpected payload is not treated as empty. Partial results stay visible and the progress count includes replies examined before stopping.
+
+The panel shows current BLE connection and negotiated-session state, verified reply/failure counts, last clear device status, errors, elapsed time, free 8-bit heap and largest free block. Minimum free heap is the controller's boot-lifetime low-water mark. Scan minimum is the lowest free heap sampled at progress/cleanup callbacks, not continuous heap tracing. Current free/largest values are sampled when the result is read; cleanup resources may already have been reclaimed. Results are bounded RAM state for the selected device/generation, disappear on reboot, and are cleared on local removal. No secrets, confidential frames or decrypted card bytes are logged or stored.
+
+## Preparation evidence
+
+ESP-IDF 6.0.3 built ESP32 and ESP32-C3 for the existing `4m-dev-v2` layout. Both isolated build source snapshots were compared byte-for-byte with the final application checkout. The ESP32 application is 1,347,360 bytes; C3 compilation regression is 1,432,224 bytes. All 63 host regressions pass under the configured ASan/UBSan host build, including the focused crypto/codec/HTTP and native-callback cases. The synthetic NFC browser test and the existing embedded UI lifecycle pass in isolated headless Chrome; neither contacts hardware. Native callback tests exercise late-connect cleanup, pending-handle ownership, bounded mailbox behavior, duplicate/oversized notifications and cleanup wiping.
+
+ESP32 application SHA-256: `68811d1312c21200b566250234276bca3792dcb491b06acc7c58dc754441dcb0`.
+ESP32 app ELF SHA-256: `37052b2fca9f2ff0dd1dd708993fbe0fa6a19497e6ca45df6a33c324cdb8d77d`.
+C3 app ELF SHA-256: `7922b5a8903c10d303f04404f35470db99f26efa3db91d54295600a70925a84c`.
+
+Local application-only artifact: `build/nfc-bench/skac-nfc-occupancy-esp32.bin` (ignored build output). The corresponding local `ota-evidence.json` contains only system/build identity and preservation comparisons, not board backups, credential contents or keys.
+
+## Actual hardware evidence
+
+After the maintainer explicitly requested installation, application-only OTA on the classic ESP32 Relay AC X2 succeeded. The device reported the expected app ELF digest above, validated OTA state `2`, unchanged `4m-dev-v2` layout and running application offset `0x210000` (previously `0x40000`). Hash comparisons of access configuration, Wi-Fi, AP, optional authentication and MQTT views matched across the restart; associated keypad address/name/generation matched as well. No settings content or pairing key was exported to the evidence record. The C3 was not flashed.
+
+**No occupancy experiment was initiated by the agent.** Device acceptance, rejection and slot contents remain unknown at the post-install verification checkpoint. The UI is ready for the maintainer's manual Scan NFC slots request. Successful native runtime events from earlier work and a successful OTA do not establish maintenance permission. A successful read would not establish write permission. No unexpected security weakness is claimed; any confirmed finding is intended for private reporting to SwitchBot.
+
+## Installation and rollback
+
+For subsequent installations use the existing application-only OTA path after explicit maintainer approval, checking `/api/system` chip/layout/build identity before upload. OTA selects the inactive application partition and preserves settings; do not erase NVS or install a full-flash bundle. Before any later USB maintenance, read `running_offset` again because OTA changes the running slot. Keep the prior normal image available for an approved OTA return. Do not merge or publish this branch, and do not activate real access actions as part of development validation.

@@ -24,7 +24,7 @@ skac_result_t skac_touch_seal(const uint8_t key[16], const uint8_t nonce[12],
 {
     if (cipher) skac_crypto_zero(cipher,16);
     if (tag) skac_crypto_zero(tag,2);
-    if (!key || !nonce || !plain || !length || length>16 || !cipher || !tag)
+    if (!key || !nonce || !plain || length>16 || !cipher || !tag)
         return SKAC_INVALID;
     uint8_t full_tag[16];
     const int result=crypt(key,nonce,MBEDTLS_GCM_ENCRYPT,plain,length,cipher,full_tag);
@@ -38,7 +38,7 @@ skac_result_t skac_touch_open(const uint8_t key[16], const uint8_t nonce[12],
     const uint8_t *cipher, size_t length, const uint8_t tag[2], uint8_t plain[16])
 {
     if (plain) skac_crypto_zero(plain,16);
-    if (!key || !nonce || !cipher || !length || length>16 || !tag || !plain)
+    if (!key || !nonce || !cipher || length>16 || !tag || !plain)
         return SKAC_INVALID;
     uint8_t candidate[16]={0}, full_tag[16]={0};
     const int result=crypt(key,nonce,MBEDTLS_GCM_DECRYPT,cipher,length,candidate,full_tag);

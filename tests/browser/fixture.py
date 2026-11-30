@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 import json,time,os
 root=Path(__file__).resolve().parents[2]
-state={'account':False,'login_at':0,'login_fail':False,'step':0,'pair':False,'event':0,'posts':[]}
+state={'account':False,'login_at':0,'login_fail':False,'step':0,'pair':False,'event':0,'posts':[],'nfc_scan':None,'nfc_reject':False}
 keypads=[{'id':'C0:00:00:00:00:01','address':'C0:00:00:00:00:01','name':'Outside','model':'Keypad Touch','generation':1,'connected':False,'battery':78,'battery_age_ms':1200},{'id':'C0:00:00:00:00:02','address':'C0:00:00:00:00:02','name':'Inside','model':'Keypad Touch','generation':1,'connected':False,'battery':-1,'battery_age_ms':None}]
 access={'schema':4,'board':{'schema':4,'target':'esp32c3','name':'Public board A','gpio':[3,4,10],'reserved_gpio':[],'led':None,'button':None},'outputs':[{'name':'Gate relay','gpio':3,'active_low':True,'enabled':True}],'gpio_unavailable':[],'revision':1,'target':'esp32c3','boot_id':'public-fixture','uptime_ms':10000,'mqtt_status':'not config','fault':False,'storage_error':False,'available_gpio':[3,4,10],'actions':[{'id':1,'name':'Open gate','kind':'pulse','output':'Gate relay','pulse_ms':1000,'topic':'','payload':''},{'id':2,'name':'Notify','kind':'mqtt','topic':'public/test','payload':'recognized'}],'credentials':[{'keypad':k['id'],'generation':1,'method':'Fingerprint','reference':4,'name':'Public finger' if i==0 else 'Other finger','enabled':True,'actions':[1],'last_event':1,'last_seen_ms':0} for i,k in enumerate(keypads)]}
 mqtt_config={'enabled':False,'host':'','port':1883,'username':'','tls':False,'password_set':False,'status':'not config'}
@@ -46,7 +46,7 @@ class Handler(BaseHTTPRequestHandler):
     loading=bool(state['login_at'] and time.monotonic()-state['login_at']<1)
     if state['login_at'] and not loading:state['account']=True
     public_events=[] if state.get('scenario_error') else ([{'keypad_id':keypads[0]['id'],'keypad_name':keypads[0]['name'],'method':'Fingerprint','reference':4,'uptime_ms':1000,'verification':'GCM verified','time_valid':True,'wall_time_ms':1795910400000},{'keypad_id':keypads[0]['id'],'keypad_name':keypads[0]['name'],'method':'Lock','reference':None,'uptime_ms':2000,'verification':'GCM verified','time_valid':True,'wall_time_ms':1795910401000}] if keypads else [])
-    data={'ready':True,'keypads':keypads,'paired':bool(keypads),'connected':False,'scanning':False,'account_ready':state['account'],'account_loading':loading,'pairing':False,'pair_step':0,'pair_failed':False,'event_seen':False,'pair_status':'','nearby':[{'id':k['id'],'address':k['address'],'name':k['name'],'battery':k['battery']} for k in keypads],'events':public_events}
+    data={'ready':True,'keypads':keypads,'paired':bool(keypads),'connected':False,'scanning':False,'account_ready':state['account'],'account_loading':loading,'pairing':False,'pair_step':0,'pair_failed':False,'event_seen':False,'pair_status':'','nearby':[{'id':k['id'],'address':k['address'],'name':k['name'],'battery':k['battery']} for k in keypads],'events':public_events,'nfc_scan':state.get('nfc_scan')}
    elif self.path=='/api/wifi/scan':
     time.sleep(state.get('delay_wifi_scan',0));data=[{'ssid':'Public test network','rssi':-45}]
    elif self.path=='/api/system':data={'version':'0.1.0+4m-dev-v2','layout':'4m-dev-v2','ota_capacity':1900544,'running_offset':262144}
@@ -68,7 +68,7 @@ class Handler(BaseHTTPRequestHandler):
    if data.get('mqtt_external_host'):mqtt_config['host']=data['mqtt_external_host'];mqtt_config['username']='current-user'
    state.update(data)
   if self.path=='/test/scenario':
-   scenario=data.get('name','populated');state['scenario_error']=False;state['output_on']=False;state['pulse_until']=0;state['handoff_state']=None
+   scenario=data.get('name','populated');state['scenario_error']=False;state['output_on']=False;state['pulse_until']=0;state['handoff_state']=None;state['nfc_scan']=None;state['nfc_reject']=False
    keypads[:]=[{'id':'C0:00:00:00:00:01','address':'C0:00:00:00:00:01','name':'Outside','model':'Keypad Touch','generation':1,'connected':False,'battery':78,'battery_age_ms':1200},{'id':'C0:00:00:00:00:02','address':'C0:00:00:00:00:02','name':'Inside','model':'Keypad Touch','generation':1,'connected':False,'battery':-1,'battery_age_ms':None}]
    access['outputs']=[{'name':'Gate relay','gpio':3,'active_low':True,'enabled':True}]
    access['actions']=[{'id':1,'name':'Open gate','kind':'pulse','output':'Gate relay','pulse_ms':1000,'topic':'','payload':''},{'id':2,'name':'Notify','kind':'mqtt','topic':'public/test','payload':'recognized'}]
@@ -90,6 +90,14 @@ class Handler(BaseHTTPRequestHandler):
   if self.path=='/api/keypad/account':
    if state['login_fail']:self.send_response(400);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Account connection failed. Try again."}');return
    state['login_at']=time.monotonic()
+  if self.path=='/api/keypad/nfc-scan':
+   keypad=next((k for k in keypads if k['address']==data.get('device_id') and k['generation']==data.get('generation')),None)
+   if not keypad:
+    self.send_response(400);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Selected keypad changed. Refresh and try again."}');return
+   if state.get('nfc_reject'):
+    state['nfc_reject']=False;self.send_response(503);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Synthetic NFC diagnostic request failed."}');return
+   state['nfc_scan']={'device_id':keypad['address'],'generation':keypad['generation'],'running':True,'phase':'Connecting to keypad','result':'RUNNING','error':'','connected':True,'session_open':False,'verified_replies':0,'verification_failures':0,'last_status':None,'scanned':0,'total':100,'occupied':[],'empty_count':0,'elapsed_ms':0,'free_heap':48000,'largest_free_block':28000,'minimum_free_heap':42000,'scan_min_free_heap':47000}
+   self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":true}');return
   if self.path=='/api/keypad/logout':state['account']=False;state['login_at']=0
   if self.path=='/api/access':
    if data['revision']!=access['revision']:
