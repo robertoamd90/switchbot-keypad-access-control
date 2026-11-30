@@ -110,6 +110,9 @@ struct cJSON *wifi_config_export(wifi_export_view_t view);
 // Exports the AP config payload used by the web API and backup payloads.
 struct cJSON *wifi_ap_config_export(void);
 
+// Persist a hostname or IPv4 address and notify the network worker.
+esp_err_t wifi_ntp_save(const char *server);
+
 // Exports the WiFi scan result array used by the web API.
 // Returns ESP_OK and stores a caller-owned cJSON array in *out on success.
 esp_err_t wifi_scan_export(struct cJSON **out);

@@ -9,7 +9,7 @@ keypads=[{'id':'C0:00:00:00:00:01','address':'C0:00:00:00:00:01','name':'Outside
 access={'schema':4,'board':{'schema':4,'target':'esp32c3','name':'Public board A','gpio':[3,4,10],'reserved_gpio':[],'led':None,'button':None},'outputs':[{'name':'Gate relay','gpio':3,'active_low':True,'enabled':True}],'gpio_unavailable':[],'revision':1,'target':'esp32c3','boot_id':'public-fixture','uptime_ms':10000,'mqtt_status':'not config','fault':False,'storage_error':False,'available_gpio':[3,4,10],'actions':[{'id':1,'name':'Open gate','kind':'pulse','output':'Gate relay','pulse_ms':1000,'topic':'','payload':''},{'id':2,'name':'Notify','kind':'mqtt','topic':'public/test','payload':'recognized'}],'credentials':[{'keypad':k['id'],'generation':1,'method':'Fingerprint','reference':4,'name':'Public finger' if i==0 else 'Other finger','enabled':True,'actions':[1],'last_event':1,'last_seen_ms':0} for i,k in enumerate(keypads)]}
 mqtt_config={'enabled':False,'host':'','port':1883,'username':'','tls':False,'password_set':False,'status':'not config'}
 def settings_file():
- return {'format':'skac-device-settings','schema':2,'complete':False,'target':'esp32c3','layout':'4m-dev-v2','restore_scopes':['access','wifi','ap','mqtt','auth'],'reference_only_scopes':['touch'],'sections':{'access':access,'network':{'wifi':{'ssid':'Restored network','password_set':True},'ap':{'ssid':'Restored AP','password_set':True,'enabled':False}},'mqtt':{'enabled':False,'host':'restored.example','port':1884,'username':'fixture-user','password_set':True,'tls':False},'auth':{'enabled':True,'username':'restored-admin','password_set':True},'touch':{'keypads':[]}}}
+ return {'format':'skac-device-settings','schema':2,'complete':False,'target':'esp32c3','layout':'4m-dev-v2','restore_scopes':['access','wifi','ap','mqtt','auth'],'reference_only_scopes':['touch'],'sections':{'access':access,'network':{'wifi':{'ssid':'Restored network','password_set':True,'ntp_server':'192.168.1.53'},'ap':{'ssid':'Restored AP','password_set':True,'enabled':False}},'mqtt':{'enabled':False,'host':'restored.example','port':1884,'username':'fixture-user','password_set':True,'tls':False},'auth':{'enabled':True,'username':'restored-admin','password_set':True},'touch':{'keypads':[]}}}
 def output_status():
  now=time.monotonic()
  if state.get('pulse_until',0) and now>=state['pulse_until']:state['output_on']=False;state['pulse_until']=0
@@ -54,11 +54,12 @@ class Handler(BaseHTTPRequestHandler):
    else:
     handoff=state.get('handoff_state')
     status={'wifi':'connecting','ap':True} if handoff=='connecting' else {'wifi':'error','wifi_error_latched':True,'ap':True} if handoff=='failure' else {'wifi':'up','ip':'192.0.2.1','ap':True}
-    data={'/api/status':status,'/api/auth/config':{'enabled':False,'username':'','password_set':False},'/api/wifi/config':{'ssid':'Public test network','password_set':True},'/api/ap/config':{'ssid':'SKAC-test','enabled':True,'password_set':True}}.get(self.path,{})
+    data={'/api/status':status,'/api/auth/config':{'enabled':False,'username':'','password_set':False},'/api/wifi/config':{'ssid':'Public test network','password_set':True,'ntp_server':state.get('ntp_server','pool.ntp.org')},'/api/ap/config':{'ssid':'SKAC-test','enabled':True,'password_set':True}}.get(self.path,{})
    body=json.dumps(data).encode();kind='application/json'
   self.send_response(200);self.send_header('Content-Type',kind);self.end_headers();self.wfile.write(body)
  def do_POST(self):
   data=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0'))) or b'{}');state['posts'].append({'path':self.path,'data':data})
+  if self.path=='/api/wifi/config':state['ntp_server']=data['ntp_server']
   if self.path=='/test/control':
    if 'event' in data:access['credentials'][0]['last_event']=data['event'];access['credentials'][0]['last_seen_ms']=access['uptime_ms']
    if data.get('bump_revision'):access['revision']+=1

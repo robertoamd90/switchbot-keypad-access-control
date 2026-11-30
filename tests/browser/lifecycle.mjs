@@ -217,6 +217,14 @@ const authPosts=(await(await fetch(base+'/test/state')).json()).posts.filter(p=>
 assert.equal(await evaluate(`apForm.elements.ssid.value`),'Restored AP');assert.equal(await evaluate(`apForm.elements.password.value`),'public-ap-draft');
 await evaluate(`document.querySelector('#mqtt-form').requestSubmit()`);await until(`!restoreDrafts.has('mqtt')`);
 await evaluate(`apForm.requestSubmit()`);await until(`!restoreDrafts.has('ap')`);
+assert.equal(await evaluate(`ntpForm.elements.ntp_server.value`),'pool.ntp.org');
+await evaluate(`prepareSettingsScope('ntp');loadSettings()`);
+assert.equal(await evaluate(`ntpForm.elements.ntp_server.value`),'192.168.1.53');
+assert.equal(await evaluate(`api('/api/wifi/config').then(config=>config.ntp_server)`),'pool.ntp.org');
+await evaluate(`ntpForm.requestSubmit()`);
+await until(`!restoreDrafts.has('ntp')`);
+assert.equal(await evaluate(`api('/api/wifi/config').then(config=>config.ntp_server)`),'192.168.1.53');
+assert.equal(await evaluate(`validateSettingsFile({...restoreFixture,sections:{...restoreFixture.sections,network:{...restoreFixture.sections.network,wifi:{ssid:'Legacy network',password_set:false}}}}).sections.network.wifi.ntp_server===undefined`),true);
 await evaluate(`prepareSettingsScope('wifi')`);
 assert.equal(await evaluate(`wifiForm.elements.password.required`),true);
 assert.equal(await evaluate(`wifiForm.elements.ssid.value`),'Restored network');

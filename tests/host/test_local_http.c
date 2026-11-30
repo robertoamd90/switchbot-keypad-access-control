@@ -46,6 +46,14 @@ cJSON *touch_manager_export(void){return cJSON_CreateObject();}
 static bool fresh=true,ap=true;static unsigned saves,station,ap_saves,scan_calls;
 static esp_err_t scan_result=ESP_OK;
 static bool empty_scan;
+static unsigned ntp_saves;
+esp_err_t wifi_ntp_save(const char *server)
+{
+    if(strcmp(server,"192.168.1.5"))return ESP_ERR_INVALID_ARG;
+    ++ntp_saves;
+    return ESP_OK;
+}
+
 esp_err_t httpd_start(httpd_handle_t *h,const httpd_config_t *c){assert(c->max_open_sockets==4&&c->lru_purge_enable);*h=routes;return ESP_OK;}
 esp_err_t httpd_stop(httpd_handle_t h){(void)h;return ESP_OK;}
 esp_err_t httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *r){(void)h;assert(count<44);routes[count++]=*r;return ESP_OK;}
@@ -84,11 +92,15 @@ cJSON *wifi_config_export(wifi_export_view_t v){(void)v;return cJSON_CreateObjec
 static httpd_req_t request(const char *uri,httpd_method_t method,const char *body,bool auth,const char *origin,const char *type){httpd_req_t r={.uri=uri,.method=method,.body=body,.content_len=body?strlen(body):0,.status=200,.authorization=auth?"Basic dXNlcjpwYXNzd29yZA==":NULL,.origin=origin,.host="192.168.4.1",.type=type};for(size_t i=0;i<count;++i)if(!strcmp(routes[i].uri,uri)&&routes[i].method==method){assert(routes[i].handler(&r)==ESP_OK);return r;}assert(false);return r;}
 int main(void)
 {
-    assert(web_manager_start()==ESP_OK&&count==37);
+    assert(web_manager_start()==ESP_OK&&count==38);
     httpd_req_t portal={.uri="/generate_204",.method=HTTP_GET};assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==302);
     portal.uri="/api/missing";assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==404);
     httpd_req_t r=request("/api/status",HTTP_GET,NULL,false,NULL,NULL);
     assert(r.status==200);
+    r=request("/api/wifi/config",HTTP_POST,"{\"ntp_server\":\"192.168.1.5\"}",false,NULL,"application/json");
+    assert(r.status==200 && ntp_saves==1);
+    r=request("/api/wifi/config",HTTP_POST,"{\"ntp_server\":42}",false,NULL,"application/json");
+    assert(r.status==400 && ntp_saves==1);
     r=request("/api/wifi/connect",HTTP_POST,"{\"ssid\":\"lab\",\"password\":\"fixture\"}",false,NULL,"application/json");
     assert(r.status==200&&saves==1); // no forced administrator setup
     const char *manual="{\"id\":1,\"revision\":1,\"confirm\":true}";

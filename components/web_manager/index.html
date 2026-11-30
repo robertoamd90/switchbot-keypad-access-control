@@ -304,6 +304,10 @@ progress { display: block; width: 100%; margin-top: .75rem; }
 <div class="row"><button class="btn btn-primary">Connect</button><button id="wifi-scan" type="button" class="btn btn-secondary">Scan networks</button></div></form>
 <div id="scan-results" hidden><p class="list-caption">Available networks <small>· select to fill in</small></p><div id="scan-list" class="scan-list"></div></div><div id="toast-wifi" class="toast" role="status" aria-live="polite"></div>
 <div class="danger-zone"><p><strong>Forget network</strong><small>The configuration AP stays available.</small></p><button id="wifi-clear" type="button" class="btn btn-danger btn-sm">Clear &amp; disconnect</button></div></section>
+<section class="card"><h2>Clock synchronization</h2>
+<form id="ntp"><label for="ntp-server">NTP server</label><input id="ntp-server" name="ntp_server" type="text" required maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="pool.ntp.org">
+<small class="hint">Enter a hostname or IPv4 address, including a server on your local network.</small>
+<button class="btn btn-primary">Save NTP server</button></form><div id="toast-ntp" class="toast" role="status"></div></section>
 <section id="sys-ap" class="card"><div class="section-heading"><h2>Configuration access point</h2><div class="row"><button id="ap-start" class="btn btn-secondary btn-sm" type="button">Start AP</button><button id="ap-stop" class="btn btn-secondary btn-sm" type="button">Stop AP</button></div></div><p class="muted">While connected to the AP, open <strong>192.168.4.1</strong>. Keypads keep working while the AP is on.</p>
 <form id="ap"><label class="check"><input name="enabled" type="checkbox">Always on</label><label for="ap-ssid">AP network name</label><input id="ap-ssid" name="ssid" type="text" required maxlength="32">
 <label for="ap-password">New AP password</label><input id="ap-password" name="password" type="password" minlength="8" maxlength="63" placeholder="Leave blank to keep current">
@@ -337,7 +341,7 @@ const $=selector=>document.querySelector(selector);
 const VALID_TABS=['ble','outputs','actions','history','system','keypad','associate'],LIVE_TABS=['ble','keypad','outputs','actions','history','system'],LEGACY_ROUTES={wifi:'system/wifi',mqtt:'system/mqtt',hardware:'system/hardware'},SYSTEM_SECTIONS=['hardware','wifi','mqtt','auth','backup','firmware','diagnostics'];let systemSection='hardware';
 let activeKeypad='',keypadSnapshot=null,accessSnapshot=null,editingCredential=null,credentialRevision=0,actionRevision=0,credentialDirty=false,actionId=0,accountBusy=false,accountSubmitting=false,currentRoute='',accessBoot='',accessLoaded=false;
 const seenEvents=new Map(),highlights=new Map();let consoleSource=null,consoleBoot='',consoleSeq=0;const consoleRows=[];
-const status=$('#status'),admin=$('#admin'),wifiForm=$('#wifi'),apForm=$('#ap');
+const status=$('#status'),admin=$('#admin'),wifiForm=$('#wifi'),apForm=$('#ap'),ntpForm=$('#ntp');
 let storedPassword=false,storedUsername='',storedSSID='',storedWifiPassword=false,wifiScanning=false;
 let accessRefreshPromise=null,keypadRefreshPromise=null;
 const restoreDrafts=new Map(),settingsDirty=new Set();let reviewedSettings=null;
@@ -391,7 +395,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(the
 for(const toggle of document.querySelectorAll('[data-show]'))toggle.onchange=()=>{const form=document.getElementById(toggle.dataset.show);for(const name of ['password','password_confirmation'])if(form.elements[name])form.elements[name].type=toggle.checked?'text':'password';};
 function authFields(){const on=admin.elements.enabled.checked,restoring=restoreDrafts.has('auth'),editing=on||restoring,renamed=!!admin.elements.username.value&&admin.elements.username.value!==storedUsername;admin.elements.password_confirmation.setCustomValidity('');for(const name of ['username','password','password_confirmation'])admin.elements[name].disabled=!editing;$('#auth-fields').hidden=!editing;admin.elements.username.required=on;const required=(on&&!storedPassword)||(restoring&&(on||renamed));admin.elements.password.required=required;admin.elements.password_confirmation.required=required;}
 admin.elements.username.oninput=authFields;
-for(const [scope,form] of [['auth',admin],['wifi',wifiForm],['ap',apForm],['mqtt',$('#mqtt-form')]])form.addEventListener('input',()=>settingsDirty.add(scope));
+for(const [scope,form] of [['auth',admin],['wifi',wifiForm],['ap',apForm],['ntp',ntpForm],['mqtt',$('#mqtt-form')]])form.addEventListener('input',()=>settingsDirty.add(scope));
 admin.elements.enabled.onchange=authFields;
 for(const field of [admin.elements.password,admin.elements.password_confirmation])field.oninput=()=>{admin.elements.password_confirmation.setCustomValidity('');$('#auth-message').textContent='';};
 admin.onsubmit=async event=>{
@@ -440,12 +444,26 @@ apForm.onsubmit=async event=>{
 };
 for(const action of ['start','stop'])$('#ap-'+action).onclick=async()=>{try{await api('/api/ap/'+action,{});await refreshStatus();toast('toast-ap',true,action==='start'?'AP started.':'AP stopped.');}catch(error){toast('toast-ap',false,error.message);}};
 async function refreshStatus(){try{const s=await api('/api/status');const label=({'not config':'not configured',up:'connected',error:'connection failed'})[s.wifi]||s.wifi;status.textContent='Wi-Fi: '+label+(s.ip?' · '+s.ip:'');$('#d-wifi').className='dot '+(s.ip?'up':'warn');$('#t-ap').textContent='AP: '+(s.ap?'on':'off');$('#d-ap').className='dot '+(s.ap?'up':'down');}catch(error){status.textContent=error.message;}}
+ntpForm.onsubmit=async event=>{
+ event.preventDefault();
+ const field=ntpForm.elements.ntp_server,button=ntpForm.querySelector('button');
+ if(button.disabled)return;
+ field.disabled=button.disabled=true;
+ try{
+  await api('/api/wifi/config',{ntp_server:field.value.trim()});
+  field.value=field.value.trim();
+  finishRestoreScope('ntp');
+  toast('toast-ntp',true,'NTP server saved.');
+ }catch(error){toast('toast-ntp',false,error.message);}
+ finally{field.disabled=button.disabled=false;}
+};
 async function loadSettings(){
  const [auth,wifi,ap]=await Promise.all([api('/api/auth/config'),api('/api/wifi/config'),api('/api/ap/config')]);
  storedPassword=auth.password_set;storedUsername=auth.username||'';$('#auth-state').textContent=auth.enabled?'On':'Off';$('#auth-state').className='badge'+(auth.enabled?' on':'');
  if(!settingsDirty.has('auth')&&!restoreDrafts.has('auth')){admin.elements.enabled.checked=auth.enabled;admin.elements.username.value=storedUsername;}authFields();
  storedSSID=wifi.ssid||'';storedWifiPassword=!!wifi.password_set;$('#wifi-current').textContent=storedSSID?'Saved network: '+storedSSID:'No saved network';
  if(!settingsDirty.has('wifi')&&!restoreDrafts.has('wifi'))wifiForm.elements.ssid.value=storedSSID;wifiFields();
+ if(!settingsDirty.has('ntp')&&!restoreDrafts.has('ntp'))ntpForm.elements.ntp_server.value=wifi.ntp_server||'pool.ntp.org';
  if(!settingsDirty.has('ap')&&!restoreDrafts.has('ap')){apForm.elements.ssid.value=ap.ssid||'';apForm.elements.enabled.checked=!!ap.enabled;apForm.elements.open_network.checked=!ap.password_set;}apFields();
 }
 function setWizard(step){wizardStep=step;for(const [name,index] of [['account',1],['select',2],['progress',3],['test',4]])$('#wizard-'+name).hidden=index!==step;document.querySelectorAll('.steps li').forEach(item=>{item.classList.toggle('current',Number(item.dataset.step)===step);if(Number(item.dataset.step)===step)item.setAttribute('aria-current','step');else item.removeAttribute('aria-current');});}
@@ -943,6 +961,7 @@ function validateSettingsFile(data){
  const text=(value,limit,empty=true)=>typeof value==='string'&&(empty||value.length>0)&&new TextEncoder().encode(value).length<=limit&&!/[\x00-\x1f\x7f]/.test(value);
  const network=data.sections.network,wifi=network?.wifi,ap=network?.ap,mqtt=data.sections.mqtt,auth=data.sections.auth;
  if(wifi&&(!text(wifi.ssid,32)||typeof wifi.password_set!=='boolean'))throw Error('Invalid Wi-Fi settings in the file.');
+ if(wifi?.ntp_server!==undefined&&!text(wifi.ntp_server,253,false))throw Error('Invalid NTP server in the file.');
  if(ap&&(!text(ap.ssid,32,false)||typeof ap.enabled!=='boolean'||typeof ap.password_set!=='boolean'))throw Error('Invalid access-point settings in the file.');
  if(mqtt&&(!text(mqtt.host,127)||mqtt.host.includes('://')||!text(mqtt.username,63)||!Number.isInteger(mqtt.port)||mqtt.port<1||mqtt.port>65535||typeof mqtt.enabled!=='boolean'||typeof mqtt.tls!=='boolean'||typeof mqtt.password_set!=='boolean'||(mqtt.enabled&&!mqtt.host)))throw Error('Invalid MQTT settings in the file.');
  if(auth&&(!text(auth.username,32)||auth.username.includes(':')||typeof auth.enabled!=='boolean'||typeof auth.password_set!=='boolean'||(auth.enabled&&(!auth.username||!auth.password_set))))throw Error('Invalid administrator settings in the file.');
@@ -954,10 +973,10 @@ function validateSettingsFile(data){
 }
 function renderSettingsReview(){
  if(!reviewedSettings)return;const list=$('#settings-sections');list.replaceChildren();
- const sections=reviewedSettings.sections,entries=[['access','Hardware & access'],['mqtt','MQTT broker'],['auth','Administrator'],['ap','Configuration access point'],['wifi','Wi-Fi network']];
- for(const [scope,title] of entries){const snapshot=scope==='wifi'||scope==='ap'?sections.network?.[scope]:sections[scope];if(scope!=='access'&&!snapshot)continue;
+ const sections=reviewedSettings.sections,entries=[['access','Hardware & access'],['mqtt','MQTT broker'],['auth','Administrator'],['ap','Configuration access point'],['wifi','Wi-Fi network'],['ntp','NTP server']];
+ for(const [scope,title] of entries){const snapshot=scope==='ntp'?sections.network?.wifi?.ntp_server:scope==='wifi'||scope==='ap'?sections.network?.[scope]:sections[scope];if(scope!=='access'&&!snapshot)continue;
   const row=node('div',undefined,'keypad-card'),button=node('button',scope==='access'?'Restore access configuration':restoreDrafts.has(scope)?'Continue review':'Review & restore','btn btn-secondary');button.type='button';button.dataset.restoreScope=scope;button.onclick=()=>prepareSettingsScope(scope);
-  row.append(node('strong',title),node('p',restoredSections.has(scope)?'Saved on this controller.':restoreDrafts.has(scope)?'Prepared in its form; not saved yet.':scope==='access'?'Validate chip, wiring and current keypad pairings before applying.':'Review the values, enter excluded passwords where required, then Save.'),button);list.append(row);
+  row.append(node('strong',title),node('p',restoredSections.has(scope)?'Saved on this controller.':restoreDrafts.has(scope)?'Prepared in its form; not saved yet.':scope==='access'?'Validate chip, wiring and current keypad pairings before applying.':scope==='ntp'?'Review and save the time server.':'Review the values, enter excluded passwords where required, then Save.'),button);list.append(row);
  }
  $('#settings-review').hidden=false;
 }
@@ -968,6 +987,20 @@ async function prepareSettingsScope(scope){
    if(['skac-compact-v1-base64','skac-compact-v2-base64'].includes(reviewedSettings.access_encoding)){const raw=atob(reviewedSettings.sections.access_compact);if(!await restoreCompact(Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer))return;}
    else{if(!confirm('Restore the access section only? Review wiring and credential assignments afterwards. Other sections remain unchanged.'))return;await api('/api/settings/restore',{...reviewedSettings,restore_scope:'access'});await refreshAccess();}
    restoredSections.add(scope);renderSettingsReview();$('#settings-message').textContent='Access configuration restored; other sections were not changed.';return;
+  }
+  if(scope==='ntp'){
+   if(settingsDirty.has(scope)&&!restoreDrafts.has(scope)&&!confirm('Replace the unsaved NTP server with the value from this file?'))return;
+   showTab('system/wifi');
+   if(!restoreDrafts.has(scope)){
+    settingsDirty.delete(scope);
+    restoreDrafts.set(scope,{});
+    ntpForm.elements.ntp_server.value=reviewedSettings.sections.network.wifi.ntp_server;
+    toast('toast-ntp',true,'Review the NTP server, then save.');
+    renderSettingsReview();
+   }
+   ntpForm.scrollIntoView({behavior:'smooth'});
+   ntpForm.elements.ntp_server.focus({preventScroll:true});
+   return;
   }
   if(restoreDrafts.has(scope)){showTab('system/'+scope);return;}
   const s=scope==='wifi'||scope==='ap'?reviewedSettings.sections.network[scope]:reviewedSettings.sections[scope];

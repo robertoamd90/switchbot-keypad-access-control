@@ -6,7 +6,8 @@
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "esp_netif_sntp.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "cJSON.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -153,7 +154,6 @@ static int hex(char value)
 }
 esp_err_t touch_cloud_login(const char *email, const char *password, touch_cloud_session_t *session, const char **error)
 {
-    static bool time_initialized;
     esp_err_t result=ESP_FAIL;
     if (!session || !error) return ESP_ERR_INVALID_ARG;
     memset(session,0,sizeof(*session));
@@ -164,13 +164,14 @@ esp_err_t touch_cloud_login(const char *email, const char *password, touch_cloud
         *error="Account email and password are required";
         return ESP_ERR_INVALID_ARG;
     }
-    if (!time_initialized) {
-        esp_sntp_config_t configuration=ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
-        if (esp_netif_sntp_init(&configuration)!=ESP_OK) goto done;
-        time_initialized=true;
+    // Wait only here, and observe the clock rather than a semaphore that could
+    // be destroyed while the network worker applies a different NTP server.
+    for (unsigned i = 0; i < 40 && time(NULL) < 1700000000; ++i)
+        vTaskDelay(pdMS_TO_TICKS(250));
+    if (time(NULL) < 1700000000) {
+        *error = "Device clock unavailable. Check the NTP server in System → Wi-Fi & AP and retry.";
+        goto done;
     }
-    // Wait only in the independent provisioning worker, never local events.
-    if (time(NULL)<1700000000 && esp_netif_sntp_sync_wait(pdMS_TO_TICKS(10000))!=ESP_OK) goto done;
     request=cJSON_CreateObject(); if (!request) goto done;
     cJSON_AddStringToObject(request,"clientId","5nnwmhmsa9xxskm14hd85lm9bm"); // public app identifier
     cJSON_AddStringToObject(request,"username",email); cJSON_AddStringToObject(request,"password",password);

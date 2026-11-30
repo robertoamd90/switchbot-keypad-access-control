@@ -16,14 +16,21 @@
 
 #include <stdlib.h>
 #include "esp_netif.h"
+#include "esp_netif_sntp.h"
 #include "esp_mac.h"
 #include "lwip/sockets.h"
+#include "lwip/apps/sntp.h"
 
 static const char *TAG = "wifi";
 static bool s_setup_only;
 static const TickType_t AP_HANDOFF_TIMEOUT_TICKS = pdMS_TO_TICKS(15000);
 static const uint32_t WIFI_WORK_RECONNECT        = (1U << 0);
 static const uint32_t WIFI_WORK_AP_HANDOFF_CLOSE = (1U << 1);
+static const uint32_t WIFI_WORK_NTP_NETWORK      = (1U << 2);
+static const uint32_t WIFI_WORK_NTP_CONFIG       = (1U << 3);
+
+#define NTP_DEFAULT_SERVER "pool.ntp.org"
+#define NTP_SERVER_SIZE 254
 
 static volatile wifi_status_t s_status = WIFI_STATUS_NOT_CONFIG;
 static wifi_status_cb_t     s_status_cb = NULL;
@@ -44,6 +51,7 @@ static void clear_ap_handoff(void);
 static bool ap_handoff_available(void);
 static void queue_wifi_work(uint32_t work_bits);
 static void wifi_worker_task(void *arg);
+static void wifi_ntp_update(bool reconnect);
 static void ap_handoff_timer_cb(TimerHandle_t t);
 static bool wifi_reason_is_config_error(wifi_err_reason_t reason);
 static bool load_credentials(char *ssid, size_t ssid_len, char *pass, size_t pass_len);
@@ -133,6 +141,9 @@ static void wifi_worker_task(void *arg)
             }
         }
 
+        if (work_bits & (WIFI_WORK_NTP_NETWORK | WIFI_WORK_NTP_CONFIG))
+            wifi_ntp_update((work_bits & WIFI_WORK_NTP_NETWORK) != 0);
+
         if (work_bits & WIFI_WORK_AP_HANDOFF_CLOSE) {
             if (!s_ap_handoff_armed) {
                 continue;
@@ -154,6 +165,7 @@ static void on_wifi_got_ip(void *arg, esp_event_base_t base, int32_t id, void *d
     (void)id;
     ip_event_got_ip_t *event = (ip_event_got_ip_t *)data;
     set_status(WIFI_STATUS_UP);
+    queue_wifi_work(WIFI_WORK_NTP_NETWORK);
     xTimerStop(s_reconnect_timer, 0);
     ESP_LOGI(TAG, "IP: " IPSTR, IP2STR(&event->ip_info.ip));
     if (s_ap_active && !s_ap_cfg.enabled) {
@@ -261,6 +273,96 @@ static esp_err_t wifi_credentials_write(const char *ssid, const char *pass)
     if (err == ESP_OK) err = nvs_commit(nvs);
     nvs_close(nvs);
     return err;
+}
+
+static bool ntp_server_valid(const char *server)
+{
+    if (!server) return false;
+    size_t len = strlen(server);
+    if (!len || len >= NTP_SERVER_SIZE) return false;
+
+    // Numeric dotted input must be a complete IPv4 address.
+    if (strchr(server, '.') && strspn(server, "0123456789.") == len) {
+        struct in_addr address;
+        return inet_pton(AF_INET, server, &address) == 1;
+    }
+
+    if (server[len - 1] == '.') --len; // Optional DNS root suffix.
+    size_t label = 0;
+    for (size_t i = 0; i < len; ++i) {
+        const char c = server[i];
+        if (c == '.') {
+            if (!label || server[i - 1] == '-') return false;
+            label = 0;
+        } else {
+            const bool alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                               (c >= '0' && c <= '9');
+            if ((!alnum && (c != '-' || label == 0)) || ++label > 63) return false;
+        }
+    }
+    return label && server[len - 1] != '-';
+}
+
+static esp_err_t wifi_ntp_read(char server[NTP_SERVER_SIZE])
+{
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open("wifi", NVS_READONLY, &nvs);
+    if (err == ESP_OK) {
+        size_t size = NTP_SERVER_SIZE;
+        err = nvs_get_str(nvs, "ntp_server", server, &size);
+        nvs_close(nvs);
+    }
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        memcpy(server, NTP_DEFAULT_SERVER, sizeof(NTP_DEFAULT_SERVER));
+        return ESP_OK;
+    }
+    if (err == ESP_OK && !ntp_server_valid(server)) return ESP_ERR_INVALID_STATE;
+    return err;
+}
+
+esp_err_t wifi_ntp_save(const char *server)
+{
+    if (!ntp_server_valid(server)) return ESP_ERR_INVALID_ARG;
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open("wifi", NVS_READWRITE, &nvs);
+    if (err != ESP_OK) return err;
+    err = nvs_set_str(nvs, "ntp_server", server);
+    if (err == ESP_OK) err = nvs_commit(nvs);
+    nvs_close(nvs);
+    if (err == ESP_OK) queue_wifi_work(WIFI_WORK_NTP_CONFIG);
+    return err;
+}
+
+static char s_ntp_active[NTP_SERVER_SIZE];
+
+static esp_err_t ntp_set_server_on_tcpip(void *server)
+{
+    // lwIP borrows the name pointer and reads it on its TCP/IP thread.
+    strcpy(s_ntp_active, server);
+    sntp_setservername(0, s_ntp_active);
+    return ESP_OK;
+}
+
+static void wifi_ntp_update(bool reconnect)
+{
+    // Only the existing Wi-Fi worker owns the service lifecycle.
+    static bool initialized;
+    if (s_status != WIFI_STATUS_UP) return;
+
+    char server[NTP_SERVER_SIZE];
+    esp_err_t err = wifi_ntp_read(server);
+    if (err == ESP_OK && !initialized) {
+        strcpy(s_ntp_active, server);
+        esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG(s_ntp_active);
+        config.wait_for_sync = false;
+        err = esp_netif_sntp_init(&config);
+        initialized = err == ESP_OK;
+    } else if (err == ESP_OK) {
+        const bool changed = strcmp(s_ntp_active, server) != 0;
+        if (changed) err = esp_netif_tcpip_exec(ntp_set_server_on_tcpip, server);
+        if (err == ESP_OK && (changed || reconnect)) err = esp_netif_sntp_start();
+    }
+    if (err != ESP_OK) ESP_LOGW(TAG, "Could not configure NTP: %s", esp_err_to_name(err));
 }
 
 static bool wifi_reason_is_config_error(wifi_err_reason_t reason)
@@ -779,11 +881,17 @@ struct cJSON *wifi_config_export(wifi_export_view_t view)
     }
 
     (void)view;
-        cJSON_AddStringToObject(wifi, "ssid", ssid);
-        cJSON_AddBoolToObject(wifi, "ssid_set", ssid[0] != '\0');
-        cJSON_AddBoolToObject(wifi, "password_set", pass[0] != '\0');
-
+    char server[NTP_SERVER_SIZE];
+    const bool added = cJSON_AddStringToObject(wifi, "ssid", ssid) &&
+                       cJSON_AddBoolToObject(wifi, "ssid_set", ssid[0] != '\0') &&
+                       cJSON_AddBoolToObject(wifi, "password_set", pass[0] != '\0') &&
+                       wifi_ntp_read(server) == ESP_OK &&
+                       cJSON_AddStringToObject(wifi, "ntp_server", server);
     memset(pass, 0, sizeof(pass));
+    if (!added) {
+        cJSON_Delete(wifi);
+        return NULL;
+    }
     return wifi;
 }
 
