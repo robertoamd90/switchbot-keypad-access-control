@@ -1,0 +1,45 @@
+# Firmware stability investigation
+
+Base `48c4e4a`. The classic ESP32 Relay AC X2 is the primary target. The C3 SuperMini is the regression reference. Production readiness remains open.
+
+## Baseline before updates
+
+Read-only responses from the configured boards on 2026-11-29. Both report `0.1.0+4m-dev-v2`, layout `4m-dev-v2`, validated OTA slot at 0x40000. This firmware reports a shared version and no build digest, so its exact Git commit cannot be inferred from that endpoint.
+
+| Board | Uptime (s) | Free heap (B) | Largest block (B) | Minimum free (B) | In-memory profile (B) | Stored profile (B) | Revision |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Relay AC X2 | 468 | 50,332 | 31,744 | 4,304 | 26,608 | 349 | 21 |
+| SuperMini | 2,816 | 51,116 | 20,480 | 592 | 17,392 | 379 | 247 |
+
+Both reported one associated keypad, no active output, no active BLE connection and no pending association. Minimum free is a boot-lifetime low-water mark. These single samples do not establish the cause or timing of that low-water mark.
+
+The maintainer previously observed a classic ESP32 edit failure with about 49 KB free and 20 KB contiguous. The edit path at this base allocates 26,608 contiguous bytes before inspecting the requested change. Closing a browser or rebooting can change the size of the largest block without fixing that dependency. Earlier successful logins (five on C3, two on classic ESP32) predate this investigation.
+
+## Physical acceptance
+
+Record build identity, board, uptime, attempts, failures, free heap and largest block before and after each sequence. Compare like workloads with the same browser connections. Check ordinary edits, failed writes and recovery independently of login and BLE. Track trends between repeated operations after worker cleanup. Test one keypad controller at a time during active BLE work. Preserve pairings, Wi-Fi and existing grants. Physical output actuation, deliberate network outages and fresh pairing with a second isolated keypad require a suitable test setup. Keep account credentials and device configuration out of the evidence.
+
+## Results through the first OTA
+
+Both boards validated their new OTA slot (0x210000) running images built from `3c3cc63`. The Relay retained its access profile, revision and pairing. On the C3, the active pairing was generation 6 but the stored access profile still described generation 2. After boot, three old credential mappings and four rules reappeared in the configuration view. Previously the event worker reconciled generations only on the next verified event. The observed discrepancy concerns policy visibility and persistence. No execution using an obsolete credential was observed.
+
+The correction in `c89f175` reconciles the loaded pairing records before BLE or HTTP startup and when a successful pairing has been saved. The same binding operation invalidates outstanding policy revisions and removes only the changed keypad's previous credentials and Lock grants. Repeated reconciliation leaves the revision unchanged. The pairing store remains authoritative after power loss even if no further edit writes the access profile. The startup loader now decodes directly into its unpublished profile, removing the temporary 26,608-byte (classic) or 17,392-byte (C3) copy. Driver initialization follows validation, and unreadable profiles are discarded.
+
+On the Relay running `3c3cc63`, account-ready was observed after a real login. Five of five BLE scans completed with eight candidate reports in total and no reported start, stop or reset errors. Candidate reports can repeat and do not count distinct devices or successful associations. With one open SSE client, five cycles creating, editing and deleting an unassigned disabled MQTT action passed (15/15 writes). The smallest sampled largest block was 19,456 B, below the old 26,608 B requirement. The access profile contents and pairings matched before and after the sequence, apart from the expected edit revision. No action was executed. A separate preflight declined to start a run while a Touch operation was active.
+
+Limits: submitted access-policy transactions still need enough total heap for their compact images and NVS staging. Live binary restore still uses a full candidate. These short measurements establish neither maximum-population latency nor sustained login/association reliability.
+
+## Handoff at firmware commit `e6da2c4`
+
+Draft PR #13 targets `feat/touch-beta`. Host regressions passed **59/59** under ASan/UBSan (63.73 s), and the embedded UI lifecycle passed in headless Chrome against the synthetic API. ESP-IDF 6.0.3 built both production targets. The staged source trees matched the checkout and the descriptors matched the built ELFs.
+
+| Target | App bytes | App ELF SHA-256 |
+| --- | ---: | --- |
+| ESP32 | 1,336,160 | `630861e2625686f99a876952a7030f1029384bb4ae7526fa6a812360e96c5a2c` |
+| ESP32-C3 | 1,420,592 | `c291a3e51618bd5759659448ff3ece60f65eb9b741bacfbe9392d58466d2115c` |
+
+The C3 validated the corrected image in slot 0x40000. Before any new event, revision 246 became 247 as expected. The entire application profile matched the expected reconciliation: no stale credential or Lock grants, the current pairing generation, and matching board, outputs and actions. The association identity and generation matched the pre-update values. Five subsequent create/edit/delete cycles with a disabled unassigned MQTT action and an open console passed **15/15 writes**, minimum sampled largest block 29,696 B, ending free/largest 45,584/32,768 B. Existing application settings and association matched after cleanup.
+
+The maintainer separately reports successful functional tests on the Relay AC X2. No per-operation counts or duration accompanied that report. The Relay's boot-lifetime minimum free heap reached **660 B** during the observed post-login workload on `3c3cc63`. The telemetry cannot assign that low-water mark to one specific operation. Peak headroom remains a release concern even with successful requests.
+
+**Resume validation.** Read `/api/system` and compare the running ELF with the table before labeling new measurements. Use `scripts/measure-stability.py http://<controller> --clients 2 --samples 121 --interval 5` for a repeatable read-only comparison. For repeated logins use the local UI, record attempts and failures including recovery; keep credentials on the controller's local setup page. Record BLE scan completion reasons, candidate counts and actual pairing outcomes separately. One physical Touch is shared: coordinate intentional reassociation with the maintainer because changing generation revokes that keypad’s prior mappings. Long-uptime repeatability, dense-profile edit timing, service outages/offline events, physical output behavior and power-loss recovery remain open. Keep real relay actuation and physical configuration export out of unattended runs.

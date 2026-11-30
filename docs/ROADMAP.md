@@ -2,6 +2,8 @@
 
 ADR-019 supersedes the prior M0–M9 execution order. Existing completed code/tests remain useful evidence; no Phase 0 restart. Historical roadmap: history/PRE_V1_ROADMAP.md. Incremental implementation/testing/private commits/pushes/PRs are authorized after documentation recovery. Public releases/visibility changes/production deployment remain unauthorized. PR #10 is held as deferred optional work.
 
+Current priority: firmware stabilization on the classic ESP32, with regression validation on C3. Feature work is paused pending repeatable hardware evidence; see [the stability record](FIRMWARE_STABILITY.md).
+
 ## V1-A — Configuration AP and usable local web
 
 Adapt BBB Wi-Fi/AP/NVS helpers, HTTP server, embedded Wi-Fi/setup page and authentication. Keep outputs disabled and remove unrelated BBB device/board routes. Ordinary NVS and local HTTP are supported; no TLS/USB/eFuse prerequisites.

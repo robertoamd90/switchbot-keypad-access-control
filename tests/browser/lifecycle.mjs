@@ -176,7 +176,7 @@ assert.doesNotMatch(await evaluate(`document.querySelector('#persistent-history'
 const beforeReview=(await(await fetch(base+'/test/state')).json()).posts.length;
 await evaluate(`(async()=>{globalThis.restoreFixture=await api('/api/settings/export');reviewedSettings=validateSettingsFile(restoreFixture);renderSettingsReview();})()`);
 assert.equal((await(await fetch(base+'/test/state')).json()).posts.length,beforeReview);
-assert.equal(await evaluate(`document.querySelectorAll('[data-restore-scope]').length`),5);
+assert.equal(await evaluate(`document.querySelectorAll('[data-restore-scope]').length`),6);
 for(const version of [1,2])assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${version}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));return validateSettingsFile(value)===value;})()`),true);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,target:'esp32'});return false;}catch{return true;}})()`),true);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,sections:{...restoreFixture.sections,auth:{...restoreFixture.sections.auth,password:'forbidden'}}});return false;}catch{return true;}})()`),true);
@@ -217,6 +217,14 @@ const authPosts=(await(await fetch(base+'/test/state')).json()).posts.filter(p=>
 assert.equal(await evaluate(`apForm.elements.ssid.value`),'Restored AP');assert.equal(await evaluate(`apForm.elements.password.value`),'public-ap-draft');
 await evaluate(`document.querySelector('#mqtt-form').requestSubmit()`);await until(`!restoreDrafts.has('mqtt')`);
 await evaluate(`apForm.requestSubmit()`);await until(`!restoreDrafts.has('ap')`);
+assert.equal(await evaluate(`ntpForm.elements.ntp_server.value`),'pool.ntp.org');
+await evaluate(`prepareSettingsScope('ntp');loadSettings()`);
+assert.equal(await evaluate(`ntpForm.elements.ntp_server.value`),'192.168.1.53');
+assert.equal(await evaluate(`api('/api/wifi/config').then(config=>config.ntp_server)`),'pool.ntp.org');
+await evaluate(`ntpForm.requestSubmit()`);
+await until(`!restoreDrafts.has('ntp')`);
+assert.equal(await evaluate(`api('/api/wifi/config').then(config=>config.ntp_server)`),'192.168.1.53');
+assert.equal(await evaluate(`validateSettingsFile({...restoreFixture,sections:{...restoreFixture.sections,network:{...restoreFixture.sections.network,wifi:{ssid:'Legacy network',password_set:false}}}}).sections.network.wifi.ntp_server===undefined`),true);
 await evaluate(`prepareSettingsScope('wifi')`);
 assert.equal(await evaluate(`wifiForm.elements.password.required`),true);
 assert.equal(await evaluate(`wifiForm.elements.ssid.value`),'Restored network');

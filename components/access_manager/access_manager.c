@@ -7,6 +7,7 @@
 #include "mqtt_manager.h"
 #include "access_history.h"
 #include "access_persist.h"
+#include "access_snapshot.h"
 #include "access_runtime_policy.h"
 #include "access_view.h"
 #include "wifi_manager.h"
@@ -19,7 +20,6 @@
 #include "driver/gpio.h"
 #include "esp_timer.h"
 #include "esp_random.h"
-#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "nvs.h"
@@ -460,7 +460,9 @@ static bool access_persist_write_chunk(void *context, const uint8_t *data, size_
     return true;
 }
 
-static esp_err_t persist(access_settings_t *settings)
+// A private candidate or a captured/validated compact image supplies immutable
+// bytes. The active local policy is never read while NVS work is in progress.
+static esp_err_t persist_profile(access_settings_t *settings, const access_snapshot_t *snapshot)
 {
     const size_t chunk_size = ACCESS_PERSIST_CHUNK_SIZE;
     uint8_t *chunk = malloc(chunk_size);
@@ -502,8 +504,10 @@ static esp_err_t persist(access_settings_t *settings)
     if (result != ESP_OK)
         goto persist_done;
     size_t counted_size = 0, expected_size = 0;
-    if (!access_persist_encode_stream(settings, access_persist_count, &counted_size,
-                                      &expected_size)) {
+    if (!(snapshot ? access_snapshot_replay(snapshot, access_persist_count, &counted_size,
+                                             &expected_size)
+                   : access_persist_encode_stream(settings, access_persist_count, &counted_size,
+                                                   &expected_size))) {
         result = ESP_ERR_INVALID_SIZE;
         goto persist_done;
     }
@@ -529,7 +533,8 @@ static esp_err_t persist(access_settings_t *settings)
         goto persist_done;
     }
     size_t size = 0;
-    if (!access_persist_encode_stream(settings, access_persist_write_chunk, &writer, &size)) {
+    if (!(snapshot ? access_snapshot_replay(snapshot, access_persist_write_chunk, &writer, &size)
+                   : access_persist_encode_stream(settings, access_persist_write_chunk, &writer, &size))) {
         result = ESP_ERR_INVALID_SIZE;
         goto persist_done;
     }
@@ -565,9 +570,22 @@ static esp_err_t persist(access_settings_t *settings)
         .size = (uint32_t)size,
         .generation = manifest_present ? current.generation + 1u : 1u,
     };
-    free(chunk);
-    chunk = NULL;
-    if (!access_persist_load(nvs, &staged, settings->hardware.target, settings)) {
+    bool verified;
+    if (snapshot) {
+        access_persist_reader_t reader = {
+            .nvs = nvs, .bank = staged.bank, .size = staged.size, .chunk = chunk,
+        };
+        // This exact encoding was validated before capture. Checking every
+        // staged byte avoids a full decoded candidate and catches NVS damage
+        // before the manifest becomes authoritative.
+        verified = access_snapshot_matches(snapshot, access_persist_read_chunk, &reader) &&
+                   reader.position == staged.size;
+    } else {
+        free(chunk);
+        chunk = NULL;
+        verified = access_persist_load(nvs, &staged, settings->hardware.target, settings);
+    }
+    if (!verified) {
         result = ESP_ERR_INVALID_CRC;
         goto persist_done;
     }
@@ -603,6 +621,10 @@ persist_done:
     nvs_close(nvs);
     free(chunk);
     return result;
+}
+static esp_err_t persist(access_settings_t *settings)
+{
+    return persist_profile(settings, NULL);
 }
 static void history_action_append(char *out, size_t capacity, size_t *used,
                                  const skac_action_t *action)
@@ -648,6 +670,37 @@ static bool access_persist_load(nvs_handle_t nvs, const access_persist_manifest_
     free(chunk);
     return loaded;
 }
+static uint64_t keypad_id(const uint8_t mac[6])
+{
+    uint64_t id = 0;
+    for (int i = 5; i >= 0; --i)
+        id = (id << 8) | mac[i];
+    return id;
+}
+
+// Both edit and owner locks are held. Existing output states and timers stay intact.
+static skac_result_t bind_keypad_locked(uint64_t id, uint32_t generation)
+{
+    skac_result_t result = access_settings_bind_keypad(&app.settings, id, generation);
+    if (result == SKAC_OK) {
+        app.executor.policy_revision = app.settings.revision;
+        __atomic_store_n(&app.ingress_revision, app.settings.revision, __ATOMIC_RELEASE);
+    }
+    return result;
+}
+
+esp_err_t access_manager_reconcile_keypad(const uint8_t mac[6], uint32_t generation)
+{
+    if (!mac || !app.ready)
+        return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(app.edits, portMAX_DELAY);
+    xSemaphoreTake(app.mutex, portMAX_DELAY);
+    skac_result_t result = bind_keypad_locked(keypad_id(mac), generation);
+    xSemaphoreGive(app.mutex);
+    xSemaphoreGive(app.edits);
+    return result == SKAC_OK ? ESP_OK : ESP_ERR_INVALID_STATE;
+}
+
 static void process(input_t input)
 {
     xSemaphoreTake(app.mutex, portMAX_DELAY);
@@ -687,20 +740,12 @@ static void process(input_t input)
             xSemaphoreGive(app.mutex);
             return;
         }
-        if (skac_access_bind_keypad(&app.settings.core, input.keypad, input.generation,
-                                    app.settings.core.revision) != SKAC_OK) {
+        if (bind_keypad_locked(input.keypad, input.generation) != SKAC_OK) {
             __atomic_fetch_add(&app.dropped, 1, __ATOMIC_RELAXED);
             xSemaphoreGive(app.mutex);
             xSemaphoreGive(app.edits);
             return;
         }
-        if (slot == app.settings.device_count)
-            ++app.settings.device_count;
-        app.settings.devices[slot] =
-            (access_device_t){.id = input.keypad, .generation = input.generation};
-        app.settings.revision = (uint32_t)app.settings.core.revision;
-        app.executor.policy_revision = app.settings.core.revision;
-        __atomic_store_n(&app.ingress_revision, app.settings.revision, __ATOMIC_RELEASE);
         xSemaphoreGive(app.edits);
     }
     if (app.sequence == UINT64_MAX) {
@@ -902,41 +947,35 @@ esp_err_t access_manager_start(skac_target_t target)
         if (!access_manifest_read(nvs, &manifest, &manifest_present)) {
             stored = ESP_FAIL;
         } else if (manifest_present) {
-            access_settings_t *candidate = malloc(sizeof(*candidate));
-            if (!candidate)
-                stored = ESP_ERR_NO_MEM;
-            else if (!access_persist_load(nvs, &manifest, target, candidate))
+            // Startup has exclusive ownership. A failed decode is discarded below
+            // before any GPIO configuration or worker can observe partial data.
+            if (!access_persist_load(nvs, &manifest, target, &app.settings))
                 stored = ESP_FAIL;
             else {
-                app.settings = *candidate;
                 loaded = true;
                 stored = ESP_OK;
                 __atomic_store_n(&app.storage_bytes, manifest.size, __ATOMIC_RELEASE);
                 __atomic_store_n(&app.storage_legacy, false, __ATOMIC_RELEASE);
             }
-            free(candidate);
         } else {
             size_t size = 0;
             stored = nvs_get_blob(nvs, "state", NULL, &size);
             if (stored == ESP_OK && size > 0 && size <= ACCESS_JSON_MAX) {
                 char *body = calloc(1, size + 1);
-                access_settings_t *candidate = malloc(sizeof(*candidate));
-                if (!body || !candidate) {
+                if (!body) {
                     stored = ESP_ERR_NO_MEM;
                 } else {
                     stored = nvs_get_blob(nvs, "state", body, &size);
                     cJSON *json = stored == ESP_OK ? cJSON_Parse(body) : NULL;
-                    if (!json || access_settings_restore(json, target, candidate) != SKAC_OK)
+                    if (!json || access_settings_restore(json, target, &app.settings) != SKAC_OK)
                         stored = ESP_FAIL;
                     else {
-                        app.settings = *candidate;
                         loaded = true;
                         __atomic_store_n(&app.storage_bytes, (uint32_t)size, __ATOMIC_RELEASE);
                         __atomic_store_n(&app.storage_legacy, true, __ATOMIC_RELEASE);
                     }
                     cJSON_Delete(json);
                 }
-                free(candidate);
                 free(body);
             } else if (stored == ESP_OK) {
                 stored = ESP_ERR_INVALID_SIZE;
@@ -965,9 +1004,7 @@ void access_manager_event(const uint8_t mac[6], uint32_t generation, unsigned me
 {
     if (!app.ready || !mac || !generation || method < 1 || method > 4)
         return;
-    uint64_t id = 0;
-    for (int i = 5; i >= 0; i--)
-        id = (id << 8) | mac[i];
+    const uint64_t id = keypad_id(mac);
     input_t input = {.keypad = id,
                      .generation = generation,
                      .reference = reference,
@@ -1256,8 +1293,48 @@ static bool firmware_pending_verify(void)
            state == ESP_OTA_IMG_PENDING_VERIFY;
 }
 
-// The edit and binary-restore paths share the same storage, revision CAS,
-// selective output activation and rollback sequence.
+// Caller holds the local mutex after successful persistence and activation.
+static void settings_committed_locked(const cJSON *command, uint64_t forgotten)
+{
+    const cJSON *operation = cJSON_GetObjectItemCaseSensitive(command, "op");
+    if ((cJSON_IsString(operation) && !strcmp(operation->valuestring, "reset")) ||
+        (!command && !forgotten))
+        app.observed_count = 0;
+    if (forgotten) {
+        for (size_t i = 0; i < app.observed_count;)
+            if (app.observed[i].input.keypad == forgotten) {
+                memmove(&app.observed[i], &app.observed[i + 1],
+                        (--app.observed_count - i) * sizeof(app.observed[0]));
+            } else ++i;
+    }
+    if (cJSON_IsString(operation) && !strcmp(operation->valuestring, "delete_credential")) {
+        uint64_t keypad = 0;
+        uint32_t generation = 0, reference = 0;
+        const cJSON *keypad_json = cJSON_GetObjectItemCaseSensitive(command, "keypad");
+        const cJSON *generation_json = cJSON_GetObjectItemCaseSensitive(command, "generation");
+        const cJSON *method_json = cJSON_GetObjectItemCaseSensitive(command, "method");
+        const cJSON *reference_json = cJSON_GetObjectItemCaseSensitive(command, "reference");
+        if (cJSON_IsString(keypad_json) && access_device_id(keypad_json->valuestring, &keypad) &&
+            cJSON_IsNumber(generation_json) && cJSON_IsNumber(reference_json) &&
+            cJSON_IsString(method_json)) {
+            generation = (uint32_t)generation_json->valuedouble;
+            reference = (uint32_t)reference_json->valuedouble;
+            for (size_t i = 0; i < app.observed_count;)
+                if (app.observed[i].input.keypad == keypad &&
+                    app.observed[i].input.generation == generation &&
+                    app.observed[i].input.reference == reference &&
+                    !strcmp(method_text(app.observed[i].input.method), method_json->valuestring)) {
+                    memmove(&app.observed[i], &app.observed[i + 1],
+                            (--app.observed_count - i) * sizeof(app.observed[0]));
+                } else ++i;
+        }
+    }
+    app.storage_error = false;
+    skac_console_emit(SKAC_DIAG_CONFIG_SAVED, now_ms());
+}
+
+// Explicit binary restore retains its private candidate; routine edits use the
+// compact transaction below, sharing the same NVS bank transaction.
 static esp_err_t commit_candidate(access_settings_t *candidate, uint32_t expected,
                                   const cJSON *command, uint64_t forgotten,
                                   const char **error)
@@ -1275,7 +1352,7 @@ static esp_err_t commit_candidate(access_settings_t *candidate, uint32_t expecte
         return result;
     }
     xSemaphoreTake(app.mutex, portMAX_DELAY);
-    if (app.settings.revision != expected) {
+    if (app.settings.revision != expected || app.updating) {
         *candidate = app.settings;
         result = ESP_ERR_INVALID_STATE;
         *error = "Configuration changed during save. Refresh and try again.";
@@ -1284,42 +1361,8 @@ static esp_err_t commit_candidate(access_settings_t *candidate, uint32_t expecte
         result = ESP_FAIL;
         *error = "Output initialization failed; check wiring and device fault status.";
     } else {
-        const cJSON *operation = cJSON_GetObjectItemCaseSensitive(command, "op");
-        if ((cJSON_IsString(operation) && !strcmp(operation->valuestring, "reset")) ||
-            (!command && !forgotten))
-            app.observed_count = 0;
-        if (forgotten) {
-            for (size_t i = 0; i < app.observed_count;)
-                if (app.observed[i].input.keypad == forgotten) {
-                    memmove(&app.observed[i], &app.observed[i + 1],
-                            (--app.observed_count - i) * sizeof(app.observed[0]));
-                } else ++i;
-        }
-        if (cJSON_IsString(operation) && !strcmp(operation->valuestring, "delete_credential")) {
-            uint64_t keypad = 0;
-            uint32_t generation = 0, reference = 0;
-            const cJSON *keypad_json = cJSON_GetObjectItemCaseSensitive(command, "keypad");
-            const cJSON *generation_json = cJSON_GetObjectItemCaseSensitive(command, "generation");
-            const cJSON *method_json = cJSON_GetObjectItemCaseSensitive(command, "method");
-            const cJSON *reference_json = cJSON_GetObjectItemCaseSensitive(command, "reference");
-            if (cJSON_IsString(keypad_json) && access_device_id(keypad_json->valuestring, &keypad) &&
-                cJSON_IsNumber(generation_json) && cJSON_IsNumber(reference_json) &&
-                cJSON_IsString(method_json)) {
-                generation = (uint32_t)generation_json->valuedouble;
-                reference = (uint32_t)reference_json->valuedouble;
-                for (size_t i = 0; i < app.observed_count;)
-                    if (app.observed[i].input.keypad == keypad &&
-                        app.observed[i].input.generation == generation &&
-                        app.observed[i].input.reference == reference &&
-                        !strcmp(method_text(app.observed[i].input.method), method_json->valuestring)) {
-                        memmove(&app.observed[i], &app.observed[i + 1],
-                                (--app.observed_count - i) * sizeof(app.observed[0]));
-                    } else ++i;
-            }
-        }
-        app.storage_error = false;
+        settings_committed_locked(command, forgotten);
         result = ESP_OK;
-        skac_console_emit(SKAC_DIAG_CONFIG_SAVED, now_ms());
     }
     xSemaphoreGive(app.mutex);
     if (result != ESP_OK && persist(candidate) != ESP_OK) {
@@ -1380,38 +1423,117 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
         *error = "Another configuration change is being saved";
         return ESP_ERR_INVALID_STATE;
     }
-    access_settings_t *candidate = malloc(sizeof(*candidate));
-    esp_err_t result = ESP_ERR_NO_MEM;
-    if (!candidate) {
-        ESP_LOGW("access", "settings candidate %u B failed: free=%u largest=%u", (unsigned)sizeof(*candidate),
-                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
-        *error="Not enough contiguous memory to save configuration. Close other clients and retry; existing settings were not changed.";
+    access_snapshot_t before = {0}, after = {0};
+    // The codec excludes all runtime core fields. Preserve the complete prefix,
+    // including admission high-water and per-keypad bindings, across previews
+    // and activation. Executor/ingress ownership is untouched by the preview.
+    uint8_t runtime[offsetof(skac_access_t, policy)];
+    esp_err_t result = ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(app.mutex, portMAX_DELAY);
+    if(app.updating){xSemaphoreGive(app.mutex);*error="Firmware update in progress; outputs are paused";goto done;}
+    const uint32_t expected = app.settings.revision;
+    const skac_target_t target = app.settings.hardware.target;
+    const cJSON *revision = cJSON_GetObjectItemCaseSensitive(command, "revision");
+    if (!forgotten && (!cJSON_IsNumber(revision) || revision->valuedouble != expected)) {
+        xSemaphoreGive(app.mutex);
+        *error = "Configuration changed. Refresh and try again.";
+        goto done;
+    }
+    const cJSON *operation = cJSON_GetObjectItemCaseSensitive(command, "op");
+    const bool restore = cJSON_IsString(operation) && !strcmp(operation->valuestring, "restore");
+    // Two compact images can cost more than one complete candidate for a dense
+    // profile. Retain the old representation when it fits, using last durable
+    // size only as an allocation heuristic (never as a validation decision).
+    // Fragmented heaps still fall through to small independent allocations.
+    const uint32_t stored_size = __atomic_load_n(&app.storage_bytes, __ATOMIC_ACQUIRE);
+    if (restore || stored_size >= sizeof(access_settings_t) / 2u) {
+        access_settings_t *candidate = malloc(sizeof(*candidate));
+        if (candidate) {
+            *candidate = app.settings;
+            xSemaphoreGive(app.mutex);
+            if ((forgotten ? access_settings_forget(candidate, forgotten)
+                 : restore ? access_settings_restore_edit(candidate, command, error)
+                           : access_settings_edit(candidate, command, error)) != SKAC_OK)
+                result = ESP_ERR_INVALID_ARG;
+            else
+                result = commit_candidate(candidate, expected, command, forgotten, error);
+            free(candidate);
+            goto done;
+        }
+    }
+    if (!access_snapshot_capture(&before, &app.settings)) {
+        xSemaphoreGive(app.mutex);
+        *error = "Not enough memory to prepare configuration. Close other clients and retry.";
+        result = ESP_ERR_NO_MEM;
+        goto done;
+    }
+    memcpy(runtime, &app.settings.core, sizeof(runtime));
+    // Bounded reversible preview: no drivers, network or flash are called while
+    // the live object is borrowed. Restore uses only the private valid image;
+    // it cannot allocate even after capture of the postimage runs out of heap.
+    if ((forgotten ? access_settings_forget(&app.settings, forgotten)
+         : restore ? access_settings_restore_edit(&app.settings, command, error)
+                   : access_settings_edit(&app.settings, command, error)) != SKAC_OK) {
+        result = ESP_ERR_INVALID_ARG;
+    } else {
+        skac_hardware_policy_t hardware = hardware_policy(&app.settings);
+        if (!board_capable(&app.settings) ||
+            skac_hardware_validate(&app.settings.hardware, &hardware, NULL) != SKAC_OK) {
+            *error = "GPIO is reserved, unavailable or conflicting. Check your module wiring.";
+            result = ESP_ERR_INVALID_ARG;
+        } else if (!access_snapshot_capture(&after, &app.settings)) {
+            *error = "Not enough memory to prepare configuration. Close other clients and retry.";
+            result = ESP_ERR_NO_MEM;
+        } else {
+            result = ESP_OK;
+        }
+    }
+    // Captured images are private and deterministic. Failure here is an
+    // internal invariant violation: never release a partial policy to access.
+    if (!access_snapshot_restore(&before, target, &app.settings))
+        abort();
+    memcpy(&app.settings.core, runtime, sizeof(runtime));
+    xSemaphoreGive(app.mutex);
+    if (result != ESP_OK)
+        goto done;
+
+    result = persist_profile(NULL, &after);
+    if (result != ESP_OK) {
+        *error = "Could not save configuration. No new settings were activated.";
         goto done;
     }
     xSemaphoreTake(app.mutex, portMAX_DELAY);
-    if(app.updating){xSemaphoreGive(app.mutex);*error="Firmware update in progress; outputs are paused";result=ESP_ERR_INVALID_STATE;goto done;}
-    *candidate = app.settings;
-    const uint32_t expected = app.settings.revision;
-    xSemaphoreGive(app.mutex);
-    const cJSON *revision = cJSON_GetObjectItemCaseSensitive(command, "revision");
-    if (!forgotten && (!cJSON_IsNumber(revision) || revision->valuedouble != expected)) {
-        *error = "Configuration changed. Refresh and try again.";
+    // app.edits excludes binding/configuration changes during NVS work. Local
+    // events and output deadline ticks continued using the restored old policy.
+    if (app.settings.revision != expected || app.updating) {
         result = ESP_ERR_INVALID_STATE;
-        goto done;
+        *error = "Configuration changed during save. Refresh and try again.";
+    } else {
+        memcpy(runtime, &app.settings.core, sizeof(runtime));
+        if (!access_snapshot_restore(&after, target, &app.settings))
+            abort();
+        memcpy(&app.settings.core, runtime, sizeof(runtime));
+        if (apply_settings(&app.settings) == SKAC_OK) {
+            settings_committed_locked(command, forgotten);
+            result = ESP_OK;
+        } else {
+            if (!access_snapshot_restore(&before, target, &app.settings))
+                abort();
+            memcpy(&app.settings.core, runtime, sizeof(runtime));
+            result = ESP_FAIL;
+            *error = "Output initialization failed; check wiring and device fault status.";
+        }
     }
-    // JSON restore overwrites this private candidate in place; a second 17 KB
-    // profile is not available on a fragmented ESP32-C3 heap.
-    const cJSON *operation = cJSON_GetObjectItemCaseSensitive(command, "op");
-    const bool restore = cJSON_IsString(operation) && !strcmp(operation->valuestring, "restore");
-    if ((forgotten ? access_settings_forget(candidate, forgotten)
-         : restore ? access_settings_restore_edit(candidate, command, error)
-                   : access_settings_edit(candidate, command, error)) != SKAC_OK) {
-        result = ESP_ERR_INVALID_ARG;
-        goto done;
+    xSemaphoreGive(app.mutex);
+    if (result != ESP_OK && persist_profile(NULL, &before) != ESP_OK) {
+        xSemaphoreTake(app.mutex, portMAX_DELAY);
+        app.storage_error = true;
+        xSemaphoreGive(app.mutex);
+        *error = "Settings rollback could not be saved; inspect storage before rebooting.";
     }
-    result = commit_candidate(candidate, expected, command, forgotten, error);
 done:
-    free(candidate);
+    access_snapshot_free(&before);
+    access_snapshot_free(&after);
     xSemaphoreGive(app.edits);
     return result;
 }
@@ -1424,8 +1546,7 @@ esp_err_t access_manager_edit(const cJSON *command, const char **error)
 esp_err_t access_manager_forget_keypad(const uint8_t mac[6])
 {
     if (!mac) return ESP_ERR_INVALID_ARG;
-    uint64_t id = 0;
-    for (int i = 5; i >= 0; --i) id = (id << 8) | mac[i];
+    const uint64_t id = keypad_id(mac);
     if (!id) return ESP_ERR_INVALID_ARG;
     const char *error = NULL;
     const esp_err_t result = change_settings(NULL, &error, id);

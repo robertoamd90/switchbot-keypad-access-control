@@ -1,6 +1,16 @@
 # Implementation status and evidence
 
-## Current checkpoint — V1-31 configuration memory follow-up
+## Current stabilization branch
+
+The active work targets intermittent failures on the classic ESP32 Relay AC X2, using the C3 SuperMini as a regression reference. See [firmware stability measurements](FIRMWARE_STABILITY.md) for per-board evidence and outstanding physical tests.
+
+### Configurable NTP
+
+`b42588f` adds a hostname or IPv4 NTP setting to Wi-Fi & AP and to redacted device settings backup. Old installations use `pool.ntp.org` when no NVS key exists. The existing Wi-Fi worker owns SNTP after station IP acquisition, reapplies changes and restarts synchronization on reconnection. The SwitchBot login worker only waits for a valid clock before verified HTTPS. The normal local access and history fallback paths are unchanged.
+
+Validation on this branch: 62/62 host cases passed, including simulated missing and recovering clocks, NVS persistence failure, private IPv4 and hostname settings, reconnect and server changes. Focused backup coverage checks the exported field. The embedded browser regression exercises review and save of the NTP field and compatibility with older backups. ESP-IDF 6.0.3 builds passed for ESP32 and ESP32-C3. The NTP increment has no physical measurements yet. Validate UDP 123 on the configured LAN server, initial synchronization without SwitchBot login, then login with a valid clock and recovery after unavailability.
+
+## Previous checkpoint — V1-31 configuration memory follow-up
 
 Measured read-only on the C3 SuperMini running `124c46c` (normal BLE/Wi-Fi, `/api/access/status` heap fields): idle free heap 50.7–51.4 KB with a 27.6–40.9 KB largest block; one open UI client 43.4 KB / 19,456 B; two clients (Keypads + Diagnostics) about 43 KB / 11,264–11,776 B. With two clients, backup export (`GET /api/access/backup`), settings export and a stale-revision edit probe all failed with out-of-memory errors; idle, all succeeded. Every failure left settings unchanged.
 
@@ -10,7 +20,7 @@ Fixes (no format, API or UI change):
 - Settings export metadata and the restore target check read target/revision under the settings lock instead of copying `access_settings_t` (17,392 B on C3).
 - Device JSON restore no longer allocates a second 17 KB profile next to the edit candidate. The manager restores directly over its private candidate (`access_settings_restore_edit`) with the same checks. The in-place edit API still leaves its argument untouched on failure.
 
-Remaining: every edit and every compact restore needs exactly one 17,392-byte candidate. That works with one UI client (19.4 KB largest block). With two clients it fails cleanly with “Not enough contiguous memory… existing settings were not changed.” A permanent 17 KB reservation was rejected: Touch account association needs a 16 KB TLS input buffer plus a 4 KB output buffer and handshake memory, and with the UI open the free heap would drop to about 26 KB. The C3 maximum JSON export (21,999 B) exceeds the 8 KB C3 request limit, so large C3 restores use `.skac`, as before. History retention already checks its ring against the largest free block.
+At this earlier checkpoint, every edit and compact restore required one 17,392-byte candidate. That works with one UI client (19.4 KB largest block). With two clients it fails cleanly with “Not enough contiguous memory… existing settings were not changed.” A permanent 17 KB reservation was rejected: Touch account association needs a 16 KB TLS input buffer plus a 4 KB output buffer and handshake memory, and with the UI open the free heap would drop to about 26 KB. The C3 maximum JSON export (21,999 B) exceeds the 8 KB C3 request limit, so large C3 restores use `.skac`, as before. History retention already checks its ring against the largest free block.
 
 Evidence is host-only: `access_view` covers the maximum profile byte-for-byte against `access_persist_encode`, a decode round-trip, every write failure and every allocation failure (no partial output, no leaks). `access_lifecycle` covers candidate restore equivalence with the edit API, pairing-set and re-paired conflicts, and invalid snapshots. 53/53 host tests and both native builds pass. With maintainer authorization, application `b594305` was then flashed app-only to the active ota_0 (0x40000; the partition table matched; NVS was not touched). The keypad, all 4 credentials, the actions, the output and revision 244 were preserved. Within 90 s of boot, with two UI clients open, backup export, validate, settings export and the edit probe all succeeded, with a 23.5–26.6 KB largest block. The original failures occurred after long uptime, so the two-client edit result still needs a long-uptime check.
 

@@ -16,4 +16,5 @@ esp_err_t touch_manager_remove(const char *address, uint32_t generation);
 // never communication keys, nonces, frames, account passwords or tokens.
 cJSON *touch_manager_export(void);
 bool touch_manager_healthy(void);
+bool touch_manager_setup_busy(void);
 #endif

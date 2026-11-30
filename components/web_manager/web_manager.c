@@ -13,6 +13,7 @@
 #include "auth_manager.h"
 #include "wifi_manager.h"
 #include "web_manager.h"
+#include "web_setup_gate.h"
 #include "touch_manager.h"
 #include "access_manager.h"
 #ifndef SKAC_HTTP_HOST_TEST
@@ -157,7 +158,7 @@ static void wipe_json(cJSON *root)
 static portMUX_TYPE s_console_stream_lock=portMUX_INITIALIZER_UNLOCKED;
 static uint32_t s_console_stream_generation;
 static uint64_t s_console_boot;
-static volatile uint32_t s_console_stream_active;
+static uint32_t s_console_stream_active;
 typedef struct {
     httpd_req_t *req;
     uint32_t generation;
@@ -208,12 +209,35 @@ static void console_stream_close_all(void)
     portEXIT_CRITICAL(&s_console_stream_lock);
 }
 
-// Ends every viewer and waits for its task, socket and stack to be released,
-// so the heap is free before account/pairing TLS starts.
-static void console_stream_quiesce(void)
+static uint32_t console_stream_active_count(void)
+{
+    uint32_t active;
+    portENTER_CRITICAL(&s_console_stream_lock);
+    active = s_console_stream_active;
+    portEXIT_CRITICAL(&s_console_stream_lock);
+    return active;
+}
+
+static uint32_t console_stream_active_count_callback(void *context)
+{
+    (void)context;
+    return console_stream_active_count();
+}
+
+static void console_stream_delay_callback(uint32_t milliseconds, void *context)
+{
+    (void)context;
+    vTaskDelay(pdMS_TO_TICKS(milliseconds));
+}
+
+// Ends every viewer and waits past the HTTP server's five-second send timeout
+// for its task, async request and stack to be released before cloud allocation.
+// A timeout is a failed precondition: callers must not start login/pairing.
+static bool console_stream_quiesce(void)
 {
     console_stream_close_all();
-    for (int waited = 0; waited < 40 && s_console_stream_active; ++waited) vTaskDelay(pdMS_TO_TICKS(50));
+    return web_setup_wait_for_idle(console_stream_active_count_callback,
+                                   console_stream_delay_callback,NULL,6000,50);
 }
 
 static void console_stream_task(void *arg)
@@ -300,8 +324,9 @@ done:
     vTaskDelete(NULL);
 }
 
-static esp_err_t handle_console_stream(httpd_req_t *req)
+static esp_err_t begin_console_stream(void *context)
 {
+    httpd_req_t *req=context;
     httpd_req_t *async_req = NULL;
     esp_err_t err = httpd_req_async_handler_begin(req, &async_req);
     if (err != ESP_OK || !async_req) {
@@ -332,10 +357,34 @@ static esp_err_t handle_console_stream(httpd_req_t *req)
     return ESP_OK;
 }
 
+static esp_err_t handle_console_stream(httpd_req_t *req)
+{
+    const esp_err_t result=web_setup_stream_admit(touch_manager_setup_busy(),begin_console_stream,req);
+    if(result==ESP_ERR_INVALID_STATE){
+        // A finite valid SSE response lets EventSource reconnect after setup,
+        // including viewers in another tab. No async worker is allocated.
+        httpd_resp_set_type(req,"text/event-stream");
+        httpd_resp_set_hdr(req,"Cache-Control","no-cache");
+        return httpd_resp_sendstr(req,"retry: 5000\n\n");
+    }
+    return result;
+}
+
 #else
 static void console_stream_close_all(void){}
-static void console_stream_quiesce(void){}
+static bool console_stream_quiesce(void){return true;}
 #endif
+typedef struct {const char *first;const char *second;bool pairing;} setup_start_context_t;
+static bool quiesce_setup_callback(void *context)
+{
+    (void)context;
+    return console_stream_quiesce();
+}
+static esp_err_t start_setup_callback(void *context)
+{
+    setup_start_context_t *setup=context;
+    return setup->pairing ? touch_manager_pair(setup->first) : touch_manager_login(setup->first,setup->second);
+}
 #ifndef SKAC_HTTP_HOST_TEST
 #include "esp_heap_caps.h"
 typedef struct {httpd_req_t *req;bool started;char *buffer;size_t used;} access_stream_t;
@@ -410,6 +459,16 @@ static esp_err_t handle(httpd_req_t *req)
     if(req->method==HTTP_GET&&!strcmp(req->uri,"/api/system")){
         const esp_partition_t *running=esp_ota_get_running_partition(),*next=esp_ota_get_next_update_partition(NULL);cJSON *o=cJSON_CreateObject();
         esp_ota_img_states_t state=ESP_OTA_IMG_UNDEFINED;if(running)esp_ota_get_state_partition(running,&state);cJSON_AddNumberToObject(o,"ota_state",(double)state);
+        char elf_id[2 * sizeof(esp_app_get_description()->app_elf_sha256) + 1];
+        const uint8_t *digest = esp_app_get_description()->app_elf_sha256;
+        static const char hex[] = "0123456789abcdef";
+        for (size_t i = 0; i < sizeof(esp_app_get_description()->app_elf_sha256); ++i) {
+            elf_id[2 * i] = hex[digest[i] >> 4];
+            elf_id[2 * i + 1] = hex[digest[i] & 15];
+        }
+        elf_id[sizeof(elf_id) - 1] = 0;
+        cJSON_AddStringToObject(o, "app_elf_sha256", elf_id);
+        cJSON_AddStringToObject(o, "target", CONFIG_IDF_TARGET);
         cJSON_AddStringToObject(o,"version",esp_app_get_description()->version);cJSON_AddStringToObject(o,"layout","4m-dev-v2");cJSON_AddNumberToObject(o,"running_offset",running?running->address:0);cJSON_AddNumberToObject(o,"ota_capacity",next?next->size:0);send_cjson(req,o);return ESP_OK;
     }
 #endif
@@ -523,8 +582,11 @@ static esp_err_t handle(httpd_req_t *req)
             strlen(email->valuestring)>128 || strlen(password->valuestring)>128) {
             wipe_json(o); return send_error(req,"Enter your SwitchBot email and password (maximum 128 UTF-8 bytes each)");
         }
-        console_stream_quiesce();
-        result=touch_manager_login(email->valuestring,password->valuestring);
+        setup_start_context_t setup={.first=email->valuestring,.second=password->valuestring};
+        result=web_setup_run_after_quiesce(quiesce_setup_callback,start_setup_callback,&setup);
+        if (result==ESP_ERR_TIMEOUT) {
+            wipe_json(o); return send_error(req,"Diagnostic stream is still closing. Wait a few seconds and retry sign-in.");
+        }
         if (result!=ESP_OK) {
             wipe_json(o); return send_error(req,"Connect this controller to Wi-Fi and wait for BLE or any ongoing setup operation before signing in");
         }
@@ -563,6 +625,14 @@ static esp_err_t handle(httpd_req_t *req)
         char ip[16];
         if (!wifi_get_sta_ip(ip,sizeof(ip))) { wipe_json(o); return send_error(req,"Connect to Wi-Fi before stopping the setup AP"); }
         wifi_stop_ap(); result=ESP_OK;
+    } else if (!strcmp(req->uri,"/api/wifi/config")) {
+        const cJSON *server=cJSON_GetObjectItemCaseSensitive(o,"ntp_server");
+        result=cJSON_IsString(server)?wifi_ntp_save(server->valuestring):ESP_ERR_INVALID_ARG;
+        if(result!=ESP_OK) {
+            wipe_json(o);
+            return send_error(req,result==ESP_ERR_INVALID_ARG?
+                "Enter a valid NTP hostname or IPv4 address":"Could not save the NTP server. Try again.");
+        }
     } else if (!strcmp(req->uri,"/api/wifi/clear")) {
         result=wifi_clean_credentials();
         if (result==ESP_OK && !wifi_ap_is_active()) wifi_start_ap();
@@ -573,8 +643,11 @@ static esp_err_t handle(httpd_req_t *req)
         if (!cJSON_IsString(address)) {
             wipe_json(o); return send_error(req,"Select a keypad from your account");
         }
-        console_stream_quiesce();
-        result=touch_manager_pair(address->valuestring);
+        setup_start_context_t setup={.first=address->valuestring,.pairing=true};
+        result=web_setup_run_after_quiesce(quiesce_setup_callback,start_setup_callback,&setup);
+        if (result==ESP_ERR_TIMEOUT) {
+            wipe_json(o); return send_error(req,"Diagnostic stream is still closing. Wait a few seconds and retry association.");
+        }
         if (result!=ESP_OK) {
             wipe_json(o); return send_error(req,"Connect Wi-Fi, finish a fresh scan and select your nearby Touch; association may already be running");
         }
@@ -635,7 +708,7 @@ esp_err_t web_manager_start(void)
     config.max_uri_handlers=44;
     esp_err_t err=httpd_start(&server,&config); if (err!=ESP_OK) return err;
     static const char *get[]={"/","/wifi-handoff","/api/status","/api/wifi/config","/api/wifi/scan","/api/ap/config","/api/auth/config","/api/keypad","/api/access","/api/access/status","/api/history","/api/settings/export","/api/mqtt/config","/api/system","/api/console/stream","/api/access/config","/api/access/backup"};
-    static const char *post[]={"/api/access/backup","/api/access/backup/validate","/api/settings/restore","/api/history","/api/system/update","/api/access","/api/actions/test","/api/mqtt/config","/api/auth/config","/api/wifi/connect","/api/wifi/clear","/api/keypad/scan","/api/keypad/pair","/api/keypad/account","/api/keypad/logout","/api/keypad/remove","/api/ap/handoff/complete","/api/ap/config","/api/ap/start","/api/ap/stop"};
+    static const char *post[]={"/api/access/backup","/api/access/backup/validate","/api/settings/restore","/api/history","/api/system/update","/api/access","/api/actions/test","/api/mqtt/config","/api/auth/config","/api/wifi/connect","/api/wifi/config","/api/wifi/clear","/api/keypad/scan","/api/keypad/pair","/api/keypad/account","/api/keypad/logout","/api/keypad/remove","/api/ap/handoff/complete","/api/ap/config","/api/ap/start","/api/ap/stop"};
     for (size_t i=0;i<sizeof(get)/sizeof(get[0]);++i) {
         httpd_uri_t route={.uri=get[i],.method=HTTP_GET,.handler=handle};
         err=httpd_register_uri_handler(server,&route); if (err!=ESP_OK) break;

@@ -304,6 +304,27 @@ static void remove_rule(access_settings_t *s, uint32_t id)
             break;
         }
 }
+skac_result_t access_settings_bind_keypad(access_settings_t *s, uint64_t id, uint32_t generation)
+{
+    if (!s || !id || !generation || !s->core.boot_id || s->core.revision != s->revision)
+        return SKAC_INVALID;
+    size_t slot = 0;
+    while (slot < s->device_count && s->devices[slot].id != id)
+        ++slot;
+    if (slot < s->device_count && s->devices[slot].generation == generation)
+        return SKAC_OK;
+    if (slot >= SKAC_MAX_KEYPADS || s->revision >= UINT32_MAX - 1)
+        return SKAC_CAPACITY;
+    skac_result_t result = skac_access_bind_keypad(&s->core, id, generation, s->revision);
+    if (result != SKAC_OK)
+        return result;
+    if (slot == s->device_count)
+        ++s->device_count;
+    s->devices[slot] = (access_device_t){.id = id, .generation = generation};
+    s->revision = (uint32_t)s->core.revision;
+    return SKAC_OK;
+}
+
 skac_result_t access_settings_forget(access_settings_t *s, uint64_t keypad)
 {
     if (!s || !keypad || s->revision >= UINT32_MAX - 1)

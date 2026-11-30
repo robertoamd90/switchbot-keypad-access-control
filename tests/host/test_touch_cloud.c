@@ -3,7 +3,8 @@
 #include "touch_cloud.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
-#include "esp_netif_sntp.h"
+#include "freertos/task.h"
+#include <time.h>
 #include "cJSON.h"
 #include <assert.h>
 #include <stdio.h>
@@ -11,19 +12,29 @@
 #include <string.h>
 static const char *scenario;
 static unsigned calls;
+static unsigned json_live_allocations;
 struct mock_client {const char *response; size_t offset; char request[512]; size_t length;};
 static struct mock_client client;
 static char device_list[8192];
 static bool tls_live;
-static void *json_malloc(size_t size){if(tls_live && !strcmp(scenario,"devices-memory") && size>4096)return NULL;return malloc(size);}
-static void json_free(void *memory){free(memory);}
+static void *json_malloc(size_t size){if(tls_live && !strcmp(scenario,"devices-memory") && size>4096)return NULL;void *memory=malloc(size);if(memory)++json_live_allocations;return memory;}
+static void json_free(void *memory){if(memory){assert(json_live_allocations);--json_live_allocations;}free(memory);}
 int esp_crt_bundle_attach(void *configuration){(void)configuration;return 0;}
-esp_err_t esp_netif_sntp_init(const esp_sntp_config_t *configuration){assert(configuration->server);return ESP_OK;}
-esp_err_t esp_netif_sntp_sync_wait(unsigned timeout){(void)timeout;return ESP_OK;}
+static time_t clock_now=1700000001;
+static unsigned clock_waits;
+time_t time(time_t *out){if(out)*out=clock_now;return clock_now;}
+void vTaskDelay(unsigned ticks)
+{
+    assert(ticks==250);
+    if(++clock_waits==2 && !strcmp(scenario,"clock-recovered"))clock_now=1700000001;
+}
 esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *configuration)
 {
     assert(configuration->crt_bundle_attach==esp_crt_bundle_attach && configuration->disable_auto_redirect);
     assert(configuration->timeout_ms==8000);
+    // At TLS initialization only the serialized HTTP body may remain. Its
+    // cJSON source tree (including the account password) must already be freed.
+    assert(json_live_allocations==1);
     memset(&client,0,sizeof(client)); ++calls;tls_live=true;
     if (calls==1) {
         assert(!strcmp(configuration->url,"https://account.api.switchbot.net/account/api/v1/user/login"));
@@ -92,6 +103,25 @@ esp_err_t esp_http_client_cleanup(esp_http_client_handle_t handle){(void)handle;
 int main(int argc,char **argv)
 {
     assert(argc==2);scenario=argv[1];cJSON_Hooks hooks={json_malloc,json_free};cJSON_InitHooks(&hooks);
+    if(!strncmp(scenario,"clock-",6)){
+        clock_now=0;
+        touch_cloud_session_t session;
+        const char *error=NULL;
+        const esp_err_t result=touch_cloud_login("fixture@example.invalid","public-fixture",&session,&error);
+        if(!strcmp(scenario,"clock-recovered")){
+            assert(result==ESP_OK && calls==2 && clock_waits==2);
+        }else{
+            assert(result!=ESP_OK && calls==0 && clock_waits==40 && strstr(error,"NTP"));
+        }
+        return 0;
+    }
+    if(!strcmp(scenario,"invalid-inputs")){
+        const char *error=NULL;touch_cloud_session_t session;touch_cloud_device_t devices[TOUCH_ACCOUNT_DEVICES_MAX];size_t count=7;
+        assert(touch_cloud_login(NULL,"public-fixture",&session,&error)==ESP_ERR_INVALID_ARG);
+        assert(touch_cloud_devices(NULL,devices,&count,&error)==ESP_ERR_INVALID_STATE&&count==0);
+        assert(touch_cloud_devices(&session,NULL,&count,&error)==ESP_ERR_INVALID_ARG&&count==0);
+        puts("PASS invalid account lifecycle inputs are rejected safely");return 0;
+    }
     if(!strncmp(scenario,"devices",7)){
         touch_cloud_session_t session;const char *error=NULL;
         assert(touch_cloud_login("fixture@example.invalid","public-fixture",&session,&error)==ESP_OK);

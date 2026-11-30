@@ -33,6 +33,7 @@ bool wifi_backup_export(cJSON *root)
 {
     cJSON *wifi = cJSON_CreateObject(), *ap = cJSON_CreateObject();
     assert(wifi && ap && cJSON_AddStringToObject(wifi, "ssid", "fixture-net") &&
+           cJSON_AddStringToObject(wifi, "ntp_server", "time.fixture.test") &&
            cJSON_AddBoolToObject(wifi, "password_set", true) &&
            cJSON_AddStringToObject(ap, "ssid", "fixture-ap") &&
            cJSON_AddBoolToObject(ap, "password_set", true));
@@ -100,6 +101,10 @@ int main(void)
     assert(!strcmp(cJSON_GetObjectItemCaseSensitive(backup, "layout")->valuestring, "4m-dev-v2"));
     cJSON *sections = cJSON_GetObjectItemCaseSensitive(backup, "sections");
     assert(cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(sections, "access")));
+    const cJSON *network = cJSON_GetObjectItemCaseSensitive(sections, "network");
+    const cJSON *wifi = cJSON_GetObjectItemCaseSensitive(network, "wifi");
+    const cJSON *ntp = cJSON_GetObjectItemCaseSensitive(wifi, "ntp_server");
+    assert(cJSON_IsString(ntp) && !strcmp(ntp->valuestring, "time.fixture.test"));
     cJSON *touch = cJSON_GetObjectItemCaseSensitive(sections, "touch");
     assert(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(touch, "keypads")) == 1);
     char *wire = cJSON_PrintUnformatted(backup);
