@@ -121,6 +121,48 @@ static esp_err_t send_error(httpd_req_t *req, const char *msg)
     return ESP_OK;
 }
 
+static void wifi_scan_reply(void *context, esp_err_t error, cJSON *networks)
+{
+    httpd_req_t *req = context;
+    char *body = error == ESP_OK && networks ? cJSON_PrintUnformatted(networks) : NULL;
+    cJSON_Delete(networks);
+    httpd_resp_set_type(req, "application/json");
+    if (error == ESP_ERR_INVALID_STATE) {
+        httpd_resp_set_status(req, "409 Conflict");
+        httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"Wi-Fi is connecting. Wait and scan again.\"}");
+    } else if (!body) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"Could not search for networks. Try again.\"}");
+    } else {
+        httpd_resp_sendstr(req, body);
+    }
+    cJSON_free(body);
+    if (httpd_req_async_handler_complete(req) != ESP_OK)
+        ESP_LOGE("web", "Wi-Fi scan request cleanup failed");
+}
+
+static esp_err_t start_wifi_scan(httpd_req_t *req)
+{
+    httpd_req_t *async_req = NULL;
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+    if (!wifi_scan_pending()) {
+        err = httpd_req_async_handler_begin(req, &async_req);
+        if (err == ESP_OK) {
+            err = wifi_scan_request(wifi_scan_reply, async_req);
+            if (err == ESP_OK) return ESP_OK;  // The worker now owns async_req.
+            httpd_req_async_handler_complete(async_req);
+        }
+    }
+    if (err == ESP_ERR_INVALID_STATE) {
+        httpd_resp_set_status(req, "409 Conflict");
+        send_json(req, "{\"ok\":false,\"error\":\"A network scan is already running. Try again shortly.\"}");
+        return ESP_OK;
+    }
+    httpd_resp_set_status(req, "503 Service Unavailable");
+    send_json(req, "{\"ok\":false,\"error\":\"Could not start the network scan. Try again.\"}");
+    return ESP_OK;
+}
+
 static bool authenticate(httpd_req_t *req)
 {
     char username[AUTH_MANAGER_USERNAME_MAX+1]={0}, password[AUTH_MANAGER_PASSWORD_MAX+1]={0};
@@ -486,16 +528,8 @@ static esp_err_t handle(httpd_req_t *req)
         if (!o) return send_error(req,"Configuration unavailable");
         send_cjson(req,o); return ESP_OK;
     }
-    if (req->method==HTTP_GET && !strcmp(req->uri,"/api/wifi/scan")) {
-        cJSON *networks=NULL;
-        esp_err_t error=wifi_scan_export(&networks);
-        if (error==ESP_ERR_INVALID_STATE) {
-            httpd_resp_set_status(req,"409 Conflict");
-            send_json(req,"{\"ok\":false,\"error\":\"Wi-Fi is connecting. Wait and scan again.\"}"); return ESP_OK;
-        }
-        if (error!=ESP_OK) return send_error(req,"Could not search for networks. Try again.");
-        send_cjson(req,networks); return ESP_OK;
-    }
+    if (req->method==HTTP_GET && !strcmp(req->uri,"/api/wifi/scan"))
+        return start_wifi_scan(req);
     if (req->method==HTTP_GET && !strcmp(req->uri,"/api/ap/config")) {
         cJSON *o=wifi_ap_config_export();
         if (!o) return send_error(req,"Access point settings unavailable");

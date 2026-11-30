@@ -45,7 +45,27 @@ esp_err_t touch_manager_pair(const char *address){assert(!strcmp(address,"AA:BB:
 cJSON *touch_manager_export(void){return cJSON_CreateObject();}
 static bool fresh=true,ap=true;static unsigned saves,station,ap_saves,scan_calls;
 static esp_err_t scan_result=ESP_OK;
-static bool empty_scan;
+static wifi_scan_done_fn scan_done;
+static void *scan_context;
+static httpd_req_t completed_scan;
+static bool async_oom, client_gone;
+static unsigned async_opened, async_closed;
+esp_err_t httpd_req_async_handler_begin(httpd_req_t *req,httpd_req_t **out)
+{
+    if(async_oom)return ESP_ERR_NO_MEM;
+    *out=malloc(sizeof(**out));
+    assert(*out);
+    **out=*req;
+    ++async_opened;
+    return ESP_OK;
+}
+esp_err_t httpd_req_async_handler_complete(httpd_req_t *req)
+{
+    completed_scan=*req;
+    free(req);
+    ++async_closed;
+    return ESP_OK;
+}
 static unsigned ntp_saves;
 esp_err_t wifi_ntp_save(const char *server)
 {
@@ -64,7 +84,7 @@ int httpd_req_recv(httpd_req_t *r,char *out,size_t n){size_t left=r->content_len
 esp_err_t httpd_resp_set_status(httpd_req_t *r,const char *s){r->status=atoi(s);return ESP_OK;}
 esp_err_t httpd_resp_set_type(httpd_req_t *r,const char *s){(void)r;(void)s;return ESP_OK;}
 esp_err_t httpd_resp_set_hdr(httpd_req_t *r,const char *n,const char *v){(void)r;(void)n;(void)v;return ESP_OK;}
-esp_err_t httpd_resp_sendstr(httpd_req_t *r,const char *s){snprintf(r->response,sizeof(r->response),"%s",s);return ESP_OK;}
+esp_err_t httpd_resp_sendstr(httpd_req_t *r,const char *s){if(client_gone)return ESP_FAIL;snprintf(r->response,sizeof(r->response),"%s",s);return ESP_OK;}
 esp_err_t httpd_resp_send(httpd_req_t *r,const char *s,ssize_t n){(void)r;(void)s;(void)n;return ESP_OK;}
 int mbedtls_base64_decode(unsigned char *out,size_t cap,size_t *n,const unsigned char *s,size_t len){const char *fixture="dXNlcjpwYXNzd29yZA==";if(len!=strlen(fixture)||memcmp(s,fixture,len)||cap<13)return -1;memcpy(out,"user:password",13);*n=13;return 0;}
 esp_err_t auth_manager_status(void){return ESP_OK;}
@@ -87,7 +107,24 @@ esp_err_t wifi_clean_credentials(void){return ESP_OK;}
 void wifi_ap_load_config(wifi_ap_settings_t *settings){memset(settings,0,sizeof(*settings));snprintf(settings->ssid,sizeof(settings->ssid),"SKAC-test");snprintf(settings->password,sizeof(settings->password),"public-test");}
 esp_err_t wifi_ap_save_config(const wifi_ap_settings_t *settings){assert(settings->ssid[0]);++ap_saves;return ESP_OK;}
 cJSON *wifi_ap_config_export(void){cJSON *o=cJSON_CreateObject();cJSON_AddStringToObject(o,"ssid","SKAC-test");cJSON_AddBoolToObject(o,"password_set",true);return o;}
-esp_err_t wifi_scan_export(cJSON **out){++scan_calls;*out=NULL;if(scan_result!=ESP_OK)return scan_result;*out=cJSON_CreateArray();if(!empty_scan){cJSON *item=cJSON_CreateObject();cJSON_AddStringToObject(item,"ssid","<script>public-fixture</script>");cJSON_AddNumberToObject(item,"rssi",-40);cJSON_AddItemToArray(*out,item);}return ESP_OK;}
+bool wifi_scan_pending(void){return scan_done!=NULL;}
+esp_err_t wifi_scan_request(wifi_scan_done_fn done,void *context)
+{
+    ++scan_calls;
+    if(scan_result!=ESP_OK)return scan_result;
+    assert(!scan_done);
+    scan_done=done;
+    scan_context=context;
+    return ESP_OK;
+}
+static void finish_scan(esp_err_t err,const char *json)
+{
+    assert(scan_done);
+    scan_done(scan_context,err,json?cJSON_Parse(json):NULL);
+    scan_done=NULL;
+    scan_context=NULL;
+    assert(async_closed==async_opened);
+}
 cJSON *wifi_config_export(wifi_export_view_t v){(void)v;return cJSON_CreateObject();}
 static httpd_req_t request(const char *uri,httpd_method_t method,const char *body,bool auth,const char *origin,const char *type){httpd_req_t r={.uri=uri,.method=method,.body=body,.content_len=body?strlen(body):0,.status=200,.authorization=auth?"Basic dXNlcjpwYXNzd29yZA==":NULL,.origin=origin,.host="192.168.4.1",.type=type};for(size_t i=0;i<count;++i)if(!strcmp(routes[i].uri,uri)&&routes[i].method==method){assert(routes[i].handler(&r)==ESP_OK);return r;}assert(false);return r;}
 int main(void)
@@ -118,10 +155,27 @@ int main(void)
     r=request("/api/keypad/remove",HTTP_POST,remove,false,"http://attacker","application/json");assert(r.status==400&&!remove_requests);
     r=request("/api/keypad/remove",HTTP_POST,remove,false,"http://192.168.4.1","application/json");assert(r.status==200&&remove_requests==1);
     remove_result=ESP_FAIL;r=request("/api/keypad/remove",HTTP_POST,remove,false,NULL,"application/json");assert(r.status==400&&remove_requests==2);remove_result=ESP_OK;
-    r=request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);assert(r.status==200&&scan_calls==1&&strstr(r.response,"public-fixture"));
-    empty_scan=true;r=request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);assert(r.status==200&&!strcmp(r.response,"[]"));
-    scan_result=ESP_ERR_INVALID_STATE;r=request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);assert(r.status==409);
-    scan_result=ESP_FAIL;r=request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);assert(r.status==400);scan_result=ESP_OK;
+    r=request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);
+    assert(!r.response[0] && scan_calls==1 && async_opened==1 && async_closed==0);
+    r=request("/api/status",HTTP_GET,NULL,false,NULL,NULL);assert(r.status==200 && r.response[0]);
+    r=request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);
+    assert(r.status==409 && strstr(r.response,"already running") && scan_calls==1 && async_opened==1);
+    finish_scan(ESP_OK,"[{\"ssid\":\"public-fixture\",\"rssi\":-40}]");
+    assert(completed_scan.status==200 && strstr(completed_scan.response,"public-fixture"));
+    request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);
+    finish_scan(ESP_OK,"[]");assert(!strcmp(completed_scan.response,"[]"));
+    request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);
+    finish_scan(ESP_ERR_INVALID_STATE,NULL);assert(completed_scan.status==409);
+    request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);
+    finish_scan(ESP_FAIL,NULL);assert(completed_scan.status==400);
+    async_oom=true;r=request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);async_oom=false;
+    assert(r.status==503 && !scan_done && async_opened==async_closed);
+    scan_result=ESP_FAIL;r=request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);scan_result=ESP_OK;
+    assert(r.status==503 && !scan_done && async_opened==async_closed);
+    request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);
+    client_gone=true;finish_scan(ESP_OK,"[]");client_gone=false;
+    request("/api/wifi/scan",HTTP_GET,NULL,false,NULL,NULL);
+    finish_scan(ESP_OK,"[]");assert(completed_scan.status==200);
     r=request("/api/ap/config",HTTP_GET,NULL,false,NULL,NULL);assert(r.status==200&&!strstr(r.response,"public-test"));
     r=request("/api/ap/config",HTTP_POST,"{\"enabled\":false,\"ssid\":\"SKAC-test\",\"password\":\"public-test\",\"password_confirmation\":\"wrong\"}",false,NULL,"application/json");assert(r.status==400&&!ap_saves);
     r=request("/api/ap/config",HTTP_POST,"{\"enabled\":true,\"ssid\":\"SKAC-test\"}",false,NULL,"application/json");assert(r.status==200&&ap_saves==1);

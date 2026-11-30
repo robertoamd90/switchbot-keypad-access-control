@@ -28,6 +28,10 @@ static const uint32_t WIFI_WORK_RECONNECT        = (1U << 0);
 static const uint32_t WIFI_WORK_AP_HANDOFF_CLOSE = (1U << 1);
 static const uint32_t WIFI_WORK_NTP_NETWORK      = (1U << 2);
 static const uint32_t WIFI_WORK_NTP_CONFIG       = (1U << 3);
+static const uint32_t WIFI_WORK_SCAN             = (1U << 4);
+static portMUX_TYPE s_scan_lock = portMUX_INITIALIZER_UNLOCKED;
+static wifi_scan_done_fn s_scan_done;
+static void *s_scan_context;
 
 #define NTP_DEFAULT_SERVER "pool.ntp.org"
 #define NTP_SERVER_SIZE 254
@@ -124,6 +128,48 @@ static void queue_wifi_work(uint32_t work_bits)
     xTaskNotify(s_worker_task_handle, work_bits, eSetBits);
 }
 
+bool wifi_scan_pending(void)
+{
+    portENTER_CRITICAL(&s_scan_lock);
+    bool pending = s_scan_done != NULL;
+    portEXIT_CRITICAL(&s_scan_lock);
+    return pending;
+}
+
+esp_err_t wifi_scan_request(wifi_scan_done_fn done, void *context)
+{
+    if (!done) return ESP_ERR_INVALID_ARG;
+    if (!s_worker_task_handle) return ESP_FAIL;
+
+    portENTER_CRITICAL(&s_scan_lock);
+    if (s_scan_done) {
+        portEXIT_CRITICAL(&s_scan_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+    s_scan_done = done;
+    s_scan_context = context;
+    portEXIT_CRITICAL(&s_scan_lock);
+    queue_wifi_work(WIFI_WORK_SCAN);
+    return ESP_OK;
+}
+
+static void run_wifi_scan(void)
+{
+    portENTER_CRITICAL(&s_scan_lock);
+    wifi_scan_done_fn done = s_scan_done;
+    void *context = s_scan_context;
+    portEXIT_CRITICAL(&s_scan_lock);
+
+    cJSON *networks = NULL;
+    esp_err_t error = wifi_scan_export(&networks);
+    done(context, error, networks);
+
+    portENTER_CRITICAL(&s_scan_lock);
+    s_scan_done = NULL;
+    s_scan_context = NULL;
+    portEXIT_CRITICAL(&s_scan_lock);
+}
+
 static void wifi_worker_task(void *arg)
 {
     (void)arg;
@@ -143,6 +189,9 @@ static void wifi_worker_task(void *arg)
 
         if (work_bits & (WIFI_WORK_NTP_NETWORK | WIFI_WORK_NTP_CONFIG))
             wifi_ntp_update((work_bits & WIFI_WORK_NTP_NETWORK) != 0);
+
+        if (work_bits & WIFI_WORK_SCAN)
+            run_wifi_scan();
 
         if (work_bits & WIFI_WORK_AP_HANDOFF_CLOSE) {
             if (!s_ap_handoff_armed) {
@@ -932,9 +981,9 @@ esp_err_t wifi_scan_export(struct cJSON **out)
             cJSON_Delete(arr);
             return ESP_ERR_NO_MEM;
         }
-        cJSON_AddStringToObject(item, "ssid", results[i].ssid);
-        cJSON_AddNumberToObject(item, "rssi", results[i].rssi);
-        if (!cJSON_AddItemToArray(arr, item)) {
+        if (!cJSON_AddStringToObject(item, "ssid", results[i].ssid) ||
+            !cJSON_AddNumberToObject(item, "rssi", results[i].rssi) ||
+            !cJSON_AddItemToArray(arr, item)) {
             cJSON_Delete(item);
             cJSON_Delete(arr);
             return ESP_ERR_NO_MEM;

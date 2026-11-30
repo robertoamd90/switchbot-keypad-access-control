@@ -117,6 +117,12 @@ esp_err_t wifi_ntp_save(const char *server);
 // Returns ESP_OK and stores a caller-owned cJSON array in *out on success.
 esp_err_t wifi_scan_export(struct cJSON **out);
 
+// Schedule one scan on the Wi-Fi worker. The callback owns the result and runs
+// once on that worker. ESP_ERR_INVALID_STATE means another request owns the scan.
+typedef void (*wifi_scan_done_fn)(void *context, esp_err_t error, struct cJSON *networks);
+bool wifi_scan_pending(void);
+esp_err_t wifi_scan_request(wifi_scan_done_fn done, void *context);
+
 // Appends the redacted WiFi module backup payload (`wifi` and `ap`) to root.
 // Returns false on JSON allocation/ownership failure.
 bool wifi_backup_export(struct cJSON *root);

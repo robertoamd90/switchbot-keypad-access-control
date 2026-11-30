@@ -50,6 +50,8 @@ History defaults to 32 records; 64/128 require heap and NVS headroom for access 
 
 `POST /api/keypad/scan` rescans; logout clears the transient account session. `POST /api/keypad/remove` accepts `{device_id,generation}` and reports partial cleanup failure honestly. Wi-Fi/AP/auth routes retain BBB scan/select/rescan, settings/control, optional authentication and captive/handoff behavior. Secrets are write-only; omission preserves a stored password where supported, explicit empty means an intentionally open network. No route changes the development host's Wi-Fi/VPN.
 
+`GET /api/wifi/scan` keeps one request open while the existing Wi-Fi worker searches. Other HTTP requests can proceed. Success returns up to 20 `{ssid,rssi}` entries, including an empty array when appropriate. A concurrent scan or a station connection conflict returns HTTP 409 with a retry message. The worker releases the request and its results even if the browser disconnects.
+
 ## Deferred components
 
 Protected-owner storage, grants/sessions and the KDF worker retain their documented internal boundaries in PROTECTED_STORAGE.md, AUTHENTICATION.md and AUTH_WORKER.md. They are not live V1 HTTP authentication or startup gates. Proposed factory/network reset semantics outside the current explicit routes are not implemented API promises.
