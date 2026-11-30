@@ -176,7 +176,7 @@ assert.doesNotMatch(await evaluate(`document.querySelector('#persistent-history'
 const beforeReview=(await(await fetch(base+'/test/state')).json()).posts.length;
 await evaluate(`(async()=>{globalThis.restoreFixture=await api('/api/settings/export');reviewedSettings=validateSettingsFile(restoreFixture);renderSettingsReview();})()`);
 assert.equal((await(await fetch(base+'/test/state')).json()).posts.length,beforeReview);
-assert.equal(await evaluate(`document.querySelectorAll('[data-restore-scope]').length`),5);
+assert.equal(await evaluate(`document.querySelectorAll('[data-restore-scope]').length`),6);
 for(const version of [1,2])assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${version}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));return validateSettingsFile(value)===value;})()`),true);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,target:'esp32'});return false;}catch{return true;}})()`),true);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,sections:{...restoreFixture.sections,auth:{...restoreFixture.sections.auth,password:'forbidden'}}});return false;}catch{return true;}})()`),true);

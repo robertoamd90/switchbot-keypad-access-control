@@ -20,6 +20,21 @@ First setup: connect to the device's configuration AP (`SKAC-<MAC suffix>`, shar
 
 Use [the prototype quickstart](docs/BETA_QUICKSTART.md). For the private local installer, build both targets and run `python3 scripts/package-installer.py`; generated binaries stay outside Git. No public installer, Pages deployment or release has been published. Physical credential creation/removal, further hardware validation and optional HA integration remain in the [roadmap](docs/ROADMAP.md), with unresolved acceptance recorded explicitly.
 
+## Network and clock
+
+Set the **NTP server** under **System → Wi-Fi & AP → Clock synchronization**. The default is `pool.ntp.org`. Enter a hostname or a private LAN IPv4 address to use a local server. The controller synchronizes when it joins Wi-Fi and periodically while connected. A custom server is used exclusively. The setting is included in the redacted device settings backup and can be restored without reconnecting Wi-Fi.
+
+For SwitchBot account association, allow the controller to reach these destinations.
+
+| Destination | Transport |
+| --- | --- |
+| `account.api.switchbot.net` | TCP 443 |
+| `wonderlabs.<region>.api.switchbot.net` (region returned by the account profile) | TCP 443 |
+| Configured NTP server | UDP 123 |
+| Configured DNS resolver | TCP/UDP 53 |
+
+SwitchBot HTTPS authentication requires a valid clock for certificate verification. Normal BLE access decisions and GPIO actions work without Internet access or a synchronized wall clock. History uses its existing uptime fallback until wall-clock time is available.
+
 ## Start here
 
 - [Current V1 recovery plan](docs/V1_RECOVERY_PLAN.md): KISS, actual BBB reuse, AP/web then Touch interoperability. HTTPS/certificate installation/custom USB ownership/eFuse provisioning are not mandatory V1.

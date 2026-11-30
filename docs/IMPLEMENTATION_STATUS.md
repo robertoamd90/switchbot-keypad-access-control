@@ -4,6 +4,12 @@
 
 The active work targets intermittent failures on the classic ESP32 Relay AC X2, using the C3 SuperMini as a regression reference. See [firmware stability measurements](FIRMWARE_STABILITY.md) for per-board evidence and outstanding physical tests.
 
+### Configurable NTP
+
+`b42588f` adds a hostname or IPv4 NTP setting to Wi-Fi & AP and to redacted device settings backup. Old installations use `pool.ntp.org` when no NVS key exists. The existing Wi-Fi worker owns SNTP after station IP acquisition, reapplies changes and restarts synchronization on reconnection. The SwitchBot login worker only waits for a valid clock before verified HTTPS. The normal local access and history fallback paths are unchanged.
+
+Validation on this branch: 62/62 host cases passed, including simulated missing and recovering clocks, NVS persistence failure, private IPv4 and hostname settings, reconnect and server changes. Focused backup coverage checks the exported field. The embedded browser regression exercises review and save of the NTP field and compatibility with older backups. ESP-IDF 6.0.3 builds passed for ESP32 and ESP32-C3. The NTP increment has no physical measurements yet. Validate UDP 123 on the configured LAN server, initial synchronization without SwitchBot login, then login with a valid clock and recovery after unavailability.
+
 ## Previous checkpoint — V1-31 configuration memory follow-up
 
 Measured read-only on the C3 SuperMini running `124c46c` (normal BLE/Wi-Fi, `/api/access/status` heap fields): idle free heap 50.7–51.4 KB with a 27.6–40.9 KB largest block; one open UI client 43.4 KB / 19,456 B; two clients (Keypads + Diagnostics) about 43 KB / 11,264–11,776 B. With two clients, backup export (`GET /api/access/backup`), settings export and a stale-revision edit probe all failed with out-of-memory errors; idle, all succeeded. Every failure left settings unchanged.
