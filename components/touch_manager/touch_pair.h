@@ -18,6 +18,10 @@ typedef struct {
     // verified_replies counts occupancy response tags checked with skac_touch.
     bool connected, gcm_session_open, have_status;
     uint8_t last_status;
+    // Public framing metadata only. No handshake bytes/nonces are retained.
+    bool session_reply_seen, session_mode_reported;
+    uint16_t session_reply_length;
+    uint8_t session_reply_status, session_reply_mode;
     uint16_t scanned, occupied_count, empty_count;
     uint16_t verified_replies, verification_failures;
     uint8_t occupied[100];

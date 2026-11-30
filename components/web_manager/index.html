@@ -655,6 +655,9 @@ function renderNfcScan(keypad){
  const add=(label,value)=>{const wrap=document.createElement('div'),term=document.createElement('dt'),detail=document.createElement('dd');term.textContent=label;detail.textContent=value;wrap.append(term,detail);list.append(wrap);};
  add('BLE connection',scan.connected?'Connected':'Disconnected');
  add('GCM session',scan.session_open?'Open':'Closed');
+ add('Session response length',scan.session_reply_length==null?'No response':String(scan.session_reply_length)+' bytes');
+ add('Session response status (unverified)',scan.session_reply_status==null?'No response':String(scan.session_reply_status));
+ add('Session mode (unverified)',scan.session_reply_mode==null?'Not available':String(scan.session_reply_mode)+(Number(scan.session_reply_mode)===1?' · GCM':Number(scan.session_reply_mode)===0?' · CTR':''));
  add('Cryptographic verification',Number(scan.verified_replies||0)+' verified · '+Number(scan.verification_failures||0)+' failed');
  add('Device response status',scan.last_status===null||scan.last_status===undefined?'No response status':String(scan.last_status));
  add('Slots checked',Number(scan.scanned||0)+' / '+Number(scan.total||100));

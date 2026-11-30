@@ -54,6 +54,15 @@ try {
  await until(`document.querySelector('#nfc-scan-results').textContent.includes('INCONCLUSIVE')`);
  assert.match(await evaluate(`document.querySelector('#nfc-scan-results').textContent`),/timeout does not show that the keypad rejected/);
 
+ // Reproduce the maintainer's pre-query failure with explicit public framing metadata.
+ const openingError={...timeout,scanned:0,last_status:2,session_reply_status:2,session_reply_length:1,session_reply_mode:null,error:'Unexpected session reply: 1 bytes, status 2; NFC query not sent for slot 0'};
+ await evaluate(`api('/test/control',{nfc_scan:${JSON.stringify(openingError)}}).then(refreshKeypad)`);
+ await until(`document.querySelector('#nfc-scan-results').textContent.includes('Session response length1 bytes')`);
+ const openingText=await evaluate(`document.querySelector('#nfc-scan-results').textContent`);
+ assert.ok(openingText.includes('Session response status (unverified)2'));
+ assert.ok(openingText.includes('Session mode (unverified)Not available'));
+ assert.ok(openingText.includes('NFC query not sent'));
+
  // Mismatched device or generation results are ignored on the selected page.
  for(const stale of [{...completed,device_id:'C0:00:00:00:00:02',running:true,result:'STALE OTHER DEVICE'}, {...completed,generation:99,result:'STALE GENERATION'}]){
   await evaluate(`api('/test/control',{nfc_scan:${JSON.stringify(stale)}}).then(refreshKeypad)`);

@@ -729,6 +729,14 @@ static void nfc_export(cJSON *root)
     cJSON_AddBoolToObject(scan,"running",running);cJSON_AddStringToObject(scan,"result",outcomes[report.outcome]);
     cJSON_AddStringToObject(scan,"phase",report.phase);cJSON_AddStringToObject(scan,"error",report.error);
     cJSON_AddBoolToObject(scan,"connected",report.connected);cJSON_AddBoolToObject(scan,"session_open",report.gcm_session_open);
+    if(report.session_reply_seen) {
+        cJSON_AddNumberToObject(scan,"session_reply_length",report.session_reply_length);
+        cJSON_AddNumberToObject(scan,"session_reply_status",report.session_reply_status);
+    }else {
+        cJSON_AddNullToObject(scan,"session_reply_length");cJSON_AddNullToObject(scan,"session_reply_status");
+    }
+    if(report.session_mode_reported)cJSON_AddNumberToObject(scan,"session_reply_mode",report.session_reply_mode);
+    else cJSON_AddNullToObject(scan,"session_reply_mode");
     cJSON_AddNumberToObject(scan,"scanned",report.scanned);cJSON_AddNumberToObject(scan,"total",100);
     cJSON_AddNumberToObject(scan,"empty_count",report.empty_count);
     cJSON_AddNumberToObject(scan,"verified_replies",report.verified_replies);

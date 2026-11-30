@@ -46,6 +46,12 @@ static void test_opening_and_handshake(void)
     reply[0] = 2u;
     assert(skac_nfc_bench_handshake(reply, sizeof(reply), parsed_nonce) == SKAC_NFC_BENCH_DEVICE_REJECTED);
     assert(memcmp(parsed_nonce, (uint8_t[12]){0}, sizeof(parsed_nonce)) == 0);
+    // Short error responses cannot establish a GCM session or release a nonce.
+    for(size_t size=1;size<=4;size++) {
+        memset(parsed_nonce,0xa5,sizeof(parsed_nonce));
+        assert(skac_nfc_bench_handshake(reply,size,parsed_nonce)==SKAC_NFC_BENCH_INCONCLUSIVE);
+        assert(memcmp(parsed_nonce,(uint8_t[12]){0},sizeof(parsed_nonce))==0);
+    }
     reply[0] = 1u;
     reply[2] = 0u;
     assert(skac_nfc_bench_handshake(reply, sizeof(reply), parsed_nonce) == SKAC_NFC_BENCH_UNSUPPORTED);

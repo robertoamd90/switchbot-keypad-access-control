@@ -289,6 +289,11 @@ static bool scan_open_session(uint8_t slot, const uint8_t key[16], uint8_t nonce
         skac_crypto_zero(opening,sizeof(opening));skac_crypto_zero(message,sizeof(message));
         return false;
     }
+    report->session_reply_seen=true;
+    report->session_reply_length=(uint16_t)length;
+    report->session_reply_status=message[0];
+    report->session_mode_reported=length==20 && message[0]==1;
+    report->session_reply_mode=report->session_mode_reported ? message[2] : 0;
     const skac_nfc_bench_result_t result=skac_nfc_bench_handshake(message,length,nonce);
     if (result==SKAC_NFC_BENCH_SESSION_READY) {
         report->gcm_session_open=true;
@@ -311,7 +316,8 @@ static bool scan_open_session(uint8_t slot, const uint8_t key[16], uint8_t nonce
         snprintf(report->error,sizeof(report->error),"Keypad did not negotiate supported GCM for slot %u",slot);
     } else {
         report->outcome=TOUCH_NFC_SCAN_INCONCLUSIVE;
-        snprintf(report->error,sizeof(report->error),"Malformed or ambiguous GCM session response for slot %u",slot);
+        snprintf(report->error,sizeof(report->error),"Unexpected session reply: %u bytes, status %u; NFC query not sent for slot %u",
+            (unsigned)length,(unsigned)message[0],(unsigned)slot);
     }
     skac_crypto_zero(opening,sizeof(opening));skac_crypto_zero(message,sizeof(message));
     return false;
