@@ -61,6 +61,7 @@ typedef struct {
 static struct {
     SemaphoreHandle_t mutex;
     bool ready, scanning, storage_error, pairing, removing, account_loading, account_ready;
+    bool advertise_failed;
     uint32_t generation;
     touch_cloud_session_t account;
     touch_cloud_device_t devices[TOUCH_ACCOUNT_DEVICES_MAX];
@@ -89,6 +90,7 @@ static const ble_uuid128_t rx_uuid=BLE_UUID128_INIT(
 static const ble_uuid128_t tx_uuid=BLE_UUID128_INIT(
     0x1b,0xc5,0xd5,0xa5,0x02,0x00,0xb8,0x9f,0xe6,0x11,0x4d,0x22,0x03,0x00,0xa2,0xcb);
 static int gap(struct ble_gap_event *event, void *arg);
+static void advertise(void);
 static uint64_t now_ms(void) { return (uint64_t)esp_timer_get_time()/1000; }
 static size_t connected_count(void)
 {
@@ -108,9 +110,20 @@ static void expire_connection(void *argument)
     }
     const bool scan=state.ready && state.keypad_count && !state.scanning && !state.pairing &&
         !state.account_loading && !connected_count() && now_ms()>=state.next_battery_scan_ms;
+    // A failed start may have no later GAP event to retry it.
+    const bool retry_advertising=state.ready && state.advertise_failed;
     xSemaphoreGive(state.mutex);
     for(size_t i=0;i<count;i++)ble_gap_terminate(expired[i],BLE_ERR_REM_USER_CONN_TERM);
+    if(retry_advertising)advertise();
     if(scan)touch_manager_scan();
+}
+static void set_advertise_failed(bool failed)
+{
+    xSemaphoreTake(state.mutex,portMAX_DELAY);
+    const bool first=failed && !state.advertise_failed;
+    state.advertise_failed=failed;
+    xSemaphoreGive(state.mutex);
+    if(first)ESP_LOGW("touch","Advertising unavailable; retrying");
 }
 static void advertise(void)
 {
@@ -120,18 +133,20 @@ static void advertise(void)
     const bool available=state.ready && state.keypad_count &&
         connected_count()+(state.pairing ? 1u : 0u)<CONFIG_BT_NIMBLE_MAX_CONNECTIONS;
     xSemaphoreGive(state.mutex);
-    if(!available) {if(ble_gap_adv_active())ble_gap_adv_stop();return;}
-    if(ble_gap_adv_active())return;
+    if(!available) {if(ble_gap_adv_active())ble_gap_adv_stop();set_advertise_failed(false);return;}
+    if(ble_gap_adv_active()){set_advertise_failed(false);return;}
     struct ble_hs_adv_fields fields={0};
     static const uint8_t manufacturer[]={0x27,0x09,0,0x10,0xa5,0xb8,0,0,0};
     fields.flags=BLE_HS_ADV_F_DISC_GEN|BLE_HS_ADV_F_BREDR_UNSUP;
     fields.uuids128=&service_uuid;fields.num_uuids128=1;fields.uuids128_is_complete=1;
-    if(ble_gap_adv_set_fields(&fields))return;
-    memset(&fields,0,sizeof(fields));fields.mfg_data=manufacturer;fields.mfg_data_len=sizeof(manufacturer);
-    if(ble_gap_adv_rsp_set_fields(&fields))return;
+    int result=ble_gap_adv_set_fields(&fields);
+    if(!result) {
+        memset(&fields,0,sizeof(fields));fields.mfg_data=manufacturer;fields.mfg_data_len=sizeof(manufacturer);
+        result=ble_gap_adv_rsp_set_fields(&fields);
+    }
     struct ble_gap_adv_params parameters={.conn_mode=BLE_GAP_CONN_MODE_UND,.disc_mode=BLE_GAP_DISC_MODE_GEN};
-    if(ble_gap_adv_start(state.address_type,NULL,BLE_HS_FOREVER,&parameters,gap,NULL))
-        ESP_LOGW("touch","Advertising unavailable");
+    if(!result)result=ble_gap_adv_start(state.address_type,NULL,BLE_HS_FOREVER,&parameters,gap,NULL);
+    set_advertise_failed(result && result!=BLE_HS_EALREADY);
 }
 static int access_frame(uint16_t connection, uint16_t attribute,
                        struct ble_gatt_access_ctxt *context, void *arg)
@@ -273,6 +288,7 @@ static void reset(int reason)
 {
     xSemaphoreTake(state.mutex,portMAX_DELAY);
     state.ready=false;
+    state.advertise_failed=false;
     if(state.scanning) {
         state.scanning=false;
         ++state.scan_metrics.reset_aborts;
@@ -283,6 +299,30 @@ static void reset(int reason)
     xSemaphoreGive(state.mutex);
 }
 static void host(void *arg) { (void)arg; nimble_port_run(); nimble_port_freertos_deinit(); }
+static esp_timer_handle_t expiry_timer;
+static esp_err_t start_ble(void)
+{
+    // Change BLE interface only. Never alter Wi-Fi/AP MAC or the Mac's network.
+    uint8_t address[6]; esp_err_t result=esp_read_mac(address,ESP_MAC_BT);
+    if (result!=ESP_OK) return result;
+    address[0]=0xb0; address[1]=0xe9; address[2]=0xfe;
+    result=esp_iface_mac_addr_set(address,ESP_MAC_BT); if (result!=ESP_OK) return result;
+    // Keyed advertising remains off until a separately verified association.
+    result=nimble_port_init(); if (result!=ESP_OK) return result;
+    ble_hs_cfg.sync_cb=synced; ble_hs_cfg.reset_cb=reset;
+    ble_svc_gap_init(); ble_svc_gatt_init();
+    if (ble_svc_gap_device_name_set("SKAC") || ble_gatts_count_cfg(services) || ble_gatts_add_svcs(services))
+        result=ESP_FAIL;
+    const esp_timer_create_args_t timer_configuration={.callback=expire_connection,.name="touch-expiry"};
+    if (result==ESP_OK) result=esp_timer_create(&timer_configuration,&expiry_timer);
+    if (result==ESP_OK && (result=esp_timer_start_periodic(expiry_timer,1000000))!=ESP_OK) {
+        esp_timer_delete(expiry_timer); expiry_timer=NULL;
+    }
+    if (result!=ESP_OK) { (void)nimble_port_deinit(); return result; }
+    // Host sync is the only path to ready, so it follows every startup resource.
+    nimble_port_freertos_init(host);
+    return ESP_OK;
+}
 esp_err_t touch_manager_start(void)
 {
     state.mutex=xSemaphoreCreateMutex(); if (!state.mutex) return ESP_ERR_NO_MEM;
@@ -317,25 +357,7 @@ esp_err_t touch_manager_start(void)
             return ESP_ERR_INVALID_STATE;
         }
     }
-    // Change BLE interface only. Never alter Wi-Fi/AP MAC or the Mac's network.
-    uint8_t address[6]; esp_err_t result=esp_read_mac(address,ESP_MAC_BT);
-    if (result!=ESP_OK) return result;
-    address[0]=0xb0; address[1]=0xe9; address[2]=0xfe;
-    result=esp_iface_mac_addr_set(address,ESP_MAC_BT); if (result!=ESP_OK) return result;
-    // Keyed advertising remains off until a separately verified association.
-    result=nimble_port_init(); if (result!=ESP_OK) return result;
-    ble_hs_cfg.sync_cb=synced; ble_hs_cfg.reset_cb=reset;
-    ble_svc_gap_init(); ble_svc_gatt_init();
-    if (ble_svc_gap_device_name_set("SKAC") || ble_gatts_count_cfg(services) || ble_gatts_add_svcs(services))
-        return ESP_FAIL;
-    nimble_port_freertos_init(host);
-    static esp_timer_handle_t expiry_timer;
-    const esp_timer_create_args_t timer_configuration={.callback=expire_connection,.name="touch-expiry"};
-    result=esp_timer_create(&timer_configuration,&expiry_timer);
-    if (result!=ESP_OK) return result;
-    result=esp_timer_start_periodic(expiry_timer,1000000);
-    if (result!=ESP_OK) return result;
-    return ESP_OK;
+    return start_ble();
 }
 esp_err_t touch_manager_scan(void)
 {
@@ -735,7 +757,10 @@ cJSON *touch_manager_export(void)
 bool touch_manager_healthy(void)
 {
     if(!state.mutex)return false;
-    xSemaphoreTake(state.mutex,portMAX_DELAY);const bool healthy=state.ready&&!state.storage_error;xSemaphoreGive(state.mutex);return healthy;
+    xSemaphoreTake(state.mutex,portMAX_DELAY);
+    // An eligible but failed advertisement leaves paired keypads unreachable.
+    const bool healthy=state.ready&&!state.storage_error&&!state.advertise_failed;
+    xSemaphoreGive(state.mutex);return healthy;
 }
 
 bool touch_manager_setup_busy(void)
