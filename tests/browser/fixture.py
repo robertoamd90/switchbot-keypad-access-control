@@ -34,7 +34,7 @@ class Handler(BaseHTTPRequestHandler):
   else:
    if state.get('scenario_error') and (self.path in ['/api/access','/api/keypad','/api/mqtt/config'] or self.path.startswith('/api/history')):
     self.send_response(503);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Synthetic fixture error: service unavailable."}');return
-   if self.path=='/api/access':data={'config':{k:v for k,v in access.items() if k not in ['available_gpio','gpio_unavailable','boot_id','uptime_ms','mqtt_status','fault','storage_error']},'observations':[],'status':{**{k:access[k] for k in ['revision','boot_id','uptime_ms','mqtt_status','fault','storage_error']},**output_status()},'available_gpio':access['available_gpio'],'gpio_unavailable':access['gpio_unavailable']}
+   if self.path=='/api/access':data={'config':{k:v for k,v in access.items() if k not in ['available_gpio','gpio_unavailable','boot_id','uptime_ms','mqtt_status','fault','storage_error']},'observations':state.get('observations',[]),'status':{**{k:access[k] for k in ['revision','boot_id','uptime_ms','mqtt_status','fault','storage_error']},**output_status()},'available_gpio':access['available_gpio'],'gpio_unavailable':access['gpio_unavailable']}
    elif self.path=='/api/access/status':data={'revision':access['revision'],'sequence':state['event'],'boot_id':'public-fixture','capacity':{'credentials':64,'rules':68,'actions':32},'usage':{'credentials':2,'rules':2,'actions':2},'mqtt_status':'up','mqtt':{'queued':3,'submitted':1,'dropped':1},**output_status()}
    elif self.path.startswith('/api/history'):
     from urllib.parse import urlparse,parse_qs
@@ -94,8 +94,12 @@ class Handler(BaseHTTPRequestHandler):
     self.send_response(400);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Configuration changed. Refresh and try again."}');return
    access['revision']+=1
    if data['op']=='credential':
-    for credential in access['credentials']:
-     if all(credential[k]==data[k] for k in ['keypad','generation','method','reference']):credential.update({k:data[k] for k in ['name','enabled','actions']})
+    identity=('keypad','generation','method','reference')
+    credential=next((c for c in access['credentials'] if all(c[k]==data[k] for k in identity)),None)
+    if credential is None:
+     credential={k:data[k] for k in identity}
+     access['credentials'].append(credential)
+    credential.update({k:data[k] for k in ['name','enabled','actions']})
    if data['op']=='template':
     if data.get('outputs'):
      self.send_response(400);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Board templates do not contain outputs."}');access['revision']-=1;return

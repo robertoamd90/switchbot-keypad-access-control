@@ -59,11 +59,42 @@ await evaluate(`globalThis.firstRow=document.querySelector('#credential-rows [da
 await evaluate(`refreshAccess()`);
 assert.equal(await evaluate(`document.querySelector('#credential-rows [data-credential]')===firstRow`),true);
 assert.equal(await evaluate(`document.querySelector('#credential-form').elements.name.value`),'Unsaved name');
-// Unnamed detections get an editable default value (not a placeholder) without authorization or actions; saved names are kept.
-for(const [method,reference,expected] of [['PIN',11,'PIN 11'],['Fingerprint',12,'Fingerprint 12'],['NFC',1,'NFC 1'],['Lock',null,'Lock button']]){
- assert.deepEqual(await evaluate(`(()=>{credentialDirty=false;openCredential({keypad:'C0:00:00:00:00:01',generation:accessSnapshot.credentials[0].generation,method:${JSON.stringify(method)},reference:${reference},name:'',enabled:false,actions:[]});const f=document.querySelector('#credential-form').elements;return [f.name.value,f.name.placeholder,f.enabled.checked,document.querySelectorAll('#credential-actions input:checked').length,document.querySelector('#credential-danger').hidden]})()`),[expected,'',false,0,true]);
+// New observations are unconfigured until Save, even with a checked draft.
+await evaluate(`document.querySelector('#credential-cancel').click()`);
+const detected={keypad:'C0:00:00:00:00:01',generation:1,method:'Fingerprint',reference:12,last_event:2,last_seen_ms:9999};
+await evaluate(`api('/test/control',{observations:[${JSON.stringify(detected)}]}).then(refreshAccess)`);
+const credentialPosts=async()=>(await posts()).filter(p=>p.path==='/api/access'&&p.data.op==='credential');
+const initialCredentialWrites=(await credentialPosts()).length;
+const detectedRow=`document.querySelector('[data-credential="C0:00:00:00:00:01|1|Fingerprint|12"]')`;
+assert.match(await evaluate(`${detectedRow}.textContent`),/Unconfigured/);
+await evaluate(`${detectedRow}.querySelector('button').click()`);
+assert.deepEqual(await evaluate(`(()=>{
+ const f=document.querySelector('#credential-form').elements;
+ return [f.name.value,f.enabled.checked,f.enabled.closest('label').textContent.trim(),
+  f.name.nextElementSibling.contains(f.enabled),document.querySelectorAll('#credential-actions input:checked').length];
+})()`),['Fingerprint 12',true,'Enabled',true,0]);
+await evaluate(`document.querySelector('#credential-actions input').click();refreshAccess()`);
+assert.equal((await credentialPosts()).length,initialCredentialWrites);
+assert.match(await evaluate(`${detectedRow}.textContent`),/Unconfigured/);
+await evaluate(`document.querySelector('#credential-cancel').click()`);
+assert.equal((await credentialPosts()).length,initialCredentialWrites);
+await evaluate(`${detectedRow}.querySelector('button').click();document.querySelector('#credential-actions input').click();document.querySelector('#credential-form').requestSubmit()`);
+await until(`document.querySelector('#credential-save').textContent==='Saved on the controller.'`);
+let writes=await credentialPosts();
+assert.equal(writes.length,initialCredentialWrites+1);
+assert.deepEqual([writes.at(-1).data.enabled,writes.at(-1).data.actions],[true,[1]]);
+assert.match(await evaluate(`${detectedRow}.textContent`),/Configured/);
+await evaluate(`${detectedRow}.querySelector('button').click()`);
+assert.equal(await evaluate(`document.querySelector('#credential-form').elements.enabled.checked`),true);
+await evaluate(`document.querySelector('#credential-form').elements.enabled.click();document.querySelector('#credential-form').requestSubmit()`);
+await until(`document.querySelector('#credential-save').textContent==='Saved on the controller.'`);
+assert.equal((await credentialPosts()).at(-1).data.enabled,false);
+assert.match(await evaluate(`${detectedRow}.textContent`),/Disabled/);
+await evaluate(`${detectedRow}.querySelector('button').click()`);
+assert.equal(await evaluate(`document.querySelector('#credential-form').elements.enabled.checked`),false);
+for(const [method,reference,expected,observed] of [['PIN',11,'PIN 11',true],['NFC',1,'NFC 1',true],['Lock',0,'Lock button',false]]){
+ assert.deepEqual(await evaluate(`(()=>{openCredential({keypad:'C0:00:00:00:00:01',generation:1,method:${JSON.stringify(method)},reference:${reference},name:'',enabled:false,actions:[],observationOnly:${observed}});const f=document.querySelector('#credential-form').elements;return [f.name.value,f.name.placeholder,f.enabled.checked,document.querySelectorAll('#credential-actions input:checked').length]})()`),[expected,'',observed,0]);
 }
-assert.deepEqual(await evaluate(`(()=>{credentialDirty=false;const saved=accessSnapshot.credentials.find(c=>c.name);openCredential(saved);return [document.querySelector('#credential-form').elements.name.value===saved.name,document.querySelector('#credential-danger').hidden]})()`),[true,false]);
 await evaluate(`credentialDirty=false;showTab('history');refreshHistory()`);
 await until(`document.querySelectorAll('#persistent-history tbody tr').length===8`);
 assert.match(await evaluate(`document.querySelector('#persistent-history').textContent`),/queued/i);
@@ -234,7 +265,7 @@ const shots=process.env.SKAC_SCREENSHOTS;if(shots)await fs.mkdir(shots,{recursiv
 for(const width of [320,390,1280]){await call('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width<600});for(const tab of ['ble','outputs','actions','history','system']){await evaluate(`showTab('${tab}');scrollTo(0,0)`);await new Promise(r=>setTimeout(r,120));assert.equal(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),true,tab+' overflows at '+width);if(shots&&width!==320){const image=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width,height:await evaluate(`document.documentElement.scrollHeight`),scale:1}});await fs.writeFile(path.join(shots,`${tab}-${width}.png`),Buffer.from(image.data,'base64'));}}}
 if(shots){await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});for(const [tab,open] of [['outputs','openOutput(accessSnapshot.outputs[0])'],['actions','openAction(accessSnapshot.actions[0])']]){await evaluate(`showTab('${tab}');${open};document.documentElement.dataset.theme='dark'`);await new Promise(r=>setTimeout(r,400));const image=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:390,height:await evaluate(`document.documentElement.scrollHeight`),scale:1}});await fs.writeFile(path.join(shots,`${tab}-editor-dark-390.png`),Buffer.from(image.data,'base64'));await evaluate(`closeOutput();closeAction();applyTheme(theme)`);}}
 await evaluate(`showTab('system/mqtt');refreshVisible()`);await until(`document.querySelector('#mqtt-delivery').textContent.includes('3 queued')`);assert.match(await evaluate(`document.querySelector('#mqtt-delivery').textContent`),/1 submitted \(unconfirmed\).*1 dropped/);
-assert.deepEqual(exceptions,[]);console.log('PASS five-domain navigation, legacy routes, board template without outputs, output create/edit/disable/delete with GPIO choices, action table with row Test/Edit/Delete, live commanded SSE state, history paging, stable credential rows, mobile layouts and reviewed restore/password handling');
+assert.deepEqual(exceptions,[]);console.log('PASS five-domain navigation, legacy routes, board template without outputs, output create/edit/disable/delete with GPIO choices, action table with row Test/Edit/Delete, live commanded SSE state, history paging, stable credential rows, explicit credential authorization on Save, mobile layouts and reviewed restore/password handling');
 await call('Browser.close');ws.close();
 
 } finally {
