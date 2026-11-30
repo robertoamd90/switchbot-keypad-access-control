@@ -16,7 +16,7 @@ Use authorized isolated hardware and test loads. Actual results and unverified l
 
 For USB maintenance, read `GET /api/system` and verify `running_offset` before application-only flashing. **Tests exercised both ota_0 (0x40000) and ota_1 (0x210000); always use the reported running offset, not a hardcoded address.** Do not write full flash arguments, erase NVS, replace saved defaults, back up board contents or change Mac networking during routine updates. These offsets are evidence for the current layout, not generic instructions for other layouts/devices.
 
-Normal images keep `SKAC_DEVICE_HTTP_TEST` and `SKAC_DEVICE_BLE_TEST` OFF. Physical PIN/NFC/Lock behavior, second-device concurrency, isolated relay wiring/timing, offline/power scenarios and long-duration stability still need actual hardware evidence. Device-side PIN/NFC enrollment/removal and optional HA integration remain follow-up roadmap items.
+Normal images keep `SKAC_DEVICE_HTTP_TEST` and `SKAC_DEVICE_BLE_TEST` OFF. Physical PIN/NFC/Lock behavior, second-device concurrency, isolated relay wiring/timing, offline/power scenarios and long-duration stability still need actual hardware evidence. Enroll and remove physical keypad credentials in the SwitchBot app. Optional Home Assistant integration remains a roadmap item.
 
 For the privately prepared browser installer, serve `build/installer` on localhost (for example `python3 -m http.server 8080 --bind 127.0.0.1 --directory build/installer`) and open http://localhost:8080. The server must remain running. Public hosting is not enabled. Use OTA for routine updates of an already configured controller.
 

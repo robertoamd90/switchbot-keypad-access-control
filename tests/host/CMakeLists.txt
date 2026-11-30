@@ -247,18 +247,3 @@ add_test(NAME peripherals COMMAND test_peripherals)
 
 add_test(NAME mqtt_configure COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_mqtt_configure.py)
 add_test(NAME recovery_event COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_recovery_event.py)
-
-# Experimental plaintext codec only; no native maintenance transport/UI is enabled.
-add_library(skac_keypad_maintenance STATIC ../../components/skac_keypad_maintenance/skac_keypad_maintenance.c)
-target_include_directories(skac_keypad_maintenance PUBLIC ../../components/skac_keypad_maintenance/include)
-target_link_libraries(skac_keypad_maintenance PUBLIC skac_config skac_crypto)
-add_executable(test_keypad_maintenance test_keypad_maintenance.c)
-target_link_libraries(test_keypad_maintenance PRIVATE skac_keypad_maintenance)
-foreach(target skac_keypad_maintenance test_keypad_maintenance)
- target_compile_options(${target} PRIVATE -Wall -Wextra -Werror -Wconversion -Wshadow -Wpedantic -UNDEBUG)
- if(SKAC_SANITIZERS)
-  target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-  target_link_options(${target} PRIVATE -fsanitize=address,undefined)
- endif()
-endforeach()
-add_test(NAME keypad_maintenance COMMAND test_keypad_maintenance)

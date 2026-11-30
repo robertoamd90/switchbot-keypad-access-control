@@ -2,7 +2,7 @@
 
 Accepted maintainer correction, superseding conflicting pre-recovery requirements (ADR-019). Actual implementation evidence remains in IMPLEMENTATION_STATUS.md; planned features below are not delivered claims.
 
-SKAC is a practical standalone ESP32 controller for SwitchBot Keypad Touch. Native ESP-IDF, no ESPHome or Home Assistant dependency. The keypad recognizes credentials; SKAC identifies their supported references, authorizes local rules and drives configured relays. MQTT is an optional action channel. Home Assistant is deferred.
+SKAC is a practical standalone ESP32 controller for SwitchBot Keypad Touch. Native ESP-IDF, no ESPHome or Home Assistant dependency. The keypad recognizes credentials. SKAC identifies their supported references, authorizes local rules and drives configured relays. The SwitchBot app manages credentials stored on the keypad (ADR-034). MQTT is an optional action channel. Home Assistant is deferred.
 
 The normal journey is flash → configuration AP → local web page → configure Wi-Fi/device and optional authentication → associate Touch → recognize and name credential references → configure runtime outputs/rules → monitor/update. No certificate installation, custom USB ownership, advanced hardware security provisioning, YAML or custom compilation is required for normal use. Browser installer comes after the first working prototype.
 

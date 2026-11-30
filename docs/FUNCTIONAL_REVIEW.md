@@ -35,7 +35,7 @@ The history task batches new 248-byte v2 versioned/CRC-protected NVS slots (with
 
 Clear/remove and retention changes serialize with persistence. Original-event-time cutoffs reject older queued records after a clear, preventing their later reappearance. Source removal calls the persistent history purge after durable local access revocation, preserving other sources. Keypad removal, configuration save and history persistence are separate stores; interrupted multi-store behavior remains an explicit validation item.
 
-Keep the next increments small: finish the normal-image integration and measure populated C3 configuration/restore/setup peaks; validate actual offline keypad → GPIO/MQTT behavior; then exercise second-device and interrupted-write cases. Optional physical credential maintenance still follows its independent protocol/license review. Consolidated outstanding acceptance remains [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md).
+Keep the next increments small: finish the normal-image integration and measure populated C3 configuration/restore/setup peaks; validate actual offline keypad → GPIO/MQTT behavior; then exercise second-device and interrupted-write cases. Consolidated outstanding acceptance remains [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md).
 
 ## Final integration review corrections
 

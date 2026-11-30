@@ -18,7 +18,7 @@ Actual evidence and limitations are in [IMPLEMENTATION_STATUS.md](docs/IMPLEMENT
 
 First setup: connect to the device's configuration AP (`SKAC-<MAC suffix>`, shared lab default password `12345678`) and open `http://192.168.4.1`. Existing saved Wi-Fi is retained during compatible application/OTA updates. Local HTTP requires a trusted network and has no transport confidentiality. PIN values, biometrics, account passwords/tokens and pairing keys are not ordinary exports or diagnostic logs. Manufacturer-native verification has documented limitations; no full replay-protection or signed-publisher guarantee is claimed.
 
-Use [the prototype quickstart](docs/BETA_QUICKSTART.md). For the private local installer, build both targets and run `python3 scripts/package-installer.py`; generated binaries stay outside Git. No public installer, Pages deployment or release has been published. Physical credential creation/removal, further hardware validation and optional HA integration remain in the [roadmap](docs/ROADMAP.md), with unresolved acceptance recorded explicitly.
+Use [the prototype quickstart](docs/BETA_QUICKSTART.md). For the private local installer, build both targets and run `python3 scripts/package-installer.py`; generated binaries stay outside Git. No public installer, Pages deployment or release has been published. Use the SwitchBot app to manage credentials stored on the keypad. SKAC manages local mappings and actions. Further hardware validation and optional HA integration remain in the [roadmap](docs/ROADMAP.md).
 
 ## Network and clock
 

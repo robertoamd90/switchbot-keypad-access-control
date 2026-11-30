@@ -353,3 +353,13 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 - **UI:** Main navigation is Keypads, Outputs, Actions, History, System. System contains Hardware, Wi-Fi and Access Point, MQTT, Authentication, Backup and Restore, Firmware and OTA, and Diagnostics sections; old `#wifi`, `#mqtt` and `#hardware` links redirect there. Outputs shows name, GPIO, polarity, logical ON/OFF and commanded HIGH/LOW via SSE. Actions shows each saved action with in-row Test (inline two-step confirmation), Edit and Delete; manual runs keep history origin `manual_test`.
 - **Migration:** Binary SKAP v2 storage already keeps outputs apart from board metadata, so no NVS migration or erase is required. Exports use access schema 4 with top-level `outputs`; schema 1–3 restores keep existing outputs, actions, durations and mappings.
 - **Evidence and limits:** Host tests and a synthetic browser fixture only; see IMPLEMENTATION_STATUS.md. No physical validation is claimed.
+
+## ADR-034 — Physical credential management stays in the SwitchBot app
+
+- **Context:** The optional maintenance investigation evaluated whether a paired controller could read NFC occupancy with its existing shared key.
+- **Alternatives:** Add a native maintenance workflow or keep credential enrollment, inspection and removal in the SwitchBot app.
+- **Decision:** NO-GO for physical credential management in the current SKAC scope. The SwitchBot app remains responsible for credentials stored on the keypad.
+- **Rationale:** The hardware experiment produced no verified occupancy response. Local access and automation already operate on credential references.
+- **Evidence:** The bench stopped before the first occupancy request. Read feasibility and the need for a separate key remain inconclusive. See [the hardware findings](KEYPAD_MAINTENANCE.md).
+- **Consequences:** Remove the unused codec and its synthetic tests from the active branch. SKAC retains pairing, local mappings and existing GCM verification. Preserve the experimental branch as research history.
+- **Status:** Accepted maintainer decision.
