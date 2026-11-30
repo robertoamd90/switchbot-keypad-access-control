@@ -388,6 +388,48 @@ bool mqtt_init(void)
     return true;
 }
 
+static bool saved_enabled(void)
+{
+    nvs_handle_t settings;
+    uint8_t enabled = 1;
+    if (nvs_open("mqtt", NVS_READONLY, &settings) == ESP_OK) {
+        nvs_get_u8(settings, "enabled", &enabled);
+        nvs_close(settings);
+    }
+    return enabled != 0;
+}
+
+// Decides under s_op_mutex so a concurrent disable or broker change cannot be
+// overwritten by a stale status or settings snapshot.
+static void network_changed_locked(bool available)
+{
+    s_network_available = available;
+    if (s_status == MQTT_STATUS_DISABLED)
+        return;
+
+    char host[128] = {}, user[64] = {}, pass[64] = {};
+    uint32_t port = 0;
+    bool use_tls = false;
+    if (!available) {
+        set_status(load_saved_config(host, sizeof(host), &port, user, sizeof(user), pass,
+                                     sizeof(pass), &use_tls)
+                       ? MQTT_STATUS_WAITING_NET
+                       : MQTT_STATUS_NOT_CONFIG);
+    } else if (s_client) {
+        if (s_status != MQTT_STATUS_UP)
+            set_status(MQTT_STATUS_CONNECTING);
+    } else if (!saved_enabled()) {
+        set_status(MQTT_STATUS_DISABLED);
+    } else if (!load_saved_config(host, sizeof(host), &port, user, sizeof(user), pass,
+                                  sizeof(pass), &use_tls)) {
+        set_status(MQTT_STATUS_NOT_CONFIG);
+    } else {
+        ESP_LOGI(TAG, "connecting to %s:%" PRIu32 "%s", host, port, use_tls ? " (TLS)" : "");
+        mqtt_connect_broker_locked(host, port, user, pass, use_tls);
+    }
+    mbedtls_platform_zeroize(pass, sizeof(pass));
+}
+
 void mqtt_set_network_available(bool available)
 {
     if (!ensure_runtime_state()) {
@@ -395,39 +437,20 @@ void mqtt_set_network_available(bool available)
         ESP_LOGE(TAG, "runtime init failed");
         return;
     }
-    s_network_available = available;
+    xSemaphoreTake(s_op_mutex, portMAX_DELAY);
+    network_changed_locked(available);
+    xSemaphoreGive(s_op_mutex);
+}
 
-    if (!available) {
-        if (s_status != MQTT_STATUS_DISABLED) {
-            char host[128] = {}, user[64] = {}, pass[64] = {};
-            uint32_t port = 0;
-            bool use_tls = false;
-            set_status(load_saved_config(host, sizeof(host), &port, user, sizeof(user), pass,
-                                         sizeof(pass), &use_tls)
-                           ? MQTT_STATUS_WAITING_NET
-                           : MQTT_STATUS_NOT_CONFIG);
-        }
+void mqtt_retry_failed_start(void)
+{
+    if (!ensure_runtime_state())
         return;
-    }
-
-    if (s_status == MQTT_STATUS_DISABLED || s_status == MQTT_STATUS_UP)
-        return;
-    if (s_client) {
-        set_status(MQTT_STATUS_CONNECTING);
-        return;
-    }
-
-    char host[128] = {}, user[64] = {}, pass[64] = {};
-    uint32_t port = 0;
-    bool use_tls = false;
-    if (!load_saved_config(host, sizeof(host), &port, user, sizeof(user), pass, sizeof(pass),
-                           &use_tls)) {
-        set_status(MQTT_STATUS_NOT_CONFIG);
-        return;
-    }
-
-    ESP_LOGI(TAG, "connecting to %s:%" PRIu32 "%s", host, port, use_tls ? " (TLS)" : "");
-    mqtt_connect_broker(host, port, user, pass, use_tls);
+    xSemaphoreTake(s_op_mutex, portMAX_DELAY);
+    // An existing client reconnects by itself; only a failed init/start has no retry.
+    if (s_network_available && !s_client && s_status == MQTT_STATUS_ERROR)
+        network_changed_locked(true);
+    xSemaphoreGive(s_op_mutex);
 }
 
 esp_err_t mqtt_configure_api(const char *host, uint32_t port, const char *username,

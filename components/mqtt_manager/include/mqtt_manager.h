@@ -43,6 +43,10 @@ bool mqtt_init(void);
 // When the network comes up, MQTT may start or resume a background connection attempt.
 void mqtt_set_network_available(bool available);
 
+// Retries a configured, enabled client whose initialization or start failed
+// while the network stayed available. Callers bound the retry rate.
+void mqtt_retry_failed_start(void);
+
 // Disconnects from the broker (credentials remain in NVS).
 esp_err_t mqtt_disconnect(void);
 

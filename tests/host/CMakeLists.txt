@@ -246,6 +246,7 @@ endforeach()
 add_test(NAME peripherals COMMAND test_peripherals)
 
 add_test(NAME mqtt_configure COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_mqtt_configure.py)
+add_test(NAME mqtt_reconnect COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_mqtt_reconnect.py)
 add_test(NAME access_startup_faults COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_access_startup_faults.py)
 add_test(NAME touch_ble_startup COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_touch_ble_startup.py)
 add_test(NAME touch_login_staging COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_touch_login_staging.py)

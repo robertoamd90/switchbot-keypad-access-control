@@ -31,6 +31,8 @@
 #define OBSERVED_MAX 32u
 #define EVENT_QUEUE_MAX 32
 #define MQTT_QUEUE_MAX 16
+// Rate bound for retrying a failed MQTT client init/start on an unchanged network.
+#define MQTT_START_RETRY_MS 10000u
 #define ACCESS_PERSIST_CHUNK_SIZE 2048u
 #define ACCESS_PERSIST_MAX_CHUNKS ((ACCESS_PERSIST_MAX + ACCESS_PERSIST_CHUNK_SIZE - 1u) / ACCESS_PERSIST_CHUNK_SIZE)
 typedef struct {
@@ -883,18 +885,28 @@ static void worker(void *arg)
             ESP_LOGW("access","Recovery AP request unavailable; release the button and retry");
     }
 }
+static void mqtt_track_network(bool *network, uint64_t *retry_ms)
+{
+    char ip[16];
+    const bool available = wifi_get_sta_ip(ip, sizeof(ip));
+    const uint64_t current = now_ms();
+    if (*network != available) {
+        *network = available;
+        mqtt_set_network_available(available);
+        *retry_ms = current + MQTT_START_RETRY_MS;
+    } else if (available && current >= *retry_ms) {
+        mqtt_retry_failed_start();
+        *retry_ms = current + MQTT_START_RETRY_MS;
+    }
+}
 static void mqtt_worker(void *arg)
 {
     QueueHandle_t queue = arg;
     bool network = false;
+    uint64_t retry_ms = 0;
     publication_t publication;
     for (;;) {
-        char ip[16];
-        const bool available = wifi_get_sta_ip(ip, sizeof(ip));
-        if (network != available) {
-            network = available;
-            mqtt_set_network_available(network);
-        }
+        mqtt_track_network(&network, &retry_ms);
         if (xQueueReceive(queue, &publication, pdMS_TO_TICKS(250)) == pdTRUE) {
             const uint64_t current = now_ms();
             // MQTT is an optional online output. Never retain a local backlog for reconnect.
