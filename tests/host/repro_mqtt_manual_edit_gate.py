@@ -299,7 +299,8 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="skac-mqtt-manual-") as tmp:
         program = Path(tmp) / "repro.c"
         binary = program.with_suffix("")
-        program.write_text("\n".join(['#include "access_settings.h"', publication[0], SHIM,
+        program.write_text("\n".join(["#define _POSIX_C_SOURCE 200809L",
+                                       '#include "access_settings.h"', publication[0], SHIM,
                                        *publish_functions, *functions, HARNESS]))
         libraries = ["skac_executor", "skac_access", "skac_hardware", "skac_config", "skac_json"]
         subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread",
