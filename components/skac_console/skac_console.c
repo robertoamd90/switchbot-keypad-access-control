@@ -3,7 +3,8 @@
 // at bf5822b2f4822e2722da7d9a2818482e5dfdd87b, GPL version 3.
 // SKAC modifications: fixed audited messages instead of global vprintf capture;
 // uint64 cursors, timestamp/code metadata, bounded read batches, future-cursor
-// recovery, saturation handling and a host mutex adapter. See notices inventory.
+// recovery, saturation handling, compact ring entries and a host mutex adapter.
+// See notices inventory.
 #include "skac_console.h"
 #include <string.h>
 #if defined(ESP_PLATFORM)
@@ -19,7 +20,13 @@ static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 #define UNLOCK() ((void)pthread_mutex_unlock(&s_lock))
 #endif
 
-static skac_console_line_t s_lines[SKAC_CONSOLE_MAX_LINES];
+typedef struct {
+    uint64_t seq;
+    uint64_t monotonic_ms;
+    skac_diagnostic_code_t code;
+} console_entry_t;
+
+static console_entry_t s_lines[SKAC_CONSOLE_MAX_LINES];
 static size_t s_head = 0;
 static size_t s_count = 0;
 static uint64_t s_next_seq = 1;
@@ -47,17 +54,10 @@ static const char *const messages[SKAC_DIAG_COUNT] = {
 bool skac_console_emit(skac_diagnostic_code_t code, uint64_t now)
 {
     if ((unsigned)code == 0 || (unsigned)code >= SKAC_DIAG_COUNT) return false;
-    const char *line = messages[code];
-    const size_t length = strlen(line);
-    if (length >= SKAC_CONSOLE_LINE_SIZE) return false;
+    if (strlen(messages[code]) >= SKAC_CONSOLE_LINE_SIZE) return false;
     LOCK();
     if (s_next_seq == UINT64_MAX) { UNLOCK(); return false; }
-    skac_console_line_t *slot = &s_lines[s_head];
-    slot->seq = s_next_seq++;
-    slot->monotonic_ms = now;
-    slot->code = code;
-    memset(slot->text, 0, sizeof(slot->text));
-    memcpy(slot->text, line, length);
+    s_lines[s_head] = (console_entry_t){.seq = s_next_seq++, .monotonic_ms = now, .code = code};
     s_head = (s_head + 1) % SKAC_CONSOLE_MAX_LINES;
     if (s_count < SKAC_CONSOLE_MAX_LINES) s_count++;
     UNLOCK();
@@ -77,11 +77,18 @@ size_t skac_console_get_since(uint64_t *cursor, skac_console_line_t *out,
     while (seq < s_next_seq && produced < max_count) {
         const size_t offset = (size_t)(seq - oldest_seq);
         const size_t index = (s_head + SKAC_CONSOLE_MAX_LINES - s_count + offset) % SKAC_CONSOLE_MAX_LINES;
-        out[produced++] = s_lines[index];
+        const console_entry_t *entry = &s_lines[index];
+        out[produced].seq = entry->seq;
+        out[produced].monotonic_ms = entry->monotonic_ms;
+        out[produced].code = entry->code;
+        ++produced;
         ++seq;
     }
     *cursor = seq;
     if (dropped) *dropped = lost;
     UNLOCK();
+    // The caller owns this batch. The ring may wrap while we copy the fixed text.
+    for (size_t i = 0; i < produced; ++i)
+        strncpy(out[i].text, messages[out[i].code], sizeof(out[i].text));
     return produced;
 }
