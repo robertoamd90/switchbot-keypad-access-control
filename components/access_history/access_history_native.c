@@ -225,6 +225,15 @@ esp_err_t access_history_configure(unsigned retention)
     }
     xSemaphoreGive(history.mutex);free(next);xSemaphoreGive(history.io);return result;
 }
+// Borrow a literal key and transfer ownership of the value to the object.
+static cJSON *history_json_add(cJSON *object, const char *key, cJSON *item)
+{
+    if (cJSON_AddItemToObjectCS(object, key, item))
+        return item;
+    cJSON_Delete(item);
+    return NULL;
+}
+
 cJSON *access_history_export_for(uint64_t keypad_filter,unsigned offset)
 {
     if(!history.ready)return NULL;
@@ -243,14 +252,21 @@ cJSON *access_history_export_for(uint64_t keypad_filter,unsigned offset)
     const bool storage_error=history.storage_error,dirty=history.dirty;
     xSemaphoreGive(history.mutex);
     cJSON *root=cJSON_CreateObject();if(!root){free(records);return NULL;}
-    cJSON *events=cJSON_AddArrayToObject(root,"events"),*available=cJSON_AddArrayToObject(root,"available_retention");
+    cJSON *events = history_json_add(root, "events", cJSON_CreateArray());
+    cJSON *available = history_json_add(root, "available_retention", cJSON_CreateArray());
     if(!events || !available)goto failed;
-    if(!cJSON_AddNumberToObject(root,"retention",retention) || !cJSON_AddNumberToObject(root,"count",count) ||
-       !cJSON_AddNumberToObject(root,"total",matched) || !cJSON_AddNumberToObject(root,"offset",offset) ||
-       !cJSON_AddNumberToObject(root,"next_offset",offset<matched && exported<matched-offset?offset+exported:0) ||
-       !cJSON_AddNumberToObject(root,"export_limit",HISTORY_EXPORT) || !cJSON_AddNumberToObject(root,"dropped",__atomic_load_n(&history.dropped,__ATOMIC_RELAXED)) ||
-       !cJSON_AddBoolToObject(root,"storage_error",storage_error) || !cJSON_AddBoolToObject(root,"pending_save",dirty) ||
-       !cJSON_AddNumberToObject(root,"flush_interval_ms",10000))goto failed;
+    const unsigned next_offset = offset < matched && exported < matched - offset ? offset + exported : 0;
+    if (!history_json_add(root, "retention", cJSON_CreateNumber(retention)) ||
+        !history_json_add(root, "count", cJSON_CreateNumber(count)) ||
+        !history_json_add(root, "total", cJSON_CreateNumber(matched)) ||
+        !history_json_add(root, "offset", cJSON_CreateNumber(offset)) ||
+        !history_json_add(root, "next_offset", cJSON_CreateNumber(next_offset)) ||
+        !history_json_add(root, "export_limit", cJSON_CreateNumber(HISTORY_EXPORT)) ||
+        !history_json_add(root, "dropped", cJSON_CreateNumber(__atomic_load_n(&history.dropped, __ATOMIC_RELAXED))) ||
+        !history_json_add(root, "storage_error", cJSON_CreateBool(storage_error)) ||
+        !history_json_add(root, "pending_save", cJSON_CreateBool(dirty)) ||
+        !history_json_add(root, "flush_interval_ms", cJSON_CreateNumber(10000)))
+        goto failed;
     xSemaphoreTake(history.io,portMAX_DELAY);
     for(unsigned n=32;n<=128;n*=2)if(memory_budget(n) && storage_budget(n))
         if(!cJSON_AddItemToArray(available,cJSON_CreateNumber(n))){xSemaphoreGive(history.io);goto failed;}
@@ -260,17 +276,27 @@ cJSON *access_history_export_for(uint64_t keypad_filter,unsigned offset)
         snprintf(boot,sizeof(boot),"%016" PRIx64,v->boot_id);snprintf(id,sizeof(id),"%" PRIu64,v->history_id);
         snprintf(keypad,sizeof(keypad),"%02X:%02X:%02X:%02X:%02X:%02X",(unsigned)(v->keypad>>40)&255u,(unsigned)(v->keypad>>32)&255u,(unsigned)(v->keypad>>24)&255u,(unsigned)(v->keypad>>16)&255u,(unsigned)(v->keypad>>8)&255u,(unsigned)v->keypad&255u);
         cJSON *o=cJSON_CreateObject();if(!o || !cJSON_AddItemToArray(events,o)){cJSON_Delete(o);goto failed;}
-        if(!cJSON_AddStringToObject(o,"id",id) || !cJSON_AddStringToObject(o,"boot_id",boot) ||
-           !(v->manual_test?cJSON_AddNullToObject(o,"keypad"):cJSON_AddStringToObject(o,"keypad",keypad)) ||
-           !cJSON_AddStringToObject(o,"source",v->manual_test?"manual_test":"credential") || !cJSON_AddNumberToObject(o,"generation",v->generation) ||
-           !cJSON_AddNumberToObject(o,"sequence",(double)v->sequence) || !cJSON_AddNumberToObject(o,"uptime_ms",(double)v->uptime_ms) ||
-           !cJSON_AddBoolToObject(o,"time_valid",v->time_valid) || !cJSON_AddNumberToObject(o,"wall_time_ms",(double)v->wall_time_ms) ||
-           !cJSON_AddNumberToObject(o,"method",v->method) || !cJSON_AddNumberToObject(o,"reference",v->reference) ||
-           !cJSON_AddNumberToObject(o,"decision",v->decision) || !cJSON_AddNumberToObject(o,"action_count",v->action_count) ||
-           !cJSON_AddBoolToObject(o,"action_failed",v->failed) || !cJSON_AddStringToObject(o,"name",v->label) ||
-           !cJSON_AddStringToObject(o,"actions",v->actions))goto failed;
-        cJSON *ids=cJSON_AddArrayToObject(o,"action_ids"),*outcomes=cJSON_AddArrayToObject(o,"action_outcomes");
-        if(!ids || !outcomes || !cJSON_AddBoolToObject(o,"action_ids_known",v->action_ids_known))goto failed;
+        if (!history_json_add(o, "id", cJSON_CreateString(id)) ||
+            !history_json_add(o, "boot_id", cJSON_CreateString(boot)) ||
+            !history_json_add(o, "keypad", v->manual_test ? cJSON_CreateNull() : cJSON_CreateString(keypad)) ||
+            !history_json_add(o, "source", cJSON_CreateString(v->manual_test ? "manual_test" : "credential")) ||
+            !history_json_add(o, "generation", cJSON_CreateNumber(v->generation)) ||
+            !history_json_add(o, "sequence", cJSON_CreateNumber((double)v->sequence)) ||
+            !history_json_add(o, "uptime_ms", cJSON_CreateNumber((double)v->uptime_ms)) ||
+            !history_json_add(o, "time_valid", cJSON_CreateBool(v->time_valid)) ||
+            !history_json_add(o, "wall_time_ms", cJSON_CreateNumber((double)v->wall_time_ms)) ||
+            !history_json_add(o, "method", cJSON_CreateNumber(v->method)) ||
+            !history_json_add(o, "reference", cJSON_CreateNumber(v->reference)) ||
+            !history_json_add(o, "decision", cJSON_CreateNumber(v->decision)) ||
+            !history_json_add(o, "action_count", cJSON_CreateNumber(v->action_count)) ||
+            !history_json_add(o, "action_failed", cJSON_CreateBool(v->failed)) ||
+            !history_json_add(o, "name", cJSON_CreateString(v->label)) ||
+            !history_json_add(o, "actions", cJSON_CreateString(v->actions)))
+            goto failed;
+        cJSON *ids = history_json_add(o, "action_ids", cJSON_CreateArray());
+        cJSON *outcomes = history_json_add(o, "action_outcomes", cJSON_CreateArray());
+        if (!ids || !outcomes || !history_json_add(o, "action_ids_known", cJSON_CreateBool(v->action_ids_known)))
+            goto failed;
         if(v->action_ids_known)for(size_t a=0;a<4 && a<v->action_count;a++)
             if(!cJSON_AddItemToArray(ids,cJSON_CreateNumber(v->action_ids[a])) ||
                !cJSON_AddItemToArray(outcomes,cJSON_CreateNumber(v->action_outcomes[a])))goto failed;

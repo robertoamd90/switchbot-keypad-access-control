@@ -7,7 +7,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "components/access_manager/access_manager.c"
-NATIVE_HISTORY = ROOT / "components/access_history/access_history_native.c"
 BUILD = ROOT / "build/host"
 
 
@@ -197,9 +196,6 @@ def main() -> None:
     formatter = extract_function(source, "static void history_action_append(char *out, size_t capacity, size_t *used,")
     if "cJSON_GetArraySize(request)!=3" not in handler or ".manual_test=true" not in handler:
         raise AssertionError("production handler lost strict saved-action request or manual origin checks")
-    native_history = NATIVE_HISTORY.read_text()
-    if '"source",v->manual_test?"manual_test":"credential"' not in native_history or 'cJSON_AddNullToObject(o,"keypad")' not in native_history:
-        raise AssertionError("native history export must label manual origin and omit a fabricated keypad identity")
     cache = (BUILD / "CMakeCache.txt").read_text()
     match = re.search(r"^SKAC_JSON_SOURCE:[^=]*=(.+)$", cache, re.MULTILINE)
     if not match:

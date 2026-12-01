@@ -225,6 +225,7 @@ add_test(NAME wifi_ntp_lifecycle COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_S
 add_test(NAME gpio_lifecycle COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_gpio_lifecycle.py)
 add_test(NAME manual_action COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_manual_action.py)
 add_test(NAME history_summary COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_history_summary.py)
+add_test(NAME history_json_keys COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_history_json_keys.py "${SKAC_JSON_SOURCE}")
 
 add_library(skac_access_c3 STATIC ../../components/skac_access/skac_access.c ../../components/skac_config/skac_config.c)
 target_include_directories(skac_access_c3 PUBLIC ../../components/skac_access/include ../../components/skac_config/include PRIVATE ../../components/skac_access/private_include)

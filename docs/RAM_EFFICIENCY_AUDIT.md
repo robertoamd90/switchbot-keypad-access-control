@@ -28,15 +28,15 @@ The entry sizes are the DWARF sizes of `publication_t` from `ad6f80c` and `82830
 
 ## 3. Reduce the cost of reading access history
 
-**Expected saving of 1,646 B per full example page with literal JSON keys, or about 8 KB of row trees with a row-at-a-time response. Complexity and risk low for keys, medium for streaming.** The keypad detail and history pages request history during visible refreshes (`components/web_manager/index.html:1069–1092`). The handler copies up to eight records into a 1,856 B heap block, builds every event's JSON and then prints the entire document (`components/access_history/access_history_native.c:228–282`, `components/web_manager/web_manager.c:106,576`). The record block is freed **before** printing.
+**Implemented literal keys. The eight-event fixture saves 1,646 B and 164 allocations per response.** The keypad detail and history pages request history during visible refreshes. The native handler snapshots up to eight records under its lock, then creates the page after unlocking. cJSON references literal field names and owns the string values, including the labels and action summaries from the snapshot. The handler frees the record page before printing the response. See `components/access_history/access_history_native.c` and `components/web_manager/web_manager.c`.
 
-| Synthetic history page | Target JSON tree | Wire bytes | Tree plus minimum print buffer |
-| --- | ---: | ---: | ---: |
-| Empty | 774 B | 207 | 982 B |
-| One credential event | 1,914 B | 559 | 2,474 B |
-| Eight credential events | 9,894 B | 3,030 | 12,925 B |
+| Original synthetic page | Target JSON tree before → after | Host peak before → after | Host allocations before → after | Wire bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Empty | 774 → 640 B | 3,014 → 2,880 B | 31 → 19 | 207 |
+| One credential event | 1,914 → 1,591 B | 4,682 → 4,359 B | 80 → 49 | 559 |
+| Eight credential events | 9,894 → 8,248 B | 21,735 → 20,089 B | 411 → 247 | 3,030 |
 
-For a small first patch, attach literal field names by constant reference using the existing cJSON API. On the eight-event page, 1,646 B across 164 individual key allocations are copies of literals. Keep ownership of event text and all error-path cleanup. If physical measurements still show pressure here, retain the bounded immutable record page and serialize one escaped row at a time after unlocking. Eight rows account for 9,120 B of tree storage, one for 1,140 B. This removes up to 7,980 B of simultaneous **row trees** in this fixture, before accounting for new chunk scratch. These alternatives overlap. Preserve page consistency under append/clear, filters, response fields and correct handling of a disconnected client.
+The host comparison compiled both versions of the production builder against the same pinned cJSON. Allocation hooks counted the snapshot, JSON tree and print buffer through `cJSON_PrintUnformatted`, excluding allocator overhead. Printed responses matched byte-for-byte in all three fixtures. The peak values are host measurements. The target tree column uses the 40 B node size from the two ELFs.
 
 ## 4. Export keypad backup metadata directly
 

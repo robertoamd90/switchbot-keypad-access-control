@@ -9,7 +9,7 @@ root = Path(__file__).resolve().parents[2]
 history = root / "components/access_history"
 native = (history / "access_history_native.c").read_text()
 native = (native[native.index("#define HISTORY_QUEUE"):native.index("static void worker(")] +
-          native[native.index("bool access_history_record("):native.index("cJSON *access_history_export_for(")])
+          native[native.index("bool access_history_record("):native.index("static cJSON *history_json_add(")])
 
 mocks = r'''
 #include "access_history.h"
