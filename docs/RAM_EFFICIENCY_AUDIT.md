@@ -71,3 +71,30 @@ The history fixture uses retention 32, all three choices available, one known ac
 | Configuration JSON request body, `web_manager.c:586–594` | Above the 512 B stack buffer, requests may allocate up to 40,960 / 8,192 B contiguous while cJSON parses | Existing chip-specific limits and compact backup alternative. Keep the bounds. Legacy embedded device restore also deep-copies its access subtree at `device_backup.c:228`. A borrowed reference with verified ownership could avoid that copy. |
 
 Compare the same build layout and workload on each chip using the linker map, idle free 8-bit heap and largest block. For history and SSE, record the minima *during* a populated page read with a live output viewer, and confirm recovery after the response. Do not sum unrelated request peaks. The previously observed 660 B Relay low-water mark motivates measuring headroom. Its cause was undetermined. No task-stack reduction, SDK radio tuning, capacity cut or protocol change follows from this audit.
+
+## Device measurements on 2026-12-01
+
+The Relay AC X2 accepted the OTA and booted the firmware source at `19fe1b6` into slot `0x210000`, state VALID. Its full running ELF SHA-256 matched the uploaded image descriptor and local ELF (`fb5fc42cd86a24ad24676b563ed3cf95fa7fc5eb93410d7b2a9d76e23bea3472`). The SuperMini remained on `79e2ef7` in slot `0x40000`, state VALID, with running digest `e172181d62ad2d33500e06a0eb1c356bdd82ed1c2950eb42504b11f887c9a9d1`. Its measurements are a prior-firmware reference. The `19fe1b6` SuperMini hardware result is pending.
+
+The Relay returned to its LAN address with saved Wi-Fi and reported one associated keypad, revision 94, five actions, one rule, two outputs and zero credential mappings, matching its pre-OTA access summary. Touch reported ready and paired. The SuperMini reported saved Wi-Fi, one paired keypad, revision 287, six actions, one output, and zero rules or credential mappings. Both reported healthy access storage and inactive commanded output states. These checks cover visible persisted settings and the presence of the pairing. Pairing keys and the complete settings were outside the readback.
+
+### Heap and web workload
+
+Each phase used 10 sampling rounds at one-second intervals. Idle used only `GET /api/access/status`. Concurrent reads used two HTTP connections with `GET /api/access/status` and `GET /api/access` in each round. The browser phase opened System → Diagnostics in one isolated Chrome tab and allowed normal page requests and one SSE viewer while sampling access status on a separate connection. The browser blocked write methods and the Wi-Fi scan route. No such requests were attempted. The boot minimum is the 8-bit heap low-water mark since restart, sampled at the end of each phase. Free heap and largest block are ranges over successful samples in bytes.
+
+| Board and workload | Free heap | Largest free block | Boot minimum at end | HTTP successes |
+| --- | ---: | ---: | ---: | ---: |
+| Relay idle | 59,944–59,948 | 57,344 | 53,324 | 10/10 |
+| Relay concurrent GETs | 53,440–59,224 | 47,104–57,344 | 42,984 | 20/20 |
+| Relay Diagnostics tab | 49,356–53,380 | 47,104 | 36,576 | 10/10 |
+| SuperMini idle, prior firmware | 50,308–50,504 | 23,552 | 4,124 | 10/10 |
+| SuperMini concurrent GETs, prior firmware | 48,348–48,360 | 23,552 | 4,124 | 20/20 |
+| SuperMini Diagnostics tab, prior firmware | 40,384–43,932 | 20,480–23,552 | 4,124 | 9/10 |
+
+The SuperMini closed one status connection during page startup (`RemoteDisconnected`). The next eight samples succeeded. The boot IDs stayed constant through all measured phases. On both boards Chrome showed the console as Live and displayed the exact message “Local access services ready”. A separate direct SSE read on each confirmed the `boot`, `outputs` and ordered `log` events, then a keepalive. Diagnostics used existing messages. The exercise did not generate keypad events or actuate outputs.
+
+### Comparison with earlier board measurements
+
+- The closest documented single-GET comparison is [the Touch stability investigation](TOUCH_STABILITY_INVESTIGATION.md#physical-evidence). Its Relay at `d71c696` had 48,452 B free and a 40,960 B largest block. The current Relay idle median was **11,492 B higher**, with a largest block **16,384 B larger**. That is measured headroom under this workload. The earlier board had 553 seconds of uptime and prior BLE scans. The updated Relay was sampled at 41–96 seconds of uptime without a new scan or login. The boot minima of 832 B and 36,576 B therefore describe different workloads and elapsed times.
+- The [earlier stability baseline](FIRMWARE_STABILITY.md#baseline-before-updates) measured the Relay at 50,332 B free and 31,744 B largest block, and the SuperMini at 51,116 B free and 20,480 B largest block. The current SuperMini prior-firmware idle readings remain near that free-heap range. Its one-tab median of 43,932 B free is also close to the roughly 43.4 KB documented at `124c46c` with [one UI client](IMPLEMENTATION_STATUS.md#previous-checkpoint--v1-31-configuration-memory-follow-up). Its uptime here was about 57 minutes.
+- The ELF-derived **7,680 B static DRAM** and **2,560 B queue storage** reductions are independent of these point measurements. There is no matched before/after hardware run with equal firmware history, live workload and uptime. The short Relay measurement establishes available headroom in the sampled session. Quantifying the causal heap change on hardware or validating the updated SuperMini requires another measurement after its OTA.
