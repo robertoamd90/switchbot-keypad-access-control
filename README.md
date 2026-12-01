@@ -6,19 +6,15 @@ Open-source standalone access control firmware for SwitchBot Keypad, powered by 
 
 ## Status
 
-**Development appliance prototype; no production access-control release.** Native ESP-IDF, standalone operation and a BBB-based embedded interface, with optional local authentication off by default.
+SKAC is a native ESP-IDF development prototype for **SwitchBot Keypad Touch**. It supports guided association, local credential mappings, ON/OFF/TOGGLE/PULSE and optional MQTT actions, persistent access history, live diagnostics, scoped backups and application OTA. Use the SwitchBot app to enroll or remove physical credentials. SKAC manages the controller's local mappings and actions.
 
-The prototype includes guided account-matched Touch association, individual keypad pages with controller-local removal, detected credential references with names and multiple action assignments, board templates separate from installation outputs (Outputs page), ON/OFF/TOGGLE/PULSE and optional MQTT actions, saved-action Manual Test, persistent bounded access history, redacted live diagnostic console, compact access backup/restore/reset and reviewed nonsecret device-settings restore, and manual OTA. Enhanced fingerprint IDs remain separate and can be assigned to the same actions; the warning appears at fingerprint/action configuration. Outputs shows commanded output status, not relay feedback.
+Configuration follows [ADR-033](docs/DECISIONS.md#adr-033--four-configuration-domains). The board template describes GPIO exposure, reservations and optional LED/button roles. **Outputs** describes installation wiring. **Actions** defines behavior and pulse duration. **Keypads** assigns authorization. Outputs reports the commanded level and pulse state. Physical relay feedback requires a separate input.
 
-Configuration has four domains ([ADR-033](docs/DECISIONS.md)): the [schema-4 board template](docs/HARDWARE.md) describes how the board is built (exposure/reservations, optional LED/button); Outputs lists what is connected; Actions defines what outputs do and owns pulse duration; Keypads decides who triggers actions. The generic SuperMini template contains no outputs. Legacy profile migration preserves compatible wiring and moves pulse duration to actions. No template, role or output is automatically enabled on an existing controller.
+The current builds target **ESP32 and ESP32-C3** on the 4 MB `4m-dev-v2` layout. Bench evidence includes Wi-Fi and keypad association, C3 fingerprint events, live diagnostics and compatible OTA on both controllers. See the [implementation status](docs/IMPLEMENTATION_STATUS.md) for what was observed and what still needs acceptance. Additional SoCs are follow-up candidates. [Hardware and limits](docs/HARDWARE.md)
 
-Current build targets are ESP32 and ESP32-C3 with the 4 MB `4m-dev-v2` layout. C3 supports 64 saved credential mappings plus four Lock assignments; ESP32 supports 128 plus four. Both provide 32 shared actions; full-load hardware acceptance remains pending. The private browser installer packages precompiled images by chip, with GPIO/templates configured on the device. No board-pin firmware variants, ESPHome dependency, Home Assistant dependency, mandatory certificates or custom USB ownership are introduced. S3/C6/additional chips require their own build and hardware validation.
+Start with the [quickstart](docs/BETA_QUICKSTART.md). The **local Web Serial installer** packages fresh-install images by chip. Use **application OTA** for an existing compatible controller. Firmware, installer and packaging are under private development. The [beta roadmap](docs/ROADMAP.md) covers the candidate bundle, hardware acceptance and distribution authorization.
 
-Actual evidence and limitations are in [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md). An authorized ESP32-C3 SuperMini has demonstrated saved Wi-Fi reconnection, Touch fingerprint events/battery, native action-settings persistence, SSE and an actual inactive-slot OTA with Wi-Fi/association retained; malformed-layout and truncated images were rejected. Host tests exercise supported cryptography, default denial, local planning/execution, MQTT-failure independence and configuration recovery. Compilation and these tests do not prove physical relay safety, all credential methods, simultaneous multiple keypads or the complete outage/power-loss matrix.
-
-First setup: connect to the device's configuration AP (`SKAC-<MAC suffix>`, shared lab default password `12345678`) and open `http://192.168.4.1`. Existing saved Wi-Fi is retained during compatible application/OTA updates. Local HTTP requires a trusted network and has no transport confidentiality. PIN values, biometrics, account passwords/tokens and pairing keys are not ordinary exports or diagnostic logs. Manufacturer-native verification has documented limitations; no full replay-protection or signed-publisher guarantee is claimed.
-
-Use [the prototype quickstart](docs/BETA_QUICKSTART.md). For the private local installer, build both targets and run `python3 scripts/package-installer.py`; generated binaries stay outside Git. No public installer, Pages deployment or release has been published. Use the SwitchBot app to manage credentials stored on the keypad. SKAC manages local mappings and actions. Further hardware validation and optional HA integration remain in the [roadmap](docs/ROADMAP.md).
+The embedded interface uses local HTTP on a trusted LAN or configuration AP. Local authentication is optional and off by default. Keep the interface off the public internet. The [security boundaries](docs/SECURITY.md) explain credential redaction, manufacturer-native verification limits and OTA integrity checks.
 
 ## Network and clock
 
@@ -37,16 +33,11 @@ SwitchBot HTTPS authentication requires a valid clock for certificate verificati
 
 ## Start here
 
-- [Current V1 recovery plan](docs/V1_RECOVERY_PLAN.md): KISS, actual BBB reuse, AP/web then Touch interoperability. HTTPS/certificate installation/custom USB ownership/eFuse provisioning are not mandatory V1.
-
-- [Development and build instructions](docs/DEVELOPMENT.md), [implementation status](docs/IMPLEMENTATION_STATUS.md) and [final-review register](docs/OPEN_QUESTIONS.md).
-- [Historical Phase 0 delivery report](docs/PHASE0_REPORT.md).
-
-- [Project specification](docs/PROJECT_SPEC.md), [architecture](docs/ARCHITECTURE.md) and [decisions](docs/DECISIONS.md).
-- [Pinned reference analysis](docs/REFERENCE_ANALYSIS.md), [provenance](docs/PROVENANCE.md) and [protocol research](docs/PROTOCOL_RESEARCH.md).
-- [Security and release blockers](docs/SECURITY.md), [hardware](docs/HARDWARE.md) and [open questions](docs/OPEN_QUESTIONS.md).
-- [Roadmap and acceptance criteria](docs/ROADMAP.md), [validation](docs/VALIDATION.md), [provisional contracts](docs/API_CONTRACTS.md) and [workflow](docs/WORKFLOW.md).
-- Agents must read [AGENTS.md](AGENTS.md) and [CODEX_START.md](CODEX_START.md).
+- [Builds and local installer packaging](docs/DEVELOPMENT.md)
+- [Beta roadmap](docs/ROADMAP.md), [implementation evidence](docs/IMPLEMENTATION_STATUS.md) and [open items](docs/OPEN_QUESTIONS.md)
+- [Architecture](docs/ARCHITECTURE.md), [API contracts](docs/API_CONTRACTS.md) and [decisions](docs/DECISIONS.md)
+- [Provenance](docs/PROVENANCE.md), [protocol research](docs/PROTOCOL_RESEARCH.md) and [historical Phase 0 report](docs/PHASE0_REPORT.md)
+- [Project agent instructions](AGENTS.md) and [agent entry point](CODEX_START.md)
 
 ## License and contributions
 

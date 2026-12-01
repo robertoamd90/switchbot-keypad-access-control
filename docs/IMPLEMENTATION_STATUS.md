@@ -1,14 +1,37 @@
 # Implementation status and evidence
 
-## Current stabilization branch
+## Current baseline
 
-The active work targets intermittent failures on the classic ESP32 Relay AC X2, using the C3 SuperMini as a regression reference. See [firmware stability measurements](FIRMWARE_STABILITY.md) for per-board evidence and outstanding physical tests.
+Firmware checkpoint `7827276` on `feat/touch-beta`. ESP-IDF v6.0.3 builds for **ESP32 and ESP32-C3** using the `4m-dev-v2` layout. The [private CI run](https://github.com/robertoamd90/switchbot-keypad-access-control/actions/runs/46735461788) passed host ASan/UBSan and both native builds. The local host suite passed **72/72**. Browser tests against the embedded HTML use synthetic APIs. See the [roadmap](ROADMAP.md) for the next acceptance steps.
+
+| Area | Implemented and automated evidence | Hardware evidence and open scope |
+| --- | --- | --- |
+| Setup and Touch | Optional HTTP auth, recovery AP, asynchronous Wi-Fi scan, configurable NTP and account-matched association. Supported native verification, per-device pairing generations, credential and Lock handling. Tests cover faulted AP startup, scan ownership, setup JSON and authentication. | C3 bench AP/STA/auth, association, fingerprint and battery were observed. Relay login and ordinary setup have also succeeded on the bench. Repeatable populated/long-uptime setup, PIN/NFC/Lock acceptance, restricted-network NTP recovery and two physical keypads remain open. |
+| Access and GPIO | ADR-033 board templates, installation outputs, actions and authorization are separate. Default-deny planner, ordered actions, pulse timing, idle-state preservation and saved Manual Test have host coverage. | Both devices report healthy access state and inactive commanded outputs after OTA. The maintainer has reported functional Relay tests. Isolated electrical boot/reset behavior, full native mapping/action timing and outage acceptance remain open. |
+| MQTT | Optional worker, online-only QoS 0, non-retained submission with original age and revision checks. The fixed Manual Test drops its own edit lease before enqueue. Deterministic CTest covers early/late worker scheduling, revocation, action deletion/reordering, expiration and disconnect, and fails on `228a8e2`. | On the earlier `19fe1b6` build, the maintainer observed a keypad-triggered broker action. Console and counters exposed manual drops. The Relay reconnected to MQTT after the corrected OTA. Physical repeat testing of Manual Test remains open. [Investigation](MQTT_RUNTIME_INVESTIGATION.md) |
+| State and diagnostics | Compact banked access persistence and backup/restore, reviewed device settings, persistent paged history, SSE and source-scoped local removal. Fault injection covers failed history clear/retention writes, rollback and transaction cleanup. | Bench settings persistence, SSE and compatible OTA are exercised. Maximum populated profile under mixed load, power-interrupted history/settings operations, replacement restore and deliberate remove/reassociate acceptance remain open. |
+| Firmware delivery | Application-only OTA, chip/layout checks, healthy-local-boot confirmation and local Web Serial package for both targets. | Both boards accepted the current OTA. Earlier C3 evidence includes pending-image rollback and rejection of invalid input. The private installer was rendered locally with matching manifest/asset downloads. First browser USB flash on spare boards and distribution review remain open. |
+
+Latest OTA bench verification of `7827276` used application images only. Each restarted into `ota_0` at `0x40000` in state VALID and returned to the LAN. Paired device references and generations, access revisions and configuration counts matched the pre-update observations.
+
+| Bench device | Target / running ELF SHA-256 prefix | OTA image size | Access revision |
+| --- | --- | ---: | ---: |
+| Relay AC X2, 4 MB | ESP32 / `84aca6d197b3` | 1,342,048 B | 99 |
+| SuperMini, 4 MB | ESP32-C3 / `8dfca51f6078` | 1,427,552 B | 287 |
+
+Stability work includes bounded configuration snapshots and direct boot loading, durable pairing generation reconciliation, smaller cloud/HTTP peaks, BLE readiness and advertising recovery, asynchronous Wi-Fi scan, recovery AP rollback on DNS/Wi-Fi failure, persistence-first history administration and optional MQTT startup isolation/reconnect. Keep detailed measurements in [firmware stability](FIRMWARE_STABILITY.md) and [Touch stability](TOUCH_STABILITY_INVESTIGATION.md).
+
+All five audited RAM improvements are implemented. The console and MQTT queue reductions total **10,240 B per target** when the MQTT queue exists, measured from the ELF layouts. History, Touch backup metadata and live output JSON savings are synthetic fixture measurements. Both boards also have physical idle/concurrent web/SSE heap readbacks at earlier checkpoint `19fe1b6`. The measurements have different pre/post uptime and workloads, so they describe observed headroom. The latest OTA boot proof is not a repeat of that heap experiment. [RAM audit and measurements](RAM_EFFICIENCY_AUDIT.md)
 
 ### Configurable NTP
 
 `b42588f` adds a hostname or IPv4 NTP setting to Wi-Fi & AP and to redacted device settings backup. Old installations use `pool.ntp.org` when no NVS key exists. The existing Wi-Fi worker owns SNTP after station IP acquisition, reapplies changes and restarts synchronization on reconnection. The SwitchBot login worker only waits for a valid clock before verified HTTPS. The normal local access and history fallback paths are unchanged.
 
 Validation on this branch: 62/62 host cases passed, including simulated missing and recovering clocks, NVS persistence failure, private IPv4 and hostname settings, reconnect and server changes. Focused backup coverage checks the exported field. The embedded browser regression exercises review and save of the NTP field and compatibility with older backups. ESP-IDF 6.0.3 builds passed for ESP32 and ESP32-C3. The NTP increment has no physical measurements yet. Validate UDP 123 on the configured LAN server, initial synchronization without SwitchBot login, then login with a valid clock and recovery after unavailability.
+
+## Historical checkpoint records
+
+The entries below describe their original builds and tests. Earlier limits, design names and claims of unfinished features apply to those checkpoints. Use the current summary above and [API contracts](API_CONTRACTS.md) for the active behavior.
 
 ## Previous checkpoint — V1-31 configuration memory follow-up
 
@@ -103,7 +126,7 @@ Still unproven: actual relay wiring/polarity/boot behavior, physical MQTT outcom
 
 The sections below preserve results from earlier increments. Their image hashes, resource limits and “current” wording describe those increments; the current section above and ADR-029 govern the integrated source.
 
-## Runtime board template correction — current increment
+## Runtime board template correction — earlier checkpoint
 
 The previous firmware was already built per chip/layout, not per SuperMini board. The missing requirement was the runtime board layer: relay assignment implicitly declared GPIO exposure, and the template was relay configuration rather than board data. ADR-028 supersedes those template claims below.
 
@@ -111,7 +134,7 @@ Implemented schema-2 board metadata (name, target, exposed GPIO, board-reserved 
 
 Validation: focused ASan/UBSan hardware/executor/local_http/access_settings tests pass 4/4 (0.27 s final), including no-board denial, multiple same-chip profiles, invalid/duplicate/excluded/reserved pins, output/action preservation, old-profile migration, serialization allocation failures and roundtrips. Browser checks pass Hardware/Actions separation, board-only text schema, two runtime profiles with filtered pin choices, stale draft preservation and widths 320/390/1280. Both pinned ESP32/C3 native builds pass. Physical electrical compatibility, optional LED/button roles and a verified full SuperMini template remain unvalidated. The actual C3 update preserves the existing configured output, actions, credential labels, association and Wi-Fi/admin settings. No synthetic board was applied and no output/action was created for testing. Initial migration verification isolated a device-label normalization discrepancy: replaying the fallback “Lock button” text stored it as a name. Fixed in the decoder, with exact device identity/generation/raw-label roundtrip regression. Hardware update checks use equivalent displayed names when crossing from the older faulty decoder; saved named credentials/output wiring are compared unchanged. Final images: esp32: 1319856 bytes, SHA256 `e3f39f5fcbe90cfcbb2fc815d20e73355559a79b11507e0940d315dd3639b660`; esp32c3: 1406192 bytes, SHA256 `b195c37409827b334d602f7bfd48f8daa1619a93510f50f19b5fd383be577664`. The private installer has been regenerated with these images.
 
-## Keypad removal and text hardware templates — current follow-through
+## Keypad removal and text hardware templates
 
 Added controller-local Remove keypad on its dedicated page, scoped credential/Lock/name/history cleanup, BLE session disconnection/key clearing, preserved unrelated devices/shared actions/output definitions/Wi-Fi, and an authoritative empty association table when the last keypad is removed. Access revocation persists first; failed key-store cleanup leaves a visible retry with mappings possibly already revoked. No physical keypad credentials/account data are deleted. Pairing-generation high-water is retained across removal and reserved before physical association writes. Pre-edit queued events are discarded before binding. Device-table compaction remaps retained Lock rule IDs without losing the other keypad's assignments.
 
@@ -119,7 +142,7 @@ Replaced file-only hardware template import/export with an editable multiline SK
 
 Validation: full sanitizer suite 35/35 passed (56.88 s); after final additions, focused touch_store/local_http/access_settings tests pass 3/3 (0.32 s), including preservation of the remaining keypad's Lock assignment, removed-source export rejection, empty table decoding, and malformed/origin/auth/failure request paths. Synthetic browser checks pass for template parse/chip/revision errors, retained drafts, source-specific removal confirmation/cancel and mobile widths 320/390/1280. Intentional removal of the maintainer's real Touch was not performed. Full interrupted multi-store removal and real remove/reassociate remain pending. Final ESP32/C3 builds pass without compiler warnings. Final images: esp32: 1317984 bytes, SHA256 `f9f035115e0c1ac12d842698faf37d99d92bb6b23997f7b4267e9614956f0015`; esp32c3: 1404048 bytes, SHA256 `69f6d84a266d0db0b6f751bd71182b1f9781e52630ddd632cd6ffa8dd4a9f630`. The installer bundle has been regenerated with these images. On the actual C3, supported OTA reaches VALID and serves the new template/removal UI; malformed/unknown removals and wrong-target templates return 400 without changing configuration or association. A repeated complete postboot configuration/Wi-Fi/association comparison passes. The first pre-update in-memory snapshot comparison failed without identifying which field differed; no snapshot was retained as a board backup. This initial discrepancy is tracked as V1-27, not claimed resolved by later passes.
 
-## Integrated V1 access prototype — current increment
+## Integrated V1 access prototype — earlier checkpoint
 
 Implemented and installed: BBB-based Wi-Fi/AP/optional auth and guided association; dedicated keypad cards/pages; observed credential names, enable state and up to four shared actions; existing local registry/planner/executor wired to native GPIO pulse/on/off and separate bounded MQTT publishing; target-bound runtime relay templates; per-keypad 24-decision RAM history; fixed redacted 48-record SSE diagnostics; access-only configuration export/restore/reset; project/chip/layout-checked manual OTA; private chip-based browser installer for ESP32/C3. The enhanced fingerprint warning is at fingerprint/action assignment, not hardware association/Activity. Account login has explicit busy feedback. Background refresh preserves draft inputs and original edit revisions.
 
@@ -174,7 +197,7 @@ The client now drains `esp_http_client_read()` regardless of initial completion,
 Visible header/title now use the full SwitchBot Keypad Access Control name; internal BBB comparisons are removed from product copy while license/source/project attribution remains. Exact-HTML browser checks pass the existing workflow plus full header/title, clean visible copy and no overflow at 320/390/1280 px. The normal C3 image was updated **application only at 0x40000** in the known unchanged active layout; no NVS/bootloader/table/OTA-metadata writes, erase-flash, backups or Mac network changes. Filtered normal boot confirms BLE/web ready and **saved Wi-Fi reconnection PASS**, without recording SSID/password/IP. Both lab options OFF. C3 binary 1291584 bytes, SHA256 2d2f8e829f8405d19a79b5f454de1c322ef485f513a149b126a097dd980d4677; ESP32 1212448 bytes, SHA256 38139ffe2a9949def9b7c8df77fe007ec5b4feb8dac0ca0ae2ba976ced19e7c5.
 
 
-## Current BBB interface and guided-device correction (2026-11-28)
+## BBB interface and guided-device correction (2026-11-28)
 
 The maintainer rejected the flat form page and missing network discovery as an unauthorized reduction of the BBB baseline. ADR-023 restores actual BBB navigation/status/cards/theme, automatic Wi-Fi scan/select/rescan, AP settings/control, saved-network clearing and captive-portal redirect. Local authentication remains optional/default off under System, with confirmation/reveal preserved. Touch setup is now account → named nearby account device (model/family and MAC visible) → actual progress/error → live credential test; no manual MAC entry or combined address/account form. No accepted V1 feature is removed.
 
@@ -185,7 +208,7 @@ Authorized C3 native lab PASS: BLE/web boot, real GCM roundtrip/bad-tag rejectio
 Still pending: real SwitchBot account/MFA/device payload, named Touch physical association/credential/reconnect, live STA handoff/recovery and subsequent local rule/relay integration. All earlier image hashes/status sections below are historical evidence, not current installation identifiers.
 
 
-## Current Touch diagnostic increment (2026-11-28)
+## Touch diagnostic increment (2026-11-28)
 
 Independent `skac_touch` now implements bounded Touch runtime framing, actual library GCM prefix verification, supported method/raw-reference decoding, immediate diagnostic events and exact retry dedup. `touch_manager` adds native NimBLE discovery/GATT, a transient account/provisioning worker and versioned ordinary-NVS pairing records/generation. The local UI selects a discovered candidate, requires physical Touch/ownership confirmation and reports configuration sent pending real credential verification. Account data/keys/frames are not returned/logged. Local events do not depend on cloud/network calls; no GPIO provider is connected.
 
@@ -196,7 +219,7 @@ Still unverified: real SwitchBot account endpoint compatibility/MFA, manufacture
 The following earlier records preserve chronology and scoped evidence; current implementation above and ADR-021/022 govern.
 
 
-## Current correction — optional authentication (2026-11-28)
+## Optional authentication correction (2026-11-28)
 
 The first V1-A upload incorrectly required account creation and lacked confirmation/reveal controls. The maintainer rejected that unrequested deviation from BBB and reported inability to log in. ADR-021 supersedes all mandatory-auth/first-use STA gating in the initial record below. This was not an accepted product requirement.
 
@@ -208,7 +231,7 @@ An isolated developer image tested actual HTTP over loopback, real native Basic 
 
 Normal firmware excludes main/lab_http_test.c (SKAC_DEVICE_HTTP_TEST=OFF) and was installed after regression, with no test account. The lab image uses a separate SKAC_BUILD_ROOT and is never a distribution artifact. Source/build identity and final sizes are recorded in the follow-up validation record; no board backups, eFuse or Mac Wi-Fi/VPN changes. Ordinary HTTP trust limitations remain explicit. Touch integration is the next product priority, not more auth infrastructure.
 
-## Current V1 status — BBB AP/web increment
+## BBB AP/web increment
 
 ADR-019 and V1_RECOVERY_PLAN.md govern current work. Previous M0–M9 ordering/security prerequisites are historical; later sections retain earlier actual test evidence only. The maintainer authorized the connected USB SuperMini for isolated installation/testing and explicitly requested no backups. No production deployment or public distribution is authorized.
 

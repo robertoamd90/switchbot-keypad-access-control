@@ -249,7 +249,7 @@ ADR-023 maintainer amendment: remove the redundant physical-model/ownership chec
 
 ## ADR-025 — Practical V1 local access composition
 
-Resource/storage/history assumptions below are superseded by ADR-029; native assurance, product scope and device isolation remain in force.
+ADR-029 supersedes the resource, storage and history assumptions below. ADR-033 defines the current split between the board template and installation outputs. Native assurance, product scope and device isolation remain in force.
 
 - **Status:** Accepted corrected maintainer scope; implemented in the development prototype, physical access validation pending.
 - **Context:** Diagnostic events alone do not deliver the accepted credential/name/multiple-action/GPIO/MQTT workflow. Existing strict policy admission rejects limited manufacturer-native verification.
@@ -343,7 +343,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 
 ## ADR-033 — Four configuration domains
 
-- **Status:** Current maintainer architecture correction (supersedes ADR-032 output ownership).
+- **Status:** Accepted and implemented in the prototype. Supersedes ADR-032 output ownership and retains its action and reconfiguration semantics and ADR-031 capability and ownership checks. See the [roadmap](ROADMAP.md) and [implementation status](IMPLEMENTATION_STATUS.md).
 - **Context:** ADR-032 embedded user-wired outputs in the board template, so one physical board model produced different templates depending on what each installation connected, and output editing was only possible through JSON.
 - **Decision:** Board template = how the board is built. Outputs = what is connected to it. Actions = what those outputs do. Keypads = who can trigger those actions.
   - *Board template* (schema 4): `name`, `target`, exposed `gpio`, `reserved_gpio`, optional integrated `led`/`button` with polarity (and board-integrated peripherals when applicable). No outputs, relays, wiring, actions, durations, credentials or rules. Edited only as JSON in System → Hardware. Templates containing outputs are rejected with guidance; schema 2/3 templates without outputs remain accepted.
@@ -352,7 +352,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
   - *Keypads*: unchanged association, credential discovery/naming/authorization and multi-keypad isolation.
 - **UI:** Main navigation is Keypads, Outputs, Actions, History, System. System contains Hardware, Wi-Fi and Access Point, MQTT, Authentication, Backup and Restore, Firmware and OTA, and Diagnostics sections; old `#wifi`, `#mqtt` and `#hardware` links redirect there. Outputs shows name, GPIO, polarity, logical ON/OFF and commanded HIGH/LOW via SSE. Actions shows each saved action with in-row Test (inline two-step confirmation), Edit and Delete; manual runs keep history origin `manual_test`.
 - **Migration:** Binary SKAP v2 storage already keeps outputs apart from board metadata, so no NVS migration or erase is required. Exports use access schema 4 with top-level `outputs`; schema 1–3 restores keep existing outputs, actions, durations and mappings.
-- **Evidence and limits:** Host tests and a synthetic browser fixture only; see IMPLEMENTATION_STATUS.md. No physical validation is claimed.
+- **Evidence and limits:** The original decision was covered by host tests and a synthetic browser fixture. Later bench checkpoints verify compatible OTA and configuration retention. Electrical behavior and isolated output acceptance remain separate in the [implementation status](IMPLEMENTATION_STATUS.md).
 
 ## ADR-034 — Physical credential management stays in the SwitchBot app
 
