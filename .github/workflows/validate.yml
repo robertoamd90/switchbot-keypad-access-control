@@ -49,6 +49,8 @@ jobs:
           SKAC_CANDIDATE_DIR: /tmp/skac-candidate/${{ matrix.target }}
         run: |
           . /opt/esp/idf/export.sh
+          # The checkout is mounted into the SDK container with a different owner.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           scripts/build.sh "${{ matrix.target }}" --candidate
       - name: Upload sealed candidate input
         if: ${{ github.event.repository.private == true }}
