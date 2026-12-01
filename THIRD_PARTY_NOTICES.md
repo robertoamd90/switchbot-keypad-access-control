@@ -1,5 +1,7 @@
 # Third-party notices and incorporated source
 
+For private candidate `7bc077c`, see [firmware link and license evidence](docs/FIRMWARE_NOTICES.md), [installer assets and CDN dependencies](docs/INSTALLER_NOTICES.md) and [selected upstream license texts](docs/distribution/licenses/README.md). These supplement the file-level BBB provenance below. The [distribution review](docs/DISTRIBUTION.md) records the remaining Corresponding Source and delivery gates.
+
 ## BluButtonBridge diagnostic console
 
 Upstream: [BluButtonBridge](https://github.com/robertoamd90/blu-button-bridge/tree/bf5822b2f4822e2722da7d9a2818482e5dfdd87b), maintained by robertoamd90 and contributors.
@@ -12,7 +14,7 @@ The upstream README licenses the project under GNU GPL version 3; its root LICEN
 
 Adaptation: retain the bounded RAM ring/cursor algorithm; remove global vprintf capture, formatting and partial-line parsing; accept only audited fixed diagnostic codes; add monotonic metadata, uint64 sequence/saturation handling, bounded read batches, future-cursor gap recovery and host pthread locking. Native locking continues using FreeRTOS critical sections. SKAC tests are independently authored and are not imported upstream tests. No unlicensed SwitchBot bridge material is included.
 
-Reviewed direct dependencies: C standard library, ESP-IDF/FreeRTOS APIs for native builds and system pthread APIs for host tests. No vendored library, web asset, font or managed package is included in this adaptation. External SDK/library notices still need an actual-linked-image inventory before firmware distribution. This record is a scoped incorporation audit, not a legal guarantee or a blanket approval of every BBB component.
+Reviewed direct dependencies: C standard library, ESP-IDF/FreeRTOS APIs for native builds and system pthread APIs for host tests. This scoped adaptation adds no vendored library, web asset, font or managed package. See the candidate firmware evidence above for native linkage.
 
 ## GNU GPL license document
 
@@ -20,11 +22,11 @@ Root LICENSE is the unmodified GNU GPL version 3 standard text, originally obtai
 
 ## External build inputs
 
-ESP-IDF and its exact submodules/tools are external build dependencies, pinned in config/toolchain.json. Their licenses are not replaced by SKAC's root GPL policy. No public firmware distribution is authorized; before distribution record the actual linked components, vendor libraries, notices, corresponding-source and build/install obligations. See docs/PROVENANCE.md and LICENSE_POLICY.md.
+ESP-IDF and its exact submodules/tools are external build dependencies, pinned in config/toolchain.json. Their own license terms apply. See the candidate firmware inventory for dependency pins and evidence, and the distribution review for remaining source and delivery requirements.
 
 ## External Mbed TLS / TF-PSA-Crypto host and native build input
 
-Exact SDK submodule: espressif/mbedtls ce3f3485a121c100f58f36d700cb35b060f6e866, selected by ESP-IDF v6.0.3. Both its root LICENSE and tf-psa-crypto/LICENSE offer Apache-2.0 OR GPL-2.0-or-later; their per-file notices remain in the external unmodified checkout. SKAC uses the Apache-2.0 option for its dependency inventory. No third-party library source is vendored; scripts/prepare-host-crypto.py fetches/verifies a pinned build input. Linked-image notices and license/source obligations still need review before firmware distribution.
+Exact SDK submodule: espressif/mbedtls ce3f3485a121c100f58f36d700cb35b060f6e866, selected by ESP-IDF v6.0.3. Both its root LICENSE and tf-psa-crypto/LICENSE offer Apache-2.0 OR GPL-2.0-or-later; their per-file notices remain in the external unmodified checkout. SKAC uses the Apache-2.0 option for its dependency inventory. scripts/prepare-host-crypto.py fetches and verifies the pinned build input.
 
 ## RFC7914 public PBKDF2 vector data
 
@@ -36,7 +38,7 @@ Source: robertoamd90/blu-button-bridge at `bf5822b2f4822e2722da7d9a2818482e5dfdd
 
 Modifications: remove gpio_manager/ble_access and board dependencies; BBB-style optional/default-off authentication (the initial forced setup was corrected), explicit RAM driver storage, recovery AP on reconnect, SKAC names, redacted Wi-Fi/AP/auth backups, authentication enforced only when explicitly enabled and partial auth records closed. The web adapter keeps BBB HTTP helpers/Basic authentication and uses a small optional-auth/status/Wi-Fi route subset plus new SKAC markup/script, omitting BBB button/MQTT/OTA/device routes. The handoff page retains its BBB layout/polling flow with SKAC names, current status field and same-origin JSON completion request. It bounds requests/JSON depth, checks write content-type/origin and clears request credential copies. Existing custom SKAC auth/owner/worker gates are not required by this V1 composition. Ordinary NVS/HTTP risks and the shared factory AP default remain explicit; this is not advanced transport/physical security.
 
-Direct dependencies: official ESP-IDF Wi-Fi/event/netif/NVS/HTTP/system APIs, FreeRTOS, lwIP/C library, existing SDK Mbed TLS and managed espressif/cjson. No BBB BLE code, board profiles, fonts, images, external web libraries or unlicensed SwitchBot bridge material imported. Scope covers these files only; actual linked SDK notices/corresponding-source obligations remain required before distribution.
+Direct dependencies: official ESP-IDF Wi-Fi/event/netif/NVS/HTTP/system APIs, FreeRTOS, lwIP/C library, existing SDK Mbed TLS and managed espressif/cjson. This adaptation is limited to the files listed above. The independent SwitchBot implementation and native dependency evidence have separate provenance records.
 
 ## External cJSON input
 
@@ -56,4 +58,4 @@ Pinned source remains `robertoamd90/blu-button-bridge@bf5822b2f4822e2722da7d9a28
 
 Direct new managed dependency: Espressif `mqtt` 1.0.0, component hash `ffdad5659706b4dc14bc63f8eb73ef765efa015bf7e9adf71c813d52a2dc9342`, same version selected by the pinned BBB lock; its downloaded root LICENSE is Apache-2.0 and source notices remain in the external managed component. The exact target locks are retained. IDF app_update, GPIO, timers, NVS, HTTP, FreeRTOS, Mbed TLS and the SDK certificate bundle remain external SDK inputs under their own notices.
 
-The private browser installer references ESP Web Tools **10.5.2** (resolved from BBB's v10 dependency, then pinned), whose package declares Apache-2.0. It is loaded from the CDN, not vendored or relicensed; internet access is required for this component. Its [official documentation](https://esphome.github.io/esp-web-tools/) specifies automatic manifest chip selection, secure-context requirements and optional erase prompts. Generated bootloader headers are checked against the exact DIO/4MB/frequency profile before packaging separate parts. No public installer, release or redistribution has been deployed; the complete linked/browser transitive notice inventory remains a distribution prerequisite.
+The private browser installer fetches ESP Web Tools **10.5.2** from the CDN. Its [official documentation](https://esphome.github.io/esp-web-tools/) specifies automatic manifest chip selection, secure contexts and optional erase prompts. The installer dependency inventory records the exact package, reachable chunks and their notices. The build tool checks the separate bootloader parts against the reviewed DIO/4 MB flash profile and target frequencies.

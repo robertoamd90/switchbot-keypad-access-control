@@ -4,9 +4,17 @@ Use an authorized SwitchBot Keypad Touch and an isolated test load. Build suppor
 
 ## Install or update
 
+Read the [candidate notes](BETA_CANDIDATE_7BC077C.md) for the exact build, trust limits and hardware evidence. Verify the archive and select the target by chip and flash layout before connecting a board. Isolate access loads for installation, updates and recovery.
+
 - **Fresh install on a spare device.** Use the verified private candidate artifact or build it locally from one clean commit. Serve the extracted bundle or `build/installer` over localhost. In a Web Serial-capable browser, use the USB installation flow and review any erase prompt. The installer selects ESP32 or ESP32-C3 automatically and loads its pinned browser component from a CDN. A complete USB browser flash on spare hardware remains a beta acceptance item. [Build and packaging instructions](DEVELOPMENT.md#private-beta-candidate)
 - **Update an existing controller.** In **System → Firmware**, select the application image for the installed chip and layout. OTA writes the inactive slot, pauses outputs and reboots. Compatible OTA preserves saved settings and associations. Use `GET /api/system` to confirm target, layout, running ELF digest, slot and OTA status. The `VALID` state confirms bootloader acceptance. Rollback and invalid-image evidence are tracked with the current [implementation status](IMPLEMENTATION_STATUS.md). Initial-install flash parts can overwrite existing firmware and configuration. Use the application-only path for routine updates.
 - **USB maintenance on a configured controller.** Verify the current application slot with `/api/system.running_offset` before an explicitly authorized application-only operation. The two slots for this layout are `0x40000` and `0x210000`. Preserve the existing partition table and NVS.
+
+## Recover after installation or update
+
+- **Browser installer unavailable.** Use desktop Chrome or Edge over localhost or HTTPS. Extract and serve the full verified archive so manifest paths resolve. Check internet access to the pinned CDN, use a data-capable USB cable and follow the board's documented bootloader-entry sequence if it requires one. Use the fresh-install flow only on a spare device or when erasure is intended.
+- **Network handoff fails.** Rejoin the controller's setup or recovery AP and check the Wi-Fi settings. An already configured recovery button opens the AP after a three-second hold while retaining pairing, settings and the existing authentication policy. The factory AP password applies only if it has not been changed.
+- **OTA rejected or controller not back online.** Keep access loads isolated. If the interface is reachable, check the firmware error and verify the image target, layout and checksum before retrying. After reboot, verify `running_offset`, OTA state and ELF digest. The bootloader can return to the last valid slot if the new application fails health confirmation. Verify which image actually booted. If both LAN and recovery AP are unavailable, stop and identify the partition layout and active slot with authorized board service before any USB write. Keep full flash and erasure out of routine recovery.
 
 ## Set up local access
 

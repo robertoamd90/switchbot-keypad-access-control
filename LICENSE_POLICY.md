@@ -10,4 +10,4 @@ The original bridge and the contributor fork have no explicit repository license
 
 Contributions must identify authorship, prior sources, permission and license compatibility in the PR. No CLA or DCO enforcement is currently established; adoption is an open governance choice. Keep docs/PROVENANCE.md current. Unresolved rights block incorporation of the affected material, not unrelated independent work. Do not describe this review as a legal guarantee.
 
-Subsequent scoped incorporation: the BBB diagnostic console ring is adapted under GPL v3, with exact paths, source pin, modifications and dependency audit in THIRD_PARTY_NOTICES.md. All other reference reuse requires its own inventory entry; this does not change the research-only boundary for A/A2.
+The BBB adaptations are recorded with exact paths, source pins, modifications and dependency review in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Future reuse requires its own inventory entry. A/A2 remain research-only. The [private beta distribution review](docs/DISTRIBUTION.md) identifies the linked dependencies and source requirements without changing the project's GPL-3.0-only policy.

@@ -2,6 +2,14 @@
 
 Current maintainer scope (ADR-019), replacing the earlier mandatory HTTPS/USB/encrypted-owner prerequisites. This is not a certification. Actual tests remain in IMPLEMENTATION_STATUS.md; no physical compatibility or security guarantee follows from compilation.
 
+## Private vulnerability reporting
+
+Private beta recipients should reply directly to maintainer `robertoamd90` using the private contact supplied with their invitation. If you have lost it, ask the person who invited you to reconnect you with the maintainer before sharing details. Use a direct private conversation for vulnerability reports. Keep details out of issues, pull requests, public posts and shared logs. GitHub's built-in private report form is a feature for public repositories and is unavailable for this private candidate channel. [GitHub reporting documentation](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately)
+
+Include the candidate commit and running ELF SHA-256 if available, chip and board, keypad model and firmware if relevant, observed impact, and concise reproduction conditions. Use redacted logs and authorized bench hardware. Omit keys, tokens, credentials, private addresses and physical installation details.
+
+The maintainer acknowledges reports in the same private conversation, records the affected revisions and triage outcome, and coordinates a fix or mitigation and any disclosure with the reporter. Before inviting recipients, confirm the direct contact and test that a message and reply can reach each side. The release handoff records who monitors the route.
+
 ## Local administration
 
 V1 uses local HTTP on a trusted LAN or configuration AP, with BBB-style optional authentication disabled by default. HTTP provides no transport confidentiality or server identity assurance. Basic authentication, entered passwords, cookies and settings traffic can be observed/modified by an attacker on that network. Do not expose the interface directly to the internet, configure port forwarding or claim HTTPS-equivalent protection. Use network isolation/access controls appropriate to deployment.
@@ -22,7 +30,7 @@ Use named authorized isolated hardware and synthetic/authorized fixtures; diagno
 
 Unknown credentials deny; learning does not grant access. Validate runtime pins and keep outputs inactive/unassigned at first boot. Electrical behavior before firmware, relay drivers and physical bypass cannot be guaranteed by software. Local decisions must not wait for Wi-Fi/MQTT/HTTP/logging/flash. Bounded queues, duplicate handling and malformed-input rejection remain useful V1 protections.
 
-Admin reset/unlink/restore/OTA require authorization; updates need compatibility/corruption checks and explicit recovery behavior. Do not add a new signing/key-provisioning platform ahead of the prototype; advanced update/boot trust can be evaluated separately with the release scope. No production deployment or public release is authorized. Establish a private vulnerability-reporting channel before public distribution.
+Admin reset/unlink/restore/OTA require authorization; updates need compatibility/corruption checks and explicit recovery behavior. Do not add a new signing/key-provisioning platform ahead of the prototype; advanced update/boot trust can be evaluated separately with the release scope. Production deployment and public release require separate approval.
 
 
 ### Diagnostic association implementation limits

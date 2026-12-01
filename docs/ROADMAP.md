@@ -28,11 +28,9 @@ Treat supported limits as software bounds until their populated hardware workloa
 
 ## 3. Complete distribution review and obtain authorization
 
-**Release preparation.** Choose the installer hosting and the way users receive the OTA files. The current installer uses a pinned CDN component and has been served locally. Verify the approved hosting path, Web Serial requirements, troubleshooting and recovery instructions. Define how a user checks the installed image and artifact integrity. Local administration HTTP and OTA publisher authentication limitations belong in the release notes.
+**Software review recorded.** The [distribution review](DISTRIBUTION.md) links the linked-image and browser dependency inventories, notices, source requirements and delimited release gates. The [candidate notes](BETA_CANDIDATE_7BC077C.md) and [quickstart](BETA_QUICKSTART.md) cover verification, installation, recovery and known limits for `7bc077c`. The [private reporting procedure](SECURITY.md#private-vulnerability-reporting) uses the direct contact supplied at onboarding.
 
-Complete the linked binary and installer dependency inventory, third-party notices, matching source/build materials and private vulnerability-reporting contact under the project [licensing](../LICENSE_POLICY.md) and [security](SECURITY.md) policies. Review the intended beta audience, documented limits, keypad verification residual risk and electrical safety with the maintainer. The review grants no automatic production or public distribution permission. Publish only after explicit authorization for the audience, channel and artifacts.
-
-**Exit evidence.** One reviewed candidate, installer/OTA files, checksums and source reference agree and the quickstart covers both paths. Hardware results, release notes, known limitations and the security/licensing checklist are linked from the candidate. A maintainer decision records the authorized distribution scope.
+**Exit evidence.** Resolve the GPLv3 Corresponding Source question for precompiled libraries, verify the matching source and notice download, record exact-candidate hardware acceptance and confirm private reporting. The maintainer records authorization for the audience, channel and artifacts before distribution.
 
 ## 4. Qualify additional SoCs separately
 

@@ -4,6 +4,8 @@ Method: **independent implementation with documented provenance**. The same deve
 
 Full immutable source links and branch metadata are in [REFERENCE_ANALYSIS.md](REFERENCE_ANALYSIS.md). Inspection date: 2026-11-27. Maintain this inventory in the same PR as any incorporation.
 
+The `7bc077c` distribution review adds [firmware](FIRMWARE_NOTICES.md) and [installer](INSTALLER_NOTICES.md) evidence and verbatim [license and notice texts](distribution/licenses/README.md). The [remaining release gates](DISTRIBUTION.md#remaining-release-gates) apply to the unmodified candidate. The original implementation and BBB source pins are unchanged.
+
 | ID | Material / exact source | Use in SKAC | Rights/status |
 | --- | --- | --- | --- |
 | P-001 | Maintainer's Phase 0 master specification in this session | Independently authored English requirements, architecture and plans | SKAC policy GPL-3.0-only; accepted product direction, no upstream software imported |
