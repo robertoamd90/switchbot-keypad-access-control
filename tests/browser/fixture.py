@@ -42,11 +42,17 @@ class Handler(BaseHTTPRequestHandler):
     offset=int(parse_qs(urlparse(self.path).query).get('offset',['0'])[0]);empty=not access['credentials'] and not access['actions'];total=0 if empty else 12;events=[{'id':i+1,'boot_id':'fixture','sequence':i+1,'source':'keypad','keypad':'C0:00:00:00:00:01' if i%2==0 else 'C0:00:00:00:00:02','generation':1,'method':4 if i%2==0 else 3,'reference':1 if i%2==0 else 4,'name':'Front button' if i%2==0 else 'Public finger','decision':1 if i%3 else 2,'actions':'Notify' if i%2==0 else 'Open gate','action_ids_known':True,'action_ids':[2] if i%2==0 else [1],'action_outcomes':[3] if i%2==0 else [1 if i%3 else 0],'uptime_ms':1000*(i+1),'time_valid':True,'wall_time_ms':1795910400000+1000*i} for i in range(offset,min(offset+8,total))];device=parse_qs(urlparse(self.path).query).get('device',[''])[0]
     if device:events=[e for e in events if e['keypad'].replace(':','')==device]
     data={'count':total,'retention':32,'available_retention':[32,64],'next_offset':offset+8 if offset+8<total else 0,'events':events}
-   elif self.path=='/api/keypad':
-    loading=bool(state['login_at'] and time.monotonic()-state['login_at']<1)
+   elif self.path in ['/api/keypad','/api/keypad/progress']:
+    loading=bool(state['login_at'] and (state.get('login_hold') or time.monotonic()-state['login_at']<1))
     if state['login_at'] and not loading:state['account']=True
     public_events=[] if state.get('scenario_error') else ([{'keypad_id':keypads[0]['id'],'keypad_name':keypads[0]['name'],'method':'Fingerprint','reference':4,'uptime_ms':1000,'verification':'GCM verified','time_valid':True,'wall_time_ms':1795910400000},{'keypad_id':keypads[0]['id'],'keypad_name':keypads[0]['name'],'method':'Lock','reference':None,'uptime_ms':2000,'verification':'GCM verified','time_valid':True,'wall_time_ms':1795910401000}] if keypads else [])
-    data={'ready':True,'keypads':keypads,'paired':bool(keypads),'connected':False,'scanning':False,'account_ready':state['account'],'account_loading':loading,'pairing':False,'pair_step':0,'pair_failed':False,'event_seen':False,'pair_status':'','nearby':[{'id':k['id'],'address':k['address'],'name':k['name'],'battery':k['battery']} for k in keypads],'events':public_events}
+    progress={'account_loading':loading,'pairing':state['pair'],'pair_step':state['step'],'pair_status':'Loading your devices' if loading else state.get('pair_status','')}
+    if self.path=='/api/keypad/progress' and state.get('progress_error'):
+     self.send_response(500);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"json error"}');return
+    if self.path=='/api/keypad/progress' and (loading or state['pair']):
+     data={'progress_only':True,**progress}
+    else:
+     data={'ready':True,'keypads':keypads,'paired':bool(keypads),'connected':False,'scanning':False,'account_ready':state['account'],'pair_failed':state.get('pair_failed',False),'event_seen':state.get('pair_event_seen',False),'nearby':[{'id':k['id'],'address':k['address'],'name':k['name'],'battery':k['battery']} for k in keypads],'events':public_events,**progress}
    elif self.path=='/api/wifi/scan':
     time.sleep(state.get('delay_wifi_scan',0));data=[{'ssid':'Public test network','rssi':-45}]
    elif self.path=='/api/system':data={'version':'0.1.0+4m-dev-v2','layout':'4m-dev-v2','ota_capacity':1900544,'running_offset':262144}
@@ -90,6 +96,7 @@ class Handler(BaseHTTPRequestHandler):
   if self.path=='/api/keypad/account':
    if state['login_fail']:self.send_response(400);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Account connection failed. Try again."}');return
    state['login_at']=time.monotonic()
+  if self.path=='/api/keypad/pair':state.update(pair=True,step=2,pair_failed=False,pair_status='Discovering keypad services')
   if self.path=='/api/keypad/logout':state['account']=False;state['login_at']=0
   if self.path=='/api/access':
    if data['revision']!=access['revision']:

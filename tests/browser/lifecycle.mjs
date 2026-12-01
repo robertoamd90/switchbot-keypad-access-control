@@ -276,6 +276,32 @@ await until(`performance.timeOrigin!==${previousPage} && document.querySelector(
 await until(`document.querySelector('#wifi-scan')?.textContent==='Scanning…'`);
 const wifiRequests=(await(await fetch(base+'/test/state')).json()).wifi_requests;
 assert.deepEqual(wifiRequests.slice(0,2),['/api/wifi/config','/api/wifi/scan']);
+// Compact wizard polls keep the registered snapshot and selected device intact.
+await evaluate(`api('/test/control',{login_hold:true})`);
+await evaluate(`$('#add-keypad').click();const login=$('#account-login');login.elements.email.value='public@example.invalid';login.elements.password.value='fixture';login.requestSubmit()`);
+await until(`accountBusy&&!accountSubmitting`);
+await evaluate(`refreshKeypad()`);
+assert.equal(await evaluate(`$('#pair-status').textContent`),'Loading your devices');
+assert.equal(await evaluate(`keypadSnapshot.keypads.length`),2);
+await evaluate(`api('/test/control',{login_hold:false,login_at:1}).then(refreshKeypad)`);
+await until(`wizardStep===2&&!!document.querySelector('[name=keypad-choice]')`);
+await evaluate(`document.querySelector('[name=keypad-choice]').click();$('#pair-button').click()`);
+await until(`pairStarted&&wizardStep===3`);
+await evaluate(`refreshKeypad()`);
+assert.equal(await evaluate(`$('#pair-status').textContent`),'Discovering keypad services');
+assert.equal(await evaluate(`selectedDevice.id`),'C0:00:00:00:00:01');
+await evaluate(`api('/test/control',{progress_error:true}).then(refreshKeypad)`);
+assert.equal(await evaluate(`$('#pair-status').textContent`),'json error');
+await evaluate(`api('/test/control',{progress_error:false,pair:false,pair_failed:true,pair_status:'Keypad link failed'}).then(refreshKeypad)`);
+assert.equal(await evaluate(`$('#pair-status').textContent`),'Keypad link failed');
+assert.equal(await evaluate(`$('#pair-retry').hidden`),false);
+await evaluate(`$('#pair-retry').click();$('#pair-button').click()`);
+await until(`pairStarted&&wizardStep===3`);
+await evaluate(`api('/test/control',{pair:false,step:7,pair_event_seen:true}).then(refreshKeypad)`);
+assert.equal(await evaluate(`wizardStep`),4);
+assert.equal(await evaluate(`$('#wizard-done').hidden`),false);
+await evaluate(`closeWizard()`);
+assert.equal(await evaluate(`location.hash`),'#keypad/C0%3A00%3A00%3A00%3A00%3A01');
 assert.deepEqual(exceptions,[]);console.log('PASS five-domain navigation, legacy routes, board template without outputs, output create/edit/disable/delete with GPIO choices, action table with row Test/Edit/Delete, live commanded SSE state, history paging, stable credential rows, explicit credential authorization on Save, mobile layouts and reviewed restore/password handling and saved NTP on reload');
 await call('Browser.close');ws.close();
 
