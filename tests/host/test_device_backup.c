@@ -69,7 +69,7 @@ esp_err_t auth_manager_backup_import(const cJSON *root, const char **error)
     ++auth_imports;
     return ESP_OK;
 }
-cJSON *touch_manager_export(void)
+cJSON *touch_manager_export_backup(void)
 {
     cJSON *o = cJSON_CreateObject(), *keypads = cJSON_CreateArray(), *item = cJSON_CreateObject();
     assert(o && keypads && item && cJSON_AddBoolToObject(o, "paired", true) &&
@@ -80,8 +80,6 @@ cJSON *touch_manager_export(void)
            cJSON_AddStringToObject(item, "model", "SwitchBot Keypad Touch") &&
            cJSON_AddNumberToObject(item, "generation", 4) &&
            cJSON_AddItemToArray(keypads, item) && cJSON_AddItemToObject(o, "keypads", keypads));
-    // A secret-looking field in the runtime snapshot must not enter the backup.
-    assert(cJSON_AddStringToObject(o, "communication_key", "synthetic-secret"));
     return o;
 }
 
@@ -107,8 +105,12 @@ int main(void)
     assert(cJSON_IsString(ntp) && !strcmp(ntp->valuestring, "time.fixture.test"));
     cJSON *touch = cJSON_GetObjectItemCaseSensitive(sections, "touch");
     assert(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(touch, "keypads")) == 1);
+    assert(cJSON_GetArraySize(touch) == 3);
+    assert(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(touch, "paired")));
+    assert(!strcmp(cJSON_GetObjectItemCaseSensitive(touch, "paired_name")->valuestring,
+                   "Fixture keypad"));
     char *wire = cJSON_PrintUnformatted(backup);
-    assert(wire && !strstr(wire, "synthetic-secret") && !strstr(wire, "password\" : \""));
+    assert(wire && !strstr(wire, "\"password\":"));
     cJSON_free(wire);
 
     const char *error = NULL;

@@ -639,6 +639,61 @@ esp_err_t touch_manager_remove(const char *address,uint32_t generation)
     if(result==ESP_OK)advertise();
     return result;
 }
+cJSON *touch_manager_export_backup(void)
+{
+    struct {
+        ble_addr_t address;
+        uint32_t generation;
+        char name[TOUCH_NAME_SIZE];
+    } snapshot[TOUCH_KEYPADS_MAX];
+    size_t count = 0;
+    if (state.mutex) {
+        xSemaphoreTake(state.mutex, portMAX_DELAY);
+        count = state.keypad_count;
+        if (count > TOUCH_KEYPADS_MAX)
+            count = TOUCH_KEYPADS_MAX;
+        for (size_t i = 0; i < count; ++i) {
+            const touch_device_record_t *record = &state.keypads[i].record;
+            snapshot[i].address.type = 0;
+            memcpy(snapshot[i].address.val, record->mac, sizeof(record->mac));
+            snapshot[i].generation = record->generation;
+            memcpy(snapshot[i].name, record->name, sizeof(snapshot[i].name));
+            snapshot[i].name[sizeof(snapshot[i].name) - 1] = '\0';
+        }
+        xSemaphoreGive(state.mutex);
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    if (!root)
+        return NULL;
+    if (!cJSON_AddBoolToObject(root, "paired", count != 0) ||
+        !cJSON_AddStringToObject(root, "paired_name", count ? snapshot[0].name : "Keypad Touch"))
+        goto failed;
+    cJSON *items = cJSON_AddArrayToObject(root, "keypads");
+    if (!items)
+        goto failed;
+    for (size_t i = 0; i < count; ++i) {
+        char address[18];
+        address_string(&snapshot[i].address, address);
+        cJSON *item = cJSON_CreateObject();
+        if (!item || !cJSON_AddItemToArray(items, item)) {
+            cJSON_Delete(item);
+            goto failed;
+        }
+        if (!cJSON_AddStringToObject(item, "id", address) ||
+            !cJSON_AddStringToObject(item, "address", address) ||
+            !cJSON_AddStringToObject(item, "name", snapshot[i].name) ||
+            !cJSON_AddStringToObject(item, "model", "SwitchBot Keypad Touch") ||
+            !cJSON_AddNumberToObject(item, "generation", snapshot[i].generation))
+            goto failed;
+    }
+    return root;
+
+failed:
+    cJSON_Delete(root);
+    return NULL;
+}
+
 cJSON *touch_manager_export(void)
 {
     cJSON *root=cJSON_CreateObject();if(!root)return NULL;

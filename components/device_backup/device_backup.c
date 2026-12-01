@@ -19,50 +19,9 @@ static const cJSON *member(const cJSON *object, const char *name)
 
 static bool add_touch_metadata(cJSON *sections)
 {
-    cJSON *source = touch_manager_export();
-    cJSON *touch = cJSON_CreateObject();
-    if (!source || !touch) {
-        cJSON_Delete(source);
-        cJSON_Delete(touch);
+    cJSON *touch = touch_manager_export_backup();
+    if (!touch)
         return false;
-    }
-    const cJSON *keypads = member(source, "keypads");
-    cJSON *items = cJSON_CreateArray();
-    bool ok = items && cJSON_AddBoolToObject(touch, "paired", cJSON_IsTrue(member(source, "paired"))) &&
-              cJSON_AddStringToObject(touch, "paired_name",
-                                      cJSON_IsString(member(source, "paired_name"))
-                                          ? member(source, "paired_name")->valuestring
-                                          : "Keypad Touch") &&
-              cJSON_AddItemToObject(touch, "keypads", items);
-    if (!ok) {
-        if (items && !member(touch, "keypads"))
-            cJSON_Delete(items);
-        cJSON_Delete(source);
-        cJSON_Delete(touch);
-        return false;
-    }
-    const cJSON *entry;
-    cJSON_ArrayForEach(entry, keypads) {
-        const cJSON *id = member(entry, "id"), *address = member(entry, "address"),
-                    *name = member(entry, "name"), *model = member(entry, "model"),
-                    *generation = member(entry, "generation");
-        if (!cJSON_IsString(id) || !cJSON_IsString(address) || !cJSON_IsString(name) ||
-            !cJSON_IsString(model) || !cJSON_IsNumber(generation))
-            continue;
-        cJSON *item = cJSON_CreateObject();
-        if (!item || !cJSON_AddStringToObject(item, "id", id->valuestring) ||
-            !cJSON_AddStringToObject(item, "address", address->valuestring) ||
-            !cJSON_AddStringToObject(item, "name", name->valuestring) ||
-            !cJSON_AddStringToObject(item, "model", model->valuestring) ||
-            !cJSON_AddNumberToObject(item, "generation", generation->valuedouble) ||
-            !cJSON_AddItemToArray(items, item)) {
-            cJSON_Delete(item);
-            cJSON_Delete(source);
-            cJSON_Delete(touch);
-            return false;
-        }
-    }
-    cJSON_Delete(source);
     if (!cJSON_AddItemToObject(sections, "touch", touch)) {
         cJSON_Delete(touch);
         return false;

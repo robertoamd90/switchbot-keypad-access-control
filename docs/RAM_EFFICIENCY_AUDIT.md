@@ -40,9 +40,14 @@ The host comparison compiled both versions of the production builder against the
 
 ## 4. Export keypad backup metadata directly
 
-**Expected saving of remove a 2,039–13,702 B intermediate JSON tree in the measured fixtures, less any new metadata snapshot storage. Complexity low, regression risk low.** During `GET /api/settings/export`, `components/device_backup/device_backup.c:20–67,145–158` requests the complete Touch diagnostics tree and copies only pairing status, first paired name and five fields per keypad. The trees coexist until the source is deleted. This path remains active independently of the corrected association progress endpoint.
+**Implemented direct export. The complete synthetic settings response saves 986 B with an empty fixture and 16,027 B with a populated fixture, including the new snapshot.** The Touch exporter captures names, MAC addresses and generations for up to four paired devices under the existing mutex. It builds the reference-only JSON section after unlocking. Stored order, field values and defaults match the previous backup. The snapshot contains only the fields needed by that section.
 
-Use a bounded snapshot of the paired names, addresses and generations under the existing Touch mutex. Build the same reference-only section after unlocking. Retain the current formatting, order, model string and empty-device defaults. The old intermediate measured 2,039 B with no devices and 13,702 B with four paired devices, eight candidates and 12 events. The retained section measured just 206 B and 1,596 B respectively. These figures cover the metadata step. Whole-request peak also depends on the other sections and final print. No need to fetch account data or expose pairing material.
+| Fixture | Metadata stage heap before → after | Complete response peak before → after, with snapshot | Net reduction |
+| --- | ---: | ---: | ---: |
+| No paired devices, candidates or events | 3,311 → 366 B | 5,920 → 4,934 B | 986 B |
+| Four paired devices, eight candidates, 12 recent events | 21,932 → 2,332 B | 24,541 → 8,514 B | 16,027 B |
+
+The host harness ran the before and after production exporters with the original Touch fixtures and identical synthetic Wi-Fi, AP, MQTT, authentication and access metadata. It measured requested heap bytes through the final cJSON print and added the 304 B snapshot while the new exporter was active. The new whole-response peak occurred during printing, after the snapshot's lifetime. Even charging the entire snapshot against the metadata stage, that stage saves 2,641 B in the empty fixture and 19,296 B in the populated fixture. These conservative figures exclude the old diagnostic exporter's stack usage and allocator metadata. Both complete backups were byte-for-byte identical. The measurements describe host fixture behavior.
 
 ## 5. Reduce small allocations for live output updates
 
@@ -59,7 +64,7 @@ Use constant references only for literal keys. Dynamic names still need proper l
 
 The synthetic fixtures ran the production history, output and Touch builders with the build's cJSON 1.7.19. For each completed tree, count 40 B per node (both target ELFs), plus the lengths including terminators of owned keys and string values. Print the actual tree unformatted to obtain wire length. Tree plus wire plus one is a **lower bound** during printing. Allocator overhead, growth slack, HTTP buffers, TLS and scheduler interleavings are excluded.
 
-The history fixture uses retention 32, all three choices available, one known action per event, label `Example` and action text `Entrance relay`. IDs, references and sequences run from 1 to 8. The output fixture uses names `Output 1` through `Output 8`, driven idle outputs and uptime 60,000 ms. The backup uses the empty and populated fixtures in `tests/host/test_touch_progress.py`, measuring the unprinted source of `add_touch_metadata`. These figures describe reproducible allocation shapes rather than physical board high-water marks.
+The history fixture uses retention 32, all three choices available, one known action per event, label `Example` and action text `Entrance relay`. IDs, references and sequences run from 1 to 8. The output fixture uses names `Output 1` through `Output 8`, driven idle outputs and uptime 60,000 ms. The backup uses the empty and populated fixtures in `tests/host/test_touch_progress.py`. These figures describe reproducible allocation shapes rather than physical board high-water marks.
 
 ### Other contiguous allocations and boundaries
 
