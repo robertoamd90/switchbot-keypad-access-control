@@ -49,7 +49,6 @@ typedef struct {
     bool failed;
 } observation_t;
 typedef struct {
-    char topic[ACCESS_TOPIC_SIZE], payload[ACCESS_PAYLOAD_SIZE];
     uint16_t reference;
     skac_event_id_t event;
     uint64_t received_ms;
@@ -142,14 +141,12 @@ static bool enqueue_mqtt(void *context, uint16_t reference, skac_event_id_t even
         app.mqtt_last_outcome = 3;
         return false;
     }
-    const access_action_info_t *info = &app.settings.actions[reference - 1];
-    publication_t publish = {0};
-    snprintf(publish.topic, sizeof(publish.topic), "%s", info->topic);
-    snprintf(publish.payload, sizeof(publish.payload), "%s", info->payload);
-    publish.reference = reference;
-    publish.event = event;
-    publish.received_ms = app.dispatch_seen_ms;
-    publish.revision = (uint32_t)revision;
+    const publication_t publish = {
+        .reference = reference,
+        .event = event,
+        .received_ms = app.dispatch_seen_ms,
+        .revision = (uint32_t)revision,
+    };
     if (xQueueSend(app.publications, &publish, 0) != pdTRUE) {
         count_up(&app.mqtt_dropped);
         app.mqtt_last_event = event;
@@ -180,8 +177,18 @@ static bool mqtt_try_edit_lock(void *context)
 static int mqtt_publish_under_edit_lock(void *context)
 {
     const publication_t *publication = context;
-    return mqtt_publish(publication->topic, publication->payload,
-                        mqtt_publication_still_valid, (void *)publication);
+    // The edit gate excludes profile changes until the synchronous publish
+    // returns. Local event processing can continue under its own mutex.
+    const skac_access_policy_t *policy = &app.settings.core.policy;
+    if (publication->revision != app.settings.revision || !publication->reference ||
+        publication->reference > policy->action_count)
+        return -1;
+    const size_t index = publication->reference - 1u;
+    const skac_action_t *action = &policy->actions[index];
+    if (action->kind != SKAC_ACTION_MQTT || action->disabled)
+        return -1;
+    const access_action_info_t *info = &app.settings.actions[index];
+    return mqtt_publish(info->topic, info->payload, mqtt_publication_still_valid, context);
 }
 static void mqtt_release_edit_lock(void *context)
 {

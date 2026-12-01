@@ -31,12 +31,16 @@ def extract_function(source: str, signature: str) -> str:
 
 PRELUDE = r"""
 #include <assert.h>
+#include <errno.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "access_settings.h"
+#include "access_runtime_policy.h"
+#include "mqtt_publish_gate.h"
 
 #define MQTT_QUEUE_MAX 16
 #define pdTRUE 1
@@ -53,7 +57,7 @@ typedef void (*TaskFunction_t)(void *);
 
 FIXTURE = r"""
 static struct {
-    SemaphoreHandle_t mutex;
+    SemaphoreHandle_t mutex, edits;
     QueueHandle_t events, publications;
     access_settings_t settings;
     uint64_t dispatch_seen_ms;
@@ -66,12 +70,16 @@ static struct {
 struct queue { size_t depth, count; publication_t items[MQTT_QUEUE_MAX]; };
 static struct queue mqtt_queue, local_queue;
 static int mutex_token;
+static pthread_mutex_t edit_mutex = PTHREAD_MUTEX_INITIALIZER;
 static bool queue_fail, task_fail, mqtt_init_result, published_under_lock;
 static unsigned queue_create_calls, task_calls, deleted_queues, mqtt_init_calls, lock_depth;
 static QueueHandle_t publications_at_take;
 static TaskFunction_t task_function;
 static void *task_argument;
 static mqtt_status_t mqtt_status;
+static bool wifi_online;
+static uint64_t clock_ms;
+static unsigned publishes;
 
 static QueueHandle_t xQueueCreate(unsigned depth, size_t item_size)
 {
@@ -92,6 +100,12 @@ static BaseType_t xQueueSend(QueueHandle_t queue, const void *item, uint32_t wai
 static void vQueueDelete(QueueHandle_t queue) { assert(queue == &mqtt_queue); ++deleted_queues; }
 static BaseType_t xSemaphoreTake(SemaphoreHandle_t mutex, uint32_t wait)
 {
+    if (mutex == app.edits) {
+        assert(wait == 0);
+        const int result = pthread_mutex_trylock(&edit_mutex);
+        assert(result == 0 || result == EBUSY);
+        return result == 0 ? pdTRUE : pdFALSE;
+    }
     assert(mutex == app.mutex && wait == portMAX_DELAY && lock_depth == 0);
     ++lock_depth;
     publications_at_take = app.publications;
@@ -99,6 +113,10 @@ static BaseType_t xSemaphoreTake(SemaphoreHandle_t mutex, uint32_t wait)
 }
 static BaseType_t xSemaphoreGive(SemaphoreHandle_t mutex)
 {
+    if (mutex == app.edits) {
+        assert(pthread_mutex_unlock(&edit_mutex) == 0);
+        return pdTRUE;
+    }
     assert(mutex == app.mutex && lock_depth == 1);
     --lock_depth;
     if (app.publications != publications_at_take) published_under_lock = true;
@@ -120,19 +138,67 @@ static bool mqtt_init(void) { ++mqtt_init_calls; return mqtt_init_result; }
 static mqtt_status_t mqtt_get_status(void) { return mqtt_status; }
 static void mqtt_worker(void *arg) { (void)arg; }
 
+static uint64_t now_ms(void) { return clock_ms; }
+static bool wifi_get_sta_ip(char *ip, size_t size)
+{
+    assert(ip && size >= 16);
+    return wifi_online;
+}
+
+static void *attempt_edit(void *unused)
+{
+    (void)unused;
+    // A real opposing thread must be excluded until the borrowed strings are consumed.
+    assert(pthread_mutex_trylock(&edit_mutex) == EBUSY);
+    return NULL;
+}
+
+static int send_message(void *context, const char *topic, const char *payload)
+{
+    const publication_t *publication = context;
+    const access_action_info_t *info = &app.settings.actions[publication->reference - 1u];
+    assert(topic == info->topic && payload == info->payload);
+    pthread_t writer;
+    assert(pthread_create(&writer, NULL, attempt_edit, NULL) == 0);
+    assert(pthread_join(writer, NULL) == 0);
+    // The local path can still acquire its mutex during the SDK call.
+    assert(xSemaphoreTake(app.mutex, portMAX_DELAY) == pdTRUE);
+    xSemaphoreGive(app.mutex);
+    assert(strcmp(topic, "access/events") == 0 && strcmp(payload, "recognized") == 0);
+    ++publishes;
+    return 17;
+}
+
+static bool take_mqtt_lock(void *context) { (void)context; return true; }
+static bool broker_ready(void *context) { (void)context; return mqtt_status == MQTT_STATUS_UP; }
+static void release_mqtt_lock(void *context) { (void)context; }
+
+static int mqtt_publish(const char *topic, const char *payload, mqtt_publish_guard_fn guard,
+                        void *context)
+{
+    const mqtt_publish_gate_ops_t ops = {
+        .context = context, .try_lock = take_mqtt_lock, .ready = broker_ready,
+        .send = send_message, .unlock = release_mqtt_lock,
+    };
+    return mqtt_publish_gate_submit(&ops, topic, payload, guard, context);
+}
+
 static void reset_fixture(void)
 {
     memset(&app, 0, sizeof(app));
     memset(&mqtt_queue, 0, sizeof(mqtt_queue));
     memset(&local_queue, 0, sizeof(local_queue));
     app.mutex = &mutex_token;
+    app.edits = &edit_mutex;
     app.events = &local_queue;
     local_queue.count = 1; // A local keypad event is already waiting.
     app.ready = true;
     app.settings.core.policy.action_count = 1;
+    app.settings.core.policy.actions[0].kind = SKAC_ACTION_MQTT;
+    app.settings.core.policy.actions[0].mqtt_reference = 1;
     strcpy(app.settings.actions[0].topic, "access/events");
     strcpy(app.settings.actions[0].payload, "recognized");
-    app.ingress_revision = 9;
+    app.settings.revision = app.ingress_revision = 9;
     app.dispatch_seen_ms = 1234;
     queue_fail = task_fail = published_under_lock = false;
     mqtt_init_result = true;
@@ -141,6 +207,9 @@ static void reset_fixture(void)
     task_function = NULL;
     task_argument = NULL;
     mqtt_status = MQTT_STATUS_UP;
+    wifi_online = true;
+    clock_ms = app.dispatch_seen_ms;
+    publishes = 0;
 }
 """
 
@@ -209,7 +278,70 @@ static void test_mqtt_success_publishes_live_queue_and_null_queue_drops(void)
     assert_local_ingress_untouched();
     assert(enqueue_mqtt(NULL, 1, event, 9));
     assert(mqtt_queue.count == 1 && app.mqtt_queued == 1 && app.mqtt_last_outcome == 1);
-    assert(!strcmp(mqtt_queue.items[0].topic, "access/events") && mqtt_queue.items[0].received_ms == 1234);
+    const publication_t *queued = &mqtt_queue.items[0];
+    assert(queued->reference == 1 && queued->revision == 9 && queued->received_ms == 1234);
+    assert(queued->event.boot == event.boot && queued->event.sequence == event.sequence);
+}
+
+static void test_publication_gate(void)
+{
+    reset_fixture();
+    access_manager_start_mqtt();
+    assert(enqueue_mqtt(NULL, 1, event, 9));
+    publication_t queued = mqtt_queue.items[0];
+
+    // Edit in progress: zero-wait gate drops the entry.
+    assert(pthread_mutex_lock(&edit_mutex) == 0);
+    assert(mqtt_publish_if_edits_idle(&queued) < 0 && publishes == 0);
+    assert(pthread_mutex_unlock(&edit_mutex) == 0);
+
+    // Broker goes down after enqueue while Wi-Fi remains up.
+    mqtt_status = MQTT_STATUS_DISABLED;
+    assert(mqtt_publish_if_edits_idle(&queued) < 0 && publishes == 0);
+    mqtt_status = MQTT_STATUS_UP;
+    wifi_online = false;
+    assert(mqtt_publish_if_edits_idle(&queued) < 0 && publishes == 0);
+    wifi_online = true;
+    clock_ms = queued.received_ms + ACCESS_EVENT_MAX_AGE_MS + 1u;
+    assert(mqtt_publish_if_edits_idle(&queued) < 0 && publishes == 0);
+    clock_ms = queued.received_ms + ACCESS_EVENT_MAX_AGE_MS;
+    assert(mqtt_publish_if_edits_idle(&queued) == 0 && publishes == 1);
+    assert_local_ingress_untouched();
+}
+
+static void test_action_reference_after_edit(void)
+{
+    reset_fixture();
+    access_manager_start_mqtt();
+    app.settings.core.policy.action_count = 2;
+    app.settings.core.policy.actions[1] = (skac_action_t){.kind = SKAC_ACTION_MQTT, .mqtt_reference = 2};
+    app.settings.actions[1] = app.settings.actions[0];
+    strcpy(app.settings.actions[0].topic, "old/topic");
+    assert(enqueue_mqtt(NULL, 1, event, 9));
+    assert(enqueue_mqtt(NULL, 2, event, 9));
+
+    // Deletion compacts the surviving action into the first array slot.
+    assert(pthread_mutex_lock(&edit_mutex) == 0);
+    app.settings.core.policy.action_count = 1;
+    app.settings.core.policy.actions[0] = app.settings.core.policy.actions[1];
+    app.settings.core.policy.actions[0].mqtt_reference = 1;
+    app.settings.actions[0] = app.settings.actions[1];
+    app.settings.revision = app.ingress_revision = 10;
+    assert(pthread_mutex_unlock(&edit_mutex) == 0);
+    assert(mqtt_publish_if_edits_idle(&mqtt_queue.items[0]) < 0 && publishes == 0);
+    assert(mqtt_publish_if_edits_idle(&mqtt_queue.items[1]) < 0 && publishes == 0);
+    assert(enqueue_mqtt(NULL, 1, event, 10));
+    assert(mqtt_publish_if_edits_idle(&mqtt_queue.items[2]) == 0 && publishes == 1);
+
+    publication_t invalid = mqtt_queue.items[2];
+    invalid.reference = 0;
+    assert(mqtt_publish_if_edits_idle(&invalid) < 0);
+    invalid.reference = 2;
+    assert(mqtt_publish_if_edits_idle(&invalid) < 0);
+    app.settings.core.policy.actions[0].disabled = true;
+    assert(mqtt_publish_if_edits_idle(&mqtt_queue.items[2]) < 0);
+    app.settings.core.policy.actions[0] = (skac_action_t){.kind = SKAC_ACTION_SET_ACTIVE};
+    assert(mqtt_publish_if_edits_idle(&mqtt_queue.items[2]) < 0 && publishes == 1);
 }
 
 int main(void)
@@ -219,7 +351,9 @@ int main(void)
     test_mqtt_queue_failure_keeps_local_access();
     test_mqtt_task_failure_frees_only_optional_queue();
     test_mqtt_success_publishes_live_queue_and_null_queue_drops();
-    puts("PASS production access startup under MQTT failures; local event ingress remains healthy");
+    test_publication_gate();
+    test_action_reference_after_edit();
+    puts("PASS MQTT startup and revision-bound publication with independent local ingress");
     return 0;
 }
 """
@@ -246,6 +380,11 @@ def main() -> None:
     functions = [extract_function(source, signature) for signature in (
         "static void count_up(uint32_t *count)",
         "static bool enqueue_mqtt(void *context, uint16_t reference, skac_event_id_t event,",
+        "static bool mqtt_publication_still_valid(void *context)",
+        "static bool mqtt_try_edit_lock(void *context)",
+        "static int mqtt_publish_under_edit_lock(void *context)",
+        "static void mqtt_release_edit_lock(void *context)",
+        "static int mqtt_publish_if_edits_idle(publication_t *publication)",
         "void access_manager_start_mqtt(void)",
     )]
 
@@ -263,9 +402,11 @@ def main() -> None:
             ROOT / "components/access_manager/include",
             ROOT / "components/skac_access/include",
             ROOT / "components/skac_config/include",
+            ROOT / "components/mqtt_manager/include",
             json_include,
         ]
         command = ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion", "-Wshadow", "-Wpedantic"]
+        command += ["-pthread"]
         for include in includes:
             command += ["-I", str(include)]
         command += [str(c_path), "-o", str(binary)]
