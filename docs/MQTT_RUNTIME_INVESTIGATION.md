@@ -30,16 +30,11 @@ The same-boot history entry `MQTT queued` means the executor's provider returned
 
 Primary source locations are `components/web_manager/web_manager.c` (routing), `components/access_manager/access_manager.c` (`access_manager_test_action`, `process`, `enqueue_mqtt`, `mqtt_worker`), `components/skac_executor/skac_executor.c` (`skac_executor_submit`), and `components/mqtt_manager/mqtt_manager.c` (`mqtt_publish`).
 
-## Reproduction and target differences
+## Pre-fix reproduction and target differences
 
 The ASan/UBSan [reproducer](../tests/host/repro_mqtt_manual_edit_gate.py) runs the production manual handler, executor, enqueue function, full worker and both publication gates against pthread mutexes, a deterministic one-entry test queue and an MQTT SDK stub. It forces the worker to finish its publish attempt while the handler is still inside queue send. The keypad case supplies a prevalidated plan and holds only the local mutex, as the established keypad path does. No radio, HTTP, broker or GPIO behavior is simulated as physical evidence.
 
-Run from the repository root with a built host test tree. The optional Git revision selects the access and MQTT production functions.
-
-```sh
-python3 tests/host/repro_mqtt_manual_edit_gate.py 643e689
-python3 tests/host/repro_mqtt_manual_edit_gate.py ad6f80c
-```
+The investigation first ran the reproducer against branch baseline `643e689` and pre-compaction revision `ad6f80c`. Both versions produced the following results.
 
 | Forced schedule or failure | Queued | Submitted | Dropped | Edit gate busy | SDK calls |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -54,16 +49,25 @@ Both revisions produced the same table. The first schedule proves that an otherw
 
 The HTTP server inherits ESP-IDF priority 5 and no affinity. The local worker is priority 6 and the MQTT worker priority 3, both created without pinning. Both SDK configurations use preemption and a 100 Hz tick. The classic ESP32 has two FreeRTOS cores, allowing the MQTT worker to wake on the other core during queue send even with a runnable higher-priority HTTP handler. On single-core C3, priority 3 cannot preempt a runnable priority-5 handler by itself. A blocking call in the handler would permit scheduling, but no normal blocking point follows its enqueue before it gives the edit mutex. The host interleaving proves a possible ordering. Its frequency on either chip remains unmeasured.
 
-The existing `manual_action` test replaces enqueue with an immediate accept/reject provider and has no MQTT consumer. The `mqtt_publish_gate` test exercises busy locks and final guard rejection but does not invoke Manual Test. `access_startup_faults` checks matching revision and that a live publication excludes an opposing edit. The six existing focused tests `manual_action`, `mqtt_publish_gate`, `mqtt_reconnect`, `access_startup_faults`, `access_runtime` and `executor` all passed. The reproducer joins the handler and worker paths and is manual because it asserts the current defect.
+The existing `manual_action` test replaces enqueue with an immediate accept/reject provider. The `mqtt_publish_gate` test exercises busy locks and final guard rejection. `access_startup_faults` checks matching revision and that a live publication excludes an opposing edit. All three passed during the investigation. The forced interleaving joined the production handler and worker paths that those tests exercised separately.
 
 Other paths remain viable explanations for individual historical failures. Worker age at initial dequeue is constrained by the 0–1 ms correlation, but revision mismatch, an unrelated edit, lost STA or broker status, a busy MQTT operation mutex, readiness change or an SDK error share the same console message. The observed recovery through keypad use and recurring near-instant manual drops are consistent with the self-contention race. They do not prove that every physical drop used that branch.
 
-## Smallest justified correction
+## Correction
 
-For a validated MQTT-only Manual Test, release the handler's edit lease **before** calling the executor, while keeping `app.mutex` through submission and report materialization. At that point the saved action, plan, identity and history data are already copied. Keep the existing lock order for acquisition and release the edit lease exactly once on all exits. Keep the GPIO test path on its present lock scope.
+For a validated MQTT-only Manual Test, the handler releases its edit lease **before** calling the executor and keeps `app.mutex` through submission and report materialization. At that point the handler has already copied the saved action, plan and history data. The normal cleanup releases the edit lease only if the handler still owns it. The GPIO path retains both locks through submission.
 
 Configuration activation and binding changes that mutate the live action table need `app.mutex` as well as the edit gate. Keeping the local mutex through submission therefore preserves the validated profile and executor state. A real competing edit can take `app.edits` first and either cause a conservative busy drop or change the revision before publish. The worker must still require the matching active revision and hold the edit gate through synchronous MQTT publication so its strings remain valid. The worker never holds the local mutex during broker I/O. Giving edits after executor return merely shrinks the vulnerable window because the worker may already have run inside queue send.
 
 Avoid dropping the worker gate or moving SDK publication into the HTTP handler. The former loses serialization with revocation and can invalidate borrowed strings. The latter can block HTTP and local execution if performed while holding the executor mutex. Delaying or retrying gate acquisition in the worker would affect all queued publications, can extend contention and would require preserving the original deadline. Deferring the manual enqueue until after both locks requires a separate handoff and revision-safe re-admission. Early release only for the already validated MQTT plan needs neither queue changes nor new memory. Keep the original two-second age, revision guard, QoS 0, non-retained publish and immediate drop on offline or other admission failure. The system keeps no retry backlog. A full broker disconnect/reconnect between observations is outside the present status checks.
+
+The worker can now reach the SDK in the forced early schedule while the manual handler still holds its local mutex. The manual reply and immutable history continue to record the enqueue result. Submission to the MQTT library continues to mean unconfirmed delivery. GPIO tests exercise their original lock scope, and error-path tests check ownership after rejection and allocation failure. Only host interleavings were exercised for this change.
+
+CTest registers the forced schedules as `mqtt_manual_edit_gate`. The current handler submits once whether the worker runs before or after it returns. A revision change or compaction after action deletion rejects the older publication while the worker is pending. Expiration, a disconnected broker and a busy MQTT operation mutex also reject without calling the SDK. With the optional revision argument `228a8e2`, the same regression is expected to fail in the first schedule because the old handler keeps the edit lease across enqueue.
+
+```sh
+ctest --test-dir build/host -R '^(mqtt_manual_edit_gate|manual_action|mqtt_publish_gate|executor)$' --output-on-failure
+python3 tests/host/repro_mqtt_manual_edit_gate.py 228a8e2
+```
 
 If device evidence is needed, split the worker's generic drop into a bounded reason code and event sequence at existing decision points. Use distinct codes for busy edit gate, stale revision, expired event, invalid action reference, offline/unready client, busy MQTT operation mutex and negative SDK result. Keep enqueue-side failures distinct from dequeue failures. Record only nonsecret context such as age, revision and boot/sequence, with no topic, payload or broker credentials. Read-only diagnostics cannot recover past reason codes from the existing firmware.

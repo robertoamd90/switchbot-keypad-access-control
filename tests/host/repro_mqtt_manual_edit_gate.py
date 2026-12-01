@@ -3,6 +3,7 @@
 """Reproduce the manual MQTT edit-gate race against production functions."""
 from pathlib import Path
 import re
+import resource
 import subprocess
 import sys
 import tempfile
@@ -34,14 +35,16 @@ SHIM = r'''
 #define MQTT_START_RETRY_MS 10000u
 #define SKAC_DIAG_MQTT_DROPPED 9
 typedef pthread_mutex_t *SemaphoreHandle_t;
-static pthread_mutex_t local = PTHREAD_MUTEX_INITIALIZER, edits = PTHREAD_MUTEX_INITIALIZER,
-                      broker = PTHREAD_MUTEX_INITIALIZER, schedule = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t local, edits, broker, schedule = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t available = PTHREAD_COND_INITIALIZER;
 static _Thread_local bool in_worker;
 static bool early, permit_receive, enqueued, dequeued, reached_reporting;
-static unsigned edit_busy, drops_logged, sdk_calls;
+static bool wifi_online = true;
+static unsigned edit_busy, drops_logged, sdk_calls, history_calls;
+static bool queue_owned_local, queue_owned_edits;
 static uint64_t worker_ms;
 static publication_t pending;
+static _Thread_local bool owns_local, owns_edits, owns_broker;
 typedef publication_t *QueueHandle_t;
 
 static struct {
@@ -66,13 +69,27 @@ static int xSemaphoreTake(SemaphoreHandle_t mutex, uint32_t ticks)
     }
     const int result = ticks ? pthread_mutex_lock(mutex) : pthread_mutex_trylock(mutex);
     assert(result == 0 || (result == EBUSY && ticks == 0));
+    if (result == 0) {
+        if (mutex == &local) { assert(!owns_local); owns_local = true; }
+        if (mutex == &edits) { assert(!owns_edits); owns_edits = true; }
+        if (mutex == &broker) { assert(!owns_broker); owns_broker = true; }
+        if (in_worker && mutex == &local) assert(owns_local);
+    }
     if (result == EBUSY && in_worker && mutex == &edits) ++edit_busy;
     return result == 0 ? pdTRUE : 0;
 }
-static void xSemaphoreGive(SemaphoreHandle_t mutex) { assert(!pthread_mutex_unlock(mutex)); }
+static void xSemaphoreGive(SemaphoreHandle_t mutex)
+{
+    if (mutex == &local) { assert(owns_local); owns_local = false; }
+    if (mutex == &edits) { assert(owns_edits); owns_edits = false; }
+    if (mutex == &broker) { assert(owns_broker); owns_broker = false; }
+    assert(!pthread_mutex_unlock(mutex));
+}
 
 static int xQueueSend(QueueHandle_t queue, const void *value, unsigned wait)
 {
+    assert(owns_local);
+    queue_owned_local=owns_local; queue_owned_edits=owns_edits;
     assert(queue == &pending && !wait && !pthread_mutex_lock(&schedule));
     assert(!enqueued);
     *queue = *(const publication_t *)value;
@@ -98,7 +115,7 @@ static int xQueueReceive(QueueHandle_t queue, void *value, unsigned wait)
     return pdTRUE;
 }
 static uint64_t now_ms(void) { return in_worker ? worker_ms : 1000; }
-static bool wifi_get_sta_ip(char *ip, size_t size) { (void)ip; (void)size; return true; }
+static bool wifi_get_sta_ip(char *ip, size_t size) { (void)ip; (void)size; return wifi_online; }
 void mqtt_set_network_available(bool available) { assert(available); }
 void mqtt_retry_failed_start(void) { abort(); }
 static mqtt_status_t s_status = MQTT_STATUS_UP;
@@ -111,6 +128,7 @@ static int esp_mqtt_client_publish(void *client, const char *topic, const char *
                                   int length, int qos, int retain)
 {
     assert(client == s_client && !length && !qos && !retain);
+    assert(in_worker && owns_edits && !owns_local);
     assert(!strcmp(topic, "fixture/topic") && !strcmp(payload, "fixture-payload"));
     ++sdk_calls;
     return 17;
@@ -118,7 +136,8 @@ static int esp_mqtt_client_publish(void *client, const char *topic, const char *
 static void skac_console_emit(unsigned code, uint64_t now)
 { assert(code == SKAC_DIAG_MQTT_DROPPED && now == worker_ms); ++drops_logged; }
 static access_history_record_t record;
-static bool access_history_record(const access_history_record_t *value) { record=*value; return true; }
+static bool access_history_record(const access_history_record_t *value)
+{ record=*value; ++history_calls; return true; }
 static void history_action_append(char *out, size_t cap, size_t *used, const skac_action_t *action)
 { (void)out; (void)cap; (void)used; (void)action; }
 '''
@@ -131,9 +150,27 @@ static void *run_worker(void *unused)
     mqtt_worker(&pending);
     return NULL;
 }
-static void scenario(const char *label, bool manual, bool before_release, bool revoke,
-                     bool expire, bool broker_busy, bool expect_submitted)
+static void init_mutex(pthread_mutex_t *mutex)
 {
+    pthread_mutexattr_t attr;
+    assert(!pthread_mutexattr_init(&attr));
+    assert(!pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_ERRORCHECK));
+    assert(!pthread_mutex_init(mutex, &attr));
+    assert(!pthread_mutexattr_destroy(&attr));
+}
+typedef enum {
+    SCENARIO_NORMAL,
+    SCENARIO_REVOCATION,
+    SCENARIO_DELETE_REORDER,
+    SCENARIO_EXPIRED,
+    SCENARIO_DISCONNECTED,
+    SCENARIO_OPERATION_BUSY,
+    SCENARIO_KEYPAD,
+} scenario_mode_t;
+static void scenario(const char *label, bool manual, bool before_release,
+                     scenario_mode_t mode, bool expect_submitted)
+{
+    init_mutex(&local); init_mutex(&edits); init_mutex(&broker);
     memset(&app,0,sizeof(app));
     app.mutex=&local;app.edits=&edits;app.publications=&pending;
     app.ready=true;app.boot=1;app.settings.revision=app.ingress_revision=7;
@@ -143,13 +180,20 @@ static void scenario(const char *label, bool manual, bool before_release, bool r
     app.settings.core.policy.actions[0]=action;
     strcpy(app.settings.actions[0].topic,"fixture/topic");
     strcpy(app.settings.actions[0].payload,"fixture-payload");
+    if (mode==SCENARIO_DELETE_REORDER) {
+        app.settings.core.policy.action_count=2;
+        app.settings.core.policy.actions[1]=(skac_action_t){.id=99,.kind=SKAC_ACTION_MQTT,.mqtt_reference=2};
+        strcpy(app.settings.actions[1].topic,"other/topic");
+        strcpy(app.settings.actions[1].payload,"other-payload");
+    }
     app.executor=(skac_executor_t){.boot_id=app.boot,.policy_revision=7,.configured=true,.armed=true,
         .config=app.settings.hardware,.providers={.enqueue_mqtt=enqueue_mqtt}};
-    early=permit_receive=before_release;
+    early=before_release; permit_receive=before_release; wifi_online=true; s_status=MQTT_STATUS_UP;
     enqueued=dequeued=reached_reporting=false;
-    edit_busy=drops_logged=sdk_calls=0;
-    worker_ms=expire?3001:1000;
-    if(broker_busy)assert(!pthread_mutex_lock(&broker));
+    edit_busy=drops_logged=sdk_calls=history_calls=0; memset(&record,0,sizeof(record));
+    queue_owned_local=queue_owned_edits=false;
+    worker_ms=mode==SCENARIO_EXPIRED?3001:1000;
+    if(mode==SCENARIO_OPERATION_BUSY)assert(!pthread_mutex_lock(&broker));
     pthread_t thread;
     assert(!pthread_create(&thread,NULL,run_worker,NULL));
     if(manual){
@@ -157,6 +201,8 @@ static void scenario(const char *label, bool manual, bool before_release, bool r
         cJSON *reply=NULL;const char *error=NULL;
         assert(access_manager_test_action(request,&reply,&error)==ESP_OK && reply);
         assert(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(reply,"success")));
+        assert(cJSON_GetObjectItemCaseSensitive(reply,"outcome")->valueint==SKAC_ACTION_MQTT_QUEUED);
+        assert(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(reply,"history_recorded")));
         assert(record.manual_test && record.action_outcomes[0]==SKAC_ACTION_MQTT_QUEUED);
         cJSON_Delete(reply);cJSON_Delete(request);
     }else{
@@ -172,27 +218,55 @@ static void scenario(const char *label, bool manual, bool before_release, bool r
         xSemaphoreGive(app.mutex);
     }
     assert(!pthread_mutex_lock(&schedule));
-    if(revoke)app.settings.revision=app.ingress_revision=8;
+    if(mode==SCENARIO_REVOCATION || mode==SCENARIO_DELETE_REORDER) {
+        // Model the actual edit commit lock order: edits excludes configuration
+        // activation, and local protects the live settings/executor. The old
+        // queued one-based location now resolves to a different valid MQTT action.
+        assert(xSemaphoreTake(app.edits,portMAX_DELAY)==pdTRUE);
+        assert(xSemaphoreTake(app.mutex,portMAX_DELAY)==pdTRUE);
+        if (mode==SCENARIO_DELETE_REORDER) {
+            app.settings.core.policy.action_count=1;
+            app.settings.core.policy.actions[0]=(skac_action_t){.id=99,.kind=SKAC_ACTION_MQTT,.mqtt_reference=1};
+            strcpy(app.settings.actions[0].topic,"other/topic");
+            strcpy(app.settings.actions[0].payload,"other-payload");
+        }
+        app.settings.revision=app.ingress_revision=8;
+        xSemaphoreGive(app.mutex); xSemaphoreGive(app.edits);
+    }
+    if (mode==SCENARIO_DISCONNECTED) s_status=MQTT_STATUS_ERROR;
     permit_receive=true;
     assert(!pthread_cond_broadcast(&available));
     assert(!pthread_mutex_unlock(&schedule));
     assert(!pthread_join(thread,NULL));
-    if(broker_busy)assert(!pthread_mutex_unlock(&broker));
+    if(mode==SCENARIO_OPERATION_BUSY)assert(!pthread_mutex_unlock(&broker));
+    if (app.mqtt_submitted!=(unsigned)expect_submitted)
+        fprintf(stderr,"FAIL %s: expected submitted=%u, got %u (queued=%u dropped=%u)\n",
+                label,(unsigned)expect_submitted,app.mqtt_submitted,app.mqtt_queued,app.mqtt_dropped);
     assert(app.mqtt_queued==1 && app.mqtt_submitted==(unsigned)expect_submitted &&
            app.mqtt_dropped==(unsigned)!expect_submitted);
     assert(sdk_calls==(unsigned)expect_submitted && drops_logged==(unsigned)!expect_submitted);
-    assert(edit_busy==(unsigned)(manual && before_release));
+    assert(edit_busy==0);
+    if (manual) {
+        assert(queue_owned_local);
+        if (before_release) assert(!queue_owned_edits);
+        assert(history_calls==1 && record.manual_test && record.boot_id==app.boot &&
+               record.sequence==1 && record.action_ids_known && record.action_ids[0]==6 &&
+               record.decision==SKAC_DECISION_ALLOW &&
+               record.action_outcomes[0]==SKAC_ACTION_MQTT_QUEUED && !record.failed);
+    } else assert(history_calls==0);
     printf("%s: queued=%u submitted=%u dropped=%u edit_busy=%u SDK calls=%u\n",
            label,app.mqtt_queued,app.mqtt_submitted,app.mqtt_dropped,edit_busy,sdk_calls);
 }
 int main(void)
 {
-    scenario("manual / worker before edit release",true,true,false,false,false,false);
-    scenario("manual / worker after edit release",true,false,false,false,false,true);
-    scenario("keypad / worker before local mutex release",false,true,false,false,false,true);
-    scenario("manual / revision revoked after enqueue",true,false,true,false,false,false);
-    scenario("manual / stale at dequeue",true,false,false,true,false,false);
-    scenario("manual / broker operation mutex busy",true,false,false,false,true,false);
+    scenario("manual / early forced schedule",true,true,SCENARIO_NORMAL,true);
+    scenario("manual / worker after handler",true,false,SCENARIO_NORMAL,true);
+    scenario("keypad / worker before local mutex release",false,true,SCENARIO_KEYPAD,true);
+    scenario("manual / revision revoked after enqueue",true,false,SCENARIO_REVOCATION,false);
+    scenario("manual / action deleted and location reordered",true,false,SCENARIO_DELETE_REORDER,false);
+    scenario("manual / stale at dequeue",true,false,SCENARIO_EXPIRED,false);
+    scenario("manual / disconnected after enqueue",true,false,SCENARIO_DISCONNECTED,false);
+    scenario("manual / broker operation mutex busy",true,false,SCENARIO_OPERATION_BUSY,false);
 }
 '''
 
@@ -232,7 +306,8 @@ def main() -> None:
                         "-fsanitize=address,undefined", *[f"-I{p}" for p in [*dirs, json, ROOT / "tests/host/web_shim"]],
                         str(program), *[str(BUILD / f"lib{lib}.a") for lib in libraries], "-lm", "-o", str(binary)],
                        check=True)
-        subprocess.run([str(binary)], check=True, timeout=15)
+        subprocess.run([str(binary)], check=True, timeout=15,
+                       preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_CORE, (0, 0)))
 
 
 if __name__ == "__main__":

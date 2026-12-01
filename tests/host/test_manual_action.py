@@ -89,6 +89,7 @@ static struct {
     bool ready, storage_error, updating;
 } app;
 static fake_sem_t mutex_sem, edits_sem;
+static bool manual_running;
 static bool output_levels[SKAC_MAX_OUTPUTS], output_logical[128];
 static size_t output_count;
 static bool mqtt_accepted, provider_accepts=true;
@@ -99,8 +100,23 @@ static bool fail_plan_calloc;
 static void *manual_plan_calloc(size_t n,size_t size){if(fail_plan_calloc)return NULL;return calloc(n,size);}
 #define calloc manual_plan_calloc
 static uint64_t now_ms(void){return 100;}
-static bool output_provider(void *context,uint8_t index,bool active){(void)context;assert(index<SKAC_MAX_OUTPUTS&&output_count<128);output_logical[output_count++]=active;output_levels[index]=active!=app.settings.hardware.outputs[index].active_low;return provider_accepts;}
-static bool mqtt_provider(void *context,uint16_t reference,skac_event_id_t event,uint64_t revision){(void)context;(void)event;assert(reference==9&&revision==app.settings.revision);++mqtt_calls;return mqtt_accepted;}
+static bool output_provider(void *context,uint8_t index,bool active)
+{
+    (void)context;
+    if (manual_running) assert(mutex_sem.busy && edits_sem.busy);
+    assert(index<SKAC_MAX_OUTPUTS&&output_count<128);
+    output_logical[output_count++]=active;
+    output_levels[index]=active!=app.settings.hardware.outputs[index].active_low;
+    return provider_accepts;
+}
+static bool mqtt_provider(void *context,uint16_t reference,skac_event_id_t event,uint64_t revision)
+{
+    (void)context;(void)event;
+    assert(manual_running && mutex_sem.busy && !edits_sem.busy);
+    assert(reference==9&&revision==app.settings.revision);
+    ++mqtt_calls;
+    return mqtt_accepted;
+}
 static const skac_action_providers_t providers={.write_output=output_provider,.enqueue_mqtt=mqtt_provider};
 static bool action_name_alloc_fail;
 static void *json_malloc(size_t n){if(action_name_alloc_fail)return NULL;return malloc(n);}
@@ -113,7 +129,17 @@ static void history_action_append(char *out,size_t capacity,size_t *used,const s
 
 TESTS = r'''
 static cJSON *request(uint32_t id,uint32_t revision,bool confirm){cJSON *r=cJSON_CreateObject();assert(r);assert(cJSON_AddNumberToObject(r,"id",id));assert(cJSON_AddNumberToObject(r,"revision",revision));assert(cJSON_AddBoolToObject(r,"confirm",confirm));return r;}
-static esp_err_t run_test(uint32_t id,uint32_t revision,bool confirm,cJSON **feedback,const char **error){cJSON *r=request(id,revision,confirm);esp_err_t result=access_manager_test_action(r,feedback,error);cJSON_Delete(r);return result;}
+static esp_err_t call_test(const cJSON *request, cJSON **feedback, const char **error)
+{
+    const bool edits_was_busy = edits_sem.busy;
+    assert(!mutex_sem.busy && !manual_running);
+    manual_running = true;
+    const esp_err_t result = access_manager_test_action(request, feedback, error);
+    manual_running = false;
+    assert(!mutex_sem.busy && edits_sem.busy == edits_was_busy);
+    return result;
+}
+static esp_err_t run_test(uint32_t id,uint32_t revision,bool confirm,cJSON **feedback,const char **error){cJSON *r=request(id,revision,confirm);esp_err_t result=call_test(r,feedback,error);cJSON_Delete(r);return result;}
 static void fixture(skac_action_t action,bool has_output,bool active_low){
  memset(&app,0,sizeof(app));memset(output_levels,0,sizeof(output_levels));memset(output_logical,0,sizeof(output_logical));output_count=0;mqtt_calls=history_calls=0;mqtt_accepted=true;provider_accepts=true;fail_plan_calloc=false;action_name_alloc_fail=false;
  mutex_sem=(fake_sem_t){0};edits_sem=(fake_sem_t){0};app.mutex=&mutex_sem;app.edits=&edits_sem;app.ready=true;app.boot=99;app.settings.revision=7;
@@ -133,9 +159,12 @@ static void fixture(skac_action_t action,bool has_output,bool active_low){
 static void check_rejected_request(void){
  fixture((skac_action_t){.id=42,.kind=SKAC_ACTION_SET_ACTIVE,.output_index=0},true,false);
  cJSON *fb=NULL;const char *err=NULL;assert(run_test(42,7,false,&fb,&err)==ESP_ERR_INVALID_ARG&&!fb&&err&&output_count==0&&history_calls==0);
- cJSON *extra=request(42,7,true);assert(cJSON_AddNumberToObject(extra,"draft",1));assert(access_manager_test_action(extra,&fb,&err)==ESP_ERR_INVALID_ARG&&!fb&&output_count==0);cJSON_Delete(extra);
+ cJSON *extra=request(42,7,true);assert(cJSON_AddNumberToObject(extra,"draft",1));assert(call_test(extra,&fb,&err)==ESP_ERR_INVALID_ARG&&!fb&&output_count==0);cJSON_Delete(extra);
  assert(run_test(42,6,true,&fb,&err)==ESP_ERR_INVALID_STATE&&!fb&&history_calls==0);
  assert(run_test(43,7,true,&fb,&err)==ESP_ERR_INVALID_STATE&&!fb&&history_calls==0);
+ assert(xSemaphoreTake(app.edits,0)==pdTRUE);
+ assert(run_test(42,7,true,&fb,&err)==ESP_ERR_INVALID_STATE&&!fb&&history_calls==0);
+ xSemaphoreGive(app.edits);
 }
 static void check_gpio_actions(void){
  fixture((skac_action_t){.id=42,.kind=SKAC_ACTION_SET_ACTIVE,.output_index=0},true,true);
@@ -170,6 +199,12 @@ static void check_mqtt_and_provider_failure(void){
  cJSON *fb=NULL;const char *err=NULL;fixture((skac_action_t){.id=42,.kind=SKAC_ACTION_MQTT,.mqtt_reference=9},false,false);
  assert(run_test(42,7,true,&fb,&err)==ESP_OK&&fb&&mqtt_calls==1&&stored_records[0].action_outcomes[0]==3&&!stored_records[0].failed);cJSON_Delete(fb);
  mqtt_accepted=false;assert(run_test(42,7,true,&fb,&err)==ESP_OK&&fb&&stored_records[1].action_outcomes[0]==4&&stored_records[1].failed);cJSON_Delete(fb);
+ // Executor rejection after the early edit release must still unlock exactly once.
+ app.settings.core.policy.actions[0].mqtt_reference=0;
+ assert(run_test(42,7,true,&fb,&err)==ESP_OK&&fb&&mqtt_calls==2&&history_calls==3);
+ assert(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(fb,"success")));
+ assert(stored_records[2].manual_test&&stored_records[2].action_outcomes[0]==0&&stored_records[2].failed);
+ cJSON_Delete(fb);
  fixture((skac_action_t){.id=42,.kind=SKAC_ACTION_SET_ACTIVE,.output_index=0},true,false);
  // Force an executor-provider failure and verify the saved action remains an ALLOW attempt with outcome 5.
  provider_accepts=false;
@@ -179,7 +214,7 @@ static void check_allocation_failures(void){
  cJSON *fb=NULL;const char *err=NULL;fixture((skac_action_t){.id=42,.kind=SKAC_ACTION_SET_ACTIVE,.output_index=0},true,false);
  fail_plan_calloc=true;assert(run_test(42,7,true,&fb,&err)==ESP_ERR_NO_MEM&&!fb&&output_count==0&&history_calls==0);fail_plan_calloc=false;
  cJSON *r=request(42,7,true);cJSON_Hooks hooks={.malloc_fn=json_malloc,.free_fn=json_free};cJSON_InitHooks(&hooks);action_name_alloc_fail=true;
- assert(access_manager_test_action(r,&fb,&err)==ESP_ERR_NO_MEM&&!fb&&output_count==0&&history_calls==0);
+ assert(call_test(r,&fb,&err)==ESP_ERR_NO_MEM&&!fb&&output_count==0&&history_calls==0);
  action_name_alloc_fail=false;cJSON_InitHooks(NULL);cJSON_Delete(r);
 }
 int main(void){

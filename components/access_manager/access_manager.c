@@ -365,6 +365,7 @@ esp_err_t access_manager_test_action(const cJSON *request,cJSON **feedback,const
         *error="Not enough memory to test this action. No action was run.";return ESP_ERR_NO_MEM;
     }
     esp_err_t result=ESP_ERR_INVALID_STATE;
+    bool edit_locked = true;
     access_history_record_t record={0};bool record_ready=false;
     xSemaphoreTake(app.mutex,portMAX_DELAY);
     if(app.settings.revision!=(uint32_t)revision->valuedouble){
@@ -398,6 +399,12 @@ esp_err_t access_manager_test_action(const cJSON *request,cJSON **feedback,const
     plan->count=1;plan->actions[0]=(skac_planned_action_t){.rule_id=UINT32_MAX,.action=action};
     app.dispatch_seen_ms=now;
     skac_execution_report_t report={0};
+    if (action.kind == SKAC_ACTION_MQTT) {
+        // The worker can run as soon as the queue is posted. Release the edit
+        // gate first, while app.mutex still protects the profile and executor.
+        xSemaphoreGive(app.edits);
+        edit_locked = false;
+    }
     const skac_result_t executed=skac_executor_submit(&app.executor,plan,now,&report);
     record.decision=executed==SKAC_OK || report.count?SKAC_DECISION_ALLOW:SKAC_DENY_INVALID;
     record.action_outcomes[0]=report.count?(uint8_t)report.outcomes[0]:SKAC_ACTION_NOT_RUN;
@@ -408,7 +415,10 @@ esp_err_t access_manager_test_action(const cJSON *request,cJSON **feedback,const
     cJSON_SetBoolValue(cJSON_GetObjectItemCaseSensitive(reply,"success"),!record.failed);
     result=ESP_OK;
 done:
-    xSemaphoreGive(app.mutex);xSemaphoreGive(app.edits);free(plan);
+    xSemaphoreGive(app.mutex);
+    if (edit_locked)
+        xSemaphoreGive(app.edits);
+    free(plan);
     const bool recorded=record_ready && access_history_record(&record);
     if(result==ESP_OK){cJSON_SetBoolValue(cJSON_GetObjectItemCaseSensitive(reply,"history_recorded"),recorded);*feedback=reply;}
     else cJSON_Delete(reply);

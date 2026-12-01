@@ -225,6 +225,7 @@ add_test(NAME wifi_ap_start COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE
 add_test(NAME wifi_ntp_lifecycle COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_wifi_ntp.py)
 add_test(NAME gpio_lifecycle COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_gpio_lifecycle.py)
 add_test(NAME manual_action COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_manual_action.py)
+add_test(NAME mqtt_manual_edit_gate COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/repro_mqtt_manual_edit_gate.py)
 add_test(NAME history_summary COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_history_summary.py)
 add_test(NAME history_json_keys COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_history_json_keys.py "${SKAC_JSON_SOURCE}")
 
