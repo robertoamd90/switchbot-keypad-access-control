@@ -4,9 +4,14 @@ Source baseline `79e2ef7` on `feat/touch-beta`, layout `4m-dev-v2`. Byte counts 
 
 ## 1. Store each diagnostic message once
 
-**Expected saving of 7,680 B of static DRAM on each chip, continuously. Complexity low, regression risk low.** Both linked ELFs place `s_lines` in `.dram0.bss` with size 8,832 B. The ring stores 48 records of 184 B. Every record holds a code **and** a 160-byte array containing the message selected by that code. All messages are immutable literals. The emit function accepts only the code and timestamp. See `components/skac_console/skac_console.c:22–26,47–86` and `components/skac_console/include/skac_console.h:10–12`.
+**Implemented in `1bcd728`. The two linked ELFs each confirm a 7,680 B reduction in static DRAM.** The previous ring stored a 160-byte copy of the immutable message in each of 48 records. Each new record stores only the code, sequence and monotonic timestamp. The reader copies those fields into the caller's batch under the lock and fills in the existing text fields after unlocking. The public record, cursor, retention, eight-line batch and SSE consumer remain the same.
 
-Keep the code, sequence and monotonic time in each ring slot. Populate the caller's existing text field from the message table on read, after taking a consistent batch of metadata. Both target compilers size that internal record at 24 B, making the same 48-slot ring 1,152 B. The public read interface, messages, eight-line batch, sequence gaps and retention can all stay identical. Validate byte-for-byte output across wraparound and concurrent emit/read. Measure the resulting linker map and boot heap on each chip before claiming a particular increase in the largest free block.
+| Target | Ring before → after | Total `.dram0.bss` before → after |
+| --- | ---: | ---: |
+| ESP32 | 8,832 → 1,152 B | 69,960 → 62,280 B |
+| ESP32-C3 | 8,832 → 1,152 B | 58,760 → 51,080 B |
+
+These are ELF symbol and section sizes from `79e2ef7` and `1bcd728`, built with the pinned ESP-IDF v6.0.3 and `4m-dev-v2` layout. The `.dram0.data` section measured the same before and after on each target. The host regression verifies exact text and zero padding for every diagnostic code, sequence and timestamps across wraparound, cursor gaps, and reads while four producers emit. Device heap and native SSE runtime were outside this measurement.
 
 ## 2. Remove redundant MQTT strings from the publication queue
 
@@ -16,7 +21,7 @@ Keep the code, sequence and monotonic time in each ring slot. Populate the calle
 
 Resolve the action reference against the matching revision inside the existing publication edit gate (`access_manager.c:165–200,904–928`). Check bounds, action type and revision before reading the strings. Keep the freshness and online checks at submission. Ensure the strings remain valid through the MQTT call without holding the local event mutex across I/O. If a copy is needed, copy one active publication on the worker side. Verify stale references after action deletion/reordering, MQTT loss and concurrent local GPIO processing. The previous optional-MQTT startup fix addressed failure isolation and already works independently of this storage opportunity.
 
-Together, the first two changes would reduce live RAM by **10,240 B per chip** when the MQTT queue exists. The first is a linker allocation and the second is FreeRTOS queue storage. Neither changes a capacity. The projected 24 B and 40 B records were independently sized in scratch objects using the compilation flags from each build's `access_manager.c` command.
+The estimated 40 B MQTT record was independently sized in scratch objects using the compilation flags from each build's `access_manager.c` command. With this additional change, the combined reduction would be **10,240 B per chip** when the MQTT queue exists.
 
 ## 3. Reduce the cost of reading access history
 
@@ -62,4 +67,4 @@ The history fixture uses retention 32, all three choices available, one known ac
 | History startup failure, `access_history_native.c:153–191` | If worker creation fails with default retention, the 7,440 B ring and 1,856 B queue payload remain allocated, plus queue control and mutexes | Low-complexity cleanup with zero healthy-boot savings. Release only initialized resources on failure and clear handles. Main logs the failure and continues. The allocated resources then remain for that boot. |
 | Configuration JSON request body, `web_manager.c:586–594` | Above the 512 B stack buffer, requests may allocate up to 40,960 / 8,192 B contiguous while cJSON parses | Existing chip-specific limits and compact backup alternative. Keep the bounds. Legacy embedded device restore also deep-copies its access subtree at `device_backup.c:228`. A borrowed reference with verified ownership could avoid that copy. |
 
-Start with the console ring, then the MQTT queue. Compare the same build layout and workload on each chip using the linker map, idle free 8-bit heap and largest block. For history and SSE, record the minima *during* a populated page read with a live output viewer, and confirm recovery after the response. Do not sum unrelated request peaks. The previously observed 660 B Relay low-water mark motivates measuring headroom. Its cause was undetermined. No task-stack reduction, SDK radio tuning, capacity cut or protocol change follows from this audit.
+The MQTT queue is the next opportunity after the console ring. Compare the same build layout and workload on each chip using the linker map, idle free 8-bit heap and largest block. For history and SSE, record the minima *during* a populated page read with a live output viewer, and confirm recovery after the response. Do not sum unrelated request peaks. The previously observed 660 B Relay low-water mark motivates measuring headroom. Its cause was undetermined. No task-stack reduction, SDK radio tuning, capacity cut or protocol change follows from this audit.
