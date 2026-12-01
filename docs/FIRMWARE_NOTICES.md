@@ -11,7 +11,7 @@ This record covers the ESP32 and ESP32-C3 applications and second-stage bootload
 
 ## Linked software and retained notices
 
-Paths in the table are relative to the pinned ESP-IDF checkout unless a registry or toolchain source is named. Keep the upstream license texts, applicable copyright and attribution notices, and file-level terms from these sources with any delivered binaries. The SDK's [copyright inventory](https://github.com/espressif/esp-idf/blob/76f5dedd9950a3012fee8fb7d5586df21fc67802/docs/en/COPYRIGHT.rst) distinguishes bundled firmware code from code already in chip ROM. It directs readers to file-level terms where present.
+Paths in the table are relative to the pinned ESP-IDF checkout unless a registry or toolchain source is named. Keep the upstream license texts, applicable copyright and attribution notices, and file-level terms from these sources with any delivered binaries. See the [staged notice copies](distribution/licenses/README.md). The SDK's [copyright inventory](https://github.com/espressif/esp-idf/blob/76f5dedd9950a3012fee8fb7d5586df21fc67802/docs/en/COPYRIGHT.rst) distinguishes bundled firmware code from code already in chip ROM. It directs readers to file-level terms where present.
 
 | Firmware material | Pinned source and applicable notices |
 |---|---|
