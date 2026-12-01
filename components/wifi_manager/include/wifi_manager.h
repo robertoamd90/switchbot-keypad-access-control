@@ -92,11 +92,10 @@ void wifi_ap_load_config(wifi_ap_settings_t *cfg);
 // Saves AP configuration to NVS and updates the in-memory copy.
 esp_err_t wifi_ap_save_config(const wifi_ap_settings_t *cfg);
 
-// Starts the configured SoftAP in APSTA mode.
-// Also starts the DNS server for the captive portal.
-void wifi_start_ap(void);
+// Starts the configured SoftAP and its captive-portal DNS server.
+esp_err_t wifi_start_ap(void);
 
-// Stops the AP and switches back to STA mode.
+// Stops the AP and leaves the station available outside setup-only mode.
 void wifi_stop_ap(void);
 
 // Returns true if the AP is active.

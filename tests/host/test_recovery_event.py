@@ -71,7 +71,7 @@ static bool ap_active;
 static int xSemaphoreTake(SemaphoreHandle_t mutex,uint32_t timeout){assert(mutex==app.mutex&&timeout==UINT32_MAX);++lock_depth;return 1;}
 static int xSemaphoreGive(SemaphoreHandle_t mutex){assert(mutex==app.mutex&&lock_depth==1);--lock_depth;return 1;}
 static bool wifi_ap_is_active(void){assert(lock_depth==0);++wifi_checks;return ap_active;}
-static void wifi_start_ap(void){assert(lock_depth==0);++wifi_starts;ap_active=true;}
+static int wifi_start_ap(void){assert(lock_depth==0);++wifi_starts;ap_active=true;return 0;}
 static void reset_case(void){lock_depth=wifi_checks=wifi_starts=0;ap_active=false;app.mutex=&mutex_token;app.settings.hardware.button_gpio=5;app.settings.revision=17;app.ready=true;app.peripheral_fault=false;}
 '''
 

@@ -101,7 +101,8 @@ bool wifi_get_sta_ip(char *out,size_t n){if(n)out[0]=0;return false;}
 bool wifi_arm_ap_handoff(void){return true;}
 void wifi_complete_ap_handoff(void){}
 esp_err_t wifi_connect_api(const char *s,const char *p,bool provided){assert(!strcmp(s,"lab")&&!strcmp(p,"fixture")&&provided);++saves;return ESP_OK;}
-void wifi_start_ap(void){ap=true;}
+static esp_err_t ap_start_result;
+esp_err_t wifi_start_ap(void){ap=ap_start_result==ESP_OK;return ap_start_result;}
 void wifi_stop_ap(void){ap=false;}
 esp_err_t wifi_clean_credentials(void){return ESP_OK;}
 void wifi_ap_load_config(wifi_ap_settings_t *settings){memset(settings,0,sizeof(*settings));snprintf(settings->ssid,sizeof(settings->ssid),"SKAC-test");snprintf(settings->password,sizeof(settings->password),"public-test");}
@@ -180,6 +181,13 @@ int main(void)
     r=request("/api/ap/config",HTTP_POST,"{\"enabled\":false,\"ssid\":\"SKAC-test\",\"password\":\"public-test\",\"password_confirmation\":\"wrong\"}",false,NULL,"application/json");assert(r.status==400&&!ap_saves);
     r=request("/api/ap/config",HTTP_POST,"{\"enabled\":true,\"ssid\":\"SKAC-test\"}",false,NULL,"application/json");assert(r.status==200&&ap_saves==1);
     r=request("/api/ap/stop",HTTP_POST,"{}",false,NULL,"application/json");assert(r.status==400&&ap);
+    ap=false;ap_start_result=ESP_FAIL;
+    r=request("/api/ap/start",HTTP_POST,"{}",false,NULL,"application/json");
+    assert(r.status==400&&!ap&&strstr(r.response,"Could not start the setup AP"));
+    r=request("/api/ap/config",HTTP_POST,"{\"enabled\":true,\"ssid\":\"SKAC-test\"}",false,NULL,"application/json");
+    assert(r.status==400&&ap_saves==2&&!ap&&strstr(r.response,"AP settings saved"));
+    ap_start_result=ESP_OK;
+    r=request("/api/ap/start",HTTP_POST,"{}",false,NULL,"application/json");assert(r.status==200&&ap);
     r=request("/api/keypad/account",HTTP_POST,"{\"email\":\"fixture@example.invalid\",\"password\":\"public-fixture\"}",false,NULL,"application/json");assert(r.status==200&&!strstr(r.response,"public-fixture"));
     const char *mismatch="{\"enabled\":true,\"username\":\"user\",\"password\":\"password\",\"password_confirmation\":\"different\"}";
     r=request("/api/auth/config",HTTP_POST,mismatch,false,NULL,"application/json");

@@ -650,11 +650,16 @@ static esp_err_t handle(httpd_req_t *req)
         settings.enabled=cJSON_IsTrue(on); strlcpy(settings.ssid,ssid->valuestring,sizeof(settings.ssid));
         if (pass) strlcpy(settings.password,pass->valuestring,sizeof(settings.password));
         result=wifi_ap_save_config(&settings);
-        if (result==ESP_OK && (settings.enabled || wifi_ap_is_active())) wifi_start_ap();
+        const bool start_ap=result==ESP_OK && (settings.enabled || wifi_ap_is_active());
         mbedtls_platform_zeroize(&settings,sizeof(settings));
+        if (start_ap && wifi_start_ap()!=ESP_OK) {
+            wipe_json(o);return send_error(req,"AP settings saved, but the setup AP could not start. Try starting it again.");
+        }
     } else if (!strcmp(req->uri,"/api/ap/start")) {
-        if (!wifi_ap_is_active()) wifi_start_ap();
         result=ESP_OK;
+        if (!wifi_ap_is_active() && wifi_start_ap()!=ESP_OK) {
+            wipe_json(o);return send_error(req,"Could not start the setup AP. Try again.");
+        }
     } else if (!strcmp(req->uri,"/api/ap/stop")) {
         char ip[16];
         if (!wifi_get_sta_ip(ip,sizeof(ip))) { wipe_json(o); return send_error(req,"Connect to Wi-Fi before stopping the setup AP"); }
@@ -669,7 +674,9 @@ static esp_err_t handle(httpd_req_t *req)
         }
     } else if (!strcmp(req->uri,"/api/wifi/clear")) {
         result=wifi_clean_credentials();
-        if (result==ESP_OK && !wifi_ap_is_active()) wifi_start_ap();
+        if (result==ESP_OK && !wifi_ap_is_active() && wifi_start_ap()!=ESP_OK) {
+            wipe_json(o);return send_error(req,"Wi-Fi settings cleared, but the setup AP could not start.");
+        }
     } else if (!strcmp(req->uri,"/api/ap/handoff/complete")) {
         wifi_complete_ap_handoff(); result=ESP_OK;
     } else if (!strcmp(req->uri,"/api/keypad/pair")) {

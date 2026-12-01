@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include "cJSON.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "freertos/timers.h"
 #include "nvs.h"
@@ -41,17 +42,19 @@ static wifi_status_cb_t     s_status_cb = NULL;
 static wifi_ap_status_cb_t  s_ap_status_cb = NULL;
 static TimerHandle_t        s_reconnect_timer = NULL;
 static TimerHandle_t        s_ap_handoff_timer = NULL;
-static volatile bool        s_ap_active = false;
+static _Atomic bool         s_ap_active = false;
 static volatile bool        s_ap_handoff_armed = false;
 static volatile bool        s_error_latched = false;
 static volatile bool        s_manual_reconfig_in_progress = false;
 static TaskHandle_t         s_worker_task_handle = NULL;
-static TaskHandle_t         s_dns_task_handle = NULL;
+static StaticSemaphore_t    s_ap_lock_storage, s_dns_stopped_storage;
+static SemaphoreHandle_t    s_ap_lock, s_dns_stopped;
 static esp_netif_t         *s_sta_netif = NULL;
 
 static void set_status(wifi_status_t status);
 static void notify_ap_status(void);
 static void clear_ap_handoff(void);
+static void wifi_stop_ap_locked(void);
 static bool ap_handoff_available(void);
 static void queue_wifi_work(uint32_t work_bits);
 static void wifi_worker_task(void *arg);
@@ -217,19 +220,25 @@ static void on_wifi_got_ip(void *arg, esp_event_base_t base, int32_t id, void *d
     queue_wifi_work(WIFI_WORK_NTP_NETWORK);
     xTimerStop(s_reconnect_timer, 0);
     ESP_LOGI(TAG, "IP: " IPSTR, IP2STR(&event->ip_info.ip));
+    bool stopped_ap = false;
+    // A station connection can finish while the AP is starting. Apply the
+    // normal handoff policy once the AP startup has completed.
+    xSemaphoreTake(s_ap_lock, portMAX_DELAY);
     if (s_ap_active && !s_ap_cfg.enabled) {
         if (s_ap_handoff_armed) {
             if (s_ap_handoff_timer && xTimerChangePeriod(s_ap_handoff_timer, AP_HANDOFF_TIMEOUT_TICKS, 0) == pdPASS) {
                 ESP_LOGI(TAG, "keeping AP up briefly for WiFi handoff page");
             } else {
                 ESP_LOGW(TAG, "failed to start AP handoff timer, stopping AP immediately");
-                clear_ap_handoff();
-                wifi_stop_ap();
+                stopped_ap = true;
             }
         } else {
-            wifi_stop_ap();
+            stopped_ap = true;
         }
     }
+    if (stopped_ap) wifi_stop_ap_locked();
+    xSemaphoreGive(s_ap_lock);
+    if (stopped_ap) notify_ap_status();
 }
 
 static void ap_handoff_timer_cb(TimerHandle_t t)
@@ -675,6 +684,8 @@ esp_err_t wifi_clean_credentials(void)
 void wifi_init(bool setup_only)
 {
     s_setup_only = setup_only;
+    s_ap_lock = xSemaphoreCreateMutexStatic(&s_ap_lock_storage);
+    s_dns_stopped = xSemaphoreCreateBinaryStatic(&s_dns_stopped_storage);
     // Stack init
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -711,29 +722,35 @@ void wifi_init(bool setup_only)
 // Responds to every UDP DNS query with 192.168.4.1, so the OS pops a
 // "sign-in" notification and opens the browser to our config page.
 
-static void dns_server_task(void *arg)
+static int dns_open_socket(void)
 {
     int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (sock < 0) { vTaskDelete(NULL); return; }
+    if (sock < 0) return -1;
 
     int yes = 1;
     setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
 
     // 100 ms receive timeout so the loop reacts quickly to s_ap_active=false
     struct timeval tv = { .tv_sec = 0, .tv_usec = 100000 };
-    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-
     struct sockaddr_in addr = {
         .sin_family      = AF_INET,
         .sin_port        = htons(53),
         .sin_addr.s_addr = htonl(INADDR_ANY),
     };
-    if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+    if (setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) < 0 ||
+        bind(sock, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         close(sock);
-        vTaskDelete(NULL);
-        return;
+        return -1;
     }
+    return sock;
+}
 
+static void dns_server_task(void *arg)
+{
+    const int sock = (int)(intptr_t)arg;
+    // The starter owns the socket until task creation and publishes AP state
+    // before allowing the DNS loop to run.
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     uint8_t buf[512];
     while (s_ap_active) {
         struct sockaddr_in client;
@@ -776,23 +793,32 @@ malformed_dns_query:
         ;
     }
     close(sock);
-    s_dns_task_handle = NULL;
+    xSemaphoreGive(s_dns_stopped);
     vTaskDelete(NULL);
 }
 
 // ── AP lifecycle ───────────────────────────────────────────────────────────────
 
-void wifi_start_ap(void)
+// Caller holds s_ap_lock. Do not reuse the port until the DNS task closes it.
+static void dns_stop_locked(void)
 {
-    if (s_ap_active) {
-        // Restart: signal old DNS task to exit, wait for it to close the socket
-        s_ap_active = false;
-        vTaskDelay(pdMS_TO_TICKS(200)); // DNS task exits within ~100ms
-    }
+    if (!s_ap_active) return;
+    s_ap_active = false;
+    xSemaphoreTake(s_dns_stopped, portMAX_DELAY);
+}
+
+static void wifi_disable_ap_mode(void)
+{
+    esp_err_t err = esp_wifi_set_mode(s_setup_only ? WIFI_MODE_NULL : WIFI_MODE_STA);
+    if (err != ESP_OK) ESP_LOGW(TAG, "could not disable AP mode: %s", esp_err_to_name(err));
+}
+
+esp_err_t wifi_start_ap(void)
+{
+    xSemaphoreTake(s_ap_lock, portMAX_DELAY);
+    const bool was_active = s_ap_active;
     clear_ap_handoff();
-    s_ap_active = true;
-    esp_wifi_set_mode(s_setup_only ? WIFI_MODE_AP : WIFI_MODE_APSTA);
-    notify_ap_status();
+    dns_stop_locked();
 
     wifi_config_t ap_cfg = { 0 };
     size_t ap_ssid_len = strnlen(s_ap_cfg.ssid, sizeof(ap_cfg.ap.ssid));
@@ -806,21 +832,52 @@ void wifi_start_ap(void)
     } else {
         ap_cfg.ap.authmode = WIFI_AUTH_OPEN;
     }
-    esp_wifi_set_config(WIFI_IF_AP, &ap_cfg);
-    xTaskCreate(dns_server_task, "dns_srv", 4096, NULL, 5, &s_dns_task_handle);
-    ESP_LOGI(TAG, "AP '%s' (%s) started at 192.168.4.1",
-             s_ap_cfg.ssid,
-             strlen(s_ap_cfg.password) >= 8 ? "WPA2" : "open");
+    esp_err_t err = esp_wifi_set_mode(s_setup_only ? WIFI_MODE_AP : WIFI_MODE_APSTA);
+    if (err == ESP_OK) err = esp_wifi_set_config(WIFI_IF_AP, &ap_cfg);
+    if (err == ESP_OK) {
+        int sock = dns_open_socket();
+        if (sock < 0) {
+            err = ESP_FAIL;
+        } else {
+            TaskHandle_t dns_task;
+            if (xTaskCreate(dns_server_task, "dns_srv", 4096, (void *)(intptr_t)sock,
+                            5, &dns_task) == pdPASS) {
+                s_ap_active = true;
+                xTaskNotifyGive(dns_task);
+            } else {
+                close(sock);
+                err = ESP_ERR_NO_MEM;
+            }
+        }
+    }
+
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "AP '%s' (%s) started at 192.168.4.1",
+                 s_ap_cfg.ssid, ap_cfg.ap.authmode == WIFI_AUTH_WPA2_PSK ? "WPA2" : "open");
+    } else {
+        wifi_disable_ap_mode();
+        ESP_LOGW(TAG, "could not start AP and captive DNS: %s", esp_err_to_name(err));
+    }
+    xSemaphoreGive(s_ap_lock);
+    if (err == ESP_OK || was_active) notify_ap_status();
+    return err;
+}
+
+static void wifi_stop_ap_locked(void)
+{
+    clear_ap_handoff();
+    dns_stop_locked();
+    wifi_disable_ap_mode();
+    ESP_LOGI(TAG, "AP stopped");
 }
 
 void wifi_stop_ap(void)
 {
-    if (!s_ap_active) return;
-    clear_ap_handoff();
-    s_ap_active = false; // signals DNS task to exit its loop
-    esp_wifi_set_mode(s_setup_only ? WIFI_MODE_AP : WIFI_MODE_STA);
-    notify_ap_status();
-    ESP_LOGI(TAG, "AP stopped");
+    xSemaphoreTake(s_ap_lock, portMAX_DELAY);
+    const bool was_active = s_ap_active;
+    if (was_active) wifi_stop_ap_locked();
+    xSemaphoreGive(s_ap_lock);
+    if (was_active) notify_ap_status();
 }
 
 bool wifi_ap_is_active(void)
@@ -911,7 +968,9 @@ static esp_err_t wifi_ap_apply_config(const wifi_ap_settings_t *cfg)
 {
     esp_err_t err = wifi_ap_store_config(cfg);
     if (err != ESP_OK) return err;
+    xSemaphoreTake(s_ap_lock, portMAX_DELAY);
     memcpy(&s_ap_cfg, cfg, sizeof(*cfg));
+    xSemaphoreGive(s_ap_lock);
     return ESP_OK;
 }
 

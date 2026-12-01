@@ -219,6 +219,7 @@ add_test(NAME mqtt_publish_gate COMMAND test_mqtt_publish_gate)
 
 add_test(NAME pair_late_connect COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_pair_late_connect.py)
 add_test(NAME wifi_scan_lifecycle COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_wifi_scan.py)
+add_test(NAME wifi_ap_start COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_wifi_ap_start.py)
 add_test(NAME wifi_ntp_lifecycle COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_wifi_ntp.py)
 add_test(NAME gpio_lifecycle COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_gpio_lifecycle.py)
 add_test(NAME manual_action COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_manual_action.py)
