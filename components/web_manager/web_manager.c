@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "esp_http_server.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "cJSON.h"
 #include "mbedtls/base64.h"
@@ -104,9 +105,18 @@ static void send_json(httpd_req_t *req, const char *json)
 
 static void send_cjson(httpd_req_t *req, cJSON *obj)
 {
-    char *str = cJSON_PrintUnformatted(obj);
+    char *str = obj ? cJSON_PrintUnformatted(obj) : NULL;
+    if (!str) {
+        ESP_LOGW("web", "JSON response failed route=%.*s free=%u largest=%u",
+                 (int)strcspn(req->uri, "?#"), req->uri,
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+        cJSON_Delete(obj);
+        httpd_resp_set_status(req, "500 Internal Server Error");
+        send_json(req, "{\"ok\":false,\"error\":\"json error\"}");
+        return;
+    }
     cJSON_Delete(obj);
-    if (!str) { send_json(req, "{\"ok\":false,\"error\":\"json error\"}"); return; }
     send_json(req, str);
     cJSON_free(str);
 }
@@ -428,7 +438,6 @@ static esp_err_t start_setup_callback(void *context)
     return setup->pairing ? touch_manager_pair(setup->first) : touch_manager_login(setup->first,setup->second);
 }
 #ifndef SKAC_HTTP_HOST_TEST
-#include "esp_heap_caps.h"
 typedef struct {httpd_req_t *req;bool started;char *buffer;size_t used;} access_stream_t;
 static bool flush_access_chunk(access_stream_t *s){if(!s->used)return true;s->started=true;if(httpd_resp_send_chunk(s->req,s->buffer,s->used)!=ESP_OK)return false;s->used=0;return true;}
 static bool stream_access_chunk(const char *data,size_t size,void *ctx){access_stream_t *s=ctx;while(size){size_t n=1024-s->used;if(n>size)n=size;memcpy(s->buffer+s->used,data,n);s->used+=n;data+=n;size-=n;if(s->used==1024&&!flush_access_chunk(s))return false;}return true;}
@@ -569,9 +578,10 @@ static esp_err_t handle(httpd_req_t *req)
 #endif
     if(req->method==HTTP_GET&&!strcmp(req->uri,"/api/access/status")){cJSON *o=access_manager_status_export();if(!o)return send_error(req,"Access status unavailable");send_cjson(req,o);return ESP_OK;}
     if (req->method==HTTP_GET && !strcmp(req->uri,"/api/keypad")) {
-        cJSON *o=touch_manager_export();
-        if (!o) return ESP_ERR_NO_MEM;
-        send_cjson(req,o); return ESP_OK;
+        send_cjson(req,touch_manager_export()); return ESP_OK;
+    }
+    if (req->method==HTTP_GET && !strcmp(req->uri,"/api/keypad/progress")) {
+        send_cjson(req,touch_manager_export_progress()); return ESP_OK;
     }
     if (req->method!=HTTP_POST || !valid_write(req)) return send_error(req,"Invalid request");
     char small_body[512]={0};char *body=small_body;size_t capacity=sizeof(small_body);
@@ -748,7 +758,7 @@ esp_err_t web_manager_start(void)
     config.max_open_sockets=4; config.lru_purge_enable=true; config.recv_wait_timeout=5; config.send_wait_timeout=5;
     config.max_uri_handlers=44;
     esp_err_t err=httpd_start(&server,&config); if (err!=ESP_OK) return err;
-    static const char *get[]={"/","/wifi-handoff","/api/status","/api/wifi/config","/api/wifi/scan","/api/ap/config","/api/auth/config","/api/keypad","/api/access","/api/access/status","/api/history","/api/settings/export","/api/mqtt/config","/api/system","/api/console/stream","/api/access/config","/api/access/backup"};
+    static const char *get[]={"/","/wifi-handoff","/api/status","/api/wifi/config","/api/wifi/scan","/api/ap/config","/api/auth/config","/api/keypad","/api/keypad/progress","/api/access","/api/access/status","/api/history","/api/settings/export","/api/mqtt/config","/api/system","/api/console/stream","/api/access/config","/api/access/backup"};
     static const char *post[]={"/api/access/backup","/api/access/backup/validate","/api/settings/restore","/api/history","/api/system/update","/api/access","/api/actions/test","/api/mqtt/config","/api/auth/config","/api/wifi/connect","/api/wifi/config","/api/wifi/clear","/api/keypad/scan","/api/keypad/pair","/api/keypad/account","/api/keypad/logout","/api/keypad/remove","/api/ap/handoff/complete","/api/ap/config","/api/ap/start","/api/ap/stop"};
     for (size_t i=0;i<sizeof(get)/sizeof(get[0]);++i) {
         httpd_uri_t route={.uri=get[i],.method=HTTP_GET,.handler=handle};

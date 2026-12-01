@@ -748,6 +748,30 @@ cJSON *touch_manager_export(void)
     return root;
 }
 
+cJSON *touch_manager_export_progress(void)
+{
+    if (!state.mutex) return touch_manager_export();
+
+    char status[sizeof(state.pair_status)];
+    xSemaphoreTake(state.mutex,portMAX_DELAY);
+    const bool loading=state.account_loading, pairing=state.pairing;
+    const unsigned step=state.pair_step;
+    if (loading || pairing) memcpy(status,state.pair_status,sizeof(status));
+    xSemaphoreGive(state.mutex);
+    if (!loading && !pairing) return touch_manager_export();
+
+    cJSON *root=cJSON_CreateObject();
+    if (!root || !cJSON_AddBoolToObject(root,"progress_only",true) ||
+        !cJSON_AddBoolToObject(root,"account_loading",loading) ||
+        !cJSON_AddBoolToObject(root,"pairing",pairing) ||
+        !cJSON_AddNumberToObject(root,"pair_step",step) ||
+        !cJSON_AddStringToObject(root,"pair_status",status)) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    return root;
+}
+
 bool touch_manager_healthy(void)
 {
     if(!state.mutex)return false;

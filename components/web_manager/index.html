@@ -518,10 +518,30 @@ let cloudQuiet=false,cloudQuietSince=0;
 // The controller needs its scarce heap for TLS during account sign-in and pairing: drop the live stream and heavy polling until it finishes.
 function setCloudQuiet(quiet){if(quiet===cloudQuiet)return;cloudQuiet=quiet;cloudQuietSince=Date.now();if(quiet){consoleSource?.close();consoleSource=null;invalidateOutputReport();$('#console-status').textContent='Paused while connecting to SwitchBot';}else{if(LIVE_TABS.includes(document.documentElement.dataset.activeTab))startConsole();scheduleLiveRefresh();}}
 function setAccountBusy(busy){accountBusy=busy;$('#account-busy').hidden=!busy;$('#account-form').hidden=busy;$('#account-login').setAttribute('aria-busy',String(busy));$('#account-login-button').disabled=busy;}
+function renderAssociationProgress(k){
+ setCloudQuiet(accountSubmitting||!!k.account_loading||!!k.pairing);
+ if(!wizardOpen)return;
+ $('#wizard-cancel').disabled=!!k.account_loading||!!k.pairing;$('#association-back').disabled=!!k.account_loading||!!k.pairing;setAccountBusy(accountSubmitting||!!k.account_loading);$('#scan-keypads').disabled=!!k.account_loading||!!k.pairing||!!k.scanning;
+ if(!k.progress_only){
+  if(!k.account_loading&&k.account_ready)$('#account-login').elements.password.value='';
+  if(k.account_ready&&!pairStarted)setWizard(2);
+  if(wasAccountReady&&!k.account_ready&&!pairStarted&&!k.account_loading){setWizard(1);$('#pair-status').textContent='Account session ended. Sign in again.';}
+  else if(k.pair_status)$('#pair-status').textContent=k.pair_status;
+  if(k.account_ready)renderDevices(k);
+ }else if(k.pair_status)$('#pair-status').textContent=k.pair_status;
+ if(pairStarted){
+  if(k.pairing){setWizard(3);$('#pair-retry').hidden=true;}
+  else if(k.pair_failed){setWizard(3);$('#association-title').textContent='Association needs attention';$('#pair-retry').hidden=false;}
+  else if(k.pair_step>=7&&k.paired){setWizard(4);$('#test-title').textContent=k.event_seen?'Keypad event received':'Test a credential';$('#wizard-done').hidden=!k.event_seen;}
+  document.querySelectorAll('#pair-progress li').forEach((li,index)=>{li.className=index+1<k.pair_step?'complete':index+1===k.pair_step?'current':'';});
+ }
+}
 function refreshKeypad(){if(!keypadRefreshPromise)keypadRefreshPromise=loadKeypad().finally(()=>{keypadRefreshPromise=null;});return keypadRefreshPromise;}
 async function loadKeypad(){
  try{
-  const k=await api('/api/keypad');keypadSnapshot=k;
+  const k=await api(wizardOpen||cloudQuiet?'/api/keypad/progress':'/api/keypad');
+  if(k.progress_only){renderAssociationProgress(k);return;}
+  keypadSnapshot=k;
   const registered=k.keypads||[],cards=$('#registered-keypads');cards.classList.add('keypad-list');const overviewSignature=JSON.stringify(registered.map(device=>[device.id,device.address,device.name,device.model,device.generation,device.connected,device.battery,device.battery_age_ms==null?null:Math.floor(device.battery_age_ms/60000),k.ready,k.scanning,k.pairing,k.connected,(k.events||[]).filter(event=>event.keypad_id===(device.id||device.address)).at(-1)]));
   if(cards.dataset.signature!==overviewSignature){const focused=cards.contains(document.activeElement)?{key:document.activeElement.dataset.keypadFocus,id:document.activeElement.dataset.keypadId}:null;cards.dataset.signature=overviewSignature;cards.replaceChildren();
    for(const keypad of registered){
@@ -539,20 +559,7 @@ async function loadKeypad(){
   }
   $('#keypad-state').textContent=registered.length?'':'No associated keypads. Add your first Keypad Touch to get started.';
   renderKeypadPage();
-  setCloudQuiet(accountSubmitting||!!k.account_loading||!!k.pairing);
-  if(wizardOpen){
-   $('#wizard-cancel').disabled=!!k.account_loading||!!k.pairing;$('#association-back').disabled=!!k.account_loading||!!k.pairing;setAccountBusy(accountSubmitting||!!k.account_loading);if(!k.account_loading&&k.account_ready)$('#account-login').elements.password.value='';$('#scan-keypads').disabled=!!k.scanning||!!k.pairing;
-   if(k.account_ready&&!pairStarted)setWizard(2);
-   if(wasAccountReady&&!k.account_ready&&!pairStarted&&!k.account_loading){setWizard(1);$('#pair-status').textContent='Account session ended. Sign in again.';}
-   else if(k.pair_status)$('#pair-status').textContent=k.pair_status;
-   if(k.account_ready)renderDevices(k);
-   if(pairStarted){
-    if(k.pairing){setWizard(3);$('#pair-retry').hidden=true;}
-    else if(k.pair_failed){setWizard(3);$('#association-title').textContent='Association needs attention';$('#pair-retry').hidden=false;}
-    else if(k.pair_step>=7&&k.paired){setWizard(4);$('#test-title').textContent=k.event_seen?'Keypad event received':'Test a credential';$('#wizard-done').hidden=!k.event_seen;}
-    document.querySelectorAll('#pair-progress li').forEach((li,index)=>{li.className=index+1<k.pair_step?'complete':index+1===k.pair_step?'current':'';});
-   }
-  }
+  renderAssociationProgress(k);
   wasAccountReady=!!k.account_ready;
   const activity=$('#keypad-events'),events=k.events||[],signature=JSON.stringify([events,registered.map(device=>[device.id,device.name])]);
   if(activity.dataset.signature!==signature){activity.dataset.signature=signature;renderKeypadEvents(activity,events);}

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "esp_http_server.h"
+#include "esp_heap_caps.h"
 #include "auth_manager.h"
 #include "wifi_manager.h"
 #include "web_manager.h"
@@ -9,6 +10,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdarg.h>
 #include <string.h>
 // Real handler/cJSON, mocked SDK/network/auth state. Not HTTP wire/Basic crypto,
 // Wi-Fi, NVS or hardware proof. Actual base64/native APIs are compile-checked.
@@ -43,6 +45,24 @@ esp_err_t touch_manager_login(const char *email,const char *password){assert(!st
 esp_err_t touch_manager_logout(void){return ESP_OK;}
 esp_err_t touch_manager_pair(const char *address){assert(!strcmp(address,"AA:BB:CC:DD:EE:FF"));++pair_requests;return ESP_OK;}
 cJSON *touch_manager_export(void){return cJSON_CreateObject();}
+cJSON *touch_manager_export_progress(void)
+{
+    cJSON *root=cJSON_CreateObject();
+    cJSON_AddBoolToObject(root,"progress_only",true);
+    return root;
+}
+static char last_warning[128];
+void skac_test_log_warning(const char *tag,const char *format,...)
+{
+    assert(!strcmp(tag,"web"));
+    va_list args;
+    va_start(args,format);
+    vsnprintf(last_warning,sizeof(last_warning),format,args);
+    va_end(args);
+}
+size_t heap_caps_get_free_size(unsigned caps){assert(caps==MALLOC_CAP_8BIT);return 1234;}
+size_t heap_caps_get_largest_free_block(unsigned caps){assert(caps==MALLOC_CAP_8BIT);return 456;}
+static void *fail_print_buffer(size_t size){return size==256?NULL:malloc(size);}
 static bool fresh=true,ap=true;static unsigned saves,station,ap_saves,scan_calls;
 static esp_err_t scan_result=ESP_OK;
 static wifi_scan_done_fn scan_done;
@@ -130,11 +150,19 @@ cJSON *wifi_config_export(wifi_export_view_t v){(void)v;return cJSON_CreateObjec
 static httpd_req_t request(const char *uri,httpd_method_t method,const char *body,bool auth,const char *origin,const char *type){httpd_req_t r={.uri=uri,.method=method,.body=body,.content_len=body?strlen(body):0,.status=200,.authorization=auth?"Basic dXNlcjpwYXNzd29yZA==":NULL,.origin=origin,.host="192.168.4.1",.type=type};for(size_t i=0;i<count;++i)if(!strcmp(routes[i].uri,uri)&&routes[i].method==method){assert(routes[i].handler(&r)==ESP_OK);return r;}assert(false);return r;}
 int main(void)
 {
-    assert(web_manager_start()==ESP_OK&&count==38);
+    assert(web_manager_start()==ESP_OK&&count==39);
     httpd_req_t portal={.uri="/generate_204",.method=HTTP_GET};assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==302);
     portal.uri="/api/missing";assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==404);
     httpd_req_t r=request("/api/status",HTTP_GET,NULL,false,NULL,NULL);
     assert(r.status==200);
+    r=request("/api/keypad/progress",HTTP_GET,NULL,false,NULL,NULL);
+    assert(r.status==200&&!strcmp(r.response,"{\"progress_only\":true}"));
+    cJSON_Hooks hooks={fail_print_buffer,free};
+    cJSON_InitHooks(&hooks);
+    r=request("/api/keypad/progress",HTTP_GET,NULL,false,NULL,NULL);
+    cJSON_InitHooks(NULL);
+    assert(r.status==500&&strstr(r.response,"json error"));
+    assert(!strcmp(last_warning,"JSON response failed route=/api/keypad/progress free=1234 largest=456"));
     r=request("/api/wifi/config",HTTP_POST,"{\"ntp_server\":\"192.168.1.5\"}",false,NULL,"application/json");
     assert(r.status==200 && ntp_saves==1);
     r=request("/api/wifi/config",HTTP_POST,"{\"ntp_server\":42}",false,NULL,"application/json");

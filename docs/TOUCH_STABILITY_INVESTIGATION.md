@@ -46,3 +46,16 @@ The diff through d71c696 leaves the session decoder, central pairing implementat
 Commit 74cf5ee removed duplicate login-account staging. It did not remove the independent wizard snapshot allocation. Commit d71c696 moved a requested Wi-Fi scan onto the existing worker. Software Wi-Fi/BLE coexistence remains enabled in configs/sdkconfig.defaults, and the association poll does not request Wi-Fi scans. A coincident scan from another page is possible, but no incident records show such overlap. The maintainer observed working physical access during an actual Wi-Fi scan. Leave that path unchanged. MQTT was unconfigured in both snapshots.
 
 **Conclusion.** The evidence localizes two messages to their respective failure stages and quantifies scan admission and low heap on both boards. It does not establish a new firmware regression as the cause of the reported misses. The next useful evidence is one time-correlated failure, with the other controller's connection state noted for this single-Keypad bench. No timeout, retry, radio, or protocol changes are justified by these samples.
+
+## Association progress allocation follow-up
+
+The wizard requests `GET /api/keypad/progress`. During login and pairing the route builds only progress fields. Once idle it serves the full snapshot so candidate selection, error details and credential verification use current data. `GET /api/keypad` still serves the full diagnostics snapshot. JSON response failure returns HTTP 500 and logs the route path, free 8-bit heap and largest block at report time. Request arguments and payloads are excluded.
+
+The host regression compares the full and compact responses for identical synthetic state using the pinned cJSON code. It records peak live requested bytes from tree creation through serialization. The hooks model buffer growth with separate allocations and exclude allocator metadata. These are 64-bit host measurements with no TLS worker, so the numbers describe the response alone.
+
+| Fixture | Full peak | Progress peak | Full JSON | Progress JSON |
+| --- | ---: | ---: | ---: | ---: |
+| Login with no paired devices or events | 4,769 B | 840 B | 709 B | 115 B |
+| Pairing with four paired devices, eight candidates and 12 recent events | 33,049 B | 848 B | 4,878 B | 119 B |
+
+This removes 3,929 B (82%) and 32,201 B (97%) of peak host allocations in those fixtures. Physical reproduction of the transient error and an on-device heap comparison remain open.
