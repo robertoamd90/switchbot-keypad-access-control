@@ -16,9 +16,12 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Host tests with ASan and UBSan
         run: scripts/test-host.sh
+      - name: Packaging regression tests
+        run: python3 -m unittest discover -s tests/packaging
   firmware:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -31,9 +34,60 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Build reviewed SDK and target
+        if: ${{ github.event.repository.private != true }}
         shell: bash
         run: |
           . /opt/esp/idf/export.sh
           scripts/build.sh "${{ matrix.target }}"
+      - name: Build sealed candidate input
+        if: ${{ github.event.repository.private == true }}
+        shell: bash
+        env:
+          SKAC_CANDIDATE_DIR: /tmp/skac-candidate/${{ matrix.target }}
+        run: |
+          . /opt/esp/idf/export.sh
+          scripts/build.sh "${{ matrix.target }}" --candidate
+      - name: Upload sealed candidate input
+        if: ${{ github.event.repository.private == true }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: candidate-input-${{ matrix.target }}-${{ github.event.pull_request.head.sha || github.sha }}
+          path: /tmp/skac-candidate/${{ matrix.target }}/${{ matrix.target }}
+          if-no-files-found: error
+          retention-days: 7
+  package-candidate:
+    if: ${{ github.event.repository.private == true }}
+    needs: [host, firmware]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Download ESP32 candidate input
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: candidate-input-esp32-${{ github.event.pull_request.head.sha || github.sha }}
+          path: build/candidate-inputs/esp32
+      - name: Download ESP32-C3 candidate input
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: candidate-input-esp32c3-${{ github.event.pull_request.head.sha || github.sha }}
+          path: build/candidate-inputs/esp32c3
+      - name: Package and verify private installer
+        run: |
+          python3 scripts/package-installer.py
+          python3 scripts/package-installer.py --verify build/installer
+      - name: Verify installer in the browser fixture
+        run: node --experimental-websocket tests/browser/test_installer.mjs build/installer --offline
+      - name: Upload private candidate installer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installer-candidate-${{ github.event.pull_request.head.sha || github.sha }}
+          path: build/installer
+          if-no-files-found: error
+          retention-days: 7

@@ -1,2 +1,46 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SwitchBot Keypad Access Control — Installer</title><link rel="stylesheet" href="styles.css"><script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script></head>
-<body><main class="page-shell"><header class="hero"><p class="eyebrow">Your keypad. Your rules.</p><h1>SwitchBot Keypad Access Control</h1><p class="lead">Install precompiled firmware directly from your browser. Connect a supported ESP32 device over USB.</p></header><section class="card"><h2>Install firmware</h2><p id="installer-status" role="status">Loading installer…</p><p>Chip detection selects the matching firmware. These development images require at least <strong>4 MB flash</strong> and the <strong>4m-dev-v2</strong> partition layout.</p><esp-web-install-button manifest="manifest.json"><button slot="activate" class="button button-primary">Connect device &amp; install</button><span slot="unsupported">USB installation requires a Web Serial capable browser, such as Chrome or Edge on desktop.</span><span slot="not-allowed">Open this installer through HTTPS or localhost to use USB.</span></esp-web-install-button><p>For an already configured controller, use its System → Firmware update page to preserve settings with an application-only update. Treat USB installation and any erase prompt as a new installation.</p></section><section class="card"><h2>One firmware, runtime hardware configuration</h2><p id="supported-chips">Supported chips are listed in the generated manifest.</p><p>After installation, connect to the configuration AP and open the local web page. Configure Wi-Fi, associate your keypad, then choose GPIO assignments or import a hardware template on the device. Different relay or LED pins do not require another firmware build.</p><p>This installer identifies the chip, not your board wiring. ESP32-S3, C6 and other families will be added after validation. Do not use unvalidated firmware on a production access system.</p><p>The browser installer component loads from a CDN and needs internet connectivity. This development bundle is private; no public distribution or release is enabled.</p></section></main><script type="module" src="app.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SwitchBot Keypad Access Control — Installer</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+</head>
+<body>
+  <main class="page-shell">
+    <header class="hero">
+      <p class="eyebrow">Your keypad. Your rules.</p>
+      <h1>SwitchBot Keypad Access Control</h1>
+      <p class="lead">Install firmware for a supported ESP32 controller, then configure it from the controller’s local web page.</p>
+    </header>
+
+    <section class="card">
+      <h2>Fresh installation</h2>
+      <p id="installer-status" role="status">Loading installer…</p>
+      <p>Connect a supported ESP32 device over USB. The installer detects its chip and selects the matching firmware automatically. The package requires at least <strong>4 MB flash</strong> and the <strong>4m-dev-v2</strong> partition layout.</p>
+      <esp-web-install-button manifest="manifest.json">
+        <button slot="activate" class="button button-primary">Connect device &amp; install</button>
+        <span slot="unsupported">USB installation needs a Web Serial browser, such as Chrome or Edge on desktop.</span>
+        <span slot="not-allowed">Open this installer through HTTPS or localhost to use USB.</span>
+      </esp-web-install-button>
+      <p>A fresh USB installation may erase controller settings. Do not use it to update a configured controller.</p>
+    </section>
+
+    <section class="card">
+      <h2>Update a configured controller</h2>
+      <p>Use the controller’s <strong>System → Firmware</strong> page to install its matching application-only OTA image. This update preserves saved settings. Check the target and layout before updating.</p>
+      <ul id="ota-downloads" aria-label="Application-only OTA images"></ul>
+    </section>
+
+    <section class="card">
+      <h2>Configure your hardware</h2>
+      <p id="supported-chips">Included controller chips are listed in the generated package metadata.</p>
+      <p>This firmware supports runtime hardware configuration. After installation, connect to the configuration AP, set up Wi-Fi, and associate your keypad. In <strong>System → Hardware</strong>, edit or copy the schema-4 SKAC JSON board template. Apply validates the target, GPIO capability, reservations and conflicts. The template describes board GPIO and optional built-in LED or button roles; configure outputs and actions separately.</p>
+      <p>This installer detects the chip, not your board wiring. ESP32-S3, C6 and other families require validation before support is added. Do not use unvalidated firmware on a production access system.</p>
+      <p>The browser installer component loads from a pinned CDN and needs internet connectivity. This candidate package is private; public distribution is not enabled.</p>
+    </section>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

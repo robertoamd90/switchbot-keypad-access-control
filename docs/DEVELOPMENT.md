@@ -16,16 +16,33 @@ config/toolchain.json pins the SDK source, target set, profile and official CI i
 
 The current `4m-dev-v2` layout has two 1,900,544 B application slots and separate configuration and secret partitions. Normal builds enable no key or eFuse provisioning. Use application-only OTA for a compatible configured controller. Upgrading from a different partition layout has no supported OTA migration. See [Hardware](HARDWARE.md) and [Quickstart](BETA_QUICKSTART.md).
 
-## Local installer package
+## Private beta candidate
 
-Build both targets from the same commit using the commands above. Keep `SKAC_BUILD_ROOT` the same for build and packaging if you override it. Use normal images with `SKAC_DEVICE_HTTP_TEST` and `SKAC_DEVICE_BLE_TEST` off.
+Activate the pinned SDK as above, then run these commands from a clean Git checkout. Candidate builds compile a fresh snapshot of the commit with the pinned dependency lock for each chip and turn off the development fixtures. The plain development build does not produce candidate inputs.
 
 ```sh
+scripts/build.sh esp32 --candidate
+scripts/build.sh esp32c3 --candidate
 python3 scripts/package-installer.py
+python3 scripts/package-installer.py --verify build/installer
 python3 -m http.server 8080 --bind 127.0.0.1 --directory build/installer
 ```
 
-Open `http://localhost:8080`. The ignored output holds a chip-family manifest, four full-install parts per target and SHA-256 checksums. The Web Serial page uses the pinned CDN component. For an existing compatible controller, the target-specific application image is `skac.bin` from its build directory. Match the target and layout before OTA. The private validation workflow currently runs tests and compiles both targets. A distributable package must still identify a common source revision and carry its validated artifacts and notices. [Packaging acceptance](ROADMAP.md#1-produce-a-repeatable-private-candidate-package)
+Candidate inputs go to `build/candidate-inputs/<target>/`. Set `SKAC_CANDIDATE_DIR` consistently for both builds and packaging to use a different input directory. A successful package replaces the entire ignored `build/installer/` tree.
+
+| Entry | Purpose |
+|---|---|
+| `index.html`, `app.js`, `styles.css`, `manifest.json` | Web Serial installer and chip-specific flash map |
+| `firmware/<target>/` | Bootloader, partition table, initial OTA data and application for fresh installation |
+| `ota/skac-<target>-<version>-<short-commit>-ota.bin` | Application-only image for a compatible configured controller |
+| `build-metadata.json`, `sha256.json` | Full source commit, SDK and dependency pins, per-target ELF digests and SHA-256 for each delivered file |
+| `RELEASE_NOTES.md` and license documents | Candidate scope, acceptance limits and notices |
+
+Open `http://localhost:8080` in a desktop browser with Web Serial. The installer uses a pinned CDN component. Use the matching application-only image for OTA and confirm the target and layout before uploading.
+
+The private validation run keeps `installer-candidate-<commit>` under **Artifacts** for seven days. Extract it and, from the matching Git revision, run `python3 scripts/package-installer.py --verify <extracted-directory>`. The verifier checks the file inventory, hashes, chip/flash headers, partition layout, offsets and OTA identity. Compare the full source commit in the metadata with the CI run and the expected ELF digest with the running firmware identity during hardware acceptance.
+
+Run `python3 -m unittest discover -s tests/packaging` for the package regression suite. With Node.js 22+ and Chrome available, `node tests/browser/test_installer.mjs build/installer --offline` checks asset URLs and fallback behavior with the CDN blocked. Omit `--offline` to check the pinned component with network access. Set `CHROME_BIN` if Chrome is installed at a custom path. Browser tests leave physical USB installation for [hardware acceptance](ROADMAP.md#2-accept-that-same-candidate-on-isolated-hardware).
 
 ## Host validation
 
@@ -37,7 +54,7 @@ Requires CMake, Git, Python 3 and a C11 Clang/GCC toolchain. The script verifies
 
 ## CI and provenance
 
-Private validation runs host sanitizer tests and ESP32/C3 builds. Checkout is pinned by commit, the SDK image by digest and permissions are read-only. The workflow performs no deployment or release. Host tests use verified pinned cJSON and crypto sources. Native dependency locks live in `config/locks`. For browser tests with synthetic APIs see [the browser test instructions](../tests/browser/README.md).
+Private validation runs host sanitizer tests, both candidate builds and bundle/browser checks. Checkout is pinned by commit, the SDK image by digest and permissions are read-only. The workflow performs no deployment or release. Host tests use verified pinned cJSON and crypto sources. Native dependency locks live in `config/locks`. For browser tests with synthetic APIs see [the browser test instructions](../tests/browser/README.md).
 
 The firmware and installer license inventory is tracked in [PROVENANCE.md](PROVENANCE.md) and [third-party notices](../THIRD_PARTY_NOTICES.md). The optional owner storage and advanced auth worker are historical research outside V1 startup. For the older foundation layout and its implementation record, see `7827276:docs/DEVELOPMENT.md` in Git and the [historical checkpoint records](IMPLEMENTATION_STATUS.md#historical-checkpoint-records). Current configuration, storage and migration are described in [API contracts](API_CONTRACTS.md#configuration-history-and-recovery).
 

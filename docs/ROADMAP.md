@@ -6,11 +6,11 @@ Current builds run on two bench boards. The validated firmware branch and the ge
 
 ## 1. Produce a repeatable private candidate package
 
-**Software work.** Start here. Build both target images from one clean commit using the pinned SDK and dependency locks. Make the package identify the exact source revision, target, flash layout and firmware version. Check that the input builds share the same source revision, since the current common version string can also match builds made from different commits. Verify target/image identity, the expected part offsets and digests, the DIO/4 MB profile, slot fit and normal build options before bundling.
+**Implemented.** The [private candidate tooling](DEVELOPMENT.md#private-beta-candidate) builds both chips from one clean commit using the pinned SDK and dependency locks. It checks revision, target, version, chip/flash headers, offsets, image digests, partition layout and slot fit before assembling the installer.
 
 Keep two explicit installation paths. A fresh Web Serial install uses the chip manifest and the complete reviewed flash parts. An existing compatible controller uses the chip-specific application-only OTA image. Give both unambiguous filenames, checksums and instructions. Include the source revision, both image digests, build inputs and release notes with the bundle.
 
-**Exit evidence.** One local or private CI packaging run produces a self-consistent bundle for both chips. Check that manifest URLs resolve, corruption or mixed revisions fail the package check, and browser error states explain unsupported chips and missing artifacts. The current CI builds and tests. Release packaging and hosting remain separate.
+**Exit evidence.** The private validation workflow verifies the two-chip installer and uploads a candidate for the tested commit. Regression tests cover corruption, mixed revisions and stale inputs. Browser checks cover manifest downloads and error states. The candidate artifact is the input to isolated hardware acceptance.
 
 ## 2. Accept that same candidate on isolated hardware
 
