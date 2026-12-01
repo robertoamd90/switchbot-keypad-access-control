@@ -19,7 +19,7 @@ static struct {
     SemaphoreHandle_t mutex, io;
     QueueHandle_t queue;
     access_history_ring_t *ring;
-    uint64_t slots[ACCESS_HISTORY_MAX], persisted, revision, clear_all;
+    uint64_t slots[ACCESS_HISTORY_MAX], persisted, clear_all;
     struct {uint64_t keypad, cutoff;} clears[4];
     uint32_t dropped;
     bool ready, dirty, storage_error;
@@ -34,7 +34,7 @@ static void drain_locked(void)
     for(unsigned n=0;n<HISTORY_QUEUE && xQueueReceive(history.queue,&record,0)==pdTRUE;n++){
         bool cleared=record.uptime_ms<=history.clear_all;
         for(size_t i=0;i<4;i++)if(history.clears[i].keypad==record.keypad && record.uptime_ms<=history.clears[i].cutoff)cleared=true;
-        if(!cleared && access_history_ring_append(history.ring,&record)){history.dirty=true;++history.revision;}
+        if(!cleared && access_history_ring_append(history.ring,&record))history.dirty=true;
         else if(!cleared)__atomic_fetch_add(&history.dropped,1,__ATOMIC_RELAXED);
     }
 }
@@ -93,58 +93,54 @@ static bool storage_budget(unsigned retention)
     const size_t extra=slots>occupied?(slots-occupied)*10u:0;
     return stats.free_entries>=extra+2u*profile_entries+128u;
 }
-// io serializes NVS and retention/removal. The decision path never takes it.
-static esp_err_t flush_locked(void)
+static bool keep_record(const access_history_record_t *record, const uint64_t *clear)
 {
-    xSemaphoreTake(history.mutex,portMAX_DELAY);
-    drain_locked();
-    const bool dirty=history.dirty;
-    const uint64_t target=history.ring->serial,revision=history.revision;
-    const uint32_t retention=history.ring->retention;
-    if(!dirty){xSemaphoreGive(history.mutex);return ESP_OK;}
-    // This is a history-only mutex. Producers use only the zero-wait queue;
-    // GPIO/planning never acquire it. Holding a stable ring during the bounded
-    // batch avoids copying 128 records or racing clear/retention changes.
+    return !clear || (*clear && record->keypad!=*clear);
+}
+// Both locks are held. Persist a proposed view before publishing it in RAM.
+// Producers still use only the zero-wait queue.
+static esp_err_t persist_locked(const access_history_ring_t *ring, const uint64_t *clear)
+{
     nvs_handle_t nvs;
     esp_err_t result=nvs_open_from_partition("config","history",NVS_READWRITE,&nvs);
     if(result!=ESP_OK)goto finished;
     uint64_t updated_slots[ACCESS_HISTORY_MAX];memcpy(updated_slots,history.slots,sizeof(updated_slots));
     // Write replacement records before pruning old ones. An interrupted batch
     // recovers individually validated slots; it never needs a second full blob.
-    uint64_t cursor=history.persisted;
-    while(result==ESP_OK){
-        access_history_record_t record={0};
-        for(size_t i=0;i<history.ring->count;i++)if(history.ring->records[i].history_id>cursor && history.ring->records[i].history_id<=target){record=history.ring->records[i];break;}
-        if(!record.history_id)break;
+    for(size_t i=0;i<ring->count && result==ESP_OK;i++){
+        const access_history_record_t *record=&ring->records[i];
+        if(record->history_id<=history.persisted || !keep_record(record,clear))continue;
         uint8_t wire[ACCESS_HISTORY_RECORD_WIRE_SIZE];char key[8];
-        if(!access_history_record_encode(&record,wire,sizeof(wire))){result=ESP_FAIL;break;}
-        const unsigned slot=(unsigned)(record.history_id%ACCESS_HISTORY_MAX);slot_key(slot,key);
+        if(!access_history_record_encode(record,wire,sizeof(wire))){result=ESP_FAIL;break;}
+        const unsigned slot=(unsigned)(record->history_id%ACCESS_HISTORY_MAX);slot_key(slot,key);
         result=nvs_set_blob(nvs,key,wire,sizeof(wire));
-        if(result==ESP_OK)updated_slots[slot]=record.history_id;
-        cursor=record.history_id;
+        if(result==ESP_OK)updated_slots[slot]=record->history_id;
     }
     for(unsigned slot=0;slot<ACCESS_HISTORY_MAX && result==ESP_OK;slot++){
         if(!updated_slots[slot])continue;
         bool keep=false;
-        for(size_t i=0;i<history.ring->count;i++)if(history.ring->records[i].history_id==updated_slots[slot]){keep=true;break;}
+        for(size_t i=0;i<ring->count;i++)
+            if(ring->records[i].history_id==updated_slots[slot] && keep_record(&ring->records[i],clear)){keep=true;break;}
         if(!keep){char key[8];slot_key(slot,key);result=nvs_erase_key(nvs,key);if(result==ESP_ERR_NVS_NOT_FOUND)result=ESP_OK;
             if(result==ESP_OK)updated_slots[slot]=0;}
     }
-    if(result==ESP_OK)result=nvs_set_u32(nvs,"retention",retention);
-    if(result==ESP_OK)result=nvs_set_u64(nvs,"serial",target);
+    if(result==ESP_OK)result=nvs_set_u32(nvs,"retention",ring->retention);
+    if(result==ESP_OK)result=nvs_set_u64(nvs,"serial",ring->serial);
     if(result==ESP_OK)result=nvs_commit(nvs);
     if(result==ESP_OK)memcpy(history.slots,updated_slots,sizeof(history.slots));
     nvs_close(nvs);
 finished:
     history.storage_error=result!=ESP_OK;
-    if(result==ESP_OK){history.persisted=target;if(history.revision==revision)history.dirty=false;}
-    xSemaphoreGive(history.mutex);
+    if(result==ESP_OK){history.persisted=ring->serial;history.dirty=false;}
     return result;
 }
 esp_err_t access_history_flush(void)
 {
     if(!history.ready)return ESP_ERR_INVALID_STATE;
-    xSemaphoreTake(history.io,portMAX_DELAY);const esp_err_t result=flush_locked();xSemaphoreGive(history.io);return result;
+    xSemaphoreTake(history.io,portMAX_DELAY);xSemaphoreTake(history.mutex,portMAX_DELAY);
+    drain_locked();
+    const esp_err_t result=history.dirty?persist_locked(history.ring,NULL):ESP_OK;
+    xSemaphoreGive(history.mutex);xSemaphoreGive(history.io);return result;
 }
 static void worker(void *argument)
 {
@@ -201,12 +197,17 @@ esp_err_t access_history_clear(uint64_t keypad)
 {
     if(!history.ready)return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(history.io,portMAX_DELAY);xSemaphoreTake(history.mutex,portMAX_DELAY);
-    access_history_ring_clear(history.ring,keypad);
-    if(!keypad)history.clear_all=now_ms();
-    else {size_t slot=0;for(size_t i=0;i<4;i++)if(!history.clears[i].keypad || history.clears[i].keypad==keypad){slot=i;break;}
-        history.clears[slot].keypad=keypad;history.clears[slot].cutoff=now_ms();}
-    history.dirty=true;++history.revision;xSemaphoreGive(history.mutex);
-    const esp_err_t result=flush_locked();xSemaphoreGive(history.io);return result;
+    const uint64_t cutoff=now_ms();
+    // Keep queued records for normal draining. A successful clear installs its
+    // cutoff before the worker can drain again. Failure leaves the queue alone.
+    const esp_err_t result=persist_locked(history.ring,&keypad);
+    if(result==ESP_OK){
+        access_history_ring_clear(history.ring,keypad);
+        if(!keypad)history.clear_all=cutoff;
+        else {size_t slot=0;for(size_t i=0;i<4;i++)if(!history.clears[i].keypad || history.clears[i].keypad==keypad){slot=i;break;}
+            history.clears[slot].keypad=keypad;history.clears[slot].cutoff=cutoff;}
+    }
+    xSemaphoreGive(history.mutex);xSemaphoreGive(history.io);return result;
 }
 esp_err_t access_history_configure(unsigned retention)
 {
@@ -218,9 +219,11 @@ esp_err_t access_history_configure(unsigned retention)
     access_history_ring_init(next,retention);xSemaphoreTake(history.mutex,portMAX_DELAY);
     next->serial=history.ring->serial;next->count=history.ring->count<retention?history.ring->count:(uint16_t)retention;
     memcpy(next->records,history.ring->records+history.ring->count-next->count,next->count*sizeof(next->records[0]));
-    access_history_ring_t *previous=history.ring;history.ring=next;history.dirty=true;++history.revision;
-    xSemaphoreGive(history.mutex);free(previous);
-    const esp_err_t result=flush_locked();xSemaphoreGive(history.io);return result;
+    const esp_err_t result=persist_locked(next,NULL);
+    if(result==ESP_OK){
+        access_history_ring_t *previous=history.ring;history.ring=next;next=previous;
+    }
+    xSemaphoreGive(history.mutex);free(next);xSemaphoreGive(history.io);return result;
 }
 cJSON *access_history_export_for(uint64_t keypad_filter,unsigned offset)
 {

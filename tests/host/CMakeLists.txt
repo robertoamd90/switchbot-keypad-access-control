@@ -206,6 +206,7 @@ endif()
 add_test(NAME pulse_latency COMMAND test_pulse_latency)
 
 add_test(NAME history_budget COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_history_budget.py)
+add_test(NAME history_persistence COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_history_persistence.py)
 
 add_executable(test_mqtt_publish_gate test_mqtt_publish_gate.c)
 target_include_directories(test_mqtt_publish_gate PRIVATE ../../components/mqtt_manager/include ../../components/access_manager/include)
