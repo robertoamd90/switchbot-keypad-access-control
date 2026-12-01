@@ -8,6 +8,16 @@
 #include <stdio.h>
 #include <string.h>
 static bool emit(access_json_callback_t write,void *ctx,const char *s){return write(s,strlen(s),ctx);}
+
+// Borrow a literal key and transfer ownership of the value to the object.
+static bool add_output_field(cJSON *object, const char *key, cJSON *item)
+{
+    if (cJSON_AddItemToObjectCS(object, key, item))
+        return true;
+    cJSON_Delete(item);
+    return false;
+}
+
 cJSON *access_output_array_json(const access_output_snapshot_t *state,uint64_t now)
 {
     if(!state || state->count>SKAC_MAX_OUTPUTS)return NULL;
@@ -18,16 +28,18 @@ cJSON *access_output_array_json(const access_output_snapshot_t *state,uint64_t n
         if(!row || !cJSON_AddItemToArray(array,row)){cJSON_Delete(row);goto failed;}
         const uint64_t deadline=state->outputs[i].pulse_deadline_ms;
         const bool known=state->outputs[i].driven && !state->outputs[i].uncertain;
-        if(!cJSON_AddStringToObject(row,"name",state->outputs[i].name) ||
-           !cJSON_AddNumberToObject(row,"gpio",state->outputs[i].gpio) ||
-           !cJSON_AddBoolToObject(row,"active_low",state->outputs[i].active_low) ||
-           !cJSON_AddBoolToObject(row,"enabled",!state->outputs[i].disabled) ||
-           !cJSON_AddBoolToObject(row,"logical_on",state->outputs[i].active) ||
-           !cJSON_AddBoolToObject(row,"command_known",known) ||
-           !(known?cJSON_AddBoolToObject(row,"commanded_high",state->outputs[i].active!=state->outputs[i].active_low):cJSON_AddNullToObject(row,"commanded_high")) ||
-           !cJSON_AddBoolToObject(row,"fault",state->fault || state->outputs[i].uncertain) ||
-           !cJSON_AddBoolToObject(row,"pulse_active",deadline!=0) ||
-           !cJSON_AddNumberToObject(row,"pulse_remaining_ms",(double)(deadline>now?deadline-now:0)))goto failed;
+        if (!add_output_field(row, "name", cJSON_CreateString(state->outputs[i].name)) ||
+            !add_output_field(row, "gpio", cJSON_CreateNumber(state->outputs[i].gpio)) ||
+            !add_output_field(row, "active_low", cJSON_CreateBool(state->outputs[i].active_low)) ||
+            !add_output_field(row, "enabled", cJSON_CreateBool(!state->outputs[i].disabled)) ||
+            !add_output_field(row, "logical_on", cJSON_CreateBool(state->outputs[i].active)) ||
+            !add_output_field(row, "command_known", cJSON_CreateBool(known)) ||
+            !add_output_field(row, "commanded_high", known ?
+                cJSON_CreateBool(state->outputs[i].active != state->outputs[i].active_low) : cJSON_CreateNull()) ||
+            !add_output_field(row, "fault", cJSON_CreateBool(state->fault || state->outputs[i].uncertain)) ||
+            !add_output_field(row, "pulse_active", cJSON_CreateBool(deadline != 0)) ||
+            !add_output_field(row, "pulse_remaining_ms", cJSON_CreateNumber((double)(deadline > now ? deadline - now : 0))))
+            goto failed;
     }
     return array;
 failed:
@@ -36,17 +48,23 @@ failed:
 cJSON *access_output_snapshot_json(const access_output_snapshot_t *state,uint64_t now)
 {
     if(!state)return NULL;
-    cJSON *root=cJSON_CreateObject(),*outputs=access_output_array_json(state,now);
-    if(!root || !outputs){cJSON_Delete(root);cJSON_Delete(outputs);return NULL;}
-    if(!cJSON_AddItemToObject(root,"outputs",outputs)){cJSON_Delete(outputs);cJSON_Delete(root);return NULL;}
+    cJSON *root = cJSON_CreateObject();
+    if (!root)
+        return NULL;
+    if (!add_output_field(root, "outputs", access_output_array_json(state, now)))
+        goto failed;
     char boot[17];snprintf(boot,sizeof(boot),"%016llx",(unsigned long long)state->boot_id);
-    if(!cJSON_AddStringToObject(root,"boot_id",boot) ||
-       !cJSON_AddNumberToObject(root,"revision",state->revision) ||
-       !cJSON_AddNumberToObject(root,"uptime_ms",(double)now) ||
-       !cJSON_AddBoolToObject(root,"armed",state->armed) ||
-       !cJSON_AddBoolToObject(root,"fault",state->fault) ||
-       !cJSON_AddBoolToObject(root,"updating",state->updating)){cJSON_Delete(root);return NULL;}
+    if (!add_output_field(root, "boot_id", cJSON_CreateString(boot)) ||
+        !add_output_field(root, "revision", cJSON_CreateNumber(state->revision)) ||
+        !add_output_field(root, "uptime_ms", cJSON_CreateNumber((double)now)) ||
+        !add_output_field(root, "armed", cJSON_CreateBool(state->armed)) ||
+        !add_output_field(root, "fault", cJSON_CreateBool(state->fault)) ||
+        !add_output_field(root, "updating", cJSON_CreateBool(state->updating)))
+        goto failed;
     return root;
+failed:
+    cJSON_Delete(root);
+    return NULL;
 }
 // Views and backups are serialized under the settings lock into small blocks,
 // then sent after unlocking: a full access_settings_t copy needs one ~17 KB

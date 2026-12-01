@@ -90,9 +90,18 @@ static cJSON *parse(const sink_t *sink)
 { cJSON *json=cJSON_Parse(sink->body);assert(json);return json; }
 static const cJSON *field(const cJSON *o,const char *key)
 { const cJSON *v=cJSON_GetObjectItemCaseSensitive(o,key);assert(v);return v; }
+static void assert_const_json_keys(const cJSON *node)
+{
+    for(const cJSON *child=node?node->child:NULL;child;child=child->next){
+        assert(!(child->type & cJSON_IsReference));
+        if(cJSON_IsObject(node))assert(child->string && (child->type & cJSON_StringIsConst));
+        else assert(cJSON_IsArray(node) && !child->string);
+        if(cJSON_IsObject(child) || cJSON_IsArray(child))assert_const_json_keys(child);
+    }
+}
 static void test_commanded_outputs(void)
 {
-    access_output_snapshot_t state={.revision=9,.count=2,.armed=true};
+    access_output_snapshot_t state={.boot_id=UINT64_C(0x0123456789abcdef),.revision=9,.count=2,.armed=true};
     strcpy(state.outputs[0].name,"Gate \"low\"");state.outputs[0].gpio=3;
     state.outputs[0].active_low=true;state.outputs[0].active=true;state.outputs[0].driven=true;
     state.outputs[0].pulse_deadline_ms=11000;
@@ -100,11 +109,22 @@ static void test_commanded_outputs(void)
     state.outputs[1].active=true;state.outputs[1].driven=true;
     cJSON *json=access_output_snapshot_json(&state,10000);assert(json);
     const cJSON *outputs=field(json,"outputs"),*low=cJSON_GetArrayItem(outputs,0),*high=cJSON_GetArrayItem(outputs,1);
+    assert_const_json_keys(json);
     assert(cJSON_GetArraySize(outputs)==2 && field(json,"revision")->valuedouble==9);
     assert(cJSON_IsTrue(field(low,"logical_on")) && cJSON_IsFalse(field(low,"commanded_high")));
     assert(cJSON_IsTrue(field(high,"logical_on")) && cJSON_IsTrue(field(high,"commanded_high")));
     assert(cJSON_IsTrue(field(low,"pulse_active")) && field(low,"pulse_remaining_ms")->valuedouble==1000);
-    assert(!strcmp(field(low,"name")->valuestring,"Gate \"low\""));cJSON_Delete(json);
+    assert(!strcmp(field(low,"name")->valuestring,"Gate \"low\""));
+    assert(!(field(low,"name")->type & cJSON_IsReference));
+    assert(!(field(json,"boot_id")->type & cJSON_IsReference));
+    // Both strings are owned copies: changing the source after snapshot creation
+    // cannot alter the snapshot, including the escaped name when printed.
+    strcpy(state.outputs[0].name,"mutated source");state.boot_id=0;
+    char *printed=cJSON_PrintUnformatted(json);assert(printed);
+    cJSON *roundtrip=cJSON_Parse(printed);assert(roundtrip);
+    assert(!strcmp(field(cJSON_GetArrayItem(field(roundtrip,"outputs"),0),"name")->valuestring,"Gate \"low\""));
+    assert(!strcmp(field(roundtrip,"boot_id")->valuestring,"0123456789abcdef"));
+    cJSON_free(printed);cJSON_Delete(roundtrip);cJSON_Delete(json);
     state.fault=true;state.outputs[0].uncertain=true;state.outputs[1].disabled=true;
     state.outputs[1].driven=false;state.outputs[1].active=false;
     json=access_output_snapshot_json(&state,12000);assert(json);outputs=field(json,"outputs");
@@ -114,6 +134,20 @@ static void test_commanded_outputs(void)
     assert(cJSON_IsFalse(field(high,"enabled")) && cJSON_IsNull(field(high,"commanded_high")));
     cJSON_Delete(json);state.count=SKAC_MAX_OUTPUTS+1;
     assert(!access_output_snapshot_json(&state,12000));
+}
+static void test_output_json_allocation_failures(void)
+{
+    access_output_snapshot_t state={.boot_id=42,.revision=3,.count=2};
+    strcpy(state.outputs[0].name,"Front door");strcpy(state.outputs[1].name,"Side door");
+    cJSON_Hooks hooks={.malloc_fn=skac_view_test_malloc,.free_fn=skac_view_test_free};
+    cJSON_InitHooks(&hooks);
+    for(size_t failed=1;;failed++){
+        alloc_calls=alloc_live=0;alloc_fail_at=failed;
+        cJSON *json=access_output_snapshot_json(&state,0);
+        if(json){cJSON_Delete(json);assert(!alloc_live);alloc_fail_at=0;break;}
+        assert(alloc_calls==failed && !alloc_live);
+    }
+    cJSON_InitHooks(NULL);
 }
 typedef struct {uint8_t data[ACCESS_PERSIST_MAX];size_t used,calls,fail_at;} bytes_t;
 static bool collect_bytes(void *context,const uint8_t *data,size_t size)
@@ -165,6 +199,7 @@ static void test_backup_capture(void)
 int main(void)
 {
     test_commanded_outputs();
+    test_output_json_allocation_failures();
     setup();sink_t sink=sink_new();
     assert(access_view_write(collect,&sink,true));
     cJSON *json=parse(&sink),*expected=access_settings_export(&live);

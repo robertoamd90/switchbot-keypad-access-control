@@ -51,14 +51,14 @@ The host harness ran the before and after production exporters with the original
 
 ## 5. Reduce small allocations for live output updates
 
-**Expected saving of 270 B per two-output snapshot, 912 B at eight outputs, using literal field names. Complexity low, regression risk low.** The SSE worker already skips unchanged state. Each initial or changed snapshot still builds the full output tree and prints it while the tree is live (`components/access_manager/access_view.c:11–51`, `components/web_manager/web_manager.c:318–335`). This can coincide with a history request handled by the HTTP task.
+**Implemented literal keys. The two-output fixture saves 270 B and 27 allocations per snapshot. The eight-output fixture saves 912 B and 87 allocations.** The serializer references literal field names in the envelope and rows. cJSON still owns the dynamic output names and formatted boot ID. The SSE worker uses the same captured state, unchanged-state comparison and frame writer.
 
-| Synthetic output state | Target JSON tree | Wire bytes | Owned key strings |
-| --- | ---: | ---: | ---: |
-| Two driven outputs | 1,505 B | 485 | 270 B |
-| Eight driven outputs | 4,841 B | 1,589 | 912 B |
+| Original fixture | Target JSON tree before → after | Host peak before → after | Host allocations before → after | JSON bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Two driven outputs | 1,505 → 1,235 B | 3,229 → 2,959 B | 63 → 36 | 485 |
+| Eight driven outputs | 4,841 → 3,929 B | 10,839 → 9,927 B | 197 → 110 | 1,589 |
 
-Use constant references only for literal keys. Dynamic names still need proper lifetime and JSON escaping. Keep the existing immutable sample, output comparison and SSE event framing. At two outputs the saving is modest. Prioritize this after the console, MQTT and history paths. A new task or permanent response buffer would add cost between events.
+The host harness ran both production serializers with the pinned cJSON and counted requested heap bytes through the final unformatted print. It passed each payload to the production SSE writer with a synthetic HTTP sink. Both resulting `outputs` frames matched byte for byte. The target tree column uses the 40 B node size from the two ELFs. The host peaks exclude allocator overhead and concurrent tasks.
 
 ### Measurement method
 
