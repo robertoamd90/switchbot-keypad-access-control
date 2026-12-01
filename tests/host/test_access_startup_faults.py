@@ -79,7 +79,7 @@ static void *task_argument;
 static mqtt_status_t mqtt_status;
 static bool wifi_online;
 static uint64_t clock_ms;
-static unsigned publishes;
+static unsigned publish_calls, publishes;
 
 static QueueHandle_t xQueueCreate(unsigned depth, size_t item_size)
 {
@@ -150,6 +150,9 @@ static void *attempt_edit(void *unused)
     (void)unused;
     // A real opposing thread must be excluded until the borrowed strings are consumed.
     assert(pthread_mutex_trylock(&edit_mutex) == EBUSY);
+    // The local path can still acquire its mutex during the SDK call.
+    assert(xSemaphoreTake(app.mutex, portMAX_DELAY) == pdTRUE);
+    xSemaphoreGive(app.mutex);
     return NULL;
 }
 
@@ -161,9 +164,6 @@ static int send_message(void *context, const char *topic, const char *payload)
     pthread_t writer;
     assert(pthread_create(&writer, NULL, attempt_edit, NULL) == 0);
     assert(pthread_join(writer, NULL) == 0);
-    // The local path can still acquire its mutex during the SDK call.
-    assert(xSemaphoreTake(app.mutex, portMAX_DELAY) == pdTRUE);
-    xSemaphoreGive(app.mutex);
     assert(strcmp(topic, "access/events") == 0 && strcmp(payload, "recognized") == 0);
     ++publishes;
     return 17;
@@ -176,6 +176,7 @@ static void release_mqtt_lock(void *context) { (void)context; }
 static int mqtt_publish(const char *topic, const char *payload, mqtt_publish_guard_fn guard,
                         void *context)
 {
+    ++publish_calls;
     const mqtt_publish_gate_ops_t ops = {
         .context = context, .try_lock = take_mqtt_lock, .ready = broker_ready,
         .send = send_message, .unlock = release_mqtt_lock,
@@ -209,7 +210,7 @@ static void reset_fixture(void)
     mqtt_status = MQTT_STATUS_UP;
     wifi_online = true;
     clock_ms = app.dispatch_seen_ms;
-    publishes = 0;
+    publish_calls = publishes = 0;
 }
 """
 
@@ -330,6 +331,7 @@ static void test_action_reference_after_edit(void)
     assert(pthread_mutex_unlock(&edit_mutex) == 0);
     assert(mqtt_publish_if_edits_idle(&mqtt_queue.items[0]) < 0 && publishes == 0);
     assert(mqtt_publish_if_edits_idle(&mqtt_queue.items[1]) < 0 && publishes == 0);
+    assert(publish_calls == 0);
     assert(enqueue_mqtt(NULL, 1, event, 10));
     assert(mqtt_publish_if_edits_idle(&mqtt_queue.items[2]) == 0 && publishes == 1);
 
@@ -342,6 +344,7 @@ static void test_action_reference_after_edit(void)
     assert(mqtt_publish_if_edits_idle(&mqtt_queue.items[2]) < 0);
     app.settings.core.policy.actions[0] = (skac_action_t){.kind = SKAC_ACTION_SET_ACTIVE};
     assert(mqtt_publish_if_edits_idle(&mqtt_queue.items[2]) < 0 && publishes == 1);
+    assert(publish_calls == 1);
 }
 
 int main(void)
