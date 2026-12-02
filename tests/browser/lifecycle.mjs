@@ -3,33 +3,36 @@
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {once} from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
+import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
+import {startChrome} from './chrome.mjs';
 const directory=path.dirname(fileURLToPath(import.meta.url));
 const profile=await fs.mkdtemp(path.join(os.tmpdir(),'skac-browser-'));
-const chromeBinary=process.env.CHROME_BIN||(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'google-chrome');
 const server=spawn('python3',[path.join(directory,'fixture.py')],{stdio:['ignore','pipe','inherit']});
-let chrome;
+const stopped=new Promise(resolve=>server.once('close',resolve));
+const ready=createInterface({input:server.stdout});
+let chrome,page;
 try {
- const webPort=await new Promise((resolve,reject)=>{let data='';server.stdout.on('data',chunk=>{data+=chunk;if(data.includes('\n'))resolve(Number(data.trim()));});server.on('error',reject);server.on('exit',code=>reject(Error('Fixture exited: '+code)));});
- const base=`http://127.0.0.1:${webPort}`;
- chrome=spawn(chromeBinary,['--headless=new','--remote-debugging-port=0','--user-data-dir='+profile,'--no-first-run','--no-default-browser-check','about:blank'],{stdio:'ignore'});
- let chromeError;chrome.on('error',error=>{chromeError=error;});
- let port;
- for(let i=0;i<100;i++){if(chromeError)throw chromeError;try{port=(await fs.readFile(path.join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0];break;}catch{await new Promise(resolve=>setTimeout(resolve,100));}}
- if(!port)throw Error('Chrome debugging endpoint unavailable; set CHROME_BIN.');
-const target=await (await fetch(`http://127.0.0.1:${port}/json/new?${base}/`,{method:'PUT'})).json();
-const ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j;});
-let next=0;const pending=new Map(),exceptions=[];
-ws.onmessage=event=>{const data=JSON.parse(event.data);if(data.method==='Runtime.exceptionThrown')exceptions.push(data.params.exceptionDetails.text);if(data.id&&pending.has(data.id)){const [r,j]=pending.get(data.id);pending.delete(data.id);data.error?j(Error(JSON.stringify(data.error))):r(data.result);}};
-function call(method,params={}){return new Promise((r,j)=>{const id=++next,timer=setTimeout(()=>{pending.delete(id);j(Error('Browser command timed out: '+method));},10000);pending.set(id,[value=>{clearTimeout(timer);r(value);},error=>{clearTimeout(timer);j(error);}]);ws.send(JSON.stringify({id,method,params}));});}
-async function evaluate(expression){const data=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(data.exceptionDetails)throw Error(JSON.stringify(data.exceptionDetails));return data.result.value;}
+ const [port]=await Promise.race([
+  once(ready,'line',{signal:AbortSignal.timeout(10000)}),
+  once(server,'exit').then(([code,signal])=>{throw Error('API fixture exited before listening: '+(signal||code));})
+ ]).catch(error=>{throw Error('Synthetic API fixture did not start: '+error.message,{cause:error});});
+ ready.close();
+ assert.match(port,/^[1-9]\d{0,4}$/,'Expected the fixture to report its loopback port');
+ const base=`http://127.0.0.1:${port}`;
+ chrome=startChrome(profile);
+ page=await chrome.page();
+ const {call,evaluate,navigate,reload,exceptions}=page;
+ const nextPaint=()=>evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))`);
+
 async function until(expression){for(let i=0;i<150;i++){if(await evaluate(expression))return;await new Promise(r=>setTimeout(r,30));}throw Error('Timed out: '+expression);}
 
 
 const posts=async()=>(await(await fetch(base+'/test/state')).json()).posts;
-await call('Runtime.enable');await call('Page.enable');await call('Page.navigate',{url:base+'/#hardware'});
+await navigate(base+'/#hardware');
 await until(`typeof accessSnapshot!=='undefined'&&accessSnapshot?.credentials?.length===2`);await evaluate(`window.confirm=()=>true`);
 // Legacy routes land in System; the main navigation has the five product domains.
 assert.equal(await evaluate(`location.hash+' '+document.documentElement.dataset.activeTab`),'#system/hardware system');
@@ -188,7 +191,7 @@ await until(`accessSnapshot.actions.length===2`);
 // Live commanded state reaches the Outputs table through SSE without polling the profile.
 await evaluate(`showTab('outputs')`);
 await until(`document.querySelector('#output-rows [data-live-state]').textContent==='OFF'`);
-await new Promise(r=>setTimeout(r,500));
+await until(`outputStreamFresh()&&!liveBusy`);
 const beforeSse=(await(await fetch(base+'/test/state')).json()).get_counts['/api/access'];
 await fetch(base+'/test/control',{method:'POST',body:JSON.stringify({output_on:true,pulse_until:0})});
 await until(`document.querySelector('#output-rows [data-live-state]').textContent==='ON'&&document.querySelector('#output-rows [data-live-command]').textContent==='LOW'`);
@@ -262,8 +265,8 @@ assert.equal(await evaluate(`wifiForm.elements.ssid.value`),'Restored network');
 await evaluate(`wifiForm.elements.password.value='public-network-fixture';wifiForm.requestSubmit()`);
 await until(`!restoreDrafts.has('wifi')`);
 const shots=process.env.SKAC_SCREENSHOTS;if(shots)await fs.mkdir(shots,{recursive:true});
-for(const width of [320,390,1280]){await call('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width<600});for(const tab of ['ble','outputs','actions','history','system']){await evaluate(`showTab('${tab}');scrollTo(0,0)`);await new Promise(r=>setTimeout(r,120));assert.equal(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),true,tab+' overflows at '+width);if(shots&&width!==320){const image=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width,height:await evaluate(`document.documentElement.scrollHeight`),scale:1}});await fs.writeFile(path.join(shots,`${tab}-${width}.png`),Buffer.from(image.data,'base64'));}}}
-if(shots){await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});for(const [tab,open] of [['outputs','openOutput(accessSnapshot.outputs[0])'],['actions','openAction(accessSnapshot.actions[0])']]){await evaluate(`showTab('${tab}');${open};document.documentElement.dataset.theme='dark'`);await new Promise(r=>setTimeout(r,400));const image=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:390,height:await evaluate(`document.documentElement.scrollHeight`),scale:1}});await fs.writeFile(path.join(shots,`${tab}-editor-dark-390.png`),Buffer.from(image.data,'base64'));await evaluate(`closeOutput();closeAction();applyTheme(theme)`);}}
+for(const width of [320,390,1280]){await call('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width<600});for(const tab of ['ble','outputs','actions','history','system']){await evaluate(`showTab('${tab}');scrollTo(0,0)`);await nextPaint();assert.equal(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),true,tab+' overflows at '+width);if(shots&&width!==320){const image=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width,height:await evaluate(`document.documentElement.scrollHeight`),scale:1}});await fs.writeFile(path.join(shots,`${tab}-${width}.png`),Buffer.from(image.data,'base64'));}}}
+if(shots){await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});for(const [tab,open] of [['outputs','openOutput(accessSnapshot.outputs[0])'],['actions','openAction(accessSnapshot.actions[0])']]){await evaluate(`showTab('${tab}');${open};document.documentElement.dataset.theme='dark'`);await nextPaint();const image=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:390,height:await evaluate(`document.documentElement.scrollHeight`),scale:1}});await fs.writeFile(path.join(shots,`${tab}-editor-dark-390.png`),Buffer.from(image.data,'base64'));await evaluate(`closeOutput();closeAction();applyTheme(theme)`);}}
 await evaluate(`showTab('system/mqtt');refreshVisible()`);await until(`document.querySelector('#mqtt-delivery').textContent.includes('3 queued')`);assert.match(await evaluate(`document.querySelector('#mqtt-delivery').textContent`),/1 submitted \(unconfirmed\).*1 dropped/);
 // A direct Wi-Fi page reload reads the saved hostname before starting a slow scan.
 await evaluate(`const savedNtp=ntpForm.elements.ntp_server;
@@ -271,7 +274,7 @@ await evaluate(`const savedNtp=ntpForm.elements.ntp_server;
 await until(`document.querySelector('#toast-ntp').textContent==='NTP server saved.' && ntpForm.elements.ntp_server.value==='time.fixture.test'`);
 await evaluate(`history.replaceState(null,'','#system/wifi');api('/test/control',{wifi_requests:[],delay_wifi_scan:1.5})`);
 const previousPage=await evaluate(`performance.timeOrigin`);
-await call('Page.reload',{ignoreCache:true});
+await reload();
 await until(`performance.timeOrigin!==${previousPage} && document.querySelector('#ntp-server')?.value==='time.fixture.test'`);
 await until(`document.querySelector('#wifi-scan')?.textContent==='Scanning…'`);
 const wifiRequests=(await(await fetch(base+'/test/state')).json()).wifi_requests;
@@ -303,10 +306,14 @@ assert.equal(await evaluate(`$('#wizard-done').hidden`),false);
 await evaluate(`closeWizard()`);
 assert.equal(await evaluate(`location.hash`),'#keypad/C0%3A00%3A00%3A00%3A00%3A01');
 assert.deepEqual(exceptions,[]);console.log('PASS five-domain navigation, legacy routes, board template without outputs, output create/edit/disable/delete with GPIO choices, action table with row Test/Edit/Delete, live commanded SSE state, history paging, stable credential rows, explicit credential authorization on Save, mobile layouts and reviewed restore/password handling and saved NTP on reload');
-await call('Browser.close');ws.close();
-
+} catch(error) {
+ if(page?.exceptions.length)console.error('Uncaught browser errors:',page.exceptions);
+ const stderr=chrome?.stderr();
+ if(stderr)console.error('Chrome stderr:\n'+stderr);
+ throw error;
 } finally {
- chrome?.kill();server.kill();
- await new Promise(resolve=>setTimeout(resolve,200));
+ ready.close();
+ server.kill();
+ await Promise.all([stopped,chrome?.close()]);
  await fs.rm(profile,{recursive:true,force:true});
 }
