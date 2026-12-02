@@ -7,7 +7,7 @@ Use the [roadmap](ROADMAP.md) for priorities and acceptance criteria. This regis
 | Open point | Next evidence or decision |
 | --- | --- |
 | Candidate acceptance and delivery (V1-25) | The private CI bundle at `7bc077c` passes download verification. Record the exact-candidate hardware results, then verify access to the approved binary, source and notice downloads with a recipient account. |
-| Distribution review (V1-7, V1-12, V1-25) | Resolve the precompiled-library Corresponding Source question, retain exact final link evidence and verify the source and notice payload. Confirm the direct reporting contact and obtain maintainer approval of the artifact, audience and channel. [Distribution gates](DISTRIBUTION.md#remaining-release-gates) |
+| Distribution review (V1-7, V1-12, V1-25) | The radio object grants are verified. Resolve the specific vendor notice, source and scoped-permission gates before conveying a linked image. Retain exact final link evidence and verify the source and notice payload. Confirm the private reporting contact and obtain maintainer approval of the artifact, audience and channel. [Distribution gates](DISTRIBUTION.md#remaining-release-gates) |
 | Intermittent setup and event handling reports (V1-5, V1-11, V1-23) | The MQTT manual race is fixed and covered by deterministic regression. Earlier rapid-event losses and BLE discovery/connection issues lack all the traces needed to identify a cause. Collect nonsecret counters on the exact candidate if these failures recur. [MQTT investigation](MQTT_RUNTIME_INVESTIGATION.md) · [Touch investigation](TOUCH_STABILITY_INVESTIGATION.md) |
 
 ## Hardware and observations
