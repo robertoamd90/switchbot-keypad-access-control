@@ -21,6 +21,12 @@ TARGETS = {
     "esp32": ("ESP32", 0, 0x1000, "40m", 0),
     "esp32c3": ("ESP32-C3", 5, 0x0, "80m", 15),
 }
+# Qualification-only targets are deliberately excluded from candidate assembly,
+# OTA naming and the Web Serial manifest until separately accepted for release.
+QUALIFICATION_TARGETS = {
+    "esp32s3": ("ESP32-S3", 9, 0x0, "80m", 15),
+}
+BUILD_PROFILES = {**TARGETS, **QUALIFICATION_TARGETS}
 PART_TABLE = "partition_table/partition-table.bin"
 BOOTLOADER = "bootloader/bootloader.bin"
 OTA_DATA = "ota_data_initial.bin"
@@ -67,8 +73,9 @@ def clean_commit(root):
 
 def package_policy(root):
     pin = read_json(root / "config/toolchain.json")
-    require(pin["profile"] == LAYOUT and pin["targets"] == list(TARGETS),
-            "Unsupported candidate target or flash profile")
+    expected_targets = [*TARGETS, *QUALIFICATION_TARGETS]
+    require(pin["profile"] == LAYOUT and pin["targets"] == expected_targets,
+            "Unsupported candidate/qualification targets or flash profile")
     version = re.search(r'^set\(PROJECT_VER "([^"]+)"\)$',
                         (root / "CMakeLists.txt").read_text(encoding="utf-8"), re.MULTILINE)
     require(version and re.fullmatch(r"[0-9][A-Za-z0-9.\-]*\+" + LAYOUT, version[1]),
@@ -98,8 +105,9 @@ def partition_layout(root):
 
 
 def flash_map(target, regions):
+    require(target in BUILD_PROFILES, f"Unsupported build target: {target}")
     return {
-        TARGETS[target][2]: BOOTLOADER,
+        BUILD_PROFILES[target][2]: BOOTLOADER,
         0x8000: PART_TABLE,
         regions["otadata"][0]: OTA_DATA,
         regions["ota_0"][0]: APPLICATION,
@@ -107,7 +115,8 @@ def flash_map(target, regions):
 
 
 def image_header(data, target, label):
-    _, chip_id, _, _, frequency_code = TARGETS[target]
+    require(target in BUILD_PROFILES, f"Unsupported image target: {target}")
+    _, chip_id, _, _, frequency_code = BUILD_PROFILES[target]
     require(len(data) >= 24 and data[0] == 0xE9 and data[2:4] == bytes((2, 0x20 | frequency_code))
             and int.from_bytes(data[12:14], "little") == chip_id and data[23] == 1,
             f"{target}: {label} image header does not match chip or DIO/4 MB profile")
@@ -132,7 +141,7 @@ def validate_images(parts, target, version, sdk_version, elf, regions, partition
     require(parts[PART_TABLE] == partition_bytes, f"{target}: partition table differs from {LAYOUT}")
     require(len(parts[PART_TABLE]) <= regions["nvs"][0] - 0x8000,
             f"{target}: partition table overlaps NVS")
-    require(len(parts[BOOTLOADER]) <= 0x8000 - TARGETS[target][2],
+    require(len(parts[BOOTLOADER]) <= 0x8000 - BUILD_PROFILES[target][2],
             f"{target}: bootloader overlaps the partition table")
     require(parts[OTA_DATA] == b"\xff" * regions["otadata"][1],
             f"{target}: invalid initial OTA data")
@@ -182,11 +191,32 @@ def read_target(input_dir, root, target, commit, version, pin, regions, partitio
     expected_offsets = {hex(offset): name for offset, name in flash_map(target, regions).items()}
     require(flasher["flash_files"] == expected_offsets and flasher["extra_esptool_args"]["chip"] == target
             and flasher["flash_settings"] == {"flash_mode": "dio", "flash_size": "4MB",
-                                              "flash_freq": TARGETS[target][3]},
+                                              "flash_freq": BUILD_PROFILES[target][3]},
             f"{target}: unexpected flasher chip, settings or offsets")
     validate_images(parts, target, version, pin["version"], record["app_elf_sha256"],
                     regions, partition_bytes)
     return record, parts
+
+
+def verify_qualification_build(target, input_dir, root=ROOT, commit=None):
+    """Verify one sealed non-release target without adding it to a candidate."""
+    require(target in QUALIFICATION_TARGETS,
+            f"{target}: target is not enabled for qualification-only verification")
+    pin, version = package_policy(root)
+    regions, partition_bytes = partition_layout(root)
+    source_commit = commit or clean_commit(root)
+    record, parts = read_target(input_dir, root, target, source_commit, version, pin,
+                                regions, partition_bytes)
+    return {
+        "target": target,
+        "source_commit": source_commit,
+        "version": version,
+        "layout": LAYOUT,
+        "application_bytes": len(parts[APPLICATION]),
+        "ota_slot_bytes": min(regions["ota_0"][1], regions["ota_1"][1]),
+        "bootloader_bytes": len(parts[BOOTLOADER]),
+        "app_elf_sha256": record["app_elf_sha256"],
+    }
 
 
 def part_path(target, name):
@@ -320,9 +350,15 @@ def assemble(root, inputs, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", type=Path, metavar="BUNDLE", help="verify an extracted candidate")
+    parser.add_argument("--verify-build", nargs=2, metavar=("TARGET", "SEALED_BUILD"),
+                        help="verify one qualification-only sealed target build")
     args = parser.parse_args()
     try:
-        if args.verify:
+        if args.verify_build:
+            target, path = args.verify_build
+            report = verify_qualification_build(target, Path(path))
+            print(json.dumps(report, indent=2, sort_keys=True))
+        elif args.verify:
             metadata = verify_bundle(args.verify)
             print(f"Verified private candidate {metadata['source_commit']} at {args.verify}")
         else:

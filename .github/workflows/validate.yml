@@ -60,6 +60,26 @@ jobs:
           path: /tmp/skac-candidate/${{ matrix.target }}/${{ matrix.target }}
           if-no-files-found: error
           retention-days: 7
+  firmware-s3-qualification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    container:
+      image: espressif/idf@sha256:54278f2c01e6e759502e2f04c9103589c17528923426f4d63193490c7a08f555 # v6.0.3
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Build isolated ESP32-S3 qualification input
+        shell: bash
+        env:
+          SKAC_CANDIDATE_DIR: /tmp/skac-s3-qualification
+        run: |
+          . /opt/esp/idf/export.sh
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          scripts/build.sh esp32s3 --candidate
+      - name: Verify target, flash map, image headers and slot fit
+        run: python3 scripts/package-installer.py --verify-build esp32s3 /tmp/skac-s3-qualification/esp32s3
   package-candidate:
     if: ${{ github.event.repository.private == true }}
     needs: [host, firmware]

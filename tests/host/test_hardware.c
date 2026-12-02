@@ -73,6 +73,31 @@ int main(void)
     assert(skac_hardware_validate(&c,&p,&error)==SKAC_INVALID && error.reason==SKAC_PIN_INVALID_CONFIG);
     p.output_gpio_mask=UINT64_MAX; c=relay(p.target,3);
     assert(skac_hardware_validate(&c,&p,&error)==SKAC_INVALID && error.reason==SKAC_PIN_INVALID_POLICY);
+    // S3 uses the supplied native SoC mask. Exercise pins above bit 31 so a
+    // 32-bit mask regression cannot make valid outputs disappear.
+    const uint64_t s3_mask=(PIN(49)-1)&~(PIN(22)|PIN(23)|PIN(24)|PIN(25));
+    p=(skac_hardware_policy_t){.target=SKAC_TARGET_ESP32S3,
+       .valid_gpio_mask=s3_mask,.output_gpio_mask=s3_mask,
+       .module_declared_mask=PIN(40),.module_confirmed=true};
+    c=relay(SKAC_TARGET_ESP32S3,40);
+    assert(skac_hardware_validate(&c,&p,&error)==SKAC_OK);
+    p.platform_reserved_mask=PIN(40);
+    assert(skac_hardware_validate(&c,&p,&error)==SKAC_INVALID &&
+           error.reason==SKAC_PIN_PERIPHERAL_RESERVED && error.gpio==40);
+    p.platform_reserved_mask=0;
+    // The pinned S3 candidate enables UART0 default pins and secondary USB
+    // serial/JTAG. The native policy must reserve the UART pins as well.
+    p.platform_reserved_mask=PIN(43)|PIN(44)|PIN(19)|PIN(20);
+    for (int8_t pin=19;pin<=44;pin++) {
+        if (!(p.platform_reserved_mask & PIN(pin))) continue;
+        c=relay(SKAC_TARGET_ESP32S3,pin);
+        assert(skac_hardware_validate(&c,&p,&error)==SKAC_INVALID &&
+               error.reason==SKAC_PIN_PERIPHERAL_RESERVED);
+    }
+    p.platform_reserved_mask=0;
+    c=relay(SKAC_TARGET_ESP32C3,40);
+    assert(skac_hardware_validate(&c,&p,&error)==SKAC_UNSUPPORTED &&
+           error.reason==SKAC_PIN_WRONG_TARGET);
     puts("PASS hardware: actual platform ownership, template declarations, target/capabilities, optional pins, conflicts");
     return 0;
 }

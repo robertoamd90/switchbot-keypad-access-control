@@ -14,13 +14,13 @@ GPIO actions execute in configured order before MQTT enqueue actions; matching r
 
 ## Resource limits
 
-| Resource | ESP32 | ESP32-C3 |
-| --- | ---: | ---: |
-| Saved credential mappings / rules including Lock | 128 / 132 | 64 / 68 |
-| Legacy access/settings JSON request limit, exclusive | 40 KiB | 8 KiB |
-| OTA application slot | 1,900,544 B | 1,900,544 B |
+| Resource | ESP32 | ESP32-C3 | ESP32-S3 (build only) |
+| --- | ---: | ---: | ---: |
+| Saved credential mappings / rules including Lock | 128 / 132 | 64 / 68 | 128 / 132 |
+| Legacy access/settings JSON request limit, exclusive | 40 KiB | 8 KiB | 40 KiB |
+| OTA application slot | 1,900,544 B | 1,900,544 B | 1,900,544 B |
 
-Both targets bound the registry to four stored keypad associations and three BLE links. Each target has up to four source-scoped Lock assignments, 32 shared actions, four action IDs per assignment, eight logical outputs and a 128-action execution-plan bound. The local input queue has 32 entries and the optional MQTT queue has 16. Compact access backup/restore accepts up to 24 KiB.
+All targets bound the registry to four stored keypad associations and three BLE links. Each target has up to four source-scoped Lock assignments, 32 shared actions, four action IDs per assignment, eight logical outputs and a 128-action execution-plan bound. The local input queue has 32 entries and the optional MQTT queue has 16. Compact access backup/restore accepts up to 24 KiB.
 
 The volatile stores hold 32 observed references, 12 recent Touch diagnostic events and 48 fixed console messages. Persistent access history defaults to 32 records, with 64 or 128 offered when budgets permit. Eight records fit in its write queue and each HTTP page. One active SSE viewer holds a stream for up to 30 seconds before reconnect. These are software bounds. Populated native load and simultaneous physical keypad acceptance remain [open](OPEN_QUESTIONS.md#hardware-and-observations).
 

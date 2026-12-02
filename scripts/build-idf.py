@@ -164,11 +164,11 @@ def run_candidate(target):
 
 if len(sys.argv) >= 3 and sys.argv[2] == "--candidate":
     if len(sys.argv) != 3 or sys.argv[1] not in targets:
-        fail("Usage: scripts/build.sh esp32|esp32c3 --candidate")
+        fail(f"Usage: scripts/build.sh {'|'.join(targets)} --candidate")
     run_candidate(sys.argv[1])
 else:
     if len(sys.argv) < 2 or sys.argv[1] not in targets:
-        fail("Usage: scripts/build.sh esp32|esp32c3 [idf.py arguments]")
+        fail(f"Usage: scripts/build.sh {'|'.join(targets)} [idf.py arguments]")
     subprocess.run([sys.executable, str(root / "scripts/check-idf.py")], check=True)
     target = sys.argv[1]
     identity = hashlib.sha256(str(root).encode()).hexdigest()[:16]

@@ -10,7 +10,8 @@
 #include "touch_manager.h"
 #include "wifi_manager.h"
 
-bool access_manager_read(bool (*reader)(const access_settings_t *,void *),void *context){static access_settings_t live;memset(&live,0,sizeof(live));live.hardware.target=SKAC_TARGET_ESP32C3;live.revision=7;return reader(&live,context);}
+static skac_target_t live_target=SKAC_TARGET_ESP32C3;
+bool access_manager_read(bool (*reader)(const access_settings_t *,void *),void *context){static access_settings_t live;memset(&live,0,sizeof(live));live.hardware.target=live_target;live.revision=7;return reader(&live,context);}
 static unsigned access_edits, wifi_imports, auth_imports;
 static cJSON *last_command;
 
@@ -19,7 +20,7 @@ cJSON *access_manager_config_export(void)
     cJSON *o = cJSON_CreateObject();
     assert(o && cJSON_AddNumberToObject(o, "schema", 3) &&
            cJSON_AddNumberToObject(o, "revision", 7) &&
-           cJSON_AddStringToObject(o, "target", "esp32c3"));
+           cJSON_AddStringToObject(o, "target", skac_target_name(live_target)));
     return o;
 }
 esp_err_t access_manager_edit(const cJSON *command, const char **error)
@@ -149,6 +150,19 @@ int main(void)
     cJSON_ReplaceItemInObjectCaseSensitive(legacy,"restore_scopes",cJSON_Parse("[\"access\"]"));
     cJSON_ReplaceItemInObjectCaseSensitive(legacy,"reference_only_scopes",cJSON_Parse("[\"network\",\"mqtt\",\"auth\",\"touch\"]"));
     assert(device_backup_restore(legacy,&error)==ESP_OK);cJSON_Delete(last_command);last_command=NULL;cJSON_Delete(legacy);
+    cJSON_Delete(backup);
+    live_target=SKAC_TARGET_ESP32S3;
+    backup=make_backup();
+    assert(!strcmp(cJSON_GetObjectItemCaseSensitive(backup,"target")->valuestring,"esp32s3"));
+    sections=cJSON_GetObjectItemCaseSensitive(backup,"sections");
+    assert(!strcmp(cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetObjectItemCaseSensitive(sections,"access"),"target")->valuestring,"esp32s3"));
+    assert(cJSON_AddStringToObject(backup,"restore_scope","access"));
+    assert(device_backup_restore(backup,&error)==ESP_OK);
+    cJSON_Delete(last_command);last_command=NULL;
+    live_target=SKAC_TARGET_ESP32C3;
+    assert(device_backup_restore(backup,&error)==ESP_ERR_INVALID_ARG);
+    assert(access_edits==3);
     cJSON_Delete(backup);
     puts("PASS reviewed-scope envelope, explicit access selection and legacy compatibility");
     return 0;

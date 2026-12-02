@@ -145,6 +145,24 @@ static void test_event_age(void)
     assert(!access_mqtt_publication_is_valid(1000, 1001, 9, 9, false));
     assert(!access_mqtt_publication_is_valid(1001, 1000, 9, 9, true));
 }
+static void test_s3_persistence_identity(void)
+{
+    access_settings_t source, restored, before;
+    access_settings_init(&source,SKAC_TARGET_ESP32S3);
+    source.board.configured=true;
+    strcpy(source.board.name,"S3 persisted board");
+    source.board.gpio=UINT64_C(1)<<40;
+    uint8_t bytes[ACCESS_PERSIST_MAX];
+    size_t size=0;
+    assert(access_persist_encode(&source,bytes,sizeof(bytes),&size));
+    assert(size>6 && bytes[5]==SKAC_TARGET_ESP32S3);
+    assert(access_persist_decode(bytes,size,SKAC_TARGET_ESP32S3,&restored));
+    assert(restored.hardware.target==SKAC_TARGET_ESP32S3 &&
+           restored.board.gpio==(UINT64_C(1)<<40));
+    before=restored;
+    assert(!access_persist_decode(bytes,size,SKAC_TARGET_ESP32C3,&restored));
+    assert(!memcmp(&before,&restored,sizeof(restored)));
+}
 
 static void test_maximum_access_snapshot(void)
 {
@@ -251,6 +269,7 @@ static void test_maximum_access_snapshot(void)
 int main(void)
 {
     test_event_age();
+    test_s3_persistence_identity();
     test_compact_v1_migration();
     test_maximum_access_snapshot();
     return 0;

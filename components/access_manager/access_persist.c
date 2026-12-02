@@ -307,7 +307,7 @@ bool access_persist_decode_stream(size_t size, skac_target_t target, access_pers
     const uint8_t version = read_u8(&r), encoded_target = read_u8(&r);
     if (!r.ok || memcmp(magic, "SKAP", sizeof(magic)) || (version != 1u && version != ACCESS_PERSIST_VERSION) ||
         encoded_target != (uint8_t)target ||
-        (target != SKAC_TARGET_ESP32 && target != SKAC_TARGET_ESP32C3))
+        !skac_target_supported(target))
         return false;
     const size_t data_end = size - ACCESS_PERSIST_CRC_SIZE;
     access_settings_init(settings, target);

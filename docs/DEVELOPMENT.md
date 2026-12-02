@@ -4,12 +4,13 @@ Use the [beta roadmap](ROADMAP.md) for priorities and [implementation status](IM
 
 ## SDK and isolated builds
 
-Use the official recursive ESP-IDF v6.0.3 checkout at `76f5dedd9950a3012fee8fb7d5586df21fc67802`. Install its ESP32/ESP32-C3 tools and Python environment using the SDK's documented installation process, then activate it:
+Use the official recursive ESP-IDF v6.0.3 checkout at `76f5dedd9950a3012fee8fb7d5586df21fc67802`. Install its ESP32, ESP32-C3 and ESP32-S3 tools and Python environment using the SDK's documented installation process, then activate it:
 
 ```sh
 . /path/to/esp-idf-v6.0.3/export.sh
 scripts/build.sh esp32
 scripts/build.sh esp32c3
+scripts/build.sh esp32s3
 ```
 
 config/toolchain.json pins the SDK source, target set, profile and official CI image digest. scripts/check-idf.py rejects a wrong source SHA or tracked SDK modifications. scripts/build.sh takes an isolated snapshot of the required sources under the system temporary directory, one directory/lock per repository/profile/target. This handles ESP-IDF's prohibition on whitespace in source paths, including this project's current workspace path. Build/artifact paths are printed. Override SKAC_BUILD_ROOT with an absolute whitespace-free directory if needed. No generated binary/sdkconfig is committed. Build commands default to compilation, not flashing.
@@ -54,7 +55,7 @@ Requires CMake, Git, Python 3 and a C11 Clang/GCC toolchain. The script verifies
 
 ## CI and provenance
 
-Private validation runs host sanitizer tests, both candidate builds and bundle/browser checks. Checkout is pinned by commit, the SDK image by digest and permissions are read-only. The workflow performs no deployment or release. Host tests use verified pinned cJSON and crypto sources. Native dependency locks live in `config/locks`. For browser tests with synthetic APIs see [the browser test instructions](../tests/browser/README.md).
+Private validation runs host sanitizer tests, both candidate builds and bundle/browser checks, plus an [isolated ESP32-S3 build and image check](ESP32_S3_QUALIFICATION.md). Checkout is pinned by commit, the SDK image by digest and permissions are read-only. The workflow performs no deployment or release. Host tests use verified pinned cJSON and crypto sources. Native dependency locks live in `config/locks`. For browser tests with synthetic APIs see [the browser test instructions](../tests/browser/README.md).
 
 The firmware and installer license inventory is tracked in [PROVENANCE.md](PROVENANCE.md) and [third-party notices](../THIRD_PARTY_NOTICES.md). The optional owner storage and advanced auth worker are historical research outside V1 startup. For the older foundation layout and its implementation record, see `7827276:docs/DEVELOPMENT.md` in Git and the [historical checkpoint records](IMPLEMENTATION_STATUS.md#historical-checkpoint-records). Current configuration, storage and migration are described in [API contracts](API_CONTRACTS.md#configuration-history-and-recovery).
 

@@ -53,8 +53,10 @@ void app_main(void)
     const skac_target_t target=SKAC_TARGET_ESP32;
 #elif CONFIG_IDF_TARGET_ESP32C3
     const skac_target_t target=SKAC_TARGET_ESP32C3;
+#elif CONFIG_IDF_TARGET_ESP32S3
+    const skac_target_t target=SKAC_TARGET_ESP32S3;
 #else
-#error "Initial SKAC targets are ESP32 and ESP32-C3"
+#error "No reviewed SKAC target identity for this SoC"
 #endif
     // Runtime hardware and local rules share one versioned access profile.
     // Legacy hardware-store code remains tested but is not a second live source.

@@ -67,6 +67,11 @@ static bool gpio_array(writer_t *w,uint64_t mask)
     }
     return literal(w,"]");
 }
+static bool target_text(writer_t *w,skac_target_t target)
+{
+    const char *name=skac_target_name(target);
+    return name && literal(w,"\"") && literal(w,name) && literal(w,"\"");
+}
 static bool role(writer_t *w,int pin,bool active_low)
 {
     if(pin==SKAC_GPIO_UNUSED)return literal(w,"null");
@@ -77,7 +82,7 @@ static bool board(writer_t *w,const access_settings_t *s)
 {
     if(!s->board.configured)return literal(w,"null");
     if(!literal(w,"{\"schema\":4,\"target\":") ||
-        !literal(w,s->hardware.target==SKAC_TARGET_ESP32?"\"esp32\"":"\"esp32c3\"") ||
+        !target_text(w,s->hardware.target) ||
         !literal(w,",\"name\":") || !string(w,s->board.name,sizeof(s->board.name)) ||
         !literal(w,",\"gpio\":") || !gpio_array(w,s->board.gpio) ||
         !literal(w,",\"reserved_gpio\":") || !gpio_array(w,s->board.reserved_gpio) ||
@@ -115,7 +120,7 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
     for(size_t i=0;i<s->core.policy.rule_count;i++)if(s->core.policy.rules[i].action_count>SKAC_RULE_ACTIONS)return false;
     writer_t w={callback,context};
     if(!literal(&w,"{\"schema\":4,\"target\":") ||
-       !literal(&w,s->hardware.target==SKAC_TARGET_ESP32?"\"esp32\"":"\"esp32c3\"") ||
+       !target_text(&w,s->hardware.target) ||
        !literal(&w,",\"revision\":") || !number(&w,s->revision) ||
        !literal(&w,",\"hardware_generation\":") || !number(&w,s->hardware.generation) ||
        !literal(&w,",\"board\":") || !board(&w,s) ||

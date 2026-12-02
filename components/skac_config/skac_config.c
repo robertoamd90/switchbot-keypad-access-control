@@ -2,9 +2,30 @@
 #include "skac_config.h"
 #include <string.h>
 
-static bool valid_target(skac_target_t t)
+bool skac_target_supported(skac_target_t target)
 {
-    return t == SKAC_TARGET_ESP32 || t == SKAC_TARGET_ESP32C3;
+    return skac_target_name(target) != NULL;
+}
+const char *skac_target_name(skac_target_t target)
+{
+    switch (target) {
+    case SKAC_TARGET_ESP32: return "esp32";
+    case SKAC_TARGET_ESP32C3: return "esp32c3";
+    case SKAC_TARGET_ESP32S3: return "esp32s3";
+    default: return NULL;
+    }
+}
+bool skac_target_parse(const char *name, skac_target_t *target)
+{
+    if (!name || !target) return false;
+    for (skac_target_t candidate = SKAC_TARGET_ESP32;
+         candidate <= SKAC_TARGET_ESP32S3; candidate++) {
+        if (strcmp(name, skac_target_name(candidate)) == 0) {
+            *target = candidate;
+            return true;
+        }
+    }
+    return false;
 }
 static bool valid_pin(int pin) { return pin >= -1 && pin < 64; }
 static void put32(uint8_t *p, uint32_t v)
@@ -67,7 +88,7 @@ bool skac_label_valid(const char *text,size_t capacity)
 skac_result_t skac_config_validate(const skac_config_t *c)
 {
     if (!c) return SKAC_INVALID;
-    if (!valid_target(c->target)) return SKAC_UNSUPPORTED;
+    if (!skac_target_supported(c->target)) return SKAC_UNSUPPORTED;
     if (!valid_pin(c->led_gpio) || !valid_pin(c->button_gpio) ||
         c->output_count > SKAC_MAX_OUTPUTS) return SKAC_INVALID;
     uint64_t used = 0;
@@ -133,7 +154,7 @@ skac_result_t skac_config_decode(const uint8_t *p, size_t length,
         return SKAC_CORRUPT;
     const uint8_t schema = p[4];
     if ((schema != 1u && schema != SKAC_CONFIG_SCHEMA) || p[5] ||
-        p[6] != (uint8_t)target || !valid_target(target))
+        p[6] != (uint8_t)target || !skac_target_supported(target))
         return SKAC_UNSUPPORTED;
     if (p[7] || p[18] || p[19] || p[25] || p[26] || p[27] ||
         ((size_t)p[16] | ((size_t)p[17] << 8)) != length ||

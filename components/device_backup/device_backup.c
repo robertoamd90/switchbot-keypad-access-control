@@ -43,8 +43,7 @@ static cJSON *backup_access_metadata(void)
     if (!access_manager_read(read_identity, &identity))
         return NULL;
     cJSON *metadata = cJSON_CreateObject();
-    if (metadata && !cJSON_AddStringToObject(metadata, "target",
-                                             identity.target == SKAC_TARGET_ESP32C3 ? "esp32c3" : "esp32")) {
+    if (metadata && !cJSON_AddStringToObject(metadata, "target", skac_target_name(identity.target))) {
         cJSON_Delete(metadata);
         return NULL;
     }
@@ -160,7 +159,8 @@ esp_err_t device_backup_restore(const cJSON *backup, const char **error)
         *error = "Unsupported, incomplete or malformed device settings file";
         return ESP_ERR_INVALID_ARG;
     }
-    if (strcmp(target->valuestring, "esp32") && strcmp(target->valuestring, "esp32c3")) {
+    skac_target_t backup_target;
+    if (!skac_target_parse(target->valuestring, &backup_target)) {
         *error = "Device settings file has an unsupported chip target";
         return ESP_ERR_INVALID_ARG;
     }
@@ -173,8 +173,8 @@ esp_err_t device_backup_restore(const cJSON *backup, const char **error)
         return ESP_ERR_INVALID_STATE;
     }
     const cJSON *snapshot = member(sections, "access"), *snapshot_target = member(snapshot, "target");
-    const char *target_name = current_target == SKAC_TARGET_ESP32C3 ? "esp32c3" : "esp32";
-    if (strcmp(target_name, target->valuestring) || !cJSON_IsString(snapshot_target) ||
+    const char *target_name = skac_target_name(current_target);
+    if (!target_name || backup_target != current_target || !cJSON_IsString(snapshot_target) ||
         strcmp(snapshot_target->valuestring, target->valuestring)) {
         *error = "Device settings file targets a different chip";
         return ESP_ERR_INVALID_ARG;

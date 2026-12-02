@@ -20,7 +20,7 @@ ELF = "c" * 64
 
 
 def image(target, body):
-    _, chip, _, _, frequency = pkg.TARGETS[target]
+    _, chip, _, _, frequency = pkg.BUILD_PROFILES[target]
     header = bytearray(24)
     header[:4] = bytes((0xE9, 1, 2, 0x20 | frequency))
     struct.pack_into("<H", header, 12, chip)
@@ -93,6 +93,8 @@ class CandidateTest(unittest.TestCase):
         self.assertFalse((self.output / "obsolete.bin").exists())
         manifest = pkg.read_json(self.output / "manifest.json")
         self.assertEqual(len(manifest["builds"]), len(pkg.TARGETS))
+        self.assertEqual({build["chipFamily"] for build in manifest["builds"]},
+                         {pkg.TARGETS[target][0] for target in pkg.TARGETS})
         for build, target in zip(manifest["builds"], pkg.TARGETS):
             self.assertEqual(build["chipFamily"], pkg.TARGETS[target][0])
             self.assertEqual({part["offset"] for part in build["parts"]}, set(pkg.flash_map(target, self.regions)))
@@ -100,6 +102,63 @@ class CandidateTest(unittest.TestCase):
                 self.assertTrue((self.output / part["path"]).is_file())
             self.assertEqual((self.output / metadata["targets"][target]["ota_image"]).read_bytes(),
                              (self.inputs / target / pkg.APPLICATION).read_bytes())
+
+    def write_qualification_fixture(self, target):
+        folder = self.inputs / target
+        body = bytearray(256)
+        body[:4] = b"\x32\x54\xcd\xab"
+        for offset, field in ((16, self.version), (48, "skac"), (112, self.pin["version"])):
+            body[offset:offset + len(field)] = field.encode()
+        body[144:176] = bytes.fromhex(ELF)
+        parts = {pkg.APPLICATION: image(target, body), pkg.BOOTLOADER: image(target, b"boot"),
+                 pkg.PART_TABLE: self.partition,
+                 pkg.OTA_DATA: b"\xff" * self.regions["otadata"][1]}
+        for name, data in parts.items():
+            path = folder / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        pkg.write_json(folder / "flasher_args.json", {
+            "flash_files": {hex(offset): name for offset, name in pkg.flash_map(target, self.regions).items()},
+            "extra_esptool_args": {"chip": target},
+            "flash_settings": {"flash_mode": "dio", "flash_size": "4MB",
+                               "flash_freq": pkg.BUILD_PROFILES[target][3]},
+        })
+        pkg.write_json(folder / "build.json", {
+            "schema": 1, "source_commit": COMMIT, "target": target, "version": self.version,
+            "layout": pkg.LAYOUT, "sdk_commit": self.pin["commit"], "sdk_version": self.pin["version"],
+            "app_elf_sha256": ELF,
+            "dependency_lock_sha256": pkg.sha((ROOT / "config/locks" / f"{target}.lock").read_bytes()),
+            "files": {name: pkg.sha((folder / name).read_bytes()) for name in pkg.INPUT_FILES},
+        })
+
+    def test_s3_qualification_verifies_images_without_entering_candidate(self):
+        target = "esp32s3"
+        self.write_qualification_fixture(target)
+        report = pkg.verify_qualification_build(target, self.inputs / target, commit=COMMIT)
+        self.assertEqual(report["target"], target)
+        self.assertEqual(report["application_bytes"], len((self.inputs / target / pkg.APPLICATION).read_bytes()))
+        self.assertEqual(report["ota_slot_bytes"], self.regions["ota_0"][1])
+        self.assertNotIn(target, pkg.TARGETS)
+        self.assertEqual(set(pkg.manifest_for(self.version, self.regions)["builds"][i]["chipFamily"]
+                             for i in range(len(pkg.TARGETS))),
+                         {pkg.TARGETS[name][0] for name in pkg.TARGETS})
+
+    def test_s3_qualification_rejects_wrong_image_target_and_offsets(self):
+        target = "esp32s3"
+        self.write_qualification_fixture(target)
+        folder = self.inputs / target
+        (folder / pkg.APPLICATION).write_bytes(image("esp32c3", bytes(256)))
+        self.reseal(folder, pkg.APPLICATION)
+        with self.assertRaisesRegex(ValueError, "image header"):
+            pkg.verify_qualification_build(target, folder, commit=COMMIT)
+        self.write_qualification_fixture(target)
+        self.update_json(folder / "flasher_args.json", "flash_files", {
+            "0x1000": pkg.BOOTLOADER, "0x8000": pkg.PART_TABLE,
+            "0x30000": pkg.OTA_DATA, "0x40000": pkg.APPLICATION,
+        })
+        self.reseal(folder, "flasher_args.json")
+        with self.assertRaisesRegex(ValueError, "offsets"):
+            pkg.verify_qualification_build(target, folder, commit=COMMIT)
 
     def test_reject_stale_mixed_revision_or_unpinned_build(self):
         for key in ("source_commit", "target", "layout", "version", "sdk_commit", "dependency_lock_sha256"):

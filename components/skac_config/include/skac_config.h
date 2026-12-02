@@ -16,7 +16,14 @@ typedef enum {
     SKAC_OK = 0, SKAC_INVALID, SKAC_UNSUPPORTED, SKAC_CORRUPT,
     SKAC_NOT_FOUND, SKAC_STORAGE_ERROR, SKAC_CONFLICT, SKAC_CAPACITY, SKAC_PROVIDER_ERROR, SKAC_DENIED
 } skac_result_t;
-typedef enum { SKAC_TARGET_ESP32 = 1, SKAC_TARGET_ESP32C3 = 2 } skac_target_t;
+typedef enum {
+    SKAC_TARGET_ESP32 = 1,
+    SKAC_TARGET_ESP32C3 = 2,
+    SKAC_TARGET_ESP32S3 = 3
+} skac_target_t;
+bool skac_target_supported(skac_target_t target);
+const char *skac_target_name(skac_target_t target);
+bool skac_target_parse(const char *name, skac_target_t *target);
 typedef struct {
     int8_t gpio;
     bool active_low;

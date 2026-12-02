@@ -31,7 +31,7 @@ skac_result_t skac_hardware_validate(const skac_config_t *c,
     if (error) *error = (skac_pin_error_t){.reason=SKAC_PIN_OK, .gpio=-1};
     skac_result_t r = skac_config_validate(c);
     if (r != SKAC_OK) return fail(error, SKAC_PIN_INVALID_CONFIG, -1, r);
-    if (!p || (p->target != SKAC_TARGET_ESP32 && p->target != SKAC_TARGET_ESP32C3) ||
+    if (!p || !skac_target_supported(p->target) ||
         !p->valid_gpio_mask || (p->output_gpio_mask & ~p->valid_gpio_mask) ||
         (p->module_declared_mask & ~p->valid_gpio_mask))
         return fail(error, SKAC_PIN_INVALID_POLICY, -1, SKAC_INVALID);

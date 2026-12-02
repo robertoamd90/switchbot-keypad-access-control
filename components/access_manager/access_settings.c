@@ -170,7 +170,7 @@ static bool board_read(const cJSON *o, skac_target_t target, access_board_t *boa
 {
     uint32_t schema;
     const cJSON *chip=field(o,"target");
-    const char *expected=target==SKAC_TARGET_ESP32?"esp32":"esp32c3";
+    const char *expected=skac_target_name(target);
     memset(board,0,sizeof(*board));
     const cJSON *member;
     cJSON_ArrayForEach(member,o) {
@@ -178,7 +178,7 @@ static bool board_read(const cJSON *o, skac_target_t target, access_board_t *boa
         if (!key || (strcmp(key,"schema") && strcmp(key,"target") && strcmp(key,"name") &&
             strcmp(key,"gpio") && strcmp(key,"reserved_gpio") && strcmp(key,"led") && strcmp(key,"button") && strcmp(key,"outputs") && strcmp(key,"op") && strcmp(key,"revision")))return false;
     }
-    if (!number(o,"schema",4,&schema) || schema<2 || !cJSON_IsString(chip) ||
+    if (!expected || !number(o,"schema",4,&schema) || schema<2 || !cJSON_IsString(chip) ||
         strcmp(chip->valuestring,expected) || !text(o,"name",board->name,sizeof(board->name),true) ||
         !gpio_mask(field(o,"gpio"),&board->gpio) ||
         !gpio_mask(field(o,"reserved_gpio"),&board->reserved_gpio) ||
@@ -193,7 +193,7 @@ cJSON *access_board_export(const access_settings_t *s)
     cJSON *o=cJSON_CreateObject();
     if (!o) return NULL;
     if (!cJSON_AddNumberToObject(o,"schema",4) ||
-        !cJSON_AddStringToObject(o,"target",s->hardware.target==SKAC_TARGET_ESP32?"esp32":"esp32c3") ||
+        !cJSON_AddStringToObject(o,"target",skac_target_name(s->hardware.target)) ||
         !cJSON_AddStringToObject(o,"name",s->board.name)) goto failed;
     cJSON *pins=cJSON_AddArrayToObject(o,"gpio"),*reserved=cJSON_AddArrayToObject(o,"reserved_gpio");
     if (!pins || !reserved) goto failed;
@@ -979,8 +979,7 @@ cJSON *access_settings_export(const access_settings_t *s)
         return NULL;
     if (!cJSON_AddNumberToObject(root, "schema", 4))
         goto failed;
-    if (!cJSON_AddStringToObject(root, "target",
-                                 s->hardware.target == SKAC_TARGET_ESP32 ? "esp32" : "esp32c3"))
+    if (!cJSON_AddStringToObject(root, "target", skac_target_name(s->hardware.target)))
         goto failed;
     if (!cJSON_AddNumberToObject(root, "revision", s->revision))
         goto failed;
@@ -1094,8 +1093,8 @@ skac_result_t access_settings_restore(const cJSON *root, skac_target_t target, a
         !number(root, "hardware_generation", UINT32_MAX, &generation) || !generation)
         return SKAC_CORRUPT;
     const cJSON *chip = field(root, "target");
-    if (!cJSON_IsString(chip) ||
-        strcmp(chip->valuestring, target == SKAC_TARGET_ESP32 ? "esp32" : "esp32c3"))
+    if (!skac_target_supported(target) || !cJSON_IsString(chip) ||
+        strcmp(chip->valuestring, skac_target_name(target)))
         return SKAC_UNSUPPORTED;
     access_settings_init(s, target);
     char legacy_modes[SKAC_MAX_OUTPUTS]={0};

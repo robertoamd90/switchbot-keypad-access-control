@@ -36,6 +36,6 @@ Treat supported limits as software bounds until their populated hardware workloa
 
 ## 4. Qualify additional SoCs separately
 
-ESP32-S3 and ESP32-C6 are follow-up candidates. Start after the two current targets have a repeatable package and acceptance procedure. For each additional target, verify the pinned SDK and BLE support, flash/partition fit, pin/reservation behavior and resource margin. Then add a CI build and installer manifest entry for a reviewed layout, followed by isolated hardware acceptance. A different board pin map uses a runtime template. Keep the first beta package and its validation independent of these additional targets.
+ESP32-S3 has a separate [build and image qualification](ESP32_S3_QUALIFICATION.md) with the pinned SDK and the shared `4m-dev-v2` layout. Isolated board and keypad acceptance comes before considering it for the installer manifest. The existing ESP32 and ESP32-C3 beta package remains independent. ESP32-C6 is deferred. Board pin maps remain runtime templates.
 
 Home Assistant is deferred. Physical keypad credential management stays in the SwitchBot app under [ADR-034](DECISIONS.md#adr-034--physical-credential-management-stays-in-the-switchbot-app).

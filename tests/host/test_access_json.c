@@ -77,6 +77,13 @@ static void ignore_free(void *p){(void)p;}
 int main(void)
 {
     access_settings_init(&settings,SKAC_TARGET_ESP32);compare_export();
+    access_settings_init(&settings,SKAC_TARGET_ESP32S3);
+    settings.board.configured=true;strcpy(settings.board.name,"S3 fixture");
+    settings.board.gpio=UINT64_C(1)<<40;
+    settings.hardware.output_count=settings.core.policy.output_count=1;
+    settings.hardware.outputs[0]=(skac_output_t){.gpio=40,.name="S3 output"};
+    assert(access_settings_validate(&settings)==SKAC_OK);
+    compare_export();
     populated();const size_t calls=compare_export();
     // Serialize every JSON control escape, literal slash, quotes, backslashes,
     // UTF-8 and high mask bits exactly as the established export does.

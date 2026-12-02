@@ -373,3 +373,12 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 - **Rationale:** The recorded evidence is sufficient for the practical development scope. Further speculative research is unwarranted at this stage.
 - **Evidence:** See the [firmware notice inventory](FIRMWARE_NOTICES.md) and the [historical review at `bca0220`](https://github.com/robertoamd90/switchbot-keypad-access-control/blob/bca0220c8fb3dde9276b79082eb1445fdbdd5dc4/docs/DISTRIBUTION.md).
 - **Consequences:** Development and private validation continue. The remaining vendor questions are deferred to [distribution review](DISTRIBUTION.md#licensing-review-status). This decision leaves legal compliance unresolved and confers no distribution approval. Reopen the investigation only on concrete new evidence or explicit maintainer request.
+
+## ADR-036 — Qualify ESP32-S3 separately from the beta installer
+
+- **Status:** Accepted for build qualification. Hardware acceptance is pending.
+- **Context:** The S3 can build the shared runtime configuration and partition layout with the pinned SDK. The first beta candidate already uses ESP32 and ESP32-C3.
+- **Decision:** Add ESP32-S3 as a separate build and image-verification target on `4m-dev-v2`. Preserve runtime board templates and use actual SoC capability and ownership checks. Keep the two-target beta manifest.
+- **Rationale:** The S3 application fits either OTA slot. Separate verification establishes build compatibility ahead of physical acceptance.
+- **Evidence:** [SDK settings, linker report and image checks](ESP32_S3_QUALIFICATION.md).
+- **Consequences:** Physical boot, radio, GPIO, OTA and resource headroom remain acceptance work before S3 installer inclusion.
