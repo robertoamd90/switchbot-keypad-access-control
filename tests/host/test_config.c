@@ -26,16 +26,21 @@ int main(void)
     skac_config_defaults(SKAC_TARGET_ESP32, &c);
     assert(c.led_gpio == -1 && c.button_gpio == -1 && !c.output_count);
     assert(skac_config_validate(&c) == SKAC_OK);
+    assert(SKAC_TARGET_ESP32 == 1 && SKAC_TARGET_ESP32C3 == 2 &&
+           SKAC_TARGET_ESP32S3 == 3 && SKAC_TARGET_ESP32C6 == 4 &&
+           SKAC_TARGET_ESP32C5 == 5);
     assert(strcmp(skac_target_name(SKAC_TARGET_ESP32S3), "esp32s3") == 0);
     assert(strcmp(skac_target_name(SKAC_TARGET_ESP32C6), "esp32c6") == 0);
+    assert(strcmp(skac_target_name(SKAC_TARGET_ESP32C5), "esp32c5") == 0);
     skac_target_t parsed = SKAC_TARGET_ESP32;
     assert(skac_target_parse("esp32s3", &parsed) && parsed == SKAC_TARGET_ESP32S3);
     assert(skac_target_parse("esp32c6", &parsed) && parsed == SKAC_TARGET_ESP32C6);
-    assert(!skac_target_parse("esp32c5", &parsed));
+    assert(skac_target_parse("esp32c5", &parsed) && parsed == SKAC_TARGET_ESP32C5);
+    assert(!skac_target_parse("esp32c4", &parsed));
     uint8_t wire[SKAC_CONFIG_WIRE_MAX], copy[SKAC_CONFIG_WIRE_MAX];
     size_t n = 99;
     assert(skac_config_encode(&c, wire, 31, &n) == SKAC_CAPACITY && n == 0);
-    for (int t = SKAC_TARGET_ESP32; t <= SKAC_TARGET_ESP32C6; ++t) {
+    for (int t = SKAC_TARGET_ESP32; t <= SKAC_TARGET_ESP32C5; ++t) {
         c = example((skac_target_t)t);
         if (t == SKAC_TARGET_ESP32C3) c.outputs[0].disabled = true;
         assert(skac_config_encode(&c, wire, sizeof(wire), &n) == SKAC_OK && n == 72);

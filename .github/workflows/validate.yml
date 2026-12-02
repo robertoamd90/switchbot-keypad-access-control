@@ -66,7 +66,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [esp32s3, esp32c6]
+        target: [esp32s3, esp32c6, esp32c5]
     container:
       image: espressif/idf@sha256:54278f2c01e6e759502e2f04c9103589c17528923426f4d63193490c7a08f555 # v6.0.3
     steps:

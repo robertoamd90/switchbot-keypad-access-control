@@ -28,6 +28,7 @@ QUALIFICATION_TARGETS = {
     # ESP32-C6 uses the ROM-compatible 80 MHz header encoding from the pinned
     # ESP-IDF/esptool target definition (0x0, unlike S3's 0xf).
     "esp32c6": ("ESP32-C6", 13, 0x0, "80m", 0),
+    "esp32c5": ("ESP32-C5", 23, 0x2000, "80m", 15),
 }
 BUILD_PROFILES = {**TARGETS, **QUALIFICATION_TARGETS}
 PART_TABLE = "partition_table/partition-table.bin"

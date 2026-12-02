@@ -4,7 +4,7 @@
 
 The distribution baseline is the [private candidate `7bc077c`](BETA_CANDIDATE_7BC077C.md). Both native builds and the installer passed private CI. The physical evidence below predates that packaged candidate.
 
-ESP32-S3 and ESP32-C6 are build-validated separately with the pinned SDK and shared layout. Their hardware acceptance is pending. [ESP32-S3](ESP32_S3_QUALIFICATION.md) · [ESP32-C6](ESP32_C6_QUALIFICATION.md)
+ESP32-S3, ESP32-C6 and ESP32-C5 are build-validated separately with the pinned SDK and shared layout. Their hardware acceptance is pending. [ESP32-S3](ESP32_S3_QUALIFICATION.md) · [ESP32-C6](ESP32_C6_QUALIFICATION.md) · [ESP32-C5](ESP32_C5_QUALIFICATION.md)
 
 Firmware checkpoint `7827276` on `feat/touch-beta`. ESP-IDF v6.0.3 builds for **ESP32 and ESP32-C3** using the `4m-dev-v2` layout. The [private CI run](https://github.com/robertoamd90/switchbot-keypad-access-control/actions/runs/46735461788) passed host ASan/UBSan and both native builds. The local host suite passed **72/72**. Browser tests against the embedded HTML use synthetic APIs. See the [roadmap](ROADMAP.md) for the next acceptance steps.
 

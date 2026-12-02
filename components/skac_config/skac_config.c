@@ -13,6 +13,7 @@ const char *skac_target_name(skac_target_t target)
     case SKAC_TARGET_ESP32C3: return "esp32c3";
     case SKAC_TARGET_ESP32S3: return "esp32s3";
     case SKAC_TARGET_ESP32C6: return "esp32c6";
+    case SKAC_TARGET_ESP32C5: return "esp32c5";
     default: return NULL;
     }
 }
@@ -20,7 +21,7 @@ bool skac_target_parse(const char *name, skac_target_t *target)
 {
     if (!name || !target) return false;
     for (skac_target_t candidate = SKAC_TARGET_ESP32;
-         candidate <= SKAC_TARGET_ESP32C6; candidate++) {
+         candidate <= SKAC_TARGET_ESP32C5; candidate++) {
         if (strcmp(name, skac_target_name(candidate)) == 0) {
             *target = candidate;
             return true;

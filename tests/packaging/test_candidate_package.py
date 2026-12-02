@@ -140,6 +140,9 @@ class CandidateTest(unittest.TestCase):
                 self.assertEqual(report["application_bytes"],
                                  len((self.inputs / target / pkg.APPLICATION).read_bytes()))
                 self.assertEqual(report["ota_slot_bytes"], self.regions["ota_0"][1])
+                if target == "esp32c5":
+                    flasher = pkg.read_json(self.inputs / target / "flasher_args.json")
+                    self.assertEqual(flasher["flash_files"]["0x2000"], pkg.BOOTLOADER)
                 self.assertNotIn(target, pkg.TARGETS)
                 release_families = {
                     build["chipFamily"] for build in pkg.manifest_for(self.version, self.regions)["builds"]
@@ -158,8 +161,9 @@ class CandidateTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "image header"):
                     pkg.verify_qualification_build(target, folder, commit=COMMIT)
                 self.write_qualification_fixture(target)
+                wrong_boot_offset = "0x0" if target == "esp32c5" else "0x1000"
                 self.update_json(folder / "flasher_args.json", "flash_files", {
-                    "0x1000": pkg.BOOTLOADER, "0x8000": pkg.PART_TABLE,
+                    wrong_boot_offset: pkg.BOOTLOADER, "0x8000": pkg.PART_TABLE,
                     "0x30000": pkg.OTA_DATA, "0x40000": pkg.APPLICATION,
                 })
                 self.reseal(folder, "flasher_args.json")
