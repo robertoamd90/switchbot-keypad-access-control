@@ -137,7 +137,9 @@ static void test_validation(void)
     assert(skac_access_policy_validate(&p)==SKAC_OK); // ordered same-output actions are allowed
     p=base_policy(); p.actions[1].mqtt_reference=0;
     assert(skac_access_policy_validate(&p)==SKAC_INVALID);
-    p=base_policy(); p.actions[1].output_index=1;
+    p=base_policy(); p.actions[1].expand=1;
+    assert(skac_access_policy_validate(&p)==SKAC_OK);
+    p.actions[1].expand=2;
     assert(skac_access_policy_validate(&p)==SKAC_INVALID);
     p=base_policy(); p.rules[0].action_ids[0]=999;
     assert(skac_access_policy_validate(&p)==SKAC_INVALID);

@@ -43,14 +43,20 @@ typedef struct {
 typedef enum {
     SKAC_ACTION_PULSE = 1, SKAC_ACTION_SET_ACTIVE = 2,
     SKAC_ACTION_SET_INACTIVE = 3, SKAC_ACTION_MQTT = 4,
-    SKAC_ACTION_TOGGLE = 5
+    SKAC_ACTION_TOGGLE = 5, SKAC_ACTION_HTTP = 6
 } skac_action_kind_t;
 typedef struct {
     uint32_t id;
     skac_action_kind_t kind;
-    uint8_t output_index; // logical output handle, never a GPIO number
+    union {
+        uint8_t output_index; // logical output handle, never a GPIO number
+        uint8_t expand; // MQTT payload template opt-in
+    };
     bool disabled; // default false preserves existing active actions
-    uint16_t mqtt_reference; // nonzero provider reference; zero for GPIO
+    union {
+        uint16_t mqtt_reference;
+        uint16_t http_reference;
+    }; // nonzero provider reference for the selected network action
     uint32_t pulse_ms; // required only for PULSE; otherwise zero
 } skac_action_t;
 typedef struct {
@@ -122,7 +128,7 @@ skac_result_t skac_access_bind_keypad(skac_access_t *core, uint64_t keypad,
 skac_result_t skac_access_rebind(skac_access_t *core, uint64_t keypad,
     uint64_t pairing_generation, uint64_t expected_revision);
 // Every denial returns a zero-action plan, overwriting any old caller plan.
-// This only plans actions; it cannot touch GPIO, MQTT, network or storage.
+// This only plans actions; it cannot touch GPIO, MQTT, HTTP, network or storage.
 skac_decision_t skac_access_evaluate(skac_access_t *core,
     const skac_verified_event_t *event, skac_action_plan_t *out);
 #endif

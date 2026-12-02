@@ -12,11 +12,15 @@ typedef struct {
     // Enqueue ONLY; false means dropped/disabled/full, never retry GPIO.
     bool (*enqueue_mqtt)(void *, uint16_t reference, skac_event_id_t event,
                          uint64_t policy_revision);
+    // Enqueue-only optional provider. Must not perform network I/O in caller.
+    bool (*enqueue_http)(void *, uint16_t reference, skac_event_id_t event,
+                         uint64_t policy_revision);
 } skac_action_providers_t;
 typedef enum {
     SKAC_ACTION_NOT_RUN = 0, SKAC_ACTION_APPLIED, SKAC_ACTION_PULSE_IGNORED,
     SKAC_ACTION_MQTT_QUEUED, SKAC_ACTION_MQTT_DROPPED,
-    SKAC_ACTION_PROVIDER_FAILED, SKAC_ACTION_SKIPPED_FAULT
+    SKAC_ACTION_PROVIDER_FAILED, SKAC_ACTION_SKIPPED_FAULT,
+    SKAC_ACTION_HTTP_QUEUED, SKAC_ACTION_HTTP_DROPPED
 } skac_action_outcome_t;
 typedef struct {
     skac_event_id_t event_id;

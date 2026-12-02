@@ -202,7 +202,11 @@ static skac_result_t validate_plan(const skac_executor_t *x, const skac_action_p
         if (!a->id || !p->actions[i].rule_id) return SKAC_INVALID;
         if (a->disabled) return SKAC_DENIED;
         if (a->kind == SKAC_ACTION_MQTT) {
-            if (!a->mqtt_reference || a->output_index || a->pulse_ms) return SKAC_INVALID;
+            if (!a->mqtt_reference || a->output_index > 1 || a->pulse_ms) return SKAC_INVALID;
+            continue;
+        }
+        if (a->kind == SKAC_ACTION_HTTP) {
+            if (!a->http_reference || a->output_index || a->pulse_ms) return SKAC_INVALID;
             continue;
         }
         if (a->output_index >= x->config.output_count || a->mqtt_reference) return SKAC_INVALID;
@@ -233,7 +237,7 @@ skac_result_t skac_executor_submit(skac_executor_t *x, const skac_action_plan_t 
     // Prevalidation above is complete: no admission failure can partially execute.
     for (size_t i = 0; i < p->count; ++i) {
         const skac_action_t *a = &p->actions[i].action;
-        if (a->kind == SKAC_ACTION_MQTT) continue;
+        if (a->kind == SKAC_ACTION_MQTT || a->kind == SKAC_ACTION_HTTP) continue;
         if (x->fault) {
             report->outcomes[i] = SKAC_ACTION_SKIPPED_FAULT;
             continue;
@@ -264,10 +268,15 @@ skac_result_t skac_executor_submit(skac_executor_t *x, const skac_action_plan_t 
     // Broker absence/failure cannot delay or undo the completed local phase.
     for (size_t i = 0; i < p->count; ++i) {
         const skac_action_t *a = &p->actions[i].action;
-        if (a->kind != SKAC_ACTION_MQTT) continue;
-        const bool queued = x->providers.enqueue_mqtt && x->providers.enqueue_mqtt(
-            x->providers.context, a->mqtt_reference, p->event_id, p->policy_revision);
-        report->outcomes[i] = queued ? SKAC_ACTION_MQTT_QUEUED : SKAC_ACTION_MQTT_DROPPED;
+        if (a->kind == SKAC_ACTION_MQTT) {
+            const bool queued = x->providers.enqueue_mqtt && x->providers.enqueue_mqtt(
+                x->providers.context, a->mqtt_reference, p->event_id, p->policy_revision);
+            report->outcomes[i] = queued ? SKAC_ACTION_MQTT_QUEUED : SKAC_ACTION_MQTT_DROPPED;
+        } else if (a->kind == SKAC_ACTION_HTTP) {
+            const bool queued = x->providers.enqueue_http && x->providers.enqueue_http(
+                x->providers.context, a->http_reference, p->event_id, p->policy_revision);
+            report->outcomes[i] = queued ? SKAC_ACTION_HTTP_QUEUED : SKAC_ACTION_HTTP_DROPPED;
+        }
     }
     return x->fault ? SKAC_PROVIDER_ERROR : SKAC_OK;
 }

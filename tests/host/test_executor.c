@@ -6,7 +6,7 @@
 
 #define PIN(n) (UINT64_C(1) << (n))
 typedef struct {
-    unsigned writes, mqtt_calls, fail_at;
+    unsigned writes, mqtt_calls, http_calls, fail_at;
     bool levels[SKAC_MAX_OUTPUTS], mqtt_available, fail_all;
     unsigned order[64], order_count;
 } fake_t;
@@ -26,6 +26,14 @@ static bool enqueue(void *context, uint16_t reference, skac_event_id_t event, ui
     assert(reference==4 && event.boot==99 && revision && f->order_count<64);
     f->order[f->order_count++]=200;
     ++f->mqtt_calls;
+    return f->mqtt_available;
+}
+static bool enqueue_http(void *context, uint16_t reference, skac_event_id_t event, uint64_t revision)
+{
+    fake_t *f=context;
+    assert(reference==7 && event.boot==99 && revision && f->order_count<64);
+    f->order[f->order_count++]=300;
+    ++f->http_calls;
     return f->mqtt_available;
 }
 static skac_config_t config(void)
@@ -93,6 +101,28 @@ static void test_pulses_and_offline(void)
     assert(skac_executor_arm(&x)==SKAC_OK);
     p=plan(3);
     assert(skac_executor_submit(&x,&p,453,&report)==SKAC_CONFLICT); // disarm does not reset sequence
+}
+static void test_http_enqueue_keeps_gpio_independent(void)
+{
+    skac_executor_t x; fake_t f; setup(&x,&f);
+    x.providers.enqueue_http=enqueue_http;
+    skac_action_plan_t p=plan(1);
+    p.actions[0].action=(skac_action_t){.id=40,.kind=SKAC_ACTION_HTTP,.http_reference=7};
+    skac_execution_report_t report;
+    assert(skac_executor_submit(&x,&p,100,&report)==SKAC_OK);
+    assert(f.http_calls==1 && f.levels[0] && f.levels[1]);
+    assert(f.order[0]==100 && f.order[1]==101 && f.order[2]==300);
+    assert(report.outcomes[0]==SKAC_ACTION_HTTP_DROPPED);
+    f.mqtt_available=true;
+    p=plan(2);
+    p.actions[0].action=(skac_action_t){.id=40,.kind=SKAC_ACTION_HTTP,.http_reference=7};
+    assert(skac_executor_submit(&x,&p,101,&report)==SKAC_OK);
+    assert(report.outcomes[0]==SKAC_ACTION_HTTP_QUEUED);
+    x.providers.enqueue_http=NULL;
+    p=plan(3);
+    p.actions[0].action=(skac_action_t){.id=40,.kind=SKAC_ACTION_HTTP,.http_reference=7};
+    assert(skac_executor_submit(&x,&p,102,&report)==SKAC_OK);
+    assert(report.outcomes[0]==SKAC_ACTION_HTTP_DROPPED);
 }
 static void test_admission(void)
 {
@@ -308,7 +338,8 @@ static void test_failed_initialization(void)
 }
 int main(void)
 {
-    test_pulses_and_offline(); test_last_command_wins(); test_reconfigure_preserves_runtime();
+    test_pulses_and_offline(); test_http_enqueue_keeps_gpio_independent();
+    test_last_command_wins(); test_reconfigure_preserves_runtime();
     test_reconfigure_provider_failures();
     test_admission(); test_driver_faults(); test_failed_initialization(); test_optional_providers(); test_disabled_outputs();
     puts("PASS executor: offline GPIO phase, bounded pulses, admission/replay/version gates, disarm and fault recovery");
