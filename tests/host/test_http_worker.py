@@ -103,7 +103,9 @@ static BaseType_t xQueueSend(QueueHandle_t handle, const publication_t *item, ui
 bool access_expand_body(const char *in, char *out, size_t cap,
                                skac_event_id_t event, uint32_t action) {
  (void)event; (void)action; size_t len=strlen(in);
- if (len>=cap) return false; memcpy(out,in,len+1); return true;
+ if (len>=cap) return false;
+ memcpy(out,in,len+1);
+ return true;
 }
 void access_http_unpack(const access_action_info_t *info,
                                const char **url,const char **headers,const char **body) {
@@ -123,7 +125,8 @@ static int access_http_send(const char *url,const char *method,const char *heade
 
 TEST = r"""
 static void run_worker(publication_t *items,size_t count) {
- memset(&requests,0,sizeof(requests)); memcpy(requests.items,items,count*sizeof(*items));
+ memset(&requests,0,sizeof(requests));
+ if(count) memcpy(requests.items,items,count*sizeof(*items));
  requests.count=count; app.http_requests=&requests;
  if (!setjmp(worker_end)) http_worker(&requests);
 }
@@ -153,6 +156,12 @@ int main(void) {
  station_session=3; app.ingress_revision=7;
  assert(!enqueue_http(NULL,1,(skac_event_id_t){.boot=9,.sequence=6},7));
  assert(app.http_dropped==5 && send_count==1 && held_locks==0);
+ /* A deleted or disabled action cannot reuse an old queue entry, even
+    if the table position now refers to another configured action. */
+ online=true; app.ingress_revision=app.settings.revision=7; clock_ms=2001;
+ action->id=43; run_worker(&aged,1);
+ action->id=42; action->disabled=true; run_worker(&aged,1);
+ assert(send_count==1 && app.http_dropped==7);
  /* Disabling the last HTTP action lets the idle worker release its queue and exit. */
  app.http_enabled=false; memset(&requests,0,sizeof(requests)); app.http_requests=&requests;
  run_worker(NULL,0);

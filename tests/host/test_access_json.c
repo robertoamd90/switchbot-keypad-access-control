@@ -22,7 +22,7 @@ static sink_t new_sink(void)
 static size_t compare_export(void)
 {
     sink_t sink=new_sink();
-    assert(access_json_write(&settings,collect,&sink));
+    assert(access_json_write(&settings,collect,&sink,false));
     cJSON *actual=cJSON_Parse(sink.data),*expected=access_settings_export(&settings);
     assert(actual && expected && cJSON_Compare(actual,expected,true));
     cJSON_Delete(expected);cJSON_Delete(actual);
@@ -97,22 +97,22 @@ int main(void)
     compare_export();
     // The writer needs neither cJSON nodes nor its string-printer allocations.
     sink_t sink=new_sink();cJSON_Hooks hooks={reject_allocation,ignore_free};cJSON_InitHooks(&hooks);
-    assert(access_json_write(&settings,collect,&sink));cJSON_InitHooks(NULL);free(sink.data);
+    assert(access_json_write(&settings,collect,&sink,false));cJSON_InitHooks(NULL);free(sink.data);
     // Every callback boundary propagates failure without another callback.
     populated();
     sink=new_sink();
     for(size_t i=1;i<=calls;i++){
         sink.used=0;sink.calls=0;sink.fail_at=i;sink.data[0]=0;
-        assert(!access_json_write(&settings,collect,&sink));assert(sink.calls==i);
+        assert(!access_json_write(&settings,collect,&sink,false));assert(sink.calls==i);
     }
     sink.fail_at=0;sink.used=sink.calls=0;
-    assert(access_json_write(&settings,collect,&sink));
+    assert(access_json_write(&settings,collect,&sink,false));
     printf("Streaming full profile=%zu bytes, largest callback=%zu bytes, no writer allocation\n",sink.used,sink.largest);
     free(sink.data);
-    assert(!access_json_write(NULL,collect,NULL));assert(!access_json_write(&settings,NULL,NULL));
-    settings.core.policy.rule_count=SKAC_MAX_RULES+1;assert(!access_json_write(&settings,collect,NULL));
+    assert(!access_json_write(NULL,collect,NULL,false));assert(!access_json_write(&settings,NULL,NULL,false));
+    settings.core.policy.rule_count=SKAC_MAX_RULES+1;assert(!access_json_write(&settings,collect,NULL,false));
     populated();memset(settings.board.name,'x',sizeof(settings.board.name));sink=new_sink();
-    assert(!access_json_write(&settings,collect,&sink));free(sink.data);
+    assert(!access_json_write(&settings,collect,&sink,false));free(sink.data);
     puts("PASS streaming access JSON: full schema equivalence, source-scoped Lock, disabled actions, escaping and callback failures");
     return 0;
 }

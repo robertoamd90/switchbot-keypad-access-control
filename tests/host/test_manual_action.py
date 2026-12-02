@@ -117,7 +117,17 @@ static bool mqtt_provider(void *context,uint16_t reference,skac_event_id_t event
     ++mqtt_calls;
     return mqtt_accepted;
 }
-static const skac_action_providers_t providers={.write_output=output_provider,.enqueue_mqtt=mqtt_provider};
+static unsigned http_calls;
+static bool http_provider(void *context,uint16_t reference,skac_event_id_t event,uint64_t revision)
+{
+    (void)context;
+    assert(reference==1 && event.sequence && revision==app.settings.revision);
+    assert(manual_running && mutex_sem.busy && !edits_sem.busy);
+    ++http_calls;
+    return provider_accepts;
+}
+static const skac_action_providers_t providers={.write_output=output_provider,
+    .enqueue_mqtt=mqtt_provider,.enqueue_http=http_provider};
 static bool action_name_alloc_fail;
 static void *json_malloc(size_t n){if(action_name_alloc_fail)return NULL;return malloc(n);}
 static void json_free(void *p){free(p);}
@@ -210,6 +220,20 @@ static void check_mqtt_and_provider_failure(void){
  provider_accepts=false;
  assert(run_test(42,7,true,&fb,&err)==ESP_OK&&fb&&stored_records[0].decision==1&&stored_records[0].action_outcomes[0]==5&&stored_records[0].failed);cJSON_Delete(fb);
 }
+static void check_http(void){
+ cJSON *fb=NULL;const char *err=NULL;
+ fixture((skac_action_t){.id=42,.kind=SKAC_ACTION_HTTP,.http_reference=1},false,false);
+ assert(run_test(42,7,false,&fb,&err)==ESP_ERR_INVALID_ARG && !http_calls);
+ assert(run_test(42,7,true,&fb,&err)==ESP_OK && fb && http_calls==1);
+ assert(stored_records[0].manual_test && !stored_records[0].failed &&
+        stored_records[0].action_outcomes[0]==SKAC_ACTION_HTTP_QUEUED);
+ cJSON_Delete(fb);
+ provider_accepts=false;
+ assert(run_test(42,7,true,&fb,&err)==ESP_OK && fb && http_calls==2);
+ assert(stored_records[1].failed && stored_records[1].action_outcomes[0]==SKAC_ACTION_HTTP_DROPPED);
+ assert(output_count==0 && mqtt_calls==0);
+ cJSON_Delete(fb);
+}
 static void check_allocation_failures(void){
  cJSON *fb=NULL;const char *err=NULL;fixture((skac_action_t){.id=42,.kind=SKAC_ACTION_SET_ACTIVE,.output_index=0},true,false);
  fail_plan_calloc=true;assert(run_test(42,7,true,&fb,&err)==ESP_ERR_NO_MEM&&!fb&&output_count==0&&history_calls==0);fail_plan_calloc=false;
@@ -218,7 +242,7 @@ static void check_allocation_failures(void){
  action_name_alloc_fail=false;cJSON_InitHooks(NULL);cJSON_Delete(r);
 }
 int main(void){
- check_rejected_request();check_gpio_actions();check_blocked_audit();check_mqtt_and_provider_failure();check_allocation_failures();
+ check_http();check_rejected_request();check_gpio_actions();check_blocked_audit();check_mqtt_and_provider_failure();check_allocation_failures();
  puts("PASS extracted production manual action handler: saved-ID/revision gate, synthetic executor/GPIO/MQTT, blocked audit and pre-effect allocation failures");
  return 0;
 }

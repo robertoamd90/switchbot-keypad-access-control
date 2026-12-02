@@ -887,11 +887,12 @@ function renderHttpDelivery(state){
  if(state)httpRuntimeStatus=state;
  state=httpRuntimeStatus;
  const message=$('#http-delivery'),httpActions=accessSnapshot?.actions.filter(action=>action.kind==='http')||[];
- if(!httpActions.length||!state||!state.last_outcome){message.hidden=true;message.textContent='';return;}
+ if(!httpActions.length||!state||!state.last_outcome||state.last_outcome==='none'){message.hidden=true;message.textContent='';return;}
  const action=httpActions.find(item=>item.id===state.last_action_id);
  const outcomes={queued:'request queued',submitted:'request submitted',response:'HTTP response received',failed:'request failed',dropped:'request dropped'};
  let text=(action?.name||'HTTP request')+': '+(outcomes[state.last_outcome]||'outcome unavailable');
  if(state.last_outcome==='response')text+=' · HTTP '+state.last_status+' · device action not confirmed';
+ else if(state.last_outcome==='failed'&&state.last_status)text+=' · HTTP '+state.last_status;
  else if(state.last_outcome==='submitted')text+=' · waiting for HTTP response';
  text+=' · event '+state.last_event_sequence;
  message.textContent=text;message.hidden=false;
@@ -922,12 +923,12 @@ function openAction(action){
  f.name.value=action?.name||'';f.enabled.checked=action?.enabled!==false;f.kind.value=action?.kind||(outputs.length?'pulse':'mqtt');f.topic.value=action?.topic||'';f.payload.value=action?.payload||'';f.pulse_ms.value=action?.pulse_ms||1000;
  f.expand.checked=!!action?.expand;f.url.value=action?.url||'';f.method.value=action?.method||'GET';f.headers.value=action?.headers||'';f.body.value=action?.body||'';f.timeout_ms.value=action?.timeout_ms||3000;
  const reenter=action?.kind==='http'&&action.secrets_configured===false;
- actionHttpRedacted=action?.kind==='http'===true;
+ actionHttpRedacted=action?.kind==='http';
  actionHttpRequiresEntry=!!reenter;
  f.url.required=!actionHttpRedacted||actionHttpRequiresEntry;f.url.placeholder=reenter?'Re-enter saved URL':actionHttpRedacted?'Leave request fields blank to keep saved details':'';
  f.headers.placeholder=reenter?'Re-enter saved headers':'Content-Type: application/json';
  f.body.placeholder=reenter?'Re-enter saved body':'';
- $('#action-http-fields small').textContent=reenter?'Saved request details were redacted. Enter URL, headers and body again to enable this restored action.':'URL, headers and body share a 153-byte UTF-8 limit. Private request details are omitted from ordinary backups.';
+ $('#action-http-fields small').textContent=reenter?'Saved request details were redacted. Enter URL, headers and body again to enable this restored action.':'URL, headers and body share a 153-byte UTF-8 limit. Entering any request field replaces the saved request. Private details are omitted from ordinary backups.';
  f.output.replaceChildren();for(const output of outputs){const option=node('option',output.name+' · GPIO '+output.gpio+(output.enabled===false?' (disabled)':''));option.value=output.name;f.output.append(option);}
  if(!outputs.length){const none=node('option','No outputs yet. Add one on the Outputs page.');none.value='';f.output.append(none);}
  if(action&&action.kind!=='mqtt')f.output.value=action.output;
@@ -940,7 +941,7 @@ function actionFields(){const form=$('#action-form'),kind=form.elements.kind.val
 $('#action-form').oninput=event=>{actionDirty=true;if(event.target.name==='name')actionNameAuto=false;};
 $('#action-output').onchange=()=>{actionDirty=true;suggestActionName();};
 let actionNameAuto=false;
-function suggestActionName(){if(!actionNameAuto)return;const f=$('#action-form').elements,out=f.output.value,kind=f.kind.value;f.name.value=(kind==='mqtt'?'MQTT publish':!out?'':kind==='pulse'?'Pulse '+out:kind==='toggle'?'Toggle '+out:out+' '+kind.toUpperCase()).slice(0,47);}
+function suggestActionName(){if(!actionNameAuto)return;const f=$('#action-form').elements,out=f.output.value,kind=f.kind.value;f.name.value=(kind==='http'?'HTTP Request':kind==='mqtt'?'MQTT publish':!out?'':kind==='pulse'?'Pulse '+out:kind==='toggle'?'Toggle '+out:out+' '+kind.toUpperCase()).slice(0,47);}
 $('#action-kind').onchange=()=>{actionDirty=true;actionFields();suggestActionName();};$('#action-new').onclick=()=>openAction(null);$('#action-cancel').onclick=closeAction;
 $('#action-form').onsubmit=async event=>{event.preventDefault();const form=event.target,f=form.elements,button=form.querySelector('button');button.disabled=true;$('#action-save').textContent='Saving…';
  try{const kind=f.kind.value,httpFields=f.url.value||f.headers.value||f.body.value;if(kind==='http'&&new TextEncoder().encode(f.url.value+f.headers.value+f.body.value).length>153)throw Error('URL, headers and body must fit within 153 UTF-8 bytes.');if(kind==='http'&&(!actionHttpRedacted||httpFields)&&!f.url.value.trim())throw Error('Enter a request URL.');const data={op:'action',revision:actionRevision,id:actionId,name:f.name.value.trim(),enabled:f.enabled.checked,kind};if(kind==='mqtt'){data.topic=f.topic.value;data.payload=f.payload.value;data.expand=f.expand.checked;}else if(kind==='http'){if(!actionHttpRedacted||httpFields){data.url=f.url.value.trim();data.headers=f.headers.value;data.body=f.body.value;}data.method=f.method.value;data.timeout_ms=Number(f.timeout_ms.value);}else{data.output=f.output.value;if(kind==='pulse')data.pulse_ms=Number(f.pulse_ms.value);}await api('/api/access',data);closeAction();await refreshAccess();}

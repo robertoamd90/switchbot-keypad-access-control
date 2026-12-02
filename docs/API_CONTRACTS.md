@@ -10,7 +10,31 @@ Paired keypads share one policy and executor. New observations grant no access. 
 
 Ingress must be no more than 2000 ms old at local admission, with no monotonic regression and the same configuration revision. Internally verified denials consume event identity, so later enabling cannot replay them. This is a local queue-age bound, not manufacturer replay protection or an end-to-end latency guarantee. Reference reuse within one pairing is not automatically detectable: revoke the keypad's local authorizations and explicitly revalidate its mappings after physical credential maintenance/reset.
 
-GPIO actions execute in configured order before MQTT enqueue actions; matching rule priority/ID remain deterministic. Multiple ordered actions may target the same output. PULSE sets ON and restarts its per-action deadline (1–60000 ms); ON/OFF/TOGGLE cancel an older pulse timer, even when the commanded level is unchanged. The last command determines final state. Disabling an output stops/releases its pin; disabled actions/outputs and executor faults cannot actuate. Provider success reports driver acceptance, not measured relay operation. MQTT is online-only, QoS 0, non-retained and guarded by original age/revision. At final submission, a non-waiting edit gate serializes validation/submission with configuration edits: busy gate, stale revision, expired event, or offline broker drops the publication; once admitted, the gate is held through the synchronous client publish call. Queued or submitted-unconfirmed is not delivery or exactly-once execution.
+GPIO actions execute in configured order before network actions enter their respective queues; matching rule priority/ID remain deterministic. Multiple ordered actions may target the same output. PULSE sets ON and restarts its per-action deadline (1–60000 ms); ON/OFF/TOGGLE cancel an older pulse timer, even when the commanded level is unchanged. The last command determines final state. Disabling an output stops/releases its pin; disabled actions/outputs and executor faults cannot actuate. Provider success reports driver acceptance, not measured relay operation. MQTT is online-only, QoS 0, non-retained and guarded by original age/revision. At final submission, a non-waiting edit gate serializes validation/submission with configuration edits: busy gate, stale revision, expired event, or offline broker drops the publication; once admitted, the gate is held through the synchronous client publish call. Queued or submitted-unconfirmed is not delivery or exactly-once execution.
+
+## HTTP Request and payload templates
+
+**Actions → Add action → HTTP Request** accepts GET, POST, PUT, PATCH or DELETE, an absolute HTTP(S) URL, optional headers and a text body. Enter headers one per line, for example `Content-Type: application/json`. Supply JSON as ordinary text. SKAC preserves the body bytes after template expansion. Use a request target reachable through the configured Wi-Fi station. HTTPS verifies the server using the ESP certificate bundle and requires a valid device clock.
+
+The URL, headers and body share **153 UTF-8 bytes**. The timeout defaults to 3000 ms and accepts 100–10000 ms. It applies to SDK I/O operations. DNS resolution and multiple I/O operations can extend total elapsed time. Host, Connection, Content-Length and Transfer-Encoding are managed by the client. URL userinfo, fragments and header control characters other than horizontal tab in a value are rejected. Set Authorization as a header when required.
+
+The action edit API accepts `kind: "http"` and the fields `method`, `timeout_ms`, `url`, `headers`, `body`. Its saved ID can be assigned to credentials or tested with **Test → Run now**. Live settings show the method, timeout and whether request details are configured. Leaving all three request fields untouched retains their saved values. Entering a replacement URL replaces the entire private request, including any previous headers and body. Ordinary JSON and compact backups omit all three fields. Restore preserves action IDs and assignments and disables those requests until an administrator enters the details and enables them. The controller persists the original request in its local settings. Treat administrative HTTP and physical access to ordinary NVS according to the existing trusted-LAN assumptions.
+
+An eight-entry queue carries the action identity, event, original receipt time, settings revision and Wi-Fi connection generation. A single worker snapshots the request and checks freshness (two seconds), authorization revision, operational state and connection generation before submission. The worker releases the configuration locks before network I/O. A committed edit fences queued requests. An already-submitted request can complete using its snapshot. Queue saturation, expiry, an unavailable worker, disconnection or a superseded revision drops work. There is one attempt, with redirects and automatic replay disabled. GPIO and MQTT keep their own execution paths.
+
+History records the immediate queue outcome and manual or credential origin. Access status reports queued, submitted, 2xx responses, failures and drops, plus the latest action, event sequence and HTTP status when available. Non-2xx responses are failures with their status code. Transport failures have no response code. A 2xx response establishes that the endpoint responded successfully. Confirmation of an external device's physical state requires separate feedback.
+
+HTTP bodies support these substitutions. MQTT payloads enable the same syntax only when **Insert event references in MQTT payload** is selected (`expand: true`). Existing MQTT payloads remain literal by default.
+
+| Reference | Replacement |
+| --- | --- |
+| `${event_id}` | 16-digit hexadecimal boot ID, hyphen, decimal event sequence |
+| `${boot_id}` | 16-digit hexadecimal boot ID |
+| `${sequence}` | Decimal event sequence |
+| `${action_id}` | Decimal saved action ID |
+| `$$` | One literal dollar sign |
+
+For example, `{"event":"${event_id}","action":${action_id}}` produces a JSON string and a number. Only generated numeric, hexadecimal and hyphen characters enter substitutions. Write `$$` before a literal brace expression to preserve it. Unknown expressions and size overflow drop the request before network submission. Expanded HTTP bodies allow 152 bytes and MQTT payloads 95. URL, header and topic fields are literal. The compact settings codec reads versions 1 and 2, and writes version 3. Older firmware cannot read a v3 profile. The shared mbedTLS configuration checks certificate validity dates for outbound TLS, including MQTT over TLS. Ensure the configured NTP server is reachable for those integrations.
 
 ## Resource limits
 
@@ -20,7 +44,7 @@ GPIO actions execute in configured order before MQTT enqueue actions; matching r
 | Legacy access/settings JSON request limit, exclusive | 40 KiB | 8 KiB | 40 KiB |
 | OTA application slot | 1,900,544 B | 1,900,544 B | 1,900,544 B |
 
-All targets bound the registry to four stored keypad associations and three BLE links. Each target has up to four source-scoped Lock assignments, 32 shared actions, four action IDs per assignment, eight logical outputs and a 128-action execution-plan bound. The local input queue has 32 entries and the optional MQTT queue has 16. Compact access backup/restore accepts up to 24 KiB.
+All targets bound the registry to four stored keypad associations and three BLE links. Each target has up to four source-scoped Lock assignments, 32 shared actions, four action IDs per assignment, eight logical outputs and a 128-action execution-plan bound. The local input queue has 32 entries and the optional MQTT queue has 16 and the optional HTTP queue has eight. Compact access backup/restore accepts up to 24 KiB.
 
 The volatile stores hold 32 observed references, 12 recent Touch diagnostic events and 48 fixed console messages. Persistent access history defaults to 32 records, with 64 or 128 offered when budgets permit. Eight records fit in its write queue and each HTTP page. One active SSE viewer holds a stream for up to 30 seconds before reconnect. These are software bounds. Populated native load and simultaneous physical keypad acceptance remain [open](OPEN_QUESTIONS.md#hardware-and-observations).
 

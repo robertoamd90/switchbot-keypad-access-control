@@ -6,7 +6,7 @@ Open-source standalone access control firmware for SwitchBot Keypad, powered by 
 
 ## Status
 
-SKAC is a native ESP-IDF development prototype for **SwitchBot Keypad Touch**. It supports guided association, local credential mappings, ON/OFF/TOGGLE/PULSE and optional MQTT actions, persistent access history, live diagnostics, scoped backups and application OTA. Use the SwitchBot app to enroll or remove physical credentials. SKAC manages the controller's local mappings and actions.
+SKAC is a native ESP-IDF development prototype for **SwitchBot Keypad Touch**. It supports guided association, local credential mappings, GPIO ON/OFF/TOGGLE/PULSE, optional MQTT publications and HTTP requests, persistent access history, live diagnostics, scoped backups and application OTA. Use the SwitchBot app to enroll or remove physical credentials. SKAC manages the controller's local mappings and actions.
 
 Configuration follows [ADR-033](docs/DECISIONS.md#adr-033--four-configuration-domains). The board template describes GPIO exposure, reservations and optional LED/button roles. **Outputs** describes installation wiring. **Actions** defines behavior and pulse duration. **Keypads** assigns authorization. Outputs reports the commanded level and pulse state. Physical relay feedback requires a separate input.
 

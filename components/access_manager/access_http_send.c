@@ -36,6 +36,10 @@ int access_http_send(const char *url, const char *method, const char *headers,
         !(parsed.field_set & (1u << UF_HOST)) || (parsed.field_set & (1u << UF_USERINFO)))
         return -1;
     const bool tls = strncmp(url, "https://", 8) == 0;
+#if defined(ESP_PLATFORM) && !CONFIG_MBEDTLS_HAVE_TIME_DATE
+    // Older development build caches may still disable certificate date checks.
+    if (tls) return -1;
+#endif
     if ((!tls && strncmp(url, "http://", 7)) || timeout_ms < 100 || timeout_ms > 10000)
         return -1;
     esp_http_client_method_t verb;

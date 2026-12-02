@@ -301,6 +301,14 @@ int main(void)
 {
     skac_action_plan_t zero = {0};
     assert(zero.decision == SKAC_DENY_INVALID);
+    skac_access_policy_t policy=base_policy();
+    policy.actions[1]=(skac_action_t){.id=20,.kind=SKAC_ACTION_HTTP,.http_reference=2};
+    skac_access_t core;
+    setup(&core,&policy);
+    skac_verified_event_t event=event_at(1);
+    assert(skac_access_evaluate(&core,&event,&zero)==SKAC_DECISION_ALLOW);
+    assert(zero.count==2 && zero.actions[1].action.kind==SKAC_ACTION_HTTP &&
+           zero.actions[1].action.http_reference==2 && zero.event_id.sequence==1);
     test_action_disable();test_multiple_keypads();test_validation(); test_event_gates(); test_lock_and_tie_order(); test_maximum_plan();
     test_full_credential_and_lock_capacity();
     puts("PASS access: default deny, identity scope, freshness, policy revisions, deterministic plans and limits");

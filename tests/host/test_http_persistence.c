@@ -103,6 +103,26 @@ int main(void)
     assert(access_persist_decode(roundtrip.bytes,roundtrip.size,SKAC_TARGET_ESP32,&roundtrip_settings));
     assert(roundtrip_settings.core.policy.actions[0].disabled);
 
+    access_settings_t placeholder=restored;
+    placeholder.actions[0].http.method=0;
+    assert(access_http_method(&placeholder.actions[0])==NULL);
+    assert(access_settings_validate(&placeholder)!=SKAC_OK);
+    placeholder.actions[0].http.method=ACCESS_HTTP_GET;
+    placeholder.actions[0].http.timeout_ms=3000;
+    memset(placeholder.actions[0].http.data,0,sizeof(placeholder.actions[0].http.data));
+    assert(access_settings_validate(&placeholder)==SKAC_OK);
+    placeholder.actions[0].http.data[1]='x';
+    assert(access_settings_validate(&placeholder)!=SKAC_OK);
+
+    char max_url[ACCESS_HTTP_STRING_MAX+1u];
+    memcpy(max_url,"http://",7);
+    memset(max_url+7,'a',ACCESS_HTTP_STRING_MAX-7u);
+    max_url[ACCESS_HTTP_STRING_MAX]=0;
+    access_action_info_t max_request={0};
+    assert(access_http_pack(&max_request,ACCESS_HTTP_GET,3000,max_url,"",""));
+    access_http_unpack(&max_request,&url,&headers,&body);
+    assert(strlen(url)==ACCESS_HTTP_STRING_MAX && !*headers && !*body);
+
     access_settings_t mqtt;access_settings_init(&mqtt,SKAC_TARGET_ESP32);
     mqtt.core.policy.action_count=1;
     mqtt.core.policy.actions[0]=(skac_action_t){.id=2,.kind=SKAC_ACTION_MQTT,.mqtt_reference=1,.expand=1};

@@ -4,8 +4,10 @@
 
 typedef bool (*access_json_callback_t)(const char *data, size_t size, void *context);
 
-// Writes the same schema-2 configuration as access_settings_export(), without
+// Writes the same schema-4 configuration as access_settings_export(), without
 // allocating a settings copy or JSON tree. The caller owns a stable settings
 // view for the entire call. Each callback receives at most 64 bytes; false stops
-// immediately and leaves any already-written prefix with the caller.
-bool access_json_write(const access_settings_t *, access_json_callback_t, void *context);
+// immediately and leaves any already-written prefix with the caller. config_only
+// redacts HTTP request data and marks it as unconfigured for restorable exports.
+bool access_json_write(const access_settings_t *, access_json_callback_t, void *context,
+                      bool config_only);

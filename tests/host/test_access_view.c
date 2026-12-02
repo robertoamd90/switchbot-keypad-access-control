@@ -206,6 +206,29 @@ int main(void)
     assert(expected && cJSON_Compare(json,expected,true));assert(!observed_calls && !status_calls);
     cJSON_Delete(expected);cJSON_Delete(json);free(sink.body);
 
+    // Both views use the same configured RAM profile: live reports that the
+    // request exists; an export redacts it and restores as disabled/unconfigured.
+    setup();live.core.policy.action_count=1;
+    live.core.policy.actions[0]=(skac_action_t){.id=1,.kind=SKAC_ACTION_HTTP,
+        .http_reference=1};
+    strcpy(live.actions[0].name,"Webhook");
+    assert(access_http_pack(&live.actions[0],ACCESS_HTTP_GET,3000,
+                            "http://private.local/","Authorization: Bearer secret",""));
+    sink=sink_new();assert(access_view_write(collect,&sink,false));json=parse(&sink);
+    const cJSON *http_action=cJSON_GetArrayItem(field(field(json,"config"),"actions"),0);
+    assert(cJSON_IsTrue(field(http_action,"secrets_configured")));
+    cJSON_Delete(json);free(sink.body);
+    sink=sink_new();assert(access_view_write(collect,&sink,true));json=parse(&sink);
+    http_action=cJSON_GetArrayItem(field(json,"actions"),0);
+    assert(cJSON_IsFalse(field(http_action,"secrets_configured")));
+    access_settings_t imported;
+    assert(access_settings_restore(json,SKAC_TARGET_ESP32C3,&imported)==SKAC_OK);
+    assert(imported.core.policy.actions[0].disabled);
+    const char *import_url,*import_headers,*import_body;
+    access_http_unpack(&imported.actions[0],&import_url,&import_headers,&import_body);
+    assert(!*import_url && !*import_headers && !*import_body);
+    cJSON_Delete(json);free(sink.body);
+
     // Many credentials span several serialization blocks without a full settings copy.
     setup();live.core.policy.credential_count=SKAC_MAX_CREDENTIALS;
     for(size_t i=0;i<SKAC_MAX_CREDENTIALS;i++){

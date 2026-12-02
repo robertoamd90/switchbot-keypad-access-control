@@ -96,6 +96,7 @@ static void blocks_free(view_blocks_t *b)
 typedef struct {
     view_blocks_t blocks;
     access_board_t board;int8_t led_gpio,button_gpio;size_t device_count;
+    bool config_only;
     struct {uint64_t id;uint32_t generation;} devices[SKAC_MAX_KEYPADS];
 } view_capture_t;
 static bool capture_chunk(const char *data,size_t size,void *context)
@@ -106,7 +107,7 @@ static bool capture_settings(const access_settings_t *s,void *context)
     if(s->device_count>SKAC_MAX_KEYPADS)return false;
     c->board=s->board;c->led_gpio=s->hardware.led_gpio;c->button_gpio=s->hardware.button_gpio;c->device_count=s->device_count;
     for(size_t i=0;i<s->device_count;i++){c->devices[i].id=s->devices[i].id;c->devices[i].generation=s->devices[i].generation;}
-    return access_json_write(s,capture_chunk,c);
+    return access_json_write(s,capture_chunk,c,c->config_only);
 }
 typedef struct {view_blocks_t blocks;size_t size;} backup_capture_t;
 static bool capture_backup_chunk(void *context,const uint8_t *data,size_t size)
@@ -128,6 +129,7 @@ bool access_view_write(access_json_callback_t write,void *ctx,bool config_only)
 {
     view_capture_t *snapshot=calloc(1,sizeof(*snapshot));
     if(!snapshot)return false;
+    snapshot->config_only=config_only;
     bool ok=access_manager_read(capture_settings,snapshot)&&(config_only||emit(write,ctx,"{\"config\":"));
     for(view_block_t *block=snapshot->blocks.head;ok&&block;block=block->next)ok=write(block->data,block->used,ctx);
     blocks_free(&snapshot->blocks);

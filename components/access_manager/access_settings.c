@@ -46,8 +46,11 @@ bool access_http_pack(access_action_info_t *info, access_http_method_t method, u
         timeout_ms < 100 || timeout_ms > 10000 || !url || !headers || !body)
         return false;
     size_t url_size = strlen(url) + 1, headers_size = strlen(headers) + 1, body_size = strlen(body) + 1;
-    if (url_size > ACCESS_HTTP_STRING_MAX || headers_size > ACCESS_HTTP_STRING_MAX ||
-        body_size > ACCESS_HTTP_STRING_MAX || url_size + headers_size + body_size > ACCESS_HTTP_DATA_SIZE)
+    // The limit counts UTF-8 bytes entered by the user. The packed strings
+    // also need one NUL each; three 153-byte fields would exceed the shared
+    // 156-byte storage, while a single 153-byte URL fits exactly.
+    if (url_size > ACCESS_HTTP_STRING_MAX + 1u || headers_size > ACCESS_HTTP_STRING_MAX + 1u ||
+        body_size > ACCESS_HTTP_STRING_MAX + 1u || url_size + headers_size + body_size > ACCESS_HTTP_DATA_SIZE)
         return false;
     if (strncmp(url,"http://",7) && strncmp(url,"https://",8)) return false;
     const char *host=url+(url[4]=='s'?8:7);
@@ -108,7 +111,8 @@ void access_http_unpack(const access_action_info_t *info,const char **url,const 
 const char *access_http_method(const access_action_info_t *info)
 {
     static const char *const methods[]={"","GET","POST","PUT","PATCH","DELETE"};
-    return info && info->http.method<sizeof(methods)/sizeof(methods[0])?methods[info->http.method]:NULL;
+    return info && info->http.method>=ACCESS_HTTP_GET &&
+        info->http.method<=ACCESS_HTTP_DELETE?methods[info->http.method]:NULL;
 }
 bool access_device_id(const char *s, uint64_t *out)
 {
@@ -345,7 +349,10 @@ skac_result_t access_settings_validate(const access_settings_t *s)
                                      url,headers,body) ||
                    memcmp(checked.http.data,a->http.data,sizeof(a->http.data)))
                     return SKAC_INVALID;
-            } else if(a->http.data[1] || a->http.data[2])return SKAC_INVALID;
+            } else {
+                for(size_t byte=0;byte<sizeof(a->http.data);byte++)
+                    if(a->http.data[byte])return SKAC_INVALID;
+            }
         }
         if(action->kind==SKAC_ACTION_MQTT && action->expand>1)return SKAC_INVALID;
         if (action->kind == SKAC_ACTION_MQTT &&

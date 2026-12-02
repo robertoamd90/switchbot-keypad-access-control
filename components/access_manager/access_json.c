@@ -113,7 +113,8 @@ static const char *method_text(skac_method_t method)
     return method==SKAC_METHOD_PIN?"PIN":method==SKAC_METHOD_NFC?"NFC":
         method==SKAC_METHOD_FINGERPRINT?"Fingerprint":"Lock";
 }
-bool access_json_write(const access_settings_t *s,access_json_callback_t callback,void *context)
+bool access_json_write(const access_settings_t *s,access_json_callback_t callback,void *context,
+                       bool config_only)
 {
     if(!s || !callback || s->device_count>SKAC_MAX_KEYPADS || s->hardware.output_count>SKAC_MAX_OUTPUTS ||
        s->core.policy.action_count>SKAC_MAX_ACTIONS || s->core.policy.credential_count>SKAC_MAX_CREDENTIALS ||
@@ -139,6 +140,8 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
         const char *kind=kind_text(v->kind);
         const char *url="",*headers="",*body="";
         if(v->kind==SKAC_ACTION_HTTP)access_http_unpack(info,&url,&headers,&body);
+        const char *http_method=v->kind==SKAC_ACTION_HTTP?access_http_method(info):NULL;
+        if(v->kind==SKAC_ACTION_HTTP && !http_method)return false;
         if((i && !literal(&w,",")) || !literal(&w,"{\"id\":") || !number(&w,v->id) ||
            !literal(&w,",\"name\":") || !string(&w,info->name,sizeof(info->name)) ||
            !literal(&w,",\"enabled\":") || !boolean(&w,!v->disabled) ||
@@ -151,10 +154,10 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
             ((v->expand && !literal(&w,",\"expand\":true")) || !literal(&w,",\"topic\":") || !string(&w,info->topic,sizeof(info->topic)) ||
              !literal(&w,",\"payload\":") || !string(&w,info->payload,sizeof(info->payload)))) ||
            (v->kind==SKAC_ACTION_HTTP &&
-            (!literal(&w,",\"method\":") || !string(&w,access_http_method(info),strlen(access_http_method(info))+1) ||
+            (!literal(&w,",\"method\":") || !string(&w,http_method,strlen(http_method)+1) ||
              !literal(&w,",\"timeout_ms\":") || !number(&w,info->http.timeout_ms) ||
              !literal(&w,",\"url\":\"\",\"headers\":\"\",\"body\":\"\",\"secrets_configured\":") ||
-             !boolean(&w,url[0]!=0))) || !literal(&w,"}"))return false;
+             !boolean(&w,!config_only && url[0]!=0))) || !literal(&w,"}"))return false;
     }
     if(!literal(&w,"],\"credentials\":["))return false;
     for(size_t i=0;i<s->device_count;i++){
