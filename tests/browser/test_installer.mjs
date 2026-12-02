@@ -105,10 +105,11 @@ try{
  };
  let injected=await injection('({})');
  await call('Page.navigate',{url:base+'/'});
- await until(`document.querySelector('#installer-status').dataset.state==='ready'`);
+ // Page.navigate can return before the new document has parsed the status node.
+ await until(`document.querySelector('#installer-status')?.dataset.state==='ready'`);
  assert.match(await evaluate(`document.querySelector('#installer-status').textContent`),/Fresh install ready/);
  if(offline){
-  await until(`document.querySelector('#installer-status').textContent.includes('Installer component could not load')`);
+  await until(`document.querySelector('#installer-status')?.textContent.includes('Installer component could not load')`);
  }else{
   await until(`customElements.get('esp-web-install-button')`);
   assert.equal(await evaluate(`!!customElements.get('esp-web-install-button')`),true,'pinned installer component did not register');
@@ -124,10 +125,10 @@ try{
  await call('Page.removeScriptToEvaluateOnNewDocument',{identifier:injected.identifier});
  injected=await injection('undefined');
  await call('Page.navigate',{url:base+'/'});
- await until(`document.querySelector('#installer-status').dataset.state==='unsupported'`);
+ await until(`document.querySelector('#installer-status')?.dataset.state==='unsupported'`);
  assert.match(await evaluate(`document.querySelector('#installer-status').textContent`),/unavailable in this browser/i);
  await call('Page.navigate',{url:base+'/missing/'});
- await until(`document.querySelector('#installer-status').dataset.state==='error'`);
+ await until(`document.querySelector('#installer-status')?.dataset.state==='error'`);
  assert.equal(await evaluate(`document.querySelector('#installer-status').textContent`),'Firmware bundle is missing. Generate the installer from completed builds.');
  ws.close();
  console.log(`PASS installer candidate metadata, ${Object.keys(checksums).length} checksummed package files, manifest downloads, OTA downloads and browser fallback states${offline?' (CDN blocked)':''}`);

@@ -24,6 +24,8 @@ Local GNU 15.2.0 build using the pinned SDK. Memory counts are from the `skac.ma
 | Remaining linker-reported DIRAM | 181,740 |
 | Dedicated IRAM | 16,384 of 16,384 |
 
+The separate local sealed build from `b7d4e9f` also passed image verification. Its application was 1,335,696 bytes with 564,848 bytes left per slot.
+
 The remaining linker-reported memory is a static budget. Free heap, largest block and minimum heap after Wi-Fi, BLE and local services start require bench measurements. The physical run must also verify output safety, Touch association and events, coexistence, and OTA/rollback on an isolated board.
 
 ## Reproduce the build and image checks
