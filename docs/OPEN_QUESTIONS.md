@@ -7,7 +7,7 @@ Use the [roadmap](ROADMAP.md) for priorities and acceptance criteria. This regis
 | Open point | Next evidence or decision |
 | --- | --- |
 | Candidate acceptance and delivery (V1-25) | The private CI bundle at `7bc077c` passes download verification. Record the exact-candidate hardware results, then verify access to the approved binary, source and notice downloads with a recipient account. |
-| Distribution review (V1-7, V1-12, V1-25) | The radio object grants are verified. Resolve the specific vendor notice, source and scoped-permission gates before conveying a linked image. Retain exact final link evidence and verify the source and notice payload. Confirm the private reporting contact and obtain maintainer approval of the artifact, audience and channel. [Distribution gates](DISTRIBUTION.md#remaining-release-gates) |
+| Distribution review (V1-7, V1-12, V1-25) | Before distribution, review the deferred vendor questions for the proposed artifacts, retain exact final link evidence and verify the source and notice payload. Confirm the private reporting contact and obtain maintainer approval of the artifact, audience and channel. [Distribution gates](DISTRIBUTION.md#remaining-release-gates) |
 | Intermittent setup and event handling reports (V1-5, V1-11, V1-23) | The MQTT manual race is fixed and covered by deterministic regression. Earlier rapid-event losses and BLE discovery/connection issues lack all the traces needed to identify a cause. Collect nonsecret counters on the exact candidate if these failures recur. [MQTT investigation](MQTT_RUNTIME_INVESTIGATION.md) · [Touch investigation](TOUCH_STABILITY_INVESTIGATION.md) |
 
 ## Hardware and observations
@@ -24,6 +24,7 @@ Use the [roadmap](ROADMAP.md) for priorities and acceptance criteria. This regis
 
 ## Deferred or settled
 
+- The vendor licensing investigation is closed. SKAC remains GPL-3.0-only, with verified third-party notices preserved. Remaining uncertainty is for distribution review. Reopen the investigation only on concrete new evidence or explicit maintainer request. [ADR-035](DECISIONS.md#adr-035--retain-gpl-30-only-and-close-the-vendor-licensing-investigation)
 - Physical keypad credential management stays in the SwitchBot app. The experimental read work remains technically inconclusive and outside current scope. Enhanced fingerprint IDs remain distinct local mappings. [Scope and research](KEYPAD_MAINTENANCE.md)
 - The manufacturer-native verification limits, unconfirmed authoritative reference branch and absence of detected bridge licensing remain documented. Use established, independently implemented facts. Reopen licensing only for a proposed import and revisit protocol observations when new evidence affects the release scope. [Protocol research](PROTOCOL_RESEARCH.md) · [Provenance](PROVENANCE.md)
 - The 4 MB layout and ADR-033 configuration domains are settled for the first candidate. Advanced owner/bootstrap and transport hardening retain their historical records. Home Assistant and additional SoCs are follow-up work. [Decisions](DECISIONS.md) · [Roadmap](ROADMAP.md)

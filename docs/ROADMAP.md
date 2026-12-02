@@ -30,7 +30,9 @@ Treat supported limits as software bounds until their populated hardware workloa
 
 **Software review recorded.** The [distribution review](DISTRIBUTION.md) links the linked-image and browser dependency inventories, notices, source requirements and delimited release gates. The [candidate notes](BETA_CANDIDATE_7BC077C.md) and [quickstart](BETA_QUICKSTART.md) cover verification, installation, recovery and known limits for `7bc077c`. The [private reporting procedure](SECURITY.md#private-vulnerability-reporting) uses the direct contact supplied at onboarding.
 
-**Exit evidence.** Resolve the GPLv3 Corresponding Source question for precompiled libraries, verify the matching source and notice download, record exact-candidate hardware acceptance and confirm private reporting. The maintainer records authorization for the audience, channel and artifacts before distribution.
+**Licensing status.** [ADR-035](DECISIONS.md#adr-035--retain-gpl-30-only-and-close-the-vendor-licensing-investigation) closes the current investigation. The recorded vendor uncertainty is deferred to distribution review. Development and private validation continue.
+
+**Exit evidence.** Before distribution, review the deferred items for the proposed artifacts, verify the matching source and notice download, record exact-candidate hardware acceptance and confirm private reporting. The maintainer records authorization for the audience, channel and artifacts.
 
 ## 4. Qualify additional SoCs separately
 

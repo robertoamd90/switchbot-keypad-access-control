@@ -363,3 +363,13 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 - **Evidence:** The bench stopped before the first occupancy request. Read feasibility and the need for a separate key remain inconclusive. See [the hardware findings](KEYPAD_MAINTENANCE.md).
 - **Consequences:** Remove the unused codec and its synthetic tests from the active branch. SKAC retains pairing, local mappings and existing GCM verification. Preserve the experimental branch as research history.
 - **Status:** Accepted maintainer decision.
+
+## ADR-035 — Retain GPL-3.0-only and close the vendor licensing investigation
+
+- **Status:** Accepted maintainer decision. The investigation is closed.
+- **Context:** The review of the pinned ESP-IDF binary libraries for candidate `7bc077c` verified the radio redistribution grants and recorded unresolved questions about the Xtensa flash archive, applicable notices and GPLv3 Corresponding Source.
+- **Alternatives:** Continue investigating vendor terms or pursue a GPLv3 §7 linking exception. Defer the remaining questions to distribution review while continuing development.
+- **Decision:** Retain GPL-3.0-only for SKAC. The maintainer confirms ownership of SKAC and BBB. Preserve verified third-party licenses, notices and attribution. Adopt no linking exception and leave vendor outreach out of scope.
+- **Rationale:** The recorded evidence is sufficient for the practical development scope. Further speculative research is unwarranted at this stage.
+- **Evidence:** See the [firmware notice inventory](FIRMWARE_NOTICES.md) and the [historical review at `bca0220`](https://github.com/robertoamd90/switchbot-keypad-access-control/blob/bca0220c8fb3dde9276b79082eb1445fdbdd5dc4/docs/DISTRIBUTION.md).
+- **Consequences:** Development and private validation continue. The remaining vendor questions are deferred to [distribution review](DISTRIBUTION.md#licensing-review-status). This decision leaves legal compliance unresolved and confers no distribution approval. Reopen the investigation only on concrete new evidence or explicit maintainer request.
