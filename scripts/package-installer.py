@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Assemble or verify a private SKAC candidate from sealed ESP-IDF build inputs."""
+"""Assemble or verify a private SKAC installer from sealed ESP-IDF build inputs."""
 import argparse
 import csv
 from functools import reduce
@@ -21,8 +21,7 @@ TARGETS = {
     "esp32": ("ESP32", 0, 0x1000, "40m", 0),
     "esp32c3": ("ESP32-C3", 5, 0x0, "80m", 15),
 }
-# Qualification-only targets are deliberately excluded from candidate assembly,
-# OTA naming and the Web Serial manifest until separately accepted for release.
+# Additional targets belong only in the private qualification installer.
 QUALIFICATION_TARGETS = {
     "esp32s3": ("ESP32-S3", 9, 0x0, "80m", 15),
     # ESP32-C6 uses the ROM-compatible 80 MHz header encoding from the pinned
@@ -231,9 +230,10 @@ def ota_path(target, version, commit):
     return f"ota/skac-{target}-{version}-{commit[:12]}-ota.bin"
 
 
-def manifest_for(version, regions):
+def manifest_for(version, regions, *, qualification=False):
+    profiles = BUILD_PROFILES if qualification else TARGETS
     return {
-        "name": "SwitchBot Keypad Access Control",
+        "name": "SwitchBot Keypad Access Control" + (" — Qualification" if qualification else ""),
         "version": version,
         "new_install_prompt_erase": True,
         "new_install_improv_wait_time": 0,
@@ -241,12 +241,13 @@ def manifest_for(version, regions):
             {"chipFamily": info[0], "improv": False,
              "parts": [{"path": part_path(target, name), "offset": offset}
                        for offset, name in sorted(flash_map(target, regions).items())]}
-            for target, info in TARGETS.items()
+            for target, info in profiles.items()
         ],
     }
 
 
-def verify_bundle(bundle, root=ROOT, commit=None):
+def verify_bundle(bundle, root=ROOT, commit=None, *, qualification=False):
+    profiles = BUILD_PROFILES if qualification else TARGETS
     require(bundle.is_dir() and not bundle.is_symlink(), "Candidate bundle directory is missing")
     inventory = file_inventory(bundle)
     checksums = read_json(bundle / "sha256.json")
@@ -261,17 +262,19 @@ def verify_bundle(bundle, root=ROOT, commit=None):
     require(metadata["schema"] == 1 and metadata["layout"] == LAYOUT
             and metadata["sdk_commit"] == pin["commit"] and metadata["sdk_version"] == pin["version"]
             and re.fullmatch(r"[0-9a-f]{40}", source_commit) and version == expected_version
-            and set(metadata["targets"]) == set(TARGETS), "Invalid build metadata")
+            and set(metadata["targets"]) == set(profiles)
+            and metadata.get("qualification_only", []) ==
+            (list(QUALIFICATION_TARGETS) if qualification else []), "Invalid build metadata")
     require(source_commit == (commit or git(root, "rev-parse", "HEAD")),
             "Candidate source commit differs from the verification checkout")
-    require(read_json(bundle / "manifest.json") == manifest_for(version, regions),
+    require(read_json(bundle / "manifest.json") == manifest_for(version, regions, qualification=qualification),
             "Installer manifest paths, targets or offsets do not match the candidate layout")
     expected = set(SITE_FILES + DOC_FILES + ("manifest.json", "sha256.json", "build-metadata.json", "RELEASE_NOTES.md"))
     for target, target_metadata in metadata["targets"].items():
         paths = {name: part_path(target, name) for name in (BOOTLOADER, PART_TABLE, OTA_DATA, APPLICATION)}
         ota = ota_path(target, version, source_commit)
         expected.update((*paths.values(), ota))
-        require(target_metadata["ota_image"] == ota and target_metadata["flash_frequency"] == TARGETS[target][3]
+        require(target_metadata["ota_image"] == ota and target_metadata["flash_frequency"] == profiles[target][3]
                 and target_metadata["dependency_lock_sha256"] ==
                 sha((root / "config/locks" / f"{target}.lock").read_bytes()),
                 f"{target}: invalid target metadata")
@@ -283,7 +286,8 @@ def verify_bundle(bundle, root=ROOT, commit=None):
     return metadata
 
 
-def assemble(root, inputs, output):
+def assemble(root, inputs, output, *, qualification=False):
+    profiles = BUILD_PROFILES if qualification else TARGETS
     commit = clean_commit(root)
     pin, version = package_policy(root)
     regions, partition_bytes = partition_layout(root)
@@ -301,7 +305,9 @@ def assemble(root, inputs, output):
 
         metadata = {"schema": 1, "source_commit": commit, "version": version, "layout": LAYOUT,
                     "sdk_commit": pin["commit"], "sdk_version": pin["version"], "targets": {}}
-        for target in TARGETS:
+        if qualification:
+            metadata["qualification_only"] = list(QUALIFICATION_TARGETS)
+        for target, profile in profiles.items():
             record, parts = read_target(inputs / target, root, target, commit, version, pin, regions, partition_bytes)
             for name in flash_map(target, regions).values():
                 write(part_path(target, name), parts[name])
@@ -309,21 +315,29 @@ def assemble(root, inputs, output):
             write(ota, parts[APPLICATION])
             metadata["targets"][target] = {
                 "ota_image": ota, "app_elf_sha256": record["app_elf_sha256"],
-                "dependency_lock_sha256": record["dependency_lock_sha256"], "flash_frequency": TARGETS[target][3],
+                "dependency_lock_sha256": record["dependency_lock_sha256"], "flash_frequency": profile[3],
             }
         for name in SITE_FILES:
             write(name, (root / "site" / name).read_bytes())
         for name in DOC_FILES:
             write(name, (root / name).read_bytes())
-        write_json(bundle / "manifest.json", manifest_for(version, regions))
+        write_json(bundle / "manifest.json", manifest_for(version, regions, qualification=qualification))
         write_json(bundle / "build-metadata.json", metadata)
+        if qualification:
+            scope = [
+                "This installer includes ESP32, ESP32-C3, ESP32-S3, ESP32-C6 and ESP32-C5.",
+                "ESP32-S3, ESP32-C6 and ESP32-C5 are build-qualified. Physical acceptance is pending.",
+                "Use a spare bench device with at least 4 MB flash.",
+            ]
+        else:
+            scope = ["Use the installer for a fresh ESP32 or ESP32-C3 setup on a spare device with at least 4 MB flash."]
         lines = [
-            "# SKAC private beta candidate",
+            "# SKAC private qualification installer" if qualification else "# SKAC private beta candidate",
             "",
             f"Firmware `{version}` from source commit `{commit}`.",
             f"ESP-IDF `{pin['version']}` at `{pin['commit']}`. Flash layout `{LAYOUT}`.",
             "",
-            "Use the installer for a fresh ESP32 or ESP32-C3 setup on a spare device with at least 4 MB flash.",
+            *scope,
             "For an existing compatible controller, select its application-only file from `ota/`.",
             "The bundle includes the manual MQTT Test fix and the recent RAM and service stability corrections.",
             "GPIO and board templates are configured on the controller.",
@@ -336,7 +350,7 @@ def assemble(root, inputs, output):
         ]
         write("RELEASE_NOTES.md", "\n".join(lines).encode())
         write_json(bundle / "sha256.json", {p: sha((bundle / p).read_bytes()) for p in sorted(file_inventory(bundle))})
-        verify_bundle(bundle, root, commit)
+        verify_bundle(bundle, root, commit, qualification=qualification)
         require(clean_commit(root) == commit, "Source revision changed during packaging")
         # Replace the entire output tree, restoring the old complete bundle if promotion fails.
         previous = Path(temp) / "previous"
@@ -353,24 +367,31 @@ def assemble(root, inputs, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--verify", type=Path, metavar="BUNDLE", help="verify an extracted candidate")
-    parser.add_argument("--verify-build", nargs=2, metavar=("TARGET", "SEALED_BUILD"),
-                        help="verify one qualification-only sealed target build")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--verify", type=Path, metavar="BUNDLE", help="verify an extracted installer")
+    mode.add_argument("--verify-build", nargs=2, metavar=("TARGET", "SEALED_BUILD"),
+                      help="verify one qualification-only sealed target build")
+    parser.add_argument("--qualification", action="store_true", help="assemble or verify the five-target installer")
     args = parser.parse_args()
+    if args.qualification and args.verify_build:
+        parser.error("--qualification applies to installer bundles")
+    description = "qualification installer" if args.qualification else "candidate"
     try:
         if args.verify_build:
             target, path = args.verify_build
             report = verify_qualification_build(target, Path(path))
             print(json.dumps(report, indent=2, sort_keys=True))
         elif args.verify:
-            metadata = verify_bundle(args.verify)
-            print(f"Verified private candidate {metadata['source_commit']} at {args.verify}")
+            metadata = verify_bundle(args.verify, qualification=args.qualification)
+            print(f"Verified private {description} {metadata['source_commit']} at {args.verify}")
         else:
-            inputs = Path(os.environ.get("SKAC_CANDIDATE_DIR", ROOT / "build/candidate-inputs"))
-            output = ROOT / "build/installer"
-            metadata = assemble(ROOT, inputs, output)
-            print(f"Private candidate {metadata['source_commit']} generated at {output}")
-            print("Serve locally: python3 -m http.server 8080 --bind 127.0.0.1 --directory build/installer")
+            input_dir = "build/qualification-inputs" if args.qualification else "build/candidate-inputs"
+            output_dir = "build/installer-qualification" if args.qualification else "build/installer"
+            inputs = Path(os.environ.get("SKAC_CANDIDATE_DIR", ROOT / input_dir))
+            output = ROOT / output_dir
+            metadata = assemble(ROOT, inputs, output, qualification=args.qualification)
+            print(f"Private {description} {metadata['source_commit']} generated at {output}")
+            print(f"Serve locally: python3 -m http.server 8080 --bind 127.0.0.1 --directory {output_dir}")
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Candidate rejected: {error}\n")
 

@@ -14,13 +14,20 @@ try{
  const metadata=await metadataResponse.json();
  const targets=metadata.targets&&typeof metadata.targets==='object'?metadata.targets:{};
  const names=Object.keys(targets);
+ const qualificationOnly=metadata.qualification_only||[];
+ if(qualificationOnly.length){
+  document.title='SwitchBot Keypad Access Control — Qualification Installer';
+  document.querySelector('#qualification-notice').hidden=false;
+  document.querySelector('#beta-target-note').hidden=true;
+ }
  metadataLine.textContent='Included firmware: '+(manifest.builds||[]).map(build=>build.chipFamily).join(', ')+'. Layout: '+metadata.layout+'. Source: '+metadata.source_commit+'.';
  for(const target of names){
   const image=targets[target]?.ota_image;
   if(!safeRelativePath(image))continue;
   const item=document.createElement('li');
   const link=document.createElement('a');
-  link.href=image;link.download='';link.textContent=target+' application-only image';
+  link.href=image;link.download='';link.textContent=target+' application-only image'+
+    (qualificationOnly.includes(target)?' (build-qualified)':'');
   item.append(link);otaDownloads.append(item);
  }
  if(!names.length||!otaDownloads.children.length)throw Error('Candidate metadata does not list application-only OTA images.');

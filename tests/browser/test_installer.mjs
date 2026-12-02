@@ -9,8 +9,12 @@ import path from 'node:path';
 import {startChrome} from './chrome.mjs';
 
 const bundle=path.resolve(process.argv[2]||'');
-if(!process.argv[2]||process.argv.slice(3).some(arg=>arg!=='--offline'))throw Error('Usage: node tests/browser/test_installer.mjs <bundle-dir> [--offline]');
+if(!process.argv[2]||process.argv.slice(3).some(arg=>!['--offline','--qualification'].includes(arg)))throw Error('Usage: node tests/browser/test_installer.mjs <bundle-dir> [--offline] [--qualification]');
 const offline=process.argv.includes('--offline');
+const qualification=process.argv.includes('--qualification');
+const expectedTargets=new Map([['esp32',['ESP32',0x1000]],['esp32c3',['ESP32-C3',0x0]]]);
+const qualificationTargets=new Map([['esp32s3',['ESP32-S3',0x0]],['esp32c6',['ESP32-C6',0x0]],['esp32c5',['ESP32-C5',0x2000]]]);
+if(qualification)for(const [target,profile] of qualificationTargets)expectedTargets.set(target,profile);
 const profile=await fs.mkdtemp(path.join(os.tmpdir(),'skac-installer-'));
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.bin':'application/octet-stream','.md':'text/markdown; charset=utf-8'};
 const server=http.createServer(async(req,res)=>{
@@ -38,9 +42,11 @@ try{
  assert.ok(typeof metadata.source_commit==='string'&&metadata.source_commit.length>=7,'candidate source_commit is missing');
  assert.equal(metadata.version,manifest.version,'candidate and manifest versions differ');
  assert.equal(metadata.layout,'4m-dev-v2','unexpected candidate layout');
- assert.deepEqual(Object.keys(metadata.targets).sort(),['esp32','esp32c3']);
- assert.equal(manifest.builds.length,2,'expected ESP32 and ESP32-C3 builds');
- assert.deepEqual(manifest.builds.map(build=>build.chipFamily).sort(),['ESP32','ESP32-C3']);
+ const expectedFamilies=[...expectedTargets.values()].map(([family])=>family);
+ assert.deepEqual(Object.keys(metadata.targets).sort(),[...expectedTargets.keys()].sort());
+ assert.equal(manifest.builds.length,expectedTargets.size,'unexpected number of target builds');
+ assert.deepEqual(manifest.builds.map(build=>build.chipFamily).sort(),expectedFamilies.sort());
+ assert.deepEqual(metadata.qualification_only??[],qualification?[...qualificationTargets.keys()]:[]);
 
  const files=[];
  async function walk(dir,relative=''){
@@ -65,11 +71,13 @@ try{
   assert.equal(actual,digest.toLowerCase(),`SHA-256 mismatch for ${relative}`);
  }
 
- const expectedTargets=new Map([['esp32','ESP32'],['esp32c3','ESP32-C3']]);
  for(const build of manifest.builds){
-  const target=[...expectedTargets].find(([,family])=>family===build.chipFamily)?.[0];
-  assert.ok(target,`unexpected manifest chip family: ${build.chipFamily}`);
+  const expected=[...expectedTargets].find(([, [family]])=>family===build.chipFamily);
+  assert.ok(expected,`unexpected manifest chip family: ${build.chipFamily}`);
+  const [target,[,bootOffset]]=expected;
+  assert.equal(build.serialType,undefined,`${target} must allow the default Web Serial selection`);
   assert.equal(build.parts.length,4,`${target} needs four fresh-install flash parts`);
+  assert.deepEqual(build.parts.map(part=>part.offset),[bootOffset,0x8000,0x30000,0x40000],`${target} flash offsets`);
   for(const part of build.parts){
    assert.equal(typeof part.path,'string');
    const response=await fetch(`${base}/${part.path}`);
@@ -118,7 +126,16 @@ try{
  assert.match(await evaluate(`document.body.innerText`),/System → Firmware/);
  assert.match(await evaluate(`document.body.innerText`),/edit or copy the schema-4 SKAC JSON board template/);
  assert.equal(await evaluate(`document.querySelectorAll('select').length`),0,'installer must not ask for a board selection');
- assert.equal(await evaluate(`document.querySelectorAll('#ota-downloads a').length`),2,'both chip-specific OTA images should be linked');
+ assert.equal(await evaluate(`document.querySelectorAll('#ota-downloads a').length`),expectedTargets.size,'every chip-specific OTA image should be linked');
+ assert.deepEqual(await evaluate(`[...document.querySelectorAll('#ota-downloads a')].map(a=>a.getAttribute('href'))`),
+  Object.values(metadata.targets).map(target=>target.ota_image));
+ assert.equal(await evaluate(`document.querySelector('#qualification-notice')?.hidden===false`),qualification);
+ if(qualification){
+  assert.match(await evaluate(`document.querySelector('#qualification-notice').innerText`),/ESP32-S3, ESP32-C6 and ESP32-C5 are build-qualified\. Physical acceptance is pending\./);
+  assert.match(await evaluate(`document.title`),/Qualification Installer/);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('#ota-downloads a')].map(a=>a.textContent).filter(text=>text.endsWith('(build-qualified)'))`),
+   [...qualificationTargets.keys()].map(target=>target+' application-only image (build-qualified)'));
+ }
  assert.match(await evaluate(`document.querySelector('[slot="not-allowed"]').textContent`),/HTTPS or localhost/);
  assert.match(await evaluate(`document.querySelector('[slot="unsupported"]').textContent`),/Web Serial/);
 

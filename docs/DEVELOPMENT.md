@@ -47,6 +47,21 @@ The private validation run keeps `installer-candidate-<commit>` under **Artifact
 
 Run `python3 -m unittest discover -s tests/packaging` for the package regression suite. With Node.js 22+ and Chrome available, `node tests/browser/test_installer.mjs build/installer --offline` checks asset URLs and fallback behavior with the CDN blocked. Omit `--offline` to check the pinned component with network access. Set `CHROME_BIN` if Chrome is installed at a custom path. Browser tests leave physical USB installation for [hardware acceptance](ROADMAP.md#2-accept-that-same-candidate-on-isolated-hardware).
 
+## Private qualification installer
+
+The `package-qualification` CI job downloads the five sealed build inputs from the same run and assembles `installer-qualification-<commit>` without rebuilding firmware. This private artifact contains ESP32, ESP32-C3, ESP32-S3, ESP32-C6 and ESP32-C5. The installer, OTA links and release notes mark S3, C6 and C5 as build-qualified with physical acceptance pending. The separate beta job still produces the two-target candidate.
+
+To repackage locally, extract the sealed inputs under `build/qualification-inputs/<target>/` for the matching clean checkout. Set `SKAC_CANDIDATE_DIR` to use another input directory. The output is `build/installer-qualification/`.
+
+```sh
+python3 scripts/package-installer.py --qualification
+python3 scripts/package-installer.py --qualification --verify build/installer-qualification
+node tests/browser/test_installer.mjs build/installer-qualification --qualification --offline
+python3 -m http.server 8080 --bind 127.0.0.1 --directory build/installer-qualification
+```
+
+ESP Web Tools 10.5.2 compares the detected `CHIP_NAME` with the manifest's `chipFamily` and uses the matching build without a `serialType` restriction. Its pinned esptool-js 0.7.0 recognizes all five manifest identifiers. The published component keeps image flash settings during installation. The sealed builds match its bootloader offsets of `0x1000` for ESP32, `0x0` for C3/S3/C6 and `0x2000` for C5. The packager validates and checksums all parts, including the partition table at `0x8000`, initial OTA data at `0x30000` and initial application in `ota_0` at `0x40000`. Browser tests verify manifest and download behavior. USB detection and flashing on the qualification targets remain pending physical acceptance. [Pinned ESP Web Tools release](https://github.com/esphome/esp-web-tools/releases/tag/10.5.2) · [Pinned loader dependency](https://github.com/esphome/esp-web-tools/blob/5925f9e20ed1d9a2c3f40760b5cb7879854d1736/package-lock.json) · [esptool-js target source](https://github.com/espressif/esptool-js/tree/v0.7.0/src/targets)
+
 ## Host validation
 
 ```sh
@@ -57,7 +72,7 @@ Requires CMake, Git, Python 3 and a C11 Clang/GCC toolchain. The script verifies
 
 ## CI and provenance
 
-Private validation runs host sanitizer tests, both candidate builds and bundle/browser checks, plus isolated [ESP32-S3](ESP32_S3_QUALIFICATION.md), [ESP32-C6](ESP32_C6_QUALIFICATION.md) and [ESP32-C5](ESP32_C5_QUALIFICATION.md) build and image checks. Checkout is pinned by commit, the SDK image by digest and permissions are read-only. The workflow performs no deployment or release. Host tests use verified pinned cJSON and crypto sources. Native dependency locks live in `config/locks`. For browser tests with synthetic APIs see [the browser test instructions](../tests/browser/README.md).
+Private validation runs host sanitizer tests, both candidate builds and bundle/browser checks, plus [ESP32-S3](ESP32_S3_QUALIFICATION.md), [ESP32-C6](ESP32_C6_QUALIFICATION.md) and [ESP32-C5](ESP32_C5_QUALIFICATION.md) build and image checks and the separate five-target qualification installer. Checkout is pinned by commit, the SDK image by digest and permissions are read-only. The workflow performs no deployment or release. Host tests use verified pinned cJSON and crypto sources. Native dependency locks live in `config/locks`. For browser tests with synthetic APIs see [the browser test instructions](../tests/browser/README.md).
 
 The firmware and installer license inventory is tracked in [PROVENANCE.md](PROVENANCE.md) and [third-party notices](../THIRD_PARTY_NOTICES.md). The optional owner storage and advanced auth worker are historical research outside V1 startup. For the older foundation layout and its implementation record, see `7827276:docs/DEVELOPMENT.md` in Git and the [historical checkpoint records](IMPLEMENTATION_STATUS.md#historical-checkpoint-records). Current configuration, storage and migration are described in [API contracts](API_CONTRACTS.md#configuration-history-and-recovery).
 

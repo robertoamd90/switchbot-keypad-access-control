@@ -94,6 +94,14 @@ jobs:
           scripts/build.sh "${{ matrix.target }}" --candidate
       - name: Verify target, flash map, image headers and slot fit
         run: python3 scripts/package-installer.py --verify-build "${{ matrix.target }}" "/tmp/skac-qualification/${{ matrix.target }}/${{ matrix.target }}"
+      - name: Upload sealed qualification input
+        if: ${{ github.event.repository.private == true }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: candidate-input-${{ matrix.target }}-${{ github.event.pull_request.head.sha || github.sha }}
+          path: /tmp/skac-qualification/${{ matrix.target }}/${{ matrix.target }}
+          if-no-files-found: error
+          retention-days: 7
   package-candidate:
     if: ${{ github.event.repository.private == true }}
     needs: [host, firmware]
@@ -125,5 +133,39 @@ jobs:
         with:
           name: installer-candidate-${{ github.event.pull_request.head.sha || github.sha }}
           path: build/installer
+          if-no-files-found: error
+          retention-days: 7
+  package-qualification:
+    if: ${{ github.event.repository.private == true }}
+    needs: [host, firmware, firmware-qualification]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Download five sealed build inputs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: candidate-input-*-${{ github.event.pull_request.head.sha || github.sha }}
+          path: build/sealed-inputs
+      - name: Package and verify private qualification installer
+        env:
+          SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          mkdir -p build/qualification-inputs
+          for target in esp32 esp32c3 esp32s3 esp32c6 esp32c5; do
+            mv "build/sealed-inputs/candidate-input-$target-$SOURCE_COMMIT" "build/qualification-inputs/$target"
+          done
+          python3 scripts/package-installer.py --qualification
+          python3 scripts/package-installer.py --qualification --verify build/installer-qualification
+      - name: Verify qualification installer in Chrome
+        run: dbus-run-session -- node tests/browser/test_installer.mjs build/installer-qualification --qualification --offline
+      - name: Upload private qualification installer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installer-qualification-${{ github.event.pull_request.head.sha || github.sha }}
+          path: build/installer-qualification
           if-no-files-found: error
           retention-days: 7

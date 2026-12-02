@@ -43,8 +43,8 @@ class CandidateTest(unittest.TestCase):
         self.addCleanup(mocked_commit.stop)
         self.write_fixtures()
 
-    def write_fixtures(self):
-        for target in pkg.TARGETS:
+    def write_fixtures(self, targets=None):
+        for target in pkg.TARGETS if targets is None else targets:
             folder = self.inputs / target
             shutil.rmtree(folder, ignore_errors=True)
             body = bytearray(256)
@@ -62,7 +62,7 @@ class CandidateTest(unittest.TestCase):
                 "flash_files": {hex(offset): name for offset, name in pkg.flash_map(target, self.regions).items()},
                 "extra_esptool_args": {"chip": target},
                 "flash_settings": {"flash_mode": "dio", "flash_size": "4MB",
-                                   "flash_freq": pkg.TARGETS[target][3]},
+                                   "flash_freq": pkg.BUILD_PROFILES[target][3]},
             })
             pkg.write_json(folder / "build.json", {
                 "schema": 1, "source_commit": COMMIT, "target": target, "version": self.version,
@@ -85,51 +85,46 @@ class CandidateTest(unittest.TestCase):
         record["files"][name] = pkg.sha((folder / name).read_bytes())
         pkg.write_json(folder / "build.json", record)
 
-    def test_build_both_targets_and_replace_old_files(self):
-        self.output.mkdir()
-        (self.output / "obsolete.bin").touch()
-        metadata = self.assemble()
-        self.assertEqual(metadata, pkg.verify_bundle(self.output, commit=COMMIT))
-        self.assertFalse((self.output / "obsolete.bin").exists())
-        manifest = pkg.read_json(self.output / "manifest.json")
-        self.assertEqual(len(manifest["builds"]), len(pkg.TARGETS))
-        self.assertEqual({build["chipFamily"] for build in manifest["builds"]},
-                         {pkg.TARGETS[target][0] for target in pkg.TARGETS})
-        for build, target in zip(manifest["builds"], pkg.TARGETS):
-            self.assertEqual(build["chipFamily"], pkg.TARGETS[target][0])
-            self.assertEqual({part["offset"] for part in build["parts"]}, set(pkg.flash_map(target, self.regions)))
-            for part in build["parts"]:
-                self.assertTrue((self.output / part["path"]).is_file())
-            self.assertEqual((self.output / metadata["targets"][target]["ota_image"]).read_bytes(),
-                             (self.inputs / target / pkg.APPLICATION).read_bytes())
+    def test_build_each_installer_profile_and_replace_old_files(self):
+        self.write_fixtures(pkg.BUILD_PROFILES)
+        for qualification, profiles in ((False, pkg.TARGETS), (True, pkg.BUILD_PROFILES)):
+            with self.subTest(qualification=qualification):
+                self.output.mkdir(exist_ok=True)
+                (self.output / "obsolete.bin").touch()
+                metadata = pkg.assemble(ROOT, self.inputs, self.output, qualification=qualification)
+                self.assertEqual(metadata, pkg.verify_bundle(self.output, commit=COMMIT,
+                                                             qualification=qualification))
+                self.assertFalse((self.output / "obsolete.bin").exists())
+                self.assertEqual(list(metadata["targets"]), list(profiles))
+                manifest = pkg.read_json(self.output / "manifest.json")
+                self.assertEqual(len(manifest["builds"]), 5 if qualification else 2)
+                self.assertEqual([build["chipFamily"] for build in manifest["builds"]],
+                                 [profile[0] for profile in profiles.values()])
+                for build, target in zip(manifest["builds"], profiles):
+                    parts = {part["offset"]: part["path"] for part in build["parts"]}
+                    self.assertEqual(parts, {offset: pkg.part_path(target, name)
+                                             for offset, name in pkg.flash_map(target, self.regions).items()})
+                    for path in parts.values():
+                        self.assertTrue((self.output / path).is_file())
+                    if target == "esp32c5":
+                        self.assertEqual(parts[0x2000], pkg.part_path(target, pkg.BOOTLOADER))
+                    self.assertEqual((self.output / metadata["targets"][target]["ota_image"]).read_bytes(),
+                                     (self.inputs / target / pkg.APPLICATION).read_bytes())
+                if qualification:
+                    self.assertIn("Qualification", manifest["name"])
+                    self.assertEqual(metadata["qualification_only"], list(pkg.QUALIFICATION_TARGETS))
+                    notes = (self.output / "RELEASE_NOTES.md").read_text(encoding="utf-8")
+                    self.assertIn("ESP32-S3, ESP32-C6 and ESP32-C5 are build-qualified", notes)
+                    self.assertIn("Physical acceptance is pending", notes)
+                else:
+                    self.assertEqual(manifest["name"], "SwitchBot Keypad Access Control")
+                    self.assertNotIn("qualification_only", metadata)
 
     def write_qualification_fixture(self, target):
-        folder = self.inputs / target
-        body = bytearray(256)
-        body[:4] = b"\x32\x54\xcd\xab"
-        for offset, field in ((16, self.version), (48, "skac"), (112, self.pin["version"])):
-            body[offset:offset + len(field)] = field.encode()
-        body[144:176] = bytes.fromhex(ELF)
-        parts = {pkg.APPLICATION: image(target, body), pkg.BOOTLOADER: image(target, b"boot"),
-                 pkg.PART_TABLE: self.partition,
-                 pkg.OTA_DATA: b"\xff" * self.regions["otadata"][1]}
-        for name, data in parts.items():
-            path = folder / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-        pkg.write_json(folder / "flasher_args.json", {
-            "flash_files": {hex(offset): name for offset, name in pkg.flash_map(target, self.regions).items()},
-            "extra_esptool_args": {"chip": target},
-            "flash_settings": {"flash_mode": "dio", "flash_size": "4MB",
-                               "flash_freq": pkg.BUILD_PROFILES[target][3]},
-        })
-        pkg.write_json(folder / "build.json", {
-            "schema": 1, "source_commit": COMMIT, "target": target, "version": self.version,
-            "layout": pkg.LAYOUT, "sdk_commit": self.pin["commit"], "sdk_version": self.pin["version"],
-            "app_elf_sha256": ELF,
-            "dependency_lock_sha256": pkg.sha((ROOT / "config/locks" / f"{target}.lock").read_bytes()),
-            "files": {name: pkg.sha((folder / name).read_bytes()) for name in pkg.INPUT_FILES},
-        })
+        self.write_fixtures((target,))
+
+    def assemble_qualification(self):
+        return pkg.assemble(ROOT, self.inputs, self.output, qualification=True)
 
     def test_qualification_targets_verify_without_entering_candidate(self):
         for target in pkg.QUALIFICATION_TARGETS:
@@ -143,6 +138,7 @@ class CandidateTest(unittest.TestCase):
                 if target == "esp32c5":
                     flasher = pkg.read_json(self.inputs / target / "flasher_args.json")
                     self.assertEqual(flasher["flash_files"]["0x2000"], pkg.BOOTLOADER)
+                    self.assertEqual(pkg.flash_map(target, self.regions)[0x2000], pkg.BOOTLOADER)
                 self.assertNotIn(target, pkg.TARGETS)
                 release_families = {
                     build["chipFamily"] for build in pkg.manifest_for(self.version, self.regions)["builds"]
@@ -150,6 +146,49 @@ class CandidateTest(unittest.TestCase):
                 self.assertEqual(release_families,
                                  {pkg.TARGETS[name][0] for name in pkg.TARGETS})
         self.assertEqual(set(self.assemble()["targets"]), {"esp32", "esp32c3"})
+
+    def test_candidate_profiles_reject_each_others_bundles(self):
+        self.write_fixtures((*pkg.TARGETS, *pkg.QUALIFICATION_TARGETS))
+        self.assemble()
+        with self.assertRaises(ValueError):
+            pkg.verify_bundle(self.output, commit=COMMIT, qualification=True)
+        self.assemble_qualification()
+        with self.assertRaises(ValueError):
+            pkg.verify_bundle(self.output, commit=COMMIT)
+
+    def test_qualification_assembly_requires_sealed_extra_inputs(self):
+        all_targets = (*pkg.TARGETS, *pkg.QUALIFICATION_TARGETS)
+        for target, corruption in (
+            ("esp32s3", lambda folder: (folder / "build.json").unlink()),
+            ("esp32c5", lambda folder: (folder / "build.json").write_text("{malformed", encoding="utf-8")),
+        ):
+            with self.subTest(target=target):
+                self.write_fixtures(all_targets)
+                corruption(self.inputs / target)
+                with self.assertRaises(ValueError):
+                    self.assemble_qualification()
+                self.assertFalse(self.output.exists())
+
+    def test_qualification_verifier_rejects_metadata_and_ota_corruption(self):
+        all_targets = (*pkg.TARGETS, *pkg.QUALIFICATION_TARGETS)
+        self.write_fixtures(all_targets)
+        metadata = self.assemble_qualification()
+
+        metadata_path = self.output / "build-metadata.json"
+        qualified = pkg.read_json(metadata_path)
+        qualified["qualification_only"] = ["esp32c5", "esp32c6", "esp32s3"]
+        pkg.write_json(metadata_path, qualified)
+        self.update_json(self.output / "sha256.json", "build-metadata.json",
+                         pkg.sha(metadata_path.read_bytes()))
+        with self.assertRaises(ValueError):
+            pkg.verify_bundle(self.output, commit=COMMIT, qualification=True)
+
+        self.assemble_qualification()
+        ota = metadata["targets"]["esp32c5"]["ota_image"]
+        (self.output / ota).write_bytes((self.inputs / "esp32c6" / pkg.APPLICATION).read_bytes())
+        self.update_json(self.output / "sha256.json", ota, pkg.sha((self.output / ota).read_bytes()))
+        with self.assertRaisesRegex(ValueError, "OTA differs"):
+            pkg.verify_bundle(self.output, commit=COMMIT, qualification=True)
 
     def test_qualification_targets_reject_wrong_image_target_and_offsets(self):
         for target in pkg.QUALIFICATION_TARGETS:

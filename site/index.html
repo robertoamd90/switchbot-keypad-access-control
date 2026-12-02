@@ -12,6 +12,7 @@
     <header class="hero">
       <p class="eyebrow">Your keypad. Your rules.</p>
       <h1>SwitchBot Keypad Access Control</h1>
+      <p id="qualification-notice" hidden><strong>Private qualification installer.</strong> ESP32-S3, ESP32-C6 and ESP32-C5 are build-qualified. Physical acceptance is pending. Use isolated bench hardware.</p>
       <p class="lead">Install firmware for a supported ESP32 controller, then configure it from the controller’s local web page.</p>
     </header>
 
@@ -37,7 +38,7 @@
       <h2>Configure your hardware</h2>
       <p id="supported-chips">Included controller chips are listed in the generated package metadata.</p>
       <p>This firmware supports runtime hardware configuration. After installation, connect to the configuration AP, set up Wi-Fi, and associate your keypad. In <strong>System → Hardware</strong>, edit or copy the schema-4 SKAC JSON board template. Apply validates the target, GPIO capability, reservations and conflicts. The template describes board GPIO and optional built-in LED or button roles; configure outputs and actions separately.</p>
-      <p>This installer detects the chip, not your board wiring. ESP32-S3, C6 and other families require validation before support is added. Do not use unvalidated firmware on a production access system.</p>
+      <p>This installer detects the chip, not your board wiring. <span id="beta-target-note">ESP32-S3, C6 and other families require validation before support is added. </span>Do not use unvalidated firmware on a production access system.</p>
       <p>The browser installer component loads from a pinned CDN and needs internet connectivity. This candidate package is private; public distribution is not enabled.</p>
     </section>
   </main>
