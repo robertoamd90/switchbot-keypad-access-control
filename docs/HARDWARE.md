@@ -11,8 +11,9 @@ The firmware uses one source tree with binaries per SoC and layout. Board wiring
 | ESP32 | Relay AC X2, ESP32-D0WD-V3 rev. 3, 4 MB | Normal boot, Wi-Fi, compatible OTA, saved association and MQTT connection |
 | ESP32-C3 | SuperMini, ESP32-C3 rev. 0.4, 4 MB | AP/Wi-Fi, Touch fingerprint and battery, compatible OTA and saved association |
 | ESP32-S3 | Pending | Build and image layout validated with the pinned SDK. [Qualification record](ESP32_S3_QUALIFICATION.md) |
+| ESP32-C6 | Pending | Build and image layout validated with the pinned SDK. [Qualification record](ESP32_C6_QUALIFICATION.md) |
 
-Bench evidence applies to the named combinations. ESP32-C6 is a later candidate. The initial keypad model is **SwitchBot Keypad Touch**. For PIN, NFC, Lock and multi-keypad acceptance see the [open points](OPEN_QUESTIONS.md#hardware-and-observations). Software capacity limits are in the [API contracts](API_CONTRACTS.md#resource-limits).
+Bench evidence applies to the named combinations. The initial keypad model is **SwitchBot Keypad Touch**. For PIN, NFC, Lock and multi-keypad acceptance see the [open points](OPEN_QUESTIONS.md#hardware-and-observations). Software capacity limits are in the [API contracts](API_CONTRACTS.md#resource-limits).
 
 ## Four configuration domains (ADR-033)
 

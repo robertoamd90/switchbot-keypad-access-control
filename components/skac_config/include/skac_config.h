@@ -19,7 +19,8 @@ typedef enum {
 typedef enum {
     SKAC_TARGET_ESP32 = 1,
     SKAC_TARGET_ESP32C3 = 2,
-    SKAC_TARGET_ESP32S3 = 3
+    SKAC_TARGET_ESP32S3 = 3,
+    SKAC_TARGET_ESP32C6 = 4
 } skac_target_t;
 bool skac_target_supported(skac_target_t target);
 const char *skac_target_name(skac_target_t target);

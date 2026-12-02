@@ -4,7 +4,8 @@
   "targets": [
     "esp32",
     "esp32c3",
-    "esp32s3"
+    "esp32s3",
+    "esp32c6"
   ],
   "profile": "4m-dev-v2",
   "production_ready": false,

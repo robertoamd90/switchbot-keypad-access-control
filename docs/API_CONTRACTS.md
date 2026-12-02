@@ -14,7 +14,7 @@ GPIO actions execute in configured order before MQTT enqueue actions; matching r
 
 ## Resource limits
 
-| Resource | ESP32 | ESP32-C3 | ESP32-S3 (build only) |
+| Resource | ESP32 | ESP32-C3 | ESP32-S3 and ESP32-C6 (build only) |
 | --- | ---: | ---: | ---: |
 | Saved credential mappings / rules including Lock | 128 / 132 | 64 / 68 | 128 / 132 |
 | Legacy access/settings JSON request limit, exclusive | 40 KiB | 8 KiB | 40 KiB |
@@ -61,7 +61,7 @@ History defaults to 32 records; 64/128 require heap and NVS headroom for access 
 
 ## Guided association and network baseline
 
-`GET /api/keypad` exposes four source-scoped keypad cards, generation/status/battery age, twelve normalized volatile RAM diagnostic events, account busy/progress/error state and up to eight nearby account-matched candidates. `POST /api/keypad/account` accepts the entered account credentials (1–128 UTF-8 bytes), queues cloud work and wipes the password. Token/region remain ESP-only for at most ten idle minutes. Device-list responses are bounded to 32 KiB/32 devices; other cloud replies to 8 KiB. Returned account membership and nearby evidence are checked again by firmware before `POST /api/keypad/pair` accepts the selected `device_id`. No MAC typing or ownership/model checkbox is required. Progress reflects worker operations; GATT delivery alone is not pairing acceptance. ESP32 and C3 are the current build/initial validation targets; S3/C6 and full multi-device coexistence/load remain unvalidated.
+`GET /api/keypad` exposes four source-scoped keypad cards, generation/status/battery age, twelve normalized volatile RAM diagnostic events, account busy/progress/error state and up to eight nearby account-matched candidates. `POST /api/keypad/account` accepts the entered account credentials (1–128 UTF-8 bytes), queues cloud work and wipes the password. Token/region remain ESP-only for at most ten idle minutes. Device-list responses are bounded to 32 KiB/32 devices; other cloud replies to 8 KiB. Returned account membership and nearby evidence are checked again by firmware before `POST /api/keypad/pair` accepts the selected `device_id`. No MAC typing or ownership/model checkbox is required. Progress reflects worker operations; GATT delivery alone is not pairing acceptance. ESP32 and ESP32-C3 have bench observations. ESP32-S3 and ESP32-C6 have build qualification. Full multi-device coexistence and load acceptance remain open.
 
 `POST /api/keypad/scan` rescans; logout clears the transient account session. `POST /api/keypad/remove` accepts `{device_id,generation}` and reports partial cleanup failure honestly. Wi-Fi/AP/auth routes retain BBB scan/select/rescan, settings/control, optional authentication and captive/handoff behavior. Secrets are write-only; omission preserves a stored password where supported, explicit empty means an intentionally open network. No route changes the development host's Wi-Fi/VPN.
 

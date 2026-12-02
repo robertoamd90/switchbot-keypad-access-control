@@ -131,33 +131,52 @@ class CandidateTest(unittest.TestCase):
             "files": {name: pkg.sha((folder / name).read_bytes()) for name in pkg.INPUT_FILES},
         })
 
-    def test_s3_qualification_verifies_images_without_entering_candidate(self):
-        target = "esp32s3"
-        self.write_qualification_fixture(target)
-        report = pkg.verify_qualification_build(target, self.inputs / target, commit=COMMIT)
-        self.assertEqual(report["target"], target)
-        self.assertEqual(report["application_bytes"], len((self.inputs / target / pkg.APPLICATION).read_bytes()))
-        self.assertEqual(report["ota_slot_bytes"], self.regions["ota_0"][1])
-        self.assertNotIn(target, pkg.TARGETS)
-        self.assertEqual(set(pkg.manifest_for(self.version, self.regions)["builds"][i]["chipFamily"]
-                             for i in range(len(pkg.TARGETS))),
-                         {pkg.TARGETS[name][0] for name in pkg.TARGETS})
+    def test_qualification_targets_verify_without_entering_candidate(self):
+        for target in pkg.QUALIFICATION_TARGETS:
+            with self.subTest(target=target):
+                self.write_qualification_fixture(target)
+                report = pkg.verify_qualification_build(target, self.inputs / target, commit=COMMIT)
+                self.assertEqual(report["target"], target)
+                self.assertEqual(report["application_bytes"],
+                                 len((self.inputs / target / pkg.APPLICATION).read_bytes()))
+                self.assertEqual(report["ota_slot_bytes"], self.regions["ota_0"][1])
+                self.assertNotIn(target, pkg.TARGETS)
+                release_families = {
+                    build["chipFamily"] for build in pkg.manifest_for(self.version, self.regions)["builds"]
+                }
+                self.assertEqual(release_families,
+                                 {pkg.TARGETS[name][0] for name in pkg.TARGETS})
+        self.assertEqual(set(self.assemble()["targets"]), {"esp32", "esp32c3"})
 
-    def test_s3_qualification_rejects_wrong_image_target_and_offsets(self):
-        target = "esp32s3"
+    def test_qualification_targets_reject_wrong_image_target_and_offsets(self):
+        for target in pkg.QUALIFICATION_TARGETS:
+            with self.subTest(target=target):
+                self.write_qualification_fixture(target)
+                folder = self.inputs / target
+                (folder / pkg.APPLICATION).write_bytes(image("esp32c3", bytes(256)))
+                self.reseal(folder, pkg.APPLICATION)
+                with self.assertRaisesRegex(ValueError, "image header"):
+                    pkg.verify_qualification_build(target, folder, commit=COMMIT)
+                self.write_qualification_fixture(target)
+                self.update_json(folder / "flasher_args.json", "flash_files", {
+                    "0x1000": pkg.BOOTLOADER, "0x8000": pkg.PART_TABLE,
+                    "0x30000": pkg.OTA_DATA, "0x40000": pkg.APPLICATION,
+                })
+                self.reseal(folder, "flasher_args.json")
+                with self.assertRaisesRegex(ValueError, "offsets"):
+                    pkg.verify_qualification_build(target, folder, commit=COMMIT)
+
+    def test_c6_rejects_s3_flash_frequency_encoding(self):
+        target = "esp32c6"
         self.write_qualification_fixture(target)
         folder = self.inputs / target
-        (folder / pkg.APPLICATION).write_bytes(image("esp32c3", bytes(256)))
+        path = folder / pkg.APPLICATION
+        app = bytearray(path.read_bytes())
+        app[3] = (app[3] & 0xF0) | 0x0F
+        app[-32:] = bytes.fromhex(pkg.sha(app[:-32]))
+        path.write_bytes(app)
         self.reseal(folder, pkg.APPLICATION)
         with self.assertRaisesRegex(ValueError, "image header"):
-            pkg.verify_qualification_build(target, folder, commit=COMMIT)
-        self.write_qualification_fixture(target)
-        self.update_json(folder / "flasher_args.json", "flash_files", {
-            "0x1000": pkg.BOOTLOADER, "0x8000": pkg.PART_TABLE,
-            "0x30000": pkg.OTA_DATA, "0x40000": pkg.APPLICATION,
-        })
-        self.reseal(folder, "flasher_args.json")
-        with self.assertRaisesRegex(ValueError, "offsets"):
             pkg.verify_qualification_build(target, folder, commit=COMMIT)
 
     def test_reject_stale_mixed_revision_or_unpinned_build(self):

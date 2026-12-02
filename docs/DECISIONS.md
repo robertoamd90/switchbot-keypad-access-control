@@ -382,3 +382,11 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 - **Rationale:** The S3 application fits either OTA slot. Separate verification establishes build compatibility ahead of physical acceptance.
 - **Evidence:** [SDK settings, linker report and image checks](ESP32_S3_QUALIFICATION.md).
 - **Consequences:** Physical boot, radio, GPIO, OTA and resource headroom remain acceptance work before S3 installer inclusion.
+
+## ADR-037 — Qualify ESP32-C6 separately from the beta installer
+
+- **Status:** Accepted for build qualification. Hardware acceptance is pending.
+- **Context:** The pinned SDK provides the C6 NimBLE controller, GPIO capabilities and 4 MB flash profile. The existing qualification verifier supports chip-specific image checks outside beta assembly.
+- **Decision:** Add ESP32-C6 on `4m-dev-v2` with its own build identity and lock. Preserve runtime board templates and actual GPIO ownership checks. Keep the two-target beta manifest.
+- **Evidence:** [C6 SDK settings, linker report and image checks](ESP32_C6_QUALIFICATION.md).
+- **Consequences:** Hardware boot, radio, GPIO, OTA and resource headroom remain acceptance work before C6 installer inclusion.

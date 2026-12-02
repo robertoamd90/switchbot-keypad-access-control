@@ -25,6 +25,9 @@ TARGETS = {
 # OTA naming and the Web Serial manifest until separately accepted for release.
 QUALIFICATION_TARGETS = {
     "esp32s3": ("ESP32-S3", 9, 0x0, "80m", 15),
+    # ESP32-C6 uses the ROM-compatible 80 MHz header encoding from the pinned
+    # ESP-IDF/esptool target definition (0x0, unlike S3's 0xf).
+    "esp32c6": ("ESP32-C6", 13, 0x0, "80m", 0),
 }
 BUILD_PROFILES = {**TARGETS, **QUALIFICATION_TARGETS}
 PART_TABLE = "partition_table/partition-table.bin"

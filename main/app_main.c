@@ -55,6 +55,8 @@ void app_main(void)
     const skac_target_t target=SKAC_TARGET_ESP32C3;
 #elif CONFIG_IDF_TARGET_ESP32S3
     const skac_target_t target=SKAC_TARGET_ESP32S3;
+#elif CONFIG_IDF_TARGET_ESP32C6
+    const skac_target_t target=SKAC_TARGET_ESP32C6;
 #else
 #error "No reviewed SKAC target identity for this SoC"
 #endif

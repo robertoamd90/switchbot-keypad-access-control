@@ -10,7 +10,7 @@ SKAC is a native ESP-IDF development prototype for **SwitchBot Keypad Touch**. I
 
 Configuration follows [ADR-033](docs/DECISIONS.md#adr-033--four-configuration-domains). The board template describes GPIO exposure, reservations and optional LED/button roles. **Outputs** describes installation wiring. **Actions** defines behavior and pulse duration. **Keypads** assigns authorization. Outputs reports the commanded level and pulse state. Physical relay feedback requires a separate input.
 
-The private beta candidate targets **ESP32 and ESP32-C3** on the 4 MB `4m-dev-v2` layout. Bench evidence includes Wi-Fi and keypad association, C3 fingerprint events, live diagnostics and compatible OTA on both controllers. **ESP32-S3** is a separate build-validated target awaiting hardware acceptance. [Hardware and limits](docs/HARDWARE.md) · [ESP32-S3 qualification](docs/ESP32_S3_QUALIFICATION.md)
+The private beta candidate targets **ESP32 and ESP32-C3** on the 4 MB `4m-dev-v2` layout. Bench evidence includes Wi-Fi and keypad association, C3 fingerprint events, live diagnostics and compatible OTA on both controllers. **ESP32-S3** and **ESP32-C6** are build-validated and await hardware acceptance. [Hardware and limits](docs/HARDWARE.md)
 
 Start with the [quickstart](docs/BETA_QUICKSTART.md). The **local Web Serial installer** packages fresh-install images by chip. Use **application OTA** for an existing compatible controller. Firmware, installer and packaging are under private development. The [beta roadmap](docs/ROADMAP.md) covers the candidate bundle, hardware acceptance and distribution authorization.
 

@@ -36,6 +36,6 @@ Treat supported limits as software bounds until their populated hardware workloa
 
 ## 4. Qualify additional SoCs separately
 
-ESP32-S3 has a separate [build and image qualification](ESP32_S3_QUALIFICATION.md) with the pinned SDK and the shared `4m-dev-v2` layout. Isolated board and keypad acceptance comes before considering it for the installer manifest. The existing ESP32 and ESP32-C3 beta package remains independent. ESP32-C6 is deferred. Board pin maps remain runtime templates.
+ESP32-S3 and ESP32-C6 have separate build and image checks with the pinned SDK and shared `4m-dev-v2` layout. Isolated board and keypad acceptance comes before considering either for the installer manifest. The existing ESP32 and ESP32-C3 beta package remains independent. Board pin maps remain runtime templates. [ESP32-S3](ESP32_S3_QUALIFICATION.md) · [ESP32-C6](ESP32_C6_QUALIFICATION.md)
 
 Home Assistant is deferred. Physical keypad credential management stays in the SwitchBot app under [ADR-034](DECISIONS.md#adr-034--physical-credential-management-stays-in-the-switchbot-app).

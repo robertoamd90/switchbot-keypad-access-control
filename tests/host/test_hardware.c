@@ -98,6 +98,28 @@ int main(void)
     c=relay(SKAC_TARGET_ESP32C3,40);
     assert(skac_hardware_validate(&c,&p,&error)==SKAC_UNSUPPORTED &&
            error.reason==SKAC_PIN_WRONG_TARGET);
+    // C6's pinned SDK declares GPIO0..30 output-capable. The candidate uses
+    // UART0 (16/17) and secondary USB Serial/JTAG (12/13); runtime template
+    // declarations still decide which remaining pins a board exposes.
+    const uint64_t c6_mask=(PIN(31)-1);
+    p=(skac_hardware_policy_t){.target=SKAC_TARGET_ESP32C6,
+       .valid_gpio_mask=c6_mask,.output_gpio_mask=c6_mask,
+       .module_declared_mask=c6_mask,.module_confirmed=true,
+       .platform_reserved_mask=PIN(12)|PIN(13)|PIN(16)|PIN(17)};
+    c=relay(SKAC_TARGET_ESP32C6,30);
+    assert(skac_hardware_validate(&c,&p,&error)==SKAC_OK);
+    p.platform_reserved_mask|=PIN(30);
+    assert(skac_hardware_validate(&c,&p,&error)==SKAC_INVALID &&
+           error.reason==SKAC_PIN_PERIPHERAL_RESERVED);
+    for (int8_t pin=12;pin<=17;pin++) {
+        if (!(p.platform_reserved_mask & PIN(pin))) continue;
+        c=relay(SKAC_TARGET_ESP32C6,pin);
+        assert(skac_hardware_validate(&c,&p,&error)==SKAC_INVALID &&
+               error.reason==SKAC_PIN_PERIPHERAL_RESERVED);
+    }
+    c=relay(SKAC_TARGET_ESP32C6,31);
+    assert(skac_hardware_validate(&c,&p,&error)==SKAC_INVALID &&
+           error.reason==SKAC_PIN_ABSENT);
     puts("PASS hardware: actual platform ownership, template declarations, target/capabilities, optional pins, conflicts");
     return 0;
 }
