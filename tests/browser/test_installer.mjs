@@ -132,7 +132,8 @@ try{
  }
 
  chrome=startChrome();
- await chrome.call('Browser.getVersion');
+ // Allow for a cold process start. Later commands use the shorter RPC deadline.
+ await chrome.call('Browser.getVersion',{},undefined,30000);
  const {targetId}=await chrome.call('Target.createTarget',{url:'about:blank'});
  const {sessionId}=await chrome.call('Target.attachToTarget',{targetId,flatten:true});
  const call=(method,params,timeout)=>chrome.call(method,params,sessionId,timeout);
