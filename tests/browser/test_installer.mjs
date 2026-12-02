@@ -2,17 +2,16 @@
 // Verify a private installer candidate over loopback; never flashes a controller.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import {EventEmitter, on} from 'node:events';
 import fs from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 
 const bundle=path.resolve(process.argv[2]||'');
 if(!process.argv[2]||process.argv.slice(3).some(arg=>arg!=='--offline'))throw Error('Usage: node tests/browser/test_installer.mjs <bundle-dir> [--offline]');
 const offline=process.argv.includes('--offline');
-const directory=path.dirname(fileURLToPath(import.meta.url));
 const profile=await fs.mkdtemp(path.join(os.tmpdir(),'skac-installer-'));
 const chromeBinary=process.env.CHROME_BIN||(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'google-chrome');
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.bin':'application/octet-stream','.md':'text/markdown; charset=utf-8'};
@@ -28,10 +27,58 @@ const server=http.createServer(async(req,res)=>{
   res.writeHead(200,{'Content-Type':mime[path.extname(file)]||'application/octet-stream','Cache-Control':'no-store'});res.end(body);
  }catch{res.writeHead(404);res.end('Not found');}
 });
-await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
-const base=`http://127.0.0.1:${server.address().port}`;
+function startChrome(){
+ const child=spawn(chromeBinary,[
+  '--headless=new','--remote-debugging-pipe','--user-data-dir='+profile,
+  '--no-first-run','--no-default-browser-check','about:blank'
+ ],{stdio:['ignore','ignore','pipe','pipe','pipe']});
+ const stopped=new Promise(resolve=>child.once('close',resolve));
+ const events=new EventEmitter();
+ const pending=new Map();
+ let stderr='',frame='',failure,nextId=0;
+ const diagnostic=message=>Error(`${message} (${chromeBinary})${stderr.trim()?'\n'+stderr.trim():''}`);
+ const stop=message=>{
+  failure??=diagnostic(message);
+  for(const request of pending.values())request.reject(failure);
+ };
+ child.stderr.setEncoding('utf8').on('data',data=>{stderr=(stderr+data).slice(-4096);});
+ child.once('error',error=>stop(`Could not launch Chrome: ${error.message}`));
+ child.once('close',(code,signal)=>stop(`Chrome exited: ${signal||code}`));
+ const input=child.stdio[3],output=child.stdio[4];
+ for(const pipe of [input,output]){
+  pipe.on('error',error=>stop(`Chrome DevTools pipe failed: ${error.message}`));
+ }
+ output.setEncoding('utf8').on('data',data=>{
+  frame+=data;
+  for(let end;(end=frame.indexOf('\0'))!==-1;){
+   const message=JSON.parse(frame.slice(0,end));
+   frame=frame.slice(end+1);
+   const request=pending.get(message.id);
+   if(request){
+    if(message.error)request.reject(Error(JSON.stringify(message.error)));
+    else request.resolve(message.result);
+   }else if(message.method){
+    events.emit(message.method,message.params,message.sessionId);
+   }
+  }
+ });
+ function call(method,params={},sessionId,timeout=10000){
+  if(failure)return Promise.reject(failure);
+  const id=++nextId;
+  return new Promise((resolve,reject)=>{
+   const finish=callback=>value=>{clearTimeout(timer);pending.delete(id);callback(value);};
+   const timer=setTimeout(()=>pending.get(id).reject(diagnostic(`Chrome command timed out: ${method}`)),timeout);
+   pending.set(id,{resolve:finish(resolve),reject:finish(reject)});
+   input.write(JSON.stringify({id,method,params,sessionId})+'\0');
+  });
+ }
+ return {call,events,close:async()=>{child.kill();await stopped;}};
+}
+
 let chrome;
 try{
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+ const base=`http://127.0.0.1:${server.address().port}`;
  const required=['index.html','manifest.json','styles.css','app.js','build-metadata.json','sha256.json','RELEASE_NOTES.md'];
  for(const name of required)await fs.access(path.join(bundle,name));
  const manifest=JSON.parse(await fs.readFile(path.join(bundle,'manifest.json'),'utf8'));
@@ -84,34 +131,61 @@ try{
   assert.equal(typeof metadata.targets[target].app_elf_sha256,'string',`${target} app ELF digest is missing`);
  }
 
- chrome=spawn(chromeBinary,['--headless=new','--remote-debugging-port=0','--user-data-dir='+profile,'--no-first-run','--no-default-browser-check','about:blank'],{stdio:'ignore'});
- let chromeError;chrome.on('error',error=>{chromeError=error;});
- let port;
- for(let i=0;i<100;i++){if(chromeError)throw chromeError;try{port=(await fs.readFile(path.join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0];break;}catch{await new Promise(resolve=>setTimeout(resolve,100));}}
- if(!port)throw Error('Chrome debugging endpoint unavailable; set CHROME_BIN.');
- const target=await (await fetch(`http://127.0.0.1:${port}/json/new?${base}/`,{method:'PUT'})).json();
- const ws=new WebSocket(target.webSocketDebuggerUrl);
- await new Promise((resolve,reject)=>{ws.onopen=resolve;ws.onerror=reject;});
- let next=0;const pending=new Map();
- ws.onmessage=event=>{const data=JSON.parse(event.data);if(data.id&&pending.has(data.id)){const [resolve,reject]=pending.get(data.id);pending.delete(data.id);data.error?reject(Error(JSON.stringify(data.error))):resolve(data.result);}};
- const call=(method,params={})=>new Promise((resolve,reject)=>{const id=++next,timer=setTimeout(()=>{pending.delete(id);reject(Error('Browser command timed out: '+method));},10000);pending.set(id,[value=>{clearTimeout(timer);resolve(value);},error=>{clearTimeout(timer);reject(error);}]);ws.send(JSON.stringify({id,method,params}));});
- const evaluate=async expression=>{const result=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(result.exceptionDetails)throw Error(JSON.stringify(result.exceptionDetails));return result.result.value;};
- const until=async expression=>{for(let i=0;i<150;i++){if(await evaluate(expression))return;await new Promise(resolve=>setTimeout(resolve,30));}throw Error('Timed out: '+expression);};
+ chrome=startChrome();
+ await chrome.call('Browser.getVersion');
+ const {targetId}=await chrome.call('Target.createTarget',{url:'about:blank'});
+ const {sessionId}=await chrome.call('Target.attachToTarget',{targetId,flatten:true});
+ const call=(method,params,timeout)=>chrome.call(method,params,sessionId,timeout);
+ const evaluate=async (expression,timeout)=>{
+  const result=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},timeout);
+  if(result.exceptionDetails)throw Error(JSON.stringify(result.exceptionDetails));
+  return result.result.value;
+ };
  await call('Runtime.enable');await call('Page.enable');
+ await call('Page.setLifecycleEventsEnabled',{enabled:true});
+ async function navigate(url){
+  // Subscribe before navigating so an early event is queued with its loader ID.
+  const lifecycle=on(chrome.events,'Page.lifecycleEvent',{signal:AbortSignal.timeout(10000)});
+  try{
+   const {frameId,loaderId,errorText}=await call('Page.navigate',{url});
+   assert.ok(loaderId&&!errorText,`Navigation failed for ${url}: ${errorText||'no document loader'}`);
+   for await(const [event,session] of lifecycle){
+    if(session===sessionId&&event.frameId===frameId&&
+       event.loaderId===loaderId&&event.name==='DOMContentLoaded')return;
+   }
+  }catch(error){
+   if(error.name==='AbortError')throw Error(`Timed out waiting for DOMContentLoaded at ${url}`,{cause:error});
+   throw error;
+  }finally{await lifecycle.return();}
+ }
+ function waitForStatus(state,text='',timeout){
+  return evaluate(`new Promise(resolve=>{
+   const status=document.querySelector('#installer-status');
+   if(!status)throw Error('Installer status element missing after DOMContentLoaded');
+   const observer=new MutationObserver(check);
+   function check(){
+    if(status.dataset.state===${JSON.stringify(state)}&&status.textContent.includes(${JSON.stringify(text)})){
+     observer.disconnect();
+     resolve(status.textContent);
+    }
+   }
+   observer.observe(status,{attributes:true,childList:true,subtree:true,characterData:true});
+   check();
+  })`,timeout);
+ }
  if(offline){await call('Network.enable');await call('Network.setBlockedURLs',{urls:['https://unpkg.com/esp-web-tools@10.5.2/*']});}
- const injection=async serial=>{
-  const source=`Object.defineProperty(Navigator.prototype,'serial',{configurable:true,get:()=>${serial}});${offline?'const nativeSetTimeout=window.setTimeout.bind(window);window.setTimeout=(callback,delay,...args)=>nativeSetTimeout(callback,delay===12000?100:delay,...args);':''}`;
+ const injection=serial=>{
+  const source=`Object.defineProperty(Navigator.prototype,'serial',{configurable:true,get:()=>${serial}});`;
   return call('Page.addScriptToEvaluateOnNewDocument',{source});
  };
- let injected=await injection('({})');
- await call('Page.navigate',{url:base+'/'});
- // Page.navigate can return before the new document has parsed the status node.
- await until(`document.querySelector('#installer-status')?.dataset.state==='ready'`);
- assert.match(await evaluate(`document.querySelector('#installer-status').textContent`),/Fresh install ready/);
+ const injected=await injection('({})');
+ await navigate(base+'/');
+ assert.match(await waitForStatus('ready'),/Fresh install ready/);
  if(offline){
-  await until(`document.querySelector('#installer-status')?.textContent.includes('Installer component could not load')`);
+  // Observe the actual fallback after the installer's own 12-second deadline.
+  await waitForStatus('ready','Installer component could not load',15000);
  }else{
-  await until(`customElements.get('esp-web-install-button')`);
+  await evaluate(`customElements.whenDefined('esp-web-install-button').then(()=>true)`);
   assert.equal(await evaluate(`!!customElements.get('esp-web-install-button')`),true,'pinned installer component did not register');
  }
  assert.match(await evaluate(`document.body.innerText`),/4 MB flash.*4m-dev-v2/s);
@@ -123,17 +197,14 @@ try{
  assert.match(await evaluate(`document.querySelector('[slot="unsupported"]').textContent`),/Web Serial/);
 
  await call('Page.removeScriptToEvaluateOnNewDocument',{identifier:injected.identifier});
- injected=await injection('undefined');
- await call('Page.navigate',{url:base+'/'});
- await until(`document.querySelector('#installer-status')?.dataset.state==='unsupported'`);
- assert.match(await evaluate(`document.querySelector('#installer-status').textContent`),/unavailable in this browser/i);
- await call('Page.navigate',{url:base+'/missing/'});
- await until(`document.querySelector('#installer-status')?.dataset.state==='error'`);
- assert.equal(await evaluate(`document.querySelector('#installer-status').textContent`),'Firmware bundle is missing. Generate the installer from completed builds.');
- ws.close();
+ await injection('undefined');
+ await navigate(base+'/');
+ assert.match(await waitForStatus('unsupported'),/unavailable in this browser/i);
+ await navigate(base+'/missing/');
+ assert.equal(await waitForStatus('error'),'Firmware bundle is missing. Generate the installer from completed builds.');
  console.log(`PASS installer candidate metadata, ${Object.keys(checksums).length} checksummed package files, manifest downloads, OTA downloads and browser fallback states${offline?' (CDN blocked)':''}`);
 }finally{
- if(chrome)chrome.kill();
- await new Promise(resolve=>server.close(resolve));
+ if(chrome)await chrome.close();
+ if(server.listening)await new Promise(resolve=>server.close(resolve));
  await fs.rm(profile,{recursive:true,force:true});
 }
