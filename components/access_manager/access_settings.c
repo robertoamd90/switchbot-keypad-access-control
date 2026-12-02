@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
+#include <ctype.h>
 static const cJSON *field(const cJSON *o, const char *key)
 {
     return cJSON_GetObjectItemCaseSensitive(o, key);
@@ -37,6 +38,77 @@ static bool text(const cJSON *o, const char *key, char *out, size_t size, bool r
             return false;
     snprintf(out, size, "%s", v->valuestring);
     return true;
+}
+bool access_http_pack(access_action_info_t *info, access_http_method_t method, uint16_t timeout_ms,
+                      const char *url, const char *headers, const char *body)
+{
+    if (!info || method < ACCESS_HTTP_GET || method > ACCESS_HTTP_DELETE ||
+        timeout_ms < 100 || timeout_ms > 10000 || !url || !headers || !body)
+        return false;
+    size_t url_size = strlen(url) + 1, headers_size = strlen(headers) + 1, body_size = strlen(body) + 1;
+    if (url_size > ACCESS_HTTP_STRING_MAX || headers_size > ACCESS_HTTP_STRING_MAX ||
+        body_size > ACCESS_HTTP_STRING_MAX || url_size + headers_size + body_size > ACCESS_HTTP_DATA_SIZE)
+        return false;
+    if (strncmp(url,"http://",7) && strncmp(url,"https://",8)) return false;
+    const char *host=url+(url[4]=='s'?8:7);
+    if (!*host || *host=='/' || strchr(host,' ') || strchr(host,'#') || strchr(host,'@')) return false;
+    for (const unsigned char *p=(const unsigned char *)url;*p;p++)
+        if (*p<=32 || *p==127) return false;
+    const char *line=headers;
+    while(*line) {
+        const char *end=strchr(line,'\n');
+        size_t length=end?(size_t)(end-line):strlen(line);
+        const char *colon=memchr(line,':',length);
+        if(!colon || colon==line)return false;
+        size_t name_length=(size_t)(colon-line);
+        for(size_t i=0;i<name_length;i++)
+            if(!(isalnum((unsigned char)line[i]) || strchr("!#$%&'*+-.^_`|~",line[i])))return false;
+        static const char *const forbidden[]={"host","content-length","transfer-encoding","connection"};
+        for(size_t i=0;i<sizeof(forbidden)/sizeof(forbidden[0]);i++)
+            if(name_length==strlen(forbidden[i])) {
+                bool equal=true;
+                for(size_t j=0;j<name_length;j++)
+                    if(tolower((unsigned char)line[j])!=forbidden[i][j])equal=false;
+                if(equal)return false;
+            }
+        for(const unsigned char *p=(const unsigned char *)colon+1;p<(const unsigned char *)line+length;p++)
+            if((*p<32 && *p!='\t') || *p==127)return false;
+        if(!end)break;
+        line=end+1;
+    }
+    for (const unsigned char *p=(const unsigned char *)body;*p;p++)
+        if ((*p<32 && *p!='\n' && *p!='\r' && *p!='\t') || *p==127) return false;
+    memset(&info->http,0,sizeof(info->http));
+    info->http.method=(uint8_t)method;
+    info->http.timeout_ms=timeout_ms;
+    memcpy(info->http.data,url,url_size);
+    memcpy(info->http.data+url_size,headers,headers_size);
+    memcpy(info->http.data+url_size+headers_size,body,body_size);
+    return true;
+}
+void access_http_unpack(const access_action_info_t *info,const char **url,const char **headers,const char **body)
+{
+    if(url)*url="";
+    if(headers)*headers="";
+    if(body)*body="";
+    if(!info)return;
+    const char *first=info->http.data;
+    const char *end=first+sizeof(info->http.data);
+    const char *separator=memchr(first,0,(size_t)(end-first));
+    if(!separator)return;
+    const char *second=separator+1;
+    separator=memchr(second,0,(size_t)(end-second));
+    if(!separator)return;
+    const char *third=separator+1;
+    if(!memchr(third,0,(size_t)(end-third)))return;
+    if(url)*url=first;
+    if(headers)*headers=second;
+    if(body)*body=third;
+}
+const char *access_http_method(const access_action_info_t *info)
+{
+    static const char *const methods[]={"","GET","POST","PUT","PATCH","DELETE"};
+    return info && info->http.method<sizeof(methods)/sizeof(methods[0])?methods[info->http.method]:NULL;
 }
 bool access_device_id(const char *s, uint64_t *out)
 {
@@ -251,10 +323,32 @@ skac_result_t access_settings_validate(const access_settings_t *s)
         if (s->core.policy.actions[i].kind == SKAC_ACTION_MQTT &&
             s->core.policy.actions[i].mqtt_reference != i + 1u)
             return SKAC_INVALID;
-        if (!skac_label_valid(a->name, sizeof(a->name)) ||
-            !memchr(a->topic, 0, sizeof(a->topic)) || !memchr(a->payload, 0, sizeof(a->payload)))
+        if(s->core.policy.actions[i].kind==SKAC_ACTION_HTTP &&
+           s->core.policy.actions[i].http_reference!=i+1u)return SKAC_INVALID;
+        const skac_action_t *action=&s->core.policy.actions[i];
+        if (!skac_label_valid(a->name, sizeof(a->name)))
             return SKAC_INVALID;
-        if (s->core.policy.actions[i].kind == SKAC_ACTION_MQTT &&
+        if (action->kind==SKAC_ACTION_MQTT &&
+            (!memchr(a->topic,0,sizeof(a->topic)) || !memchr(a->payload,0,sizeof(a->payload))))
+            return SKAC_INVALID;
+        if (action->kind==SKAC_ACTION_HTTP) {
+            const char *url,*headers,*body;
+            if (!memchr(a->http.data,0,sizeof(a->http.data)))return SKAC_INVALID;
+            access_http_unpack(a,&url,&headers,&body);
+            if (!access_http_method(a) ||
+                a->http.timeout_ms<100 || a->http.timeout_ms>10000 ||
+                ((!*url || (strncmp(url,"http://",7) && strncmp(url,"https://",8))) && !action->disabled))
+                return SKAC_INVALID;
+            if(*url) {
+                access_action_info_t checked={0};
+                if(!access_http_pack(&checked,(access_http_method_t)a->http.method,a->http.timeout_ms,
+                                     url,headers,body) ||
+                   memcmp(checked.http.data,a->http.data,sizeof(a->http.data)))
+                    return SKAC_INVALID;
+            } else if(a->http.data[1] || a->http.data[2])return SKAC_INVALID;
+        }
+        if(action->kind==SKAC_ACTION_MQTT && action->expand>1)return SKAC_INVALID;
+        if (action->kind == SKAC_ACTION_MQTT &&
             (!a->topic[0] || strchr(a->topic, '#') || strchr(a->topic, '+')))
             return SKAC_INVALID;
     }
@@ -285,6 +379,7 @@ static const char *kind_text(skac_action_kind_t kind)
            : kind == SKAC_ACTION_SET_ACTIVE   ? "on"
            : kind == SKAC_ACTION_SET_INACTIVE ? "off"
            : kind == SKAC_ACTION_TOGGLE       ? "toggle"
+           : kind == SKAC_ACTION_HTTP         ? "http"
                                               : "mqtt";
 }
 static const char *method_text(skac_method_t method)
@@ -374,7 +469,7 @@ static void invalidate_gpio_assignments(access_settings_t *s, int output_index)
         for (size_t j = 0; j < rule->action_count; j++)
             for (size_t k = 0; k < s->core.policy.action_count; k++) {
                 const skac_action_t *action = &s->core.policy.actions[k];
-                if (action->id == rule->action_ids[j] && action->kind != SKAC_ACTION_MQTT &&
+                if (action->id == rule->action_ids[j] && action->kind != SKAC_ACTION_MQTT && action->kind != SKAC_ACTION_HTTP &&
                     (output_index < 0 || action->output_index == output_index))
                     affected = true;
             }
@@ -473,7 +568,7 @@ static skac_result_t template_edit(access_settings_t *s,const cJSON *o,const cha
 static const char *action_using_output(const access_settings_t *s,size_t output)
 {
     for(size_t i=0;i<s->core.policy.action_count;i++)
-        if(s->core.policy.actions[i].kind!=SKAC_ACTION_MQTT &&
+        if(s->core.policy.actions[i].kind!=SKAC_ACTION_MQTT && s->core.policy.actions[i].kind!=SKAC_ACTION_HTTP &&
            s->core.policy.actions[i].output_index==output)return s->actions[i].name;
     return NULL;
 }
@@ -563,7 +658,7 @@ static skac_result_t output_delete(access_settings_t *s,const cJSON *o,const cha
     memset(&s->hardware.outputs[--s->hardware.output_count],0,sizeof(skac_output_t));
     for(size_t i=0;i<s->core.policy.action_count;i++) {
         skac_action_t *action=&s->core.policy.actions[i];
-        if(action->kind!=SKAC_ACTION_MQTT && action->output_index>index)--action->output_index;
+        if(action->kind!=SKAC_ACTION_MQTT && action->kind!=SKAC_ACTION_HTTP && action->output_index>index)--action->output_index;
     }
     ++s->hardware.generation;
     s->core.policy.output_count=s->hardware.output_count;
@@ -701,6 +796,8 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
         for (size_t i = 0; i < s->core.policy.action_count; i++)
             if (s->core.policy.actions[i].kind == SKAC_ACTION_MQTT)
                 s->core.policy.actions[i].mqtt_reference = (uint16_t)(i + 1);
+            else if(s->core.policy.actions[i].kind==SKAC_ACTION_HTTP)
+                s->core.policy.actions[i].http_reference=(uint16_t)(i+1);
     } else if (!strcmp(op->valuestring, "delete_template")) {
         if (!s->board.configured)
             return SKAC_NOT_FOUND;
@@ -755,10 +852,56 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
                 if (s->core.policy.actions[i].id >= action.id)
                     action.id = s->core.policy.actions[i].id + 1;
         }
-        if (!strcmp(kind->valuestring, "mqtt")) {
+        if (!strcmp(kind->valuestring, "http")) {
+            if(field(o,"output") || field(o,"pulse_ms") || field(o,"topic") || field(o,"payload"))
+                return SKAC_INVALID;
+            action.kind=SKAC_ACTION_HTTP;
+            action.http_reference=(uint16_t)(index+1);
+            uint32_t timeout=3000;
+            if(field(o,"timeout_ms") && !number(o,"timeout_ms",10000,&timeout))return SKAC_INVALID;
+            const cJSON *url=field(o,"url"),*method=field(o,"method"),*headers=field(o,"headers"),*body=field(o,"body");
+            const cJSON *secrets_configured=field(o,"secrets_configured");
+            if(secrets_configured && !cJSON_IsBool(secrets_configured))return SKAC_INVALID;
+            if(!(id && !url && !headers && !body && !method) && !cJSON_IsString(method))
+                return SKAC_INVALID;
+            if((headers && !cJSON_IsString(headers)) || (body && !cJSON_IsString(body)))
+                return SKAC_INVALID;
+            access_http_method_t http_method=!method?ACCESS_HTTP_GET:!strcmp(method->valuestring,"GET")?ACCESS_HTTP_GET:
+                !strcmp(method->valuestring,"POST")?ACCESS_HTTP_POST:
+                !strcmp(method->valuestring,"PUT")?ACCESS_HTTP_PUT:
+                !strcmp(method->valuestring,"PATCH")?ACCESS_HTTP_PATCH:
+                !strcmp(method->valuestring,"DELETE")?ACCESS_HTTP_DELETE:0;
+            if(secrets_configured && !cJSON_IsTrue(secrets_configured)) {
+                action.disabled=true;
+                info.http.method=(uint8_t)http_method;
+                info.http.timeout_ms=(uint16_t)timeout;
+            } else if(id && !url && !headers && !body) {
+                info=s->actions[index];
+                snprintf(info.name,sizeof(info.name),"%s",field(o,"name")->valuestring);
+                if(method) {
+                    if(!cJSON_IsString(method) || !access_http_method(&info))return SKAC_INVALID;
+                    const access_http_method_t retained_method=!strcmp(method->valuestring,"GET")?ACCESS_HTTP_GET:
+                        !strcmp(method->valuestring,"POST")?ACCESS_HTTP_POST:
+                        !strcmp(method->valuestring,"PUT")?ACCESS_HTTP_PUT:
+                        !strcmp(method->valuestring,"PATCH")?ACCESS_HTTP_PATCH:
+                        !strcmp(method->valuestring,"DELETE")?ACCESS_HTTP_DELETE:0;
+                    if(!retained_method)return SKAC_INVALID;
+                    info.http.method=(uint8_t)retained_method;
+                }
+                info.http.timeout_ms=(uint16_t)timeout;
+            } else if(!cJSON_IsString(url) ||
+                !access_http_pack(&info,http_method,(uint16_t)timeout,url->valuestring,
+                    headers?headers->valuestring:"",body?body->valuestring:"")) {
+                *error="HTTP request exceeds its URL, headers or body limit, or has invalid settings.";
+                return SKAC_INVALID;
+            }
+        } else if (!strcmp(kind->valuestring, "mqtt")) {
             if(field(o,"pulse_ms"))return SKAC_INVALID;
             action.kind = SKAC_ACTION_MQTT;
             action.mqtt_reference = (uint16_t)(index + 1);
+            const cJSON *expand=field(o,"expand");
+            if(expand && !cJSON_IsBool(expand))return SKAC_INVALID;
+            action.expand=expand && cJSON_IsTrue(expand);
             if (!text(o, "topic", info.topic, sizeof(info.topic), true) ||
                 !text(o, "payload", info.payload, sizeof(info.payload), false))
                 return SKAC_INVALID;
@@ -1047,15 +1190,23 @@ cJSON *access_settings_export(const access_settings_t *s)
         if (!cJSON_AddBoolToObject(o,"enabled",!v->disabled))goto failed;
         if (!cJSON_AddStringToObject(o, "kind", kind_text(v->kind)))
             goto failed;
-        if(v->kind!=SKAC_ACTION_MQTT &&
+        if(v->kind!=SKAC_ACTION_MQTT && v->kind!=SKAC_ACTION_HTTP &&
            (v->output_index>=s->hardware.output_count ||
             !cJSON_AddStringToObject(o,"output",s->hardware.outputs[v->output_index].name)))
             goto failed;
         if(v->kind==SKAC_ACTION_PULSE && !cJSON_AddNumberToObject(o,"pulse_ms",v->pulse_ms))goto failed;
-        if (!cJSON_AddStringToObject(o, "topic", info->topic))
-            goto failed;
-        if (!cJSON_AddStringToObject(o, "payload", info->payload))
-            goto failed;
+        if(v->kind==SKAC_ACTION_MQTT) {
+            if ((v->expand && !cJSON_AddBoolToObject(o,"expand",true)) ||
+                !cJSON_AddStringToObject(o, "topic", info->topic) ||
+                !cJSON_AddStringToObject(o, "payload", info->payload))goto failed;
+        } else if(v->kind==SKAC_ACTION_HTTP) {
+            if(!cJSON_AddStringToObject(o,"method",access_http_method(info)) ||
+               !cJSON_AddNumberToObject(o,"timeout_ms",info->http.timeout_ms) ||
+               !cJSON_AddStringToObject(o,"url","") ||
+               !cJSON_AddStringToObject(o,"headers","") ||
+               !cJSON_AddStringToObject(o,"body","") ||
+               !cJSON_AddBoolToObject(o,"secrets_configured",false))goto failed;
+        }
     }
     for (size_t i = 0; i < s->core.policy.credential_count; i++) {
         const skac_credential_t *v = &s->core.policy.credentials[i];

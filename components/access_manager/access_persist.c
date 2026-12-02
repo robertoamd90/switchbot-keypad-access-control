@@ -3,7 +3,7 @@
 #include "access_persist.h"
 #include <string.h>
 
-#define ACCESS_PERSIST_VERSION 2u
+#define ACCESS_PERSIST_VERSION 3u
 #define ACCESS_PERSIST_HEADER_SIZE 6u
 #define ACCESS_PERSIST_CRC_SIZE 4u
 
@@ -156,17 +156,28 @@ static bool read_pin(reader_t *r, int8_t *out)
     return true;
 }
 static void write_action(writer_t *w, const skac_action_t *action,
-                         const access_action_info_t *info)
+                         const access_action_info_t *info, bool redact)
 {
     write_u32(w, action->id);
     write_u8(w, (uint8_t)action->kind);
     write_u8(w, action->output_index);
     write_u32(w, action->pulse_ms);
     write_bool(w, action->disabled);
-    write_u16(w, action->mqtt_reference);
+    write_u16(w, action->kind==SKAC_ACTION_HTTP?action->http_reference:action->mqtt_reference);
     write_string(w, info->name, sizeof(info->name));
-    write_string(w, info->topic, sizeof(info->topic));
-    write_string(w, info->payload, sizeof(info->payload));
+    if(action->kind==SKAC_ACTION_HTTP) {
+        write_u8(w,info->http.method);
+        write_u16(w,info->http.timeout_ms);
+        if(redact) {
+            uint8_t empty[ACCESS_HTTP_DATA_SIZE]={0};
+            (void)write_bytes(w,empty,sizeof(empty));
+        } else {
+            (void)write_bytes(w,(const uint8_t *)info->http.data,sizeof(info->http.data));
+        }
+    } else {
+        write_string(w, info->topic, sizeof(info->topic));
+        write_string(w, info->payload, sizeof(info->payload));
+    }
 }
 
 bool access_persist_has_magic(const uint8_t *data, size_t size)
@@ -174,8 +185,8 @@ bool access_persist_has_magic(const uint8_t *data, size_t size)
     return data && size >= ACCESS_PERSIST_HEADER_SIZE && !memcmp(data, "SKAP", 4);
 }
 
-bool access_persist_encode_stream(const access_settings_t *settings, access_persist_write_fn write,
-                                  void *context, size_t *written)
+static bool encode_stream(const access_settings_t *settings, access_persist_write_fn write,
+                          void *context, size_t *written, bool redact)
 {
     if (written)
         *written = 0;
@@ -219,7 +230,7 @@ bool access_persist_encode_stream(const access_settings_t *settings, access_pers
 
     write_u8(&w, settings->core.policy.action_count);
     for (size_t i = 0; i < settings->core.policy.action_count; i++)
-        write_action(&w, &settings->core.policy.actions[i], &settings->actions[i]);
+        write_action(&w, &settings->core.policy.actions[i], &settings->actions[i],redact);
 
     write_u16(&w, settings->core.policy.credential_count);
     for (size_t i = 0; i < settings->core.policy.credential_count; i++) {
@@ -267,6 +278,12 @@ bool access_persist_encode_stream(const access_settings_t *settings, access_pers
     *written = w.position;
     return true;
 }
+bool access_persist_encode_stream(const access_settings_t *settings,access_persist_write_fn write,
+                                  void *context,size_t *written)
+{ return encode_stream(settings,write,context,written,false); }
+bool access_persist_export_stream(const access_settings_t *settings,access_persist_write_fn write,
+                                  void *context,size_t *written)
+{ return encode_stream(settings,write,context,written,true); }
 
 typedef struct {
     uint8_t *data;
@@ -305,7 +322,8 @@ bool access_persist_decode_stream(size_t size, skac_target_t target, access_pers
     uint8_t magic[4];
     (void)read_bytes(&r, magic, sizeof(magic));
     const uint8_t version = read_u8(&r), encoded_target = read_u8(&r);
-    if (!r.ok || memcmp(magic, "SKAP", sizeof(magic)) || (version != 1u && version != ACCESS_PERSIST_VERSION) ||
+    if (!r.ok || memcmp(magic, "SKAP", sizeof(magic)) ||
+        (version != 1u && version != 2u && version != ACCESS_PERSIST_VERSION) ||
         encoded_target != (uint8_t)target ||
         !skac_target_supported(target))
         return false;
@@ -367,7 +385,9 @@ bool access_persist_decode_stream(size_t size, skac_target_t target, access_pers
         action->id = read_u32(&r);
         action->kind = (skac_action_kind_t)read_u8(&r);
         action->output_index = read_u8(&r);
-        if(version==2u)action->pulse_ms=read_u32(&r);
+        if(version<3u && action->kind==SKAC_ACTION_MQTT && action->output_index)
+            return false;
+        if(version>=2u)action->pulse_ms=read_u32(&r);
         if (!read_bool(&r, &action->disabled))
             return false;
         if(version==1u && action->kind!=SKAC_ACTION_MQTT) {
@@ -380,10 +400,15 @@ bool access_persist_decode_stream(size_t size, skac_target_t target, access_pers
             } else return false;
         }
         action->mqtt_reference = read_u16(&r);
-        if (!read_string(&r, info->name, sizeof(info->name)) ||
-            !read_string(&r, info->topic, sizeof(info->topic)) ||
-            !read_string(&r, info->payload, sizeof(info->payload)))
+        if (!read_string(&r, info->name, sizeof(info->name)))
             return false;
+        if(version>=3 && action->kind==SKAC_ACTION_HTTP) {
+            info->http.method=read_u8(&r);
+            info->http.timeout_ms=read_u16(&r);
+            if(!read_bytes(&r,(uint8_t *)info->http.data,sizeof(info->http.data)))return false;
+            if(!info->http.data[0])action->disabled=true;
+        } else if(!read_string(&r, info->topic, sizeof(info->topic)) ||
+                  !read_string(&r, info->payload, sizeof(info->payload)))return false;
     }
 
     settings->core.policy.credential_count = read_u16(&r);

@@ -14,6 +14,9 @@ typedef bool (*access_persist_read_fn)(void *context, uint8_t *data, size_t size
 bool access_persist_has_magic(const uint8_t *data, size_t size);
 bool access_persist_encode_stream(const access_settings_t *settings, access_persist_write_fn write,
                                   void *context, size_t *written);
+// Portable backup codec with HTTP request fields redacted and HTTP actions disabled.
+bool access_persist_export_stream(const access_settings_t *settings, access_persist_write_fn write,
+                                  void *context, size_t *written);
 // Decode writes into caller-owned memory; on failure that destination is partial and must not be
 // activated. Decode untrusted replacement data into a private candidate first.
 // A private, already captured image may also restore a reversible preview under

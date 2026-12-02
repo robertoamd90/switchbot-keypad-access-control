@@ -4,6 +4,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 #include <stdbool.h>
 #include "esp_err.h"
 
@@ -36,6 +37,8 @@ void wifi_allow_station(void);
 wifi_status_t wifi_get_status(void);
 
 // Returns the current STA IPv4 address when one is assigned.
+// Nonzero while online. Changes across station reconnects. Lock-free read.
+uint32_t wifi_station_session(void);
 bool wifi_get_sta_ip(char *buf, size_t len);
 
 // Returns true when the most recent join attempt failed with a config-related error.

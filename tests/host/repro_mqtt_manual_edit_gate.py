@@ -28,6 +28,16 @@ SHIM = r'''
 #include "mqtt_publish_gate.h"
 #include "mqtt_manager.h"
 #include "skac_executor.h"
+static bool access_expand_body(const char *input,char *out,size_t capacity,
+                               skac_event_id_t event,uint32_t action_id)
+{
+    (void)event;(void)action_id;
+    if(!input||!out||!capacity)return false;
+    const size_t length=strlen(input);
+    if(length>=capacity)return false;
+    memcpy(out,input,length+1u);
+    return true;
+}
 
 #define pdTRUE 1
 #define portMAX_DELAY UINT32_MAX

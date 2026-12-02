@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "access_http_send.h"
+#include "access_settings.h"
+#include "esp_crt_bundle.h"
+#include "esp_http_client.h"
+#include "http_parser.h"
+#include <string.h>
+
+static bool set_headers(esp_http_client_handle_t client, const char *headers)
+{
+    char lines[ACCESS_HTTP_DATA_SIZE];
+    if (strlen(headers) >= sizeof(lines)) return false;
+    strcpy(lines, headers);
+    char *line = lines;
+    while (*line) {
+        char *next = strchr(line, '\n');
+        if (next) *next++ = 0;
+        char *value = strchr(line, ':');
+        if (!value || value == line) return false;
+        *value++ = 0;
+        while (*value == ' ' || *value == '\t') ++value;
+        if (esp_http_client_set_header(client, line, value) != ESP_OK) return false;
+        if (!next) break;
+        line = next;
+    }
+    return true;
+}
+
+int access_http_send(const char *url, const char *method, const char *headers,
+                     const char *body, unsigned timeout_ms)
+{
+    // Match the native parser before init: its invalid-URL log includes the URL.
+    struct http_parser_url parsed;
+    http_parser_url_init(&parsed);
+    if (http_parser_parse_url(url, strlen(url), 0, &parsed) ||
+        !(parsed.field_set & (1u << UF_HOST)) || (parsed.field_set & (1u << UF_USERINFO)))
+        return -1;
+    const bool tls = strncmp(url, "https://", 8) == 0;
+    if ((!tls && strncmp(url, "http://", 7)) || timeout_ms < 100 || timeout_ms > 10000)
+        return -1;
+    esp_http_client_method_t verb;
+    if (!strcmp(method, "GET")) verb = HTTP_METHOD_GET;
+    else if (!strcmp(method, "POST")) verb = HTTP_METHOD_POST;
+    else if (!strcmp(method, "PUT")) verb = HTTP_METHOD_PUT;
+    else if (!strcmp(method, "PATCH")) verb = HTTP_METHOD_PATCH;
+    else if (!strcmp(method, "DELETE")) verb = HTTP_METHOD_DELETE;
+    else return -1;
+    const esp_http_client_config_t config = {
+        .url = url, .method = verb, .timeout_ms = (int)timeout_ms,
+        .crt_bundle_attach = tls ? esp_crt_bundle_attach : NULL,
+        .disable_auto_redirect = true, .max_authorization_retries = -1,
+        .buffer_size = 512, .buffer_size_tx = 512,
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (!client) return -1;
+    int status = -1;
+    const int size = (int)strlen(body);
+    if (!set_headers(client, headers) || esp_http_client_open(client, size) != ESP_OK)
+        goto done;
+    // Complete partial writes on this connection only. Never resubmit the request.
+    for (int sent = 0; sent < size;) {
+        int n = esp_http_client_write(client, body + sent, size - sent);
+        if (n <= 0) goto done;
+        sent += n;
+    }
+    if (esp_http_client_fetch_headers(client) >= 0) {
+        int code = esp_http_client_get_status_code(client);
+        if (code >= 100 && code <= 599) status = code;
+    }
+done:
+    esp_http_client_cleanup(client);
+    return status;
+}

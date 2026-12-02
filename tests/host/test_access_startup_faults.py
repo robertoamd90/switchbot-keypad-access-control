@@ -78,6 +78,16 @@ static TaskFunction_t task_function;
 static void *task_argument;
 static mqtt_status_t mqtt_status;
 static bool wifi_online;
+bool access_expand_body(const char *input,char *out,size_t capacity,
+                        skac_event_id_t event,uint32_t action_id)
+{
+    (void)event;(void)action_id;
+    if(!input||!out||!capacity)return false;
+    size_t length=strlen(input);
+    if(length>=capacity)return false;
+    memcpy(out,input,length+1u);
+    return true;
+}
 static uint64_t clock_ms;
 static unsigned publish_calls, publishes;
 

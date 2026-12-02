@@ -19,13 +19,13 @@ static bool record_valid(const access_history_record_t *v)
         if(v->keypad || v->generation || v->method || v->reference || v->decision>1 ||
            v->action_count!=1 || !v->action_ids_known || !v->action_ids[0] ||
            (v->action_outcomes[0]==0?(v->decision!=0 || !v->failed):
-            v->failed!=(v->action_outcomes[0]>=4)))return false;
+            v->failed!=(v->action_outcomes[0]>=4 && v->action_outcomes[0]!=7)))return false;
     }else if(!v->keypad || !v->generation || v->method<1 || v->method>4 ||
              (v->method==4 && v->reference) || v->decision>7)return false;
     for(size_t i=0;i<4;i++){
         const bool required=v->action_ids_known && i<v->action_count;
         if(required?!v->action_ids[i]:v->action_ids[i]!=0)return false;
-        if(v->action_outcomes[i]>6 || (i>=v->action_count && v->action_outcomes[i]))return false;
+        if(v->action_outcomes[i]>8 || (i>=v->action_count && v->action_outcomes[i]))return false;
     }
     return true;
 }

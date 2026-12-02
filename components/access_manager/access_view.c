@@ -112,7 +112,7 @@ typedef struct {view_blocks_t blocks;size_t size;} backup_capture_t;
 static bool capture_backup_chunk(void *context,const uint8_t *data,size_t size)
 { return blocks_append(&((backup_capture_t *)context)->blocks,data,size); }
 static bool capture_backup(const access_settings_t *s,void *context)
-{ backup_capture_t *c=context;return access_persist_encode_stream(s,capture_backup_chunk,c,&c->size); }
+{ backup_capture_t *c=context;return access_persist_export_stream(s,capture_backup_chunk,c,&c->size); }
 bool access_view_backup_write(access_persist_write_fn write,void *ctx,size_t *written)
 {
     if(!write || !written)return false;

@@ -14,8 +14,29 @@
 #endif
 // Names/publish data are configuration, never PIN values or biometric data.
 typedef struct {
-    char name[ACCESS_LABEL_SIZE], topic[ACCESS_TOPIC_SIZE], payload[ACCESS_PAYLOAD_SIZE];
+    char name[ACCESS_LABEL_SIZE];
+    union {
+        struct {
+            char topic[ACCESS_TOPIC_SIZE], payload[ACCESS_PAYLOAD_SIZE];
+        };
+        struct {
+            uint8_t method;
+            uint16_t timeout_ms;
+            char data[156];
+        } http;
+    };
 } access_action_info_t;
+// HTTP strings share the old MQTT storage, bounding RAM use for every action.
+#define ACCESS_HTTP_DATA_SIZE 156u
+#define ACCESS_HTTP_STRING_MAX 153u
+typedef enum {
+    ACCESS_HTTP_GET = 1, ACCESS_HTTP_POST, ACCESS_HTTP_PUT,
+    ACCESS_HTTP_PATCH, ACCESS_HTTP_DELETE
+} access_http_method_t;
+bool access_http_pack(access_action_info_t *, access_http_method_t, uint16_t,
+                      const char *, const char *, const char *);
+void access_http_unpack(const access_action_info_t *, const char **, const char **, const char **);
+const char *access_http_method(const access_action_info_t *);
 typedef struct {
     uint64_t id;
     uint32_t generation;

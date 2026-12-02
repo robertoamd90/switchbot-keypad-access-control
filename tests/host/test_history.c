@@ -120,22 +120,24 @@ static void test_v1_compatibility(void)
     assert(access_history_record_decode(current,ACCESS_HISTORY_RECORD_WIRE_SIZE,&v) && !v.action_ids_known);
     slot[20+204]=1;crc_write(slot,sizeof(slot));
     assert(!access_history_record_decode(slot,sizeof(slot),&v));
-    for(uint8_t outcome=0;outcome<=6;outcome++){
+    for(uint8_t outcome=0;outcome<=8;outcome++){
         v=record(3);v.history_id=3;v.action_outcomes[0]=outcome;
         assert(access_history_record_encode(&v,current,sizeof(current)));
         assert(access_history_record_decode(current,ACCESS_HISTORY_RECORD_WIRE_SIZE,&v) && v.action_outcomes[0]==outcome);
     }
-    current[20+204]=7;crc_write(current,ACCESS_HISTORY_RECORD_WIRE_SIZE);
+    current[20+204]=9;crc_write(current,ACCESS_HISTORY_RECORD_WIRE_SIZE);
     assert(!access_history_record_decode(current,ACCESS_HISTORY_RECORD_WIRE_SIZE,&v));
     // Invalid known-ID combinations fail, rather than inventing action IDs.
     v=record(3);v.action_ids[0]=0;assert(!access_history_ring_append(r,&v));
     v=record(3);v.action_ids_known=false;assert(!access_history_ring_append(r,&v));
-    v=record(3);v.action_outcomes[0]=7;assert(!access_history_ring_append(r,&v));
+    v=record(3);v.action_outcomes[0]=9;assert(!access_history_ring_append(r,&v));
     v=record(3);v.action_outcomes[3]=1;assert(!access_history_ring_append(r,&v));
     v=manual_record(3);assert(access_history_ring_append(r,&v));
     assert(access_history_record_encode(&r->records[r->count-1],current,sizeof(current)) && current[4]==3);
     assert(current[20+59]&8);
     assert(access_history_record_decode(current,ACCESS_HISTORY_RECORD_WIRE_SIZE,&v) && v.manual_test && !v.keypad && !v.generation && !v.method && !v.reference);
+    v=manual_record(4);v.action_outcomes[0]=7;v.failed=false;assert(access_history_ring_append(r,&v));
+    v=manual_record(4);v.action_outcomes[0]=8;v.failed=true;assert(access_history_ring_append(r,&v));
     v=manual_record(4);v.action_outcomes[0]=0;assert(!access_history_ring_append(r,&v));
     v=manual_record(4);v.action_outcomes[0]=5;v.failed=false;assert(!access_history_ring_append(r,&v));
     v=manual_record(4);v.action_ids_known=false;assert(!access_history_ring_append(r,&v));

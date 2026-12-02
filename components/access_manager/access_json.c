@@ -105,7 +105,8 @@ static bool outputs(writer_t *w,const access_settings_t *s)
 static const char *kind_text(skac_action_kind_t kind)
 {
     return kind==SKAC_ACTION_PULSE?"pulse":kind==SKAC_ACTION_SET_ACTIVE?"on":
-        kind==SKAC_ACTION_SET_INACTIVE?"off":kind==SKAC_ACTION_TOGGLE?"toggle":"mqtt";
+        kind==SKAC_ACTION_SET_INACTIVE?"off":kind==SKAC_ACTION_TOGGLE?"toggle":
+        kind==SKAC_ACTION_HTTP?"http":"mqtt";
 }
 static const char *method_text(skac_method_t method)
 {
@@ -136,16 +137,24 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
     for(size_t i=0;i<s->core.policy.action_count;i++){
         const skac_action_t *v=&s->core.policy.actions[i];const access_action_info_t *info=&s->actions[i];
         const char *kind=kind_text(v->kind);
+        const char *url="",*headers="",*body="";
+        if(v->kind==SKAC_ACTION_HTTP)access_http_unpack(info,&url,&headers,&body);
         if((i && !literal(&w,",")) || !literal(&w,"{\"id\":") || !number(&w,v->id) ||
            !literal(&w,",\"name\":") || !string(&w,info->name,sizeof(info->name)) ||
            !literal(&w,",\"enabled\":") || !boolean(&w,!v->disabled) ||
            !literal(&w,",\"kind\":") || !string(&w,kind,strlen(kind)+1) ||
-           (v->kind!=SKAC_ACTION_MQTT &&
+           (v->kind!=SKAC_ACTION_MQTT && v->kind!=SKAC_ACTION_HTTP &&
             (!literal(&w,",\"output\":") || v->output_index>=s->hardware.output_count ||
              !string(&w,s->hardware.outputs[v->output_index].name,sizeof(s->hardware.outputs[v->output_index].name)))) ||
            (v->kind==SKAC_ACTION_PULSE && (!literal(&w,",\"pulse_ms\":") || !number(&w,v->pulse_ms))) ||
-           !literal(&w,",\"topic\":") || !string(&w,info->topic,sizeof(info->topic)) ||
-           !literal(&w,",\"payload\":") || !string(&w,info->payload,sizeof(info->payload)) || !literal(&w,"}"))return false;
+           (v->kind==SKAC_ACTION_MQTT &&
+            ((v->expand && !literal(&w,",\"expand\":true")) || !literal(&w,",\"topic\":") || !string(&w,info->topic,sizeof(info->topic)) ||
+             !literal(&w,",\"payload\":") || !string(&w,info->payload,sizeof(info->payload)))) ||
+           (v->kind==SKAC_ACTION_HTTP &&
+            (!literal(&w,",\"method\":") || !string(&w,access_http_method(info),strlen(access_http_method(info))+1) ||
+             !literal(&w,",\"timeout_ms\":") || !number(&w,info->http.timeout_ms) ||
+             !literal(&w,",\"url\":\"\",\"headers\":\"\",\"body\":\"\",\"secrets_configured\":") ||
+             !boolean(&w,url[0]!=0))) || !literal(&w,"}"))return false;
     }
     if(!literal(&w,"],\"credentials\":["))return false;
     for(size_t i=0;i<s->device_count;i++){

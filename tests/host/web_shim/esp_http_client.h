@@ -4,8 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 typedef struct mock_client *esp_http_client_handle_t;
-typedef struct {const char *url; int method; int (*crt_bundle_attach)(void *); int timeout_ms,buffer_size,buffer_size_tx; bool disable_auto_redirect;} esp_http_client_config_t;
-#define HTTP_METHOD_POST 1
+typedef struct {const char *url; int method; int (*crt_bundle_attach)(void *); int timeout_ms,buffer_size,buffer_size_tx,max_authorization_retries; bool disable_auto_redirect;} esp_http_client_config_t;
+typedef enum { HTTP_METHOD_GET, HTTP_METHOD_POST, HTTP_METHOD_PUT, HTTP_METHOD_PATCH, HTTP_METHOD_DELETE } esp_http_client_method_t;
 esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *configuration);
 esp_err_t esp_http_client_set_header(esp_http_client_handle_t,const char *,const char *);
 esp_err_t esp_http_client_open(esp_http_client_handle_t,int);

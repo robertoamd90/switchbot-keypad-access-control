@@ -37,6 +37,7 @@ static void *s_scan_context;
 #define NTP_DEFAULT_SERVER "pool.ntp.org"
 #define NTP_SERVER_SIZE 254
 
+static uint32_t s_station_session; // event loop owns writes; odd values denote a connected station
 static volatile wifi_status_t s_status = WIFI_STATUS_NOT_CONFIG;
 static wifi_status_cb_t     s_status_cb = NULL;
 static wifi_ap_status_cb_t  s_ap_status_cb = NULL;
@@ -216,6 +217,7 @@ static void on_wifi_got_ip(void *arg, esp_event_base_t base, int32_t id, void *d
     (void)base;
     (void)id;
     ip_event_got_ip_t *event = (ip_event_got_ip_t *)data;
+    if (!wifi_station_session()) __atomic_add_fetch(&s_station_session, 1, __ATOMIC_RELEASE);
     set_status(WIFI_STATUS_UP);
     queue_wifi_work(WIFI_WORK_NTP_NETWORK);
     xTimerStop(s_reconnect_timer, 0);
@@ -258,6 +260,7 @@ static void on_wifi_disconnected(void *arg, esp_event_base_t base, int32_t id, v
     (void)arg;
     (void)base;
     (void)id;
+    if (wifi_station_session()) __atomic_add_fetch(&s_station_session, 1, __ATOMIC_RELEASE);
     wifi_event_sta_disconnected_t *event = (wifi_event_sta_disconnected_t *)data;
 
     if (s_manual_reconfig_in_progress) {
@@ -580,6 +583,12 @@ const char *wifi_status_str(wifi_status_t s)
 wifi_status_t wifi_get_status(void)
 {
     return s_status;
+}
+
+uint32_t wifi_station_session(void)
+{
+    uint32_t session = __atomic_load_n(&s_station_session, __ATOMIC_ACQUIRE);
+    return (session & 1u) ? session : 0;
 }
 
 bool wifi_get_sta_ip(char *buf, size_t len)

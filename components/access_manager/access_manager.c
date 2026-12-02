@@ -9,6 +9,8 @@
 #include "access_persist.h"
 #include "access_snapshot.h"
 #include "access_runtime_policy.h"
+#include "access_http_send.h"
+#include "access_expand.h"
 #include "access_view.h"
 #include "wifi_manager.h"
 #include "peripheral_manager.h"
@@ -31,6 +33,7 @@
 #define OBSERVED_MAX 32u
 #define EVENT_QUEUE_MAX 32
 #define MQTT_QUEUE_MAX 16
+#define HTTP_QUEUE_MAX 8
 // Rate bound for retrying a failed MQTT client init/start on an unchanged network.
 #define MQTT_START_RETRY_MS 10000u
 #define ACCESS_PERSIST_CHUNK_SIZE 2048u
@@ -50,9 +53,10 @@ typedef struct {
 } observation_t;
 typedef struct {
     uint16_t reference;
+    uint32_t action_id;
     skac_event_id_t event;
     uint64_t received_ms;
-    uint32_t revision;
+    uint32_t revision, station_session;
 } publication_t;
 static struct {
     SemaphoreHandle_t mutex, edits;
@@ -67,6 +71,13 @@ static struct {
     uint64_t dispatch_seen_ms;
     uint32_t dropped, ingress_revision;
     uint32_t mqtt_queued, mqtt_submitted, mqtt_dropped;
+    QueueHandle_t http_requests;
+    bool http_enabled;
+    uint32_t http_queued, http_submitted, http_responses, http_failed, http_dropped;
+    skac_event_id_t http_last_event;
+    uint32_t http_last_action;
+    int http_last_status;
+    uint8_t http_last_outcome;
     skac_event_id_t mqtt_last_event;
     uint8_t mqtt_last_outcome;
     uint32_t storage_bytes;
@@ -74,6 +85,7 @@ static struct {
 } app;
 ESP_EVENT_DEFINE_BASE(SKAC_RECOVERY_EVENTS);
 static bool recovery_event_ready;
+static void start_http_if_configured_locked(void);
 static void recovery_event_handler(void *context, esp_event_base_t base, int32_t id, void *data)
 {
     (void)context;(void)base;(void)id;
@@ -158,8 +170,29 @@ static bool enqueue_mqtt(void *context, uint16_t reference, skac_event_id_t even
     app.mqtt_last_outcome = 1;
     return true;
 }
+static bool enqueue_http(void *context, uint16_t reference, skac_event_id_t event,
+                         uint64_t revision)
+{
+    (void)context;
+    const uint32_t session = wifi_station_session();
+    const skac_action_t *action = reference && reference <= app.settings.core.policy.action_count
+        ? &app.settings.core.policy.actions[reference - 1u] : NULL;
+    const publication_t request = {.reference=reference, .action_id=action ? action->id : 0,
+        .event=event, .received_ms=app.dispatch_seen_ms, .revision=(uint32_t)revision,
+        .station_session=session};
+    const bool queued = app.http_requests && session && action && action->kind==SKAC_ACTION_HTTP &&
+        !action->disabled && revision==__atomic_load_n(&app.ingress_revision,__ATOMIC_ACQUIRE) &&
+        xQueueSend(app.http_requests,&request,0)==pdTRUE;
+    count_up(queued ? &app.http_queued : &app.http_dropped);
+    app.http_last_event=event;
+    app.http_last_action=request.action_id;
+    app.http_last_status=0;
+    app.http_last_outcome=queued ? 1 : 5;
+    return queued;
+}
 static const skac_action_providers_t providers = {.write_output = write_output,
-                                                  .enqueue_mqtt = enqueue_mqtt};
+                                                  .enqueue_mqtt = enqueue_mqtt,
+                                                  .enqueue_http = enqueue_http};
 static bool mqtt_publication_still_valid(void *context)
 {
     const publication_t *publication = context;
@@ -188,6 +221,12 @@ static int mqtt_publish_under_edit_lock(void *context)
     if (action->kind != SKAC_ACTION_MQTT || action->disabled)
         return -1;
     const access_action_info_t *info = &app.settings.actions[index];
+    if(action->expand){
+        char payload[ACCESS_PAYLOAD_SIZE];
+        if(!access_expand_body(info->payload,payload,sizeof(payload),publication->event,action->id))
+            return -1;
+        return mqtt_publish(info->topic,payload,mqtt_publication_still_valid,context);
+    }
     return mqtt_publish(info->topic, info->payload, mqtt_publication_still_valid, context);
 }
 static void mqtt_release_edit_lock(void *context)
@@ -390,7 +429,7 @@ esp_err_t access_manager_test_action(const cJSON *request,cJSON **feedback,const
     if(app.updating){*error="Firmware update in progress. Action testing is paused.";goto done;}
     if(app.storage_error || app.executor.fault || !app.executor.armed){*error="Controller outputs are paused or faulted. Resolve the fault before testing.";goto done;}
     if(action.disabled){*error="This saved action is disabled. Enable and save it before testing.";goto done;}
-    if(action.kind!=SKAC_ACTION_MQTT &&
+    if(action.kind!=SKAC_ACTION_MQTT && action.kind!=SKAC_ACTION_HTTP &&
        (action.output_index>=app.settings.hardware.output_count || app.settings.hardware.outputs[action.output_index].disabled)){
         *error="The output is disabled or unavailable in the board template.";goto done;
     }
@@ -399,7 +438,7 @@ esp_err_t access_manager_test_action(const cJSON *request,cJSON **feedback,const
     plan->count=1;plan->actions[0]=(skac_planned_action_t){.rule_id=UINT32_MAX,.action=action};
     app.dispatch_seen_ms=now;
     skac_execution_report_t report={0};
-    if (action.kind == SKAC_ACTION_MQTT) {
+    if (action.kind == SKAC_ACTION_MQTT || action.kind == SKAC_ACTION_HTTP) {
         // The worker can run as soon as the queue is posted. Release the edit
         // gate first, while app.mutex still protects the profile and executor.
         xSemaphoreGive(app.edits);
@@ -409,6 +448,7 @@ esp_err_t access_manager_test_action(const cJSON *request,cJSON **feedback,const
     record.decision=executed==SKAC_OK || report.count?SKAC_DECISION_ALLOW:SKAC_DENY_INVALID;
     record.action_outcomes[0]=report.count?(uint8_t)report.outcomes[0]:SKAC_ACTION_NOT_RUN;
     record.failed=executed!=SKAC_OK || record.action_outcomes[0]==SKAC_ACTION_MQTT_DROPPED ||
+        record.action_outcomes[0]==SKAC_ACTION_HTTP_DROPPED ||
         record.action_outcomes[0]==SKAC_ACTION_PROVIDER_FAILED || record.action_outcomes[0]==SKAC_ACTION_SKIPPED_FAULT;
     cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(reply,"outcome"),record.action_outcomes[0]);
     cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(reply,"sequence"),(double)record.sequence);
@@ -653,7 +693,8 @@ static void history_action_append(char *out, size_t capacity, size_t *used,
     snprintf(pulse,sizeof(pulse),"pulse %lu ms",(unsigned long)action->pulse_ms);
     const char *kind=action->kind==SKAC_ACTION_PULSE?pulse:
         action->kind==SKAC_ACTION_SET_ACTIVE?"ON":action->kind==SKAC_ACTION_SET_INACTIVE?"OFF":
-        action->kind==SKAC_ACTION_TOGGLE?"Toggle":action->kind==SKAC_ACTION_MQTT?"MQTT publish":"unknown";
+        action->kind==SKAC_ACTION_TOGGLE?"Toggle":action->kind==SKAC_ACTION_MQTT?"MQTT publish":
+        action->kind==SKAC_ACTION_HTTP?"HTTP request":"unknown";
     for(size_t i=0;i<app.settings.core.policy.action_count;i++)
         if(app.settings.core.policy.actions[i].id==action->id){
             if(app.settings.actions[i].name[0])name=app.settings.actions[i].name;
@@ -792,7 +833,7 @@ static void process(input_t input)
     if (decision == SKAC_DECISION_ALLOW) {
         for (size_t i = 0; i < plan.count;) {
             const skac_action_t *action = &plan.actions[i].action;
-            const bool disabled_output = action->kind != SKAC_ACTION_MQTT &&
+            const bool disabled_output = action->kind != SKAC_ACTION_MQTT && action->kind != SKAC_ACTION_HTTP &&
                 action->output_index < app.settings.hardware.output_count &&
                 app.settings.hardware.outputs[action->output_index].disabled;
             if (disabled_output) {
@@ -814,6 +855,7 @@ static void process(input_t input)
             for (size_t i = 0; i < report.count; i++)
                 if (report.outcomes[i] == SKAC_ACTION_PROVIDER_FAILED ||
                     report.outcomes[i] == SKAC_ACTION_MQTT_DROPPED ||
+                    report.outcomes[i] == SKAC_ACTION_HTTP_DROPPED ||
                     report.outcomes[i] == SKAC_ACTION_SKIPPED_FAULT)
                     failed = true;
     }
@@ -949,6 +991,90 @@ static void mqtt_worker(void *arg)
         }
     }
 }
+static void http_worker(void *arg)
+{
+    QueueHandle_t queue=arg;
+    publication_t request;
+    for(;;){
+        xSemaphoreTake(app.mutex,portMAX_DELAY);
+        if (!app.http_enabled && !uxQueueMessagesWaiting(queue)) {
+            app.http_requests=NULL;
+            xSemaphoreGive(app.mutex);
+            vQueueDelete(queue);
+            vTaskDelete(NULL);
+            return;
+        }
+        xSemaphoreGive(app.mutex);
+        if(xQueueReceive(queue,&request,portMAX_DELAY)!=pdTRUE || !request.reference)continue;
+        const uint64_t current=now_ms();
+        bool submitted=false;
+        access_action_info_t info={0};
+        skac_action_t action={0};
+        if(access_mqtt_publication_is_valid(request.received_ms,current,request.revision,
+             __atomic_load_n(&app.ingress_revision,__ATOMIC_ACQUIRE),true) &&
+           app.edits && xSemaphoreTake(app.edits,0)==pdTRUE){
+            xSemaphoreTake(app.mutex,portMAX_DELAY);
+            if(request.revision==app.settings.revision &&
+               request.action_id){
+                for(size_t index=0;index<app.settings.core.policy.action_count;index++){
+                    if(app.settings.core.policy.actions[index].id!=request.action_id)continue;
+                    action=app.settings.core.policy.actions[index];
+                    info=app.settings.actions[index];
+                    submitted=action.kind==SKAC_ACTION_HTTP&&!action.disabled;
+                    break;
+                }
+            }
+            xSemaphoreGive(app.mutex);
+            xSemaphoreGive(app.edits);
+        }
+        int status=-1;
+        bool request_started=false;
+        if(submitted){
+            const char *url=NULL,*headers=NULL,*body=NULL;
+            access_http_unpack(&info,&url,&headers,&body);
+            char expanded[ACCESS_HTTP_STRING_MAX];
+            if(body && *body){
+                if(!access_expand_body(body,expanded,sizeof(expanded),request.event,action.id))submitted=false;
+            }else expanded[0]='\0';
+            if(submitted){
+                const char *method=access_http_method(&info);
+                // Recheck immediately before the network client owns the request.
+                // Configuration and network locks are not held during DNS/TLS/I/O.
+                xSemaphoreTake(app.mutex,portMAX_DELAY);
+                submitted=access_mqtt_publication_is_valid(request.received_ms,now_ms(),
+                    request.revision,__atomic_load_n(&app.ingress_revision,__ATOMIC_ACQUIRE),
+                    wifi_station_session()==request.station_session) && !app.updating && !app.storage_error &&
+                    !app.executor.fault && app.executor.armed;
+                if(submitted){
+                    count_up(&app.http_submitted);
+                    request_started=true;
+                    app.http_last_event=request.event;
+                    app.http_last_action=request.action_id;
+                    app.http_last_outcome=2;
+                }
+                xSemaphoreGive(app.mutex);
+                if(submitted){
+                    status=access_http_send(url,method,headers,expanded,info.http.timeout_ms);
+                }
+            }
+        }
+        xSemaphoreTake(app.mutex,portMAX_DELAY);
+        if(status>=100&&status<=599){
+            if(status>=200&&status<300)count_up(&app.http_responses);
+            else count_up(&app.http_failed);
+        }
+        else if(request_started)count_up(&app.http_failed);
+        else count_up(&app.http_dropped);
+        if(app.http_last_event.boot!=request.event.boot||
+           request.event.sequence>=app.http_last_event.sequence){
+            app.http_last_event=request.event;app.http_last_action=request.action_id;
+            app.http_last_status=status;
+            app.http_last_outcome=status>=200&&status<300?3:
+                request_started?4:5;
+        }
+        xSemaphoreGive(app.mutex);
+    }
+}
 esp_err_t access_manager_start(skac_target_t target)
 {
     app.mutex = xSemaphoreCreateMutex();
@@ -1022,6 +1148,9 @@ esp_err_t access_manager_start(skac_target_t target)
     if (xTaskCreate(worker, "local-access", 6144, NULL, 6, NULL) != pdPASS)
         return ESP_ERR_NO_MEM;
     app.ready = true;
+    xSemaphoreTake(app.mutex,portMAX_DELAY);
+    start_http_if_configured_locked();
+    xSemaphoreGive(app.mutex);
     skac_console_emit(SKAC_DIAG_FOUNDATION_READY, now_ms());
     return ESP_OK;
 }
@@ -1046,6 +1175,33 @@ void access_manager_start_mqtt(void)
     xSemaphoreTake(app.mutex, portMAX_DELAY);
     app.publications = queue;
     xSemaphoreGive(app.mutex);
+}
+
+// Called at boot and after either configuration transaction commits, with app.mutex held.
+static void start_http_if_configured_locked(void)
+{
+    app.http_enabled=false;
+    for (size_t i=0; i<app.settings.core.policy.action_count; i++) {
+        const skac_action_t *action=&app.settings.core.policy.actions[i];
+        if (action->kind!=SKAC_ACTION_HTTP || action->disabled) continue;
+        app.http_enabled=true;
+        break;
+    }
+    if (app.http_requests) {
+        if (!app.http_enabled) {
+            // Wake an idle worker. A full queue is already waking it.
+            const publication_t wake={0};
+            (void)xQueueSend(app.http_requests,&wake,0);
+        }
+    } else if (app.http_enabled) {
+        QueueHandle_t queue=xQueueCreate(HTTP_QUEUE_MAX,sizeof(publication_t));
+        if (queue && xTaskCreate(http_worker,"http-actions",4096,queue,3,NULL)==pdPASS)
+            app.http_requests=queue;
+        else {
+            if (queue) vQueueDelete(queue);
+            ESP_LOGW("access","HTTP action worker unavailable");
+        }
+    }
 }
 
 void access_manager_event(const uint8_t mac[6], uint32_t generation, unsigned method,
@@ -1089,8 +1245,14 @@ cJSON *access_manager_status_export(void)
         return NULL;
     struct {
         uint32_t revision, storage_bytes;
+        bool http_enabled;
         uint64_t sequence, boot;
         uint32_t mqtt_queued, mqtt_submitted, mqtt_dropped;
+        uint32_t http_queued,http_submitted,http_responses,http_failed,http_dropped;
+        skac_event_id_t http_last_event;
+        uint32_t http_last_action;
+        int http_last_status;
+        uint8_t http_last_outcome;
         skac_event_id_t mqtt_last_event;
         uint8_t mqtt_last_outcome;
         uint16_t credentials;
@@ -1109,6 +1271,12 @@ cJSON *access_manager_status_export(void)
     snapshot.mqtt_dropped = app.mqtt_dropped;
     snapshot.mqtt_last_event = app.mqtt_last_event;
     snapshot.mqtt_last_outcome = app.mqtt_last_outcome;
+    snapshot.http_enabled=app.http_enabled;
+    snapshot.http_queued=app.http_queued;snapshot.http_submitted=app.http_submitted;
+    snapshot.http_responses=app.http_responses;snapshot.http_failed=app.http_failed;
+    snapshot.http_dropped=app.http_dropped;
+    snapshot.http_last_event=app.http_last_event;snapshot.http_last_action=app.http_last_action;
+    snapshot.http_last_status=app.http_last_status;snapshot.http_last_outcome=app.http_last_outcome;
     snapshot.credentials = app.settings.core.policy.credential_count;
     snapshot.rules = app.settings.core.policy.rule_count;
     snapshot.actions = app.settings.core.policy.action_count;
@@ -1204,6 +1372,27 @@ cJSON *access_manager_status_export(void)
         !cJSON_AddStringToObject(last_event, "outcome", mqtt_outcome)) {
         cJSON_Delete(root);
         return NULL;
+    }
+    if (!snapshot.http_enabled && !snapshot.http_queued && !snapshot.http_dropped)
+        return root;
+    cJSON *http=cJSON_AddObjectToObject(root,"http");
+    if(!http||!cJSON_AddNumberToObject(http,"queued",snapshot.http_queued)||
+       !cJSON_AddNumberToObject(http,"submitted",snapshot.http_submitted)||
+       !cJSON_AddNumberToObject(http,"responses",snapshot.http_responses)||
+       !cJSON_AddNumberToObject(http,"failed",snapshot.http_failed)||
+       !cJSON_AddNumberToObject(http,"dropped",snapshot.http_dropped)){
+        cJSON_Delete(root);return NULL;
+    }
+    const char *http_outcome=snapshot.http_last_outcome==1?"queued":
+        snapshot.http_last_outcome==2?"submitted":
+        snapshot.http_last_outcome==3?"response":
+        snapshot.http_last_outcome==4?"failed":
+        snapshot.http_last_outcome==5?"dropped":"none";
+    if(!cJSON_AddNumberToObject(http,"last_action_id",snapshot.http_last_action)||
+       !cJSON_AddNumberToObject(http,"last_event_sequence",(double)snapshot.http_last_event.sequence)||
+       !cJSON_AddNumberToObject(http,"last_status",snapshot.http_last_status)||
+       !cJSON_AddStringToObject(http,"last_outcome",http_outcome)){
+        cJSON_Delete(root);return NULL;
     }
     return root;
 }
@@ -1379,6 +1568,7 @@ static void settings_committed_locked(const cJSON *command, uint64_t forgotten)
         }
     }
     app.storage_error = false;
+    start_http_if_configured_locked();
     skac_console_emit(SKAC_DIAG_CONFIG_SAVED, now_ms());
 }
 

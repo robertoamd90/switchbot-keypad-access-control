@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Loopback-only TCP adapter for the ESP HTTP client calls made by SKAC.
+#include "access_http_send.h"
+#include "esp_http_client.h"
+#include <arpa/inet.h>
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+static struct mock_client {
+    int fd, port, status;
+    const char *path, *verb;
+    char headers[256];
+    unsigned timeout;
+} client;
+int esp_crt_bundle_attach(void *p){(void)p;return ESP_OK;}
+esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *c)
+{
+    assert(c->disable_auto_redirect && c->max_authorization_retries==-1);
+    if(!strncmp(c->url,"https://",8)){
+        assert(c->crt_bundle_attach==esp_crt_bundle_attach);
+        return NULL; // simulate TLS verifier failure
+    }
+    const char *prefix="http://127.0.0.1:";
+    assert(!strncmp(c->url,prefix,strlen(prefix)) && !c->crt_bundle_attach);
+    char *end;
+    client.port=(int)strtol(c->url+strlen(prefix),&end,10);
+    assert(*end=='/');
+    client.path=end;
+    client.fd=-1;
+    client.headers[0]=0;
+    client.timeout=(unsigned)c->timeout_ms;
+    static const char *verbs[]={"GET","POST","PUT","PATCH","DELETE"};
+    client.verb=verbs[c->method];
+    return &client;
+}
+esp_err_t esp_http_client_set_header(esp_http_client_handle_t c,const char *name,const char *value)
+{
+    size_t used=strlen(c->headers);
+    int n=snprintf(c->headers+used,sizeof(c->headers)-used,"%s: %s\r\n",name,value);
+    return n>=0 && (size_t)n<sizeof(c->headers)-used?ESP_OK:ESP_FAIL;
+}
+esp_err_t esp_http_client_open(esp_http_client_handle_t c,int size)
+{
+    c->fd=socket(AF_INET,SOCK_STREAM,0);
+    assert(c->fd>=0);
+    struct sockaddr_in addr={.sin_family=AF_INET,.sin_port=htons(c->port),.sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
+    if(connect(c->fd,(void *)&addr,sizeof(addr))<0)return ESP_FAIL;
+    struct timeval limit={.tv_sec=c->timeout/1000,.tv_usec=(c->timeout%1000)*1000};
+    assert(setsockopt(c->fd,SOL_SOCKET,SO_RCVTIMEO,&limit,sizeof(limit))==0);
+    char request[512];
+    int n=snprintf(request,sizeof(request),"%s %s HTTP/1.0\r\n%sContent-Length: %d\r\n\r\n",c->verb,c->path,c->headers,size);
+    assert(n>0 && n<(int)sizeof(request));
+    return write(c->fd,request,(size_t)n)==n?ESP_OK:ESP_FAIL;
+}
+int esp_http_client_write(esp_http_client_handle_t c,const char *body,int n)
+{ return (int)write(c->fd,body,n>3?3:(size_t)n); }
+int64_t esp_http_client_fetch_headers(esp_http_client_handle_t c)
+{
+    char line[64]={0};
+    for(size_t i=0;i<sizeof(line)-1;i++){
+        if(read(c->fd,line+i,1)!=1)return -1;
+        if(line[i]=='\n')return sscanf(line,"HTTP/%*s %d",&c->status)==1?0:-1;
+    }
+    return -1;
+}
+int esp_http_client_get_status_code(esp_http_client_handle_t c){return c->status;}
+esp_err_t esp_http_client_cleanup(esp_http_client_handle_t c){if(c->fd>=0)close(c->fd);return ESP_OK;}
+int main(int argc,char **argv)
+{
+    assert(argc==4);
+    int status=access_http_send(argv[1],argv[2],"Authorization: Bearer synthetic\nContent-Type: application/json","{\"event\":42}",200);
+    assert(status==atoi(argv[3]));
+}
