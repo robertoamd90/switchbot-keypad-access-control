@@ -10,6 +10,15 @@ access={'schema':4,'board':{'schema':4,'target':'esp32c3','name':'Public board A
 mqtt_config={'enabled':False,'host':'','port':1883,'username':'','tls':False,'password_set':False,'status':'not config'}
 def settings_file():
  return {'format':'skac-device-settings','schema':2,'complete':False,'target':'esp32c3','layout':'4m-dev-v2','restore_scopes':['access','wifi','ap','mqtt','auth'],'reference_only_scopes':['touch'],'sections':{'access':access,'network':{'wifi':{'ssid':'Restored network','password_set':True,'ntp_server':'192.168.1.53'},'ap':{'ssid':'Restored AP','password_set':True,'enabled':False}},'mqtt':{'enabled':False,'host':'restored.example','port':1884,'username':'fixture-user','password_set':True,'tls':False},'auth':{'enabled':True,'username':'restored-admin','password_set':True},'touch':{'keypads':[]}}}
+def public_access():
+ config={k:v for k,v in access.items() if k not in ['available_gpio','gpio_unavailable','boot_id','uptime_ms','mqtt_status','fault','storage_error']}
+ config['actions']=[]
+ for action in access['actions']:
+  row={k:v for k,v in action.items() if k not in ['url','headers','body']}
+  if action.get('kind')=='http':
+   row.update({'url':'','headers':'','body':'','secrets_configured':bool(action.get('url') or action.get('headers') or action.get('body'))})
+  config['actions'].append(row)
+ return config
 def output_status():
  now=time.monotonic()
  if state.get('pulse_until',0) and now>=state['pulse_until']:state['output_on']=False;state['pulse_until']=0
@@ -35,8 +44,8 @@ class Handler(BaseHTTPRequestHandler):
   else:
    if state.get('scenario_error') and (self.path in ['/api/access','/api/keypad','/api/mqtt/config'] or self.path.startswith('/api/history')):
     self.send_response(503);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Synthetic fixture error: service unavailable."}');return
-   if self.path=='/api/access':data={'config':{k:v for k,v in access.items() if k not in ['available_gpio','gpio_unavailable','boot_id','uptime_ms','mqtt_status','fault','storage_error']},'observations':state.get('observations',[]),'status':{**{k:access[k] for k in ['revision','boot_id','uptime_ms','mqtt_status','fault','storage_error']},**output_status()},'available_gpio':access['available_gpio'],'gpio_unavailable':access['gpio_unavailable']}
-   elif self.path=='/api/access/status':data={'revision':access['revision'],'sequence':state['event'],'boot_id':'public-fixture','capacity':{'credentials':64,'rules':68,'actions':32},'usage':{'credentials':2,'rules':2,'actions':2},'mqtt_status':'up','mqtt':{'queued':3,'submitted':1,'dropped':1},**output_status()}
+   if self.path=='/api/access':data={'config':public_access(),'observations':state.get('observations',[]),'status':{**{k:access[k] for k in ['revision','boot_id','uptime_ms','mqtt_status','fault','storage_error']},**output_status()},'available_gpio':access['available_gpio'],'gpio_unavailable':access['gpio_unavailable']}
+   elif self.path=='/api/access/status':data={'revision':access['revision'],'sequence':state['event'],'boot_id':'public-fixture','capacity':{'credentials':64,'rules':68,'actions':32},'usage':{'credentials':2,'rules':2,'actions':2},'mqtt_status':'up','mqtt':{'queued':3,'submitted':1,'dropped':1},'http':state.get('http_status',{'queued':0,'submitted':0,'responses':0,'failed':0,'dropped':0,'last_action_id':0,'last_event_sequence':0,'last_status':0,'last_outcome':''}),**output_status()}
    elif self.path.startswith('/api/history'):
     from urllib.parse import urlparse,parse_qs
     offset=int(parse_qs(urlparse(self.path).query).get('offset',['0'])[0]);empty=not access['credentials'] and not access['actions'];total=0 if empty else 12;events=[{'id':i+1,'boot_id':'fixture','sequence':i+1,'source':'keypad','keypad':'C0:00:00:00:00:01' if i%2==0 else 'C0:00:00:00:00:02','generation':1,'method':4 if i%2==0 else 3,'reference':1 if i%2==0 else 4,'name':'Front button' if i%2==0 else 'Public finger','decision':1 if i%3 else 2,'actions':'Notify' if i%2==0 else 'Open gate','action_ids_known':True,'action_ids':[2] if i%2==0 else [1],'action_outcomes':[3] if i%2==0 else [1 if i%3 else 0],'uptime_ms':1000*(i+1),'time_valid':True,'wall_time_ms':1795910400000+1000*i} for i in range(offset,min(offset+8,total))];device=parse_qs(urlparse(self.path).query).get('device',[''])[0]
@@ -125,14 +134,20 @@ class Handler(BaseHTTPRequestHandler):
    if data['op']=='action':
     row={k:v for k,v in data.items() if k not in ['revision','op']}
     if not row['id']:row['id']=max(a['id'] for a in access['actions'])+1;access['actions'].append(row)
-    else:access['actions']=[row if a['id']==row['id'] else a for a in access['actions']]
+    else:
+     previous=next((a for a in access['actions'] if a['id']==row['id']),{})
+     if row.get('kind')=='http' and not any(k in row for k in ['url','headers','body']):
+      for key in ('url','headers','body'):row[key]=previous.get(key,'')
+     access['actions']=[row if a['id']==row['id'] else a for a in access['actions']]
   if self.path=='/api/actions/test':
    action=next(a for a in access['actions'] if a['id']==data['id']);kind=action['kind'];state['event']+=1
    if kind=='pulse':state['output_on']=True;state['pulse_until']=time.monotonic()+action['pulse_ms']/1000
    if kind=='on':state['output_on']=True;state['pulse_until']=0
    if kind=='off':state['output_on']=False;state['pulse_until']=0
    if kind=='toggle':state['output_on']=not state.get('output_on',False);state['pulse_until']=0
-   reply={'ok':True,'saved_action':True,'success':True,'id':action['id'],'revision':access['revision'],'outcome':3 if kind=='mqtt' else 1,'sequence':state['event'],'history_recorded':True}
+
+   if kind=='http':state['http_status']={'queued':1,'submitted':1,'responses':1,'failed':0,'dropped':0,'last_action_id':action['id'],'last_event_sequence':state['event'],'last_status':204,'last_outcome':'response'}
+   reply={'ok':True,'saved_action':True,'success':True,'id':action['id'],'revision':access['revision'],'outcome':7 if kind=='http' else 3 if kind=='mqtt' else 1,'sequence':state['event'],'history_recorded':True}
    body=json.dumps(reply).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(body);return
   if self.path=='/api/mqtt/config':mqtt_config.update({k:v for k,v in data.items() if k!='password'});mqtt_config['password_set']=bool(data.get('password')) or mqtt_config.get('password_set',False)
   body=b'{"ok":true}';self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(body)

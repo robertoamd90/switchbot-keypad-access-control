@@ -166,6 +166,8 @@ assert.equal(await evaluate(`(()=>{const available=accessSnapshot.available_gpio
 // Actions: compact table, row-level Test with inline confirmation and feedback.
 // New actions suggest a name from type and output until the user edits it.
 assert.deepEqual(await evaluate(`(()=>{showTab('actions');openAction(null);const f=document.querySelector('#action-form').elements,out=f.output.value,names=[f.name.value];f.kind.value='on';f.kind.dispatchEvent(new Event('change'));names.push(f.name.value);f.name.value='Custom';f.name.dispatchEvent(new Event('input',{bubbles:true}));f.kind.value='toggle';f.kind.dispatchEvent(new Event('change'));names.push(f.name.value);closeAction();return names.map(n=>n.replace(out,'<out>'))})()`),['Pulse <out>','<out> ON','Custom']);
+assert.deepEqual(await evaluate(`(()=>{openAction(null);const f=document.querySelector('#action-form').elements;f.kind.value='http';f.kind.dispatchEvent(new Event('change'));const state={visible:!document.querySelector('#action-http-fields').hidden,otherFieldsHidden:document.querySelector('#action-output-fields').hidden&&document.querySelector('#action-mqtt-fields').hidden,method:f.method.value,timeout:f.timeout_ms.value,hasUrlLimit:f.url.hasAttribute('maxlength'),bodyPlaceholder:f.body.placeholder};f.url.value='http://127.0.0.1:8080/action';f.headers.value='Authorization: Bearer synthetic';f.body.value='{\"event\":\"\${event_id}\"}';const bytes=new TextEncoder().encode(f.url.value+f.headers.value+f.body.value).length;closeAction();return {...state,bytes}})()`),{visible:true,otherFieldsHidden:true,method:'GET',timeout:'3000',hasUrlLimit:false,bodyPlaceholder:'',bytes:82});
+assert.deepEqual(await evaluate(`(()=>{openAction(null);const f=document.querySelector('#action-form').elements;f.kind.value='http';f.kind.dispatchEvent(new Event('change'));const visible=!document.querySelector('#action-http-fields').hidden&&document.querySelector('#action-output-fields').hidden&&document.querySelector('#action-mqtt-fields').hidden;const defaults=[f.method.value,f.timeout_ms.value,f.expand.checked];closeAction();return [visible,...defaults]})()`),[true,'GET','3000',false]);
 await evaluate(`showTab('actions');openAction(null);document.querySelector('#action-form').elements.name.value='Disabled test action';document.querySelector('#action-form').elements.enabled.checked=false;document.querySelector('#action-form').requestSubmit()`);
 await until(`accessSnapshot.actions.some(action=>action.name==='Disabled test action')&&document.querySelectorAll('#action-rows tr:not(.feedback-row)').length===3`);
 assert.equal((await posts()).findLast(p=>p.path==='/api/access'&&p.data.op==='action').data.enabled,false);
@@ -196,6 +198,50 @@ await evaluate(`[...document.querySelectorAll('#action-rows tr:not(.feedback-row
 await until(`document.querySelector('[data-action-feedback="1"]').textContent.includes('Assigned to')`);
 await evaluate(`[...document.querySelectorAll('#action-rows tr:not(.feedback-row)')][2].querySelectorAll('button')[2].click()`);
 await until(`accessSnapshot.actions.length===2`);
+// HTTP action lifecycle uses the normal editor and saved-action Test flow. Secret request fields are redacted on reads and stay out of rows and errors.
+await evaluate(`openAction(null);const f=document.querySelector('#action-form').elements;f.kind.value='http';f.kind.dispatchEvent(new Event('change'));f.name.value='Synthetic webhook';f.url.value='http://127.0.0.1:8080/action';f.method.value='POST';f.headers.value='Authorization: Bearer synthetic';f.body.value='{\"event\":\"\${event_id}\"}';f.timeout_ms.value='1500';document.querySelector('#action-form').requestSubmit()`);
+await until(`accessSnapshot.actions.some(action=>action.kind==='http')`);
+await evaluate(`window.httpAction=()=>accessSnapshot.actions.find(action=>action.kind==='http')`);
+assert.equal(await evaluate(`httpAction().secrets_configured`),true);
+assert.equal(await evaluate(`JSON.stringify(httpAction()).includes('Bearer synthetic')`),false);
+let httpPost=(await posts()).findLast(post=>post.path==='/api/access'&&post.data.op==='action');
+assert.deepEqual([httpPost.data.kind,httpPost.data.url,httpPost.data.method,httpPost.data.headers,httpPost.data.body,httpPost.data.timeout_ms],
+ ['http','http://127.0.0.1:8080/action','POST','Authorization: Bearer synthetic','{"event":"\${event_id}"}',1500]);
+assert.doesNotMatch(await evaluate(`document.querySelector('#action-rows').textContent`),/Bearer synthetic|127\.0\.0\.1/);
+await evaluate(`const button=document.querySelector('[data-action-test="'+httpAction().id+'"]');button.click();button.click()`);
+await until(`document.querySelector('[data-action-feedback="'+httpAction().id+'"]').textContent.includes('HTTP request queued')`);
+await until(`document.querySelector('#http-delivery').textContent.includes('HTTP 204')`);
+assert.match(await evaluate(`document.querySelector('#http-delivery').textContent`),/Synthetic webhook: HTTP response received · HTTP 204 · device action not confirmed · event \d+/);
+await evaluate(`openAction(httpAction())`);
+assert.deepEqual(await evaluate(`(()=>{const f=document.querySelector('#action-form').elements;return [f.url.value,f.url.placeholder,f.headers.value,f.headers.placeholder,f.body.value]})()`),['','Leave request fields blank to keep saved details','','Content-Type: application/json','']);
+await evaluate(`const formFields=document.querySelector('#action-form').elements;formFields.name.value='Renamed webhook';document.querySelector('#action-form').requestSubmit()`);
+await until(`httpAction().name==='Renamed webhook'`);
+httpPost=(await posts()).findLast(post=>post.path==='/api/access'&&post.data.op==='action');
+assert.equal('url' in httpPost.data,false);
+assert.equal(await evaluate(`httpAction().secrets_configured`),true);
+await evaluate(`openAction(httpAction());const replacementFields=document.querySelector('#action-form').elements;replacementFields.url.value='http://127.0.0.1:8080/replacement';replacementFields.method.value='PUT';replacementFields.headers.value='Content-Type: text/plain';replacementFields.body.value='test';document.querySelector('#action-form').requestSubmit()`);
+await until(`httpAction().method==='PUT'`);
+httpPost=(await posts()).findLast(post=>post.path==='/api/access'&&post.data.op==='action');
+assert.equal(httpPost.data.url,'http://127.0.0.1:8080/replacement');
+await evaluate(`openAction(httpAction());const disabledFields=document.querySelector('#action-form').elements;disabledFields.enabled.checked=false;document.querySelector('#action-form').requestSubmit()`);
+await until(`httpAction().enabled===false`);
+assert.equal(await evaluate(`document.querySelector('[data-action-test="'+httpAction().id+'"]').disabled`),true);
+await evaluate(`openAction(httpAction());const enabledFields=document.querySelector('#action-form').elements;enabledFields.enabled.checked=true;document.querySelector('#action-form').requestSubmit()`);
+await until(`httpAction().enabled===true`);
+await evaluate(`const id=httpAction().id;closeAction();window.confirm=()=>true;deleteAction(httpAction())`);
+await until(`!accessSnapshot.actions.some(action=>action.kind==='http')`);
+await evaluate(`openAction({id:9,kind:'http',name:'Restored webhook',enabled:false,timeout_ms:3000,secrets_configured:false})`);
+assert.deepEqual(await evaluate(`(()=>{const f=document.querySelector('#action-form').elements;return [f.url.required,f.url.placeholder,f.headers.placeholder,document.querySelector('#action-http-fields small').textContent]})()`),[true,'Re-enter saved URL','Re-enter saved headers','Saved request details were redacted. Enter URL, headers and body again to enable this restored action.']);
+await evaluate(`closeAction()`);
+// MQTT event references are opt-in and preserve literal payload behavior by default.
+await evaluate(`openAction(accessSnapshot.actions.find(action=>action.kind==='mqtt'));const mqttEnableFields=document.querySelector('#action-form').elements;mqttEnableFields.expand.checked=true;document.querySelector('#action-form').requestSubmit()`);
+await until(`accessSnapshot.actions.find(action=>action.kind==='mqtt').expand===true`);
+let mqttActionPost=(await posts()).findLast(post=>post.path==='/api/access'&&post.data.op==='action');
+assert.equal(mqttActionPost.data.expand,true);
+await evaluate(`openAction(accessSnapshot.actions.find(action=>action.kind==='mqtt'));const mqttDisableFields=document.querySelector('#action-form').elements;mqttDisableFields.expand.checked=false;document.querySelector('#action-form').requestSubmit()`);
+await until(`accessSnapshot.actions.find(action=>action.kind==='mqtt').expand===false`);
+mqttActionPost=(await posts()).findLast(post=>post.path==='/api/access'&&post.data.op==='action');
+assert.equal(mqttActionPost.data.expand,false);
 // Live commanded state reaches the Outputs table through SSE without polling the profile.
 await evaluate(`showTab('outputs')`);
 await until(`document.querySelector('#output-rows [data-live-state]').textContent==='OFF'`);
