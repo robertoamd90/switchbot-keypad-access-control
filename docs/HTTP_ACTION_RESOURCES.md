@@ -1,5 +1,35 @@
 # HTTP action resource measurements
 
+## Phase A consolidation (`1dcdd2d` versus `1e9e800`)
+
+The final Phase A consolidation replaces the experimental template parser with a unified five-variable substitution engine (`${event_id}`, `${credential}`, `${keypad}`, `${method}`, `${timestamp}`), backslash escaping, explicit Text/JSON escaping modes, dynamic HTTP custom header values, original UTC ingress timestamps, revision/generation-consistent metadata resolution, SKAP v5 and contextual UI help.
+
+### Five-target firmware image sizes (pinned ESP-IDF v6.0.3 CI)
+
+Application image sizes are padded `skac.bin` sizes from private CI runs (`47190624181` at `1e9e800` and `47197992592` at `1dcdd2d`) against the 1,900,544-byte (`0x1d0000`) OTA application slot.
+
+| Target | `1e9e800` image | Consolidated image | Increase | OTA margin |
+| --- | ---: | ---: | ---: | ---: |
+| ESP32 | 1,362,128 B | 1,366,704 B | +4,576 B | 533,840 B (28.1%) |
+| ESP32-C3 | 1,448,016 B | 1,452,736 B | +4,720 B | 447,808 B (23.6%) |
+| ESP32-S3 | 1,354,864 B | 1,359,456 B | +4,592 B | 541,088 B (28.5%) |
+| ESP32-C5 | 1,678,704 B | 1,683,520 B | +4,816 B | 217,024 B (11.4%) |
+| ESP32-C6 | 1,674,464 B | 1,679,280 B | +4,816 B | 221,264 B (11.6%) |
+
+### Static RAM, queues, stack and transient heap (32-bit C3 ABI)
+
+Measured with `riscv32-esp-elf-gcc` (`-march=rv32imc_zicsr_zifencei -mabi=ilp32 -Os`):
+
+- **Action and settings records (unchanged):** `access_action_info_t` remains **208 B**; `access_settings_t` remains **17,392 B** on C3 (64 credentials) and **26,608 B** on 128-credential targets. SKAP v5 reuses the existing action-option byte (0 extra persistence bytes).
+- **Static RAM (`+320 B`):** `app.keypad_names[4]` stores four 80-byte `{id, generation, name[64]}` entries inside `access_manager`, avoiding cross-component lock dependencies with `touch_manager`.
+- **Bounded queue memory (no full labels copied into queue entries):**
+  - Local input queue (`input_t`, 32 entries): 24 B → 40 B (`+512 B`, 1,280 B total) for ingress UTC timestamp + validity.
+  - Optional MQTT queue (`publication_t`, 16 entries, allocated only when MQTT enabled): 40 B → 72 B (`+512 B`, 1,152 B total).
+  - Optional HTTP queue (`publication_t`, 8 entries, allocated only when an enabled HTTP action exists): 40 B → 72 B (`+256 B`, 576 B total).
+- **Compiled stack frames (`access_expand.c`, C3 `rv32imc -Os`):** `access_expand_body` 64 B + `expand_slice` 176 B + `access_expand_format_timestamp` 112 B (352 B call chain); `access_expand_headers` adds `expand_headers_internal` 112 B (400 B call chain). Worker task stacks remain **6,144 B** (`http-actions`) and **4,096 B** (`mqtt-output`; 513 B stack payload buffer + 96 B metadata buffers during expansion, released before network publish).
+- **Transient heap bounds (calculated):** During one active HTTP request, `http_worker` expands non-empty custom headers into up to **1,025 B** and non-empty bodies into up to **2,049 B** outside the access mutex and frees both after `access_http_send`. During configuration save/restore validation in JSON mode, `access_expand_validate_body` temporarily allocates a worst-case expansion buffer (up to 513 B for MQTT or 2,049 B for HTTP) plus a transient cJSON parse tree and frees both before returning.
+- **Pending hardware acceptance:** Integrated heap/stack high-water marks and live runtime timings with BLE, Wi-Fi, MQTT over TLS, dynamic HTTP header/body expansion and concurrent configuration edits remain unmeasured on physical ESP32/C3/S3/C5/C6 boards.
+
 ## Phase A admission correction
 
 New configurations can save at most 8192 bytes of HTTP URL, header and body content combined. This includes inline requests and private details retained by disabled actions. Using the measured 12-byte allocation header and three terminators per external request, the calculated bound for resident packed allocations on C3 is **8672 requested bytes** (8192 content bytes plus up to 32 × 15). This excludes allocator overhead, edit or worker buffers and earlier valid profiles retained during recovery.
