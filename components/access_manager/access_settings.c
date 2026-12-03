@@ -40,19 +40,70 @@ static bool text(const cJSON *o, const char *key, char *out, size_t size, bool r
     snprintf(out, size, "%s", v->valuestring);
     return true;
 }
-bool access_http_pack(access_action_info_t *info, access_http_method_t method, uint16_t timeout_ms,
-                      const char *url, const char *headers, const char *body)
+static bool http_lengths_valid(const uint16_t lengths[3])
 {
-    if (!info || method < ACCESS_HTTP_GET || method > ACCESS_HTTP_DELETE ||
-        timeout_ms < 100 || timeout_ms > 10000 || !url || !headers || !body)
+    return lengths[0] <= ACCESS_HTTP_URL_MAX && lengths[1] <= ACCESS_HTTP_HEADERS_MAX &&
+           lengths[2] <= ACCESS_HTTP_BODY_MAX &&
+           (size_t)lengths[0] + lengths[1] + lengths[2] <= ACCESS_HTTP_CONTENT_MAX;
+}
+
+static size_t http_content_size(const uint16_t lengths[3])
+{
+    return (size_t)lengths[0] + lengths[1] + lengths[2];
+}
+
+bool access_http_storage_init(access_action_info_t *info, const uint16_t lengths[3])
+{
+    if (!http_lengths_valid(lengths))
         return false;
-    size_t url_size = strlen(url) + 1, headers_size = strlen(headers) + 1, body_size = strlen(body) + 1;
-    // The limit counts UTF-8 bytes entered by the user. The packed strings
-    // also need one NUL each; three 153-byte fields would exceed the shared
-    // 156-byte storage, while a single 153-byte URL fits exactly.
-    if (url_size > ACCESS_HTTP_STRING_MAX + 1u || headers_size > ACCESS_HTTP_STRING_MAX + 1u ||
-        body_size > ACCESS_HTTP_STRING_MAX + 1u || url_size + headers_size + body_size > ACCESS_HTTP_DATA_SIZE)
+    const size_t content = http_content_size(lengths);
+    if (content <= ACCESS_HTTP_INLINE_MAX) {
+        memset(info->http.data, 0, sizeof(info->http.data));
+        info->http.is_external = false;
+        return true;
+    }
+    access_http_data_t *data = malloc(sizeof(*data) + content + 3u);
+    if (!data)
         return false;
+    data->refs = 1;
+    memcpy(data->lengths, lengths, sizeof(data->lengths));
+    info->http.external = data;
+    info->http.is_external = true;
+    return true;
+}
+
+char *access_http_storage(access_action_info_t *info)
+{
+    return info->http.is_external ? info->http.external->strings : info->http.data;
+}
+
+void access_http_data_retain(access_http_data_t *data)
+{
+    if (data)
+        (void)__atomic_add_fetch(&data->refs, 1, __ATOMIC_RELAXED);
+}
+
+void access_http_data_release(access_http_data_t *data)
+{
+    if (data && __atomic_sub_fetch(&data->refs, 1, __ATOMIC_ACQ_REL) == 0)
+        free(data);
+}
+
+void access_http_retain(const access_action_info_t *info)
+{
+    if (info->http.is_external)
+        access_http_data_retain(info->http.external);
+}
+
+void access_http_release(access_action_info_t *info)
+{
+    if (info->http.is_external)
+        access_http_data_release(info->http.external);
+    memset(&info->http, 0, sizeof(info->http));
+}
+
+static bool http_content_valid(const char *url, const char *headers, const char *body)
+{
     if (strncmp(url,"http://",7) && strncmp(url,"https://",8)) return false;
     const char *host=url+(url[4]=='s'?8:7);
     const size_t authority_size=strcspn(host,"/?#");
@@ -83,33 +134,110 @@ bool access_http_pack(access_action_info_t *info, access_http_method_t method, u
     }
     for (const unsigned char *p=(const unsigned char *)body;*p;p++)
         if ((*p<32 && *p!='\n' && *p!='\r' && *p!='\t') || *p==127) return false;
-    memset(&info->http,0,sizeof(info->http));
-    info->http.method=(uint8_t)method;
-    info->http.timeout_ms=timeout_ms;
-    memcpy(info->http.data,url,url_size);
-    memcpy(info->http.data+url_size,headers,headers_size);
-    memcpy(info->http.data+url_size+headers_size,body,body_size);
     return true;
 }
-void access_http_unpack(const access_action_info_t *info,const char **url,const char **headers,const char **body)
+
+static skac_result_t pack_http(access_action_info_t *info, access_http_method_t method,
+                               uint16_t timeout_ms, const char *url, const char *headers,
+                               const char *body, const char **error)
 {
-    if(url)*url="";
-    if(headers)*headers="";
-    if(body)*body="";
-    if(!info)return;
-    const char *first=info->http.data;
-    const char *end=first+sizeof(info->http.data);
-    const char *separator=memchr(first,0,(size_t)(end-first));
-    if(!separator)return;
-    const char *second=separator+1;
-    separator=memchr(second,0,(size_t)(end-second));
-    if(!separator)return;
-    const char *third=separator+1;
-    if(!memchr(third,0,(size_t)(end-third)))return;
-    if(url)*url=first;
-    if(headers)*headers=second;
-    if(body)*body=third;
+    if (!info || method < ACCESS_HTTP_GET || method > ACCESS_HTTP_DELETE ||
+        timeout_ms < 100 || timeout_ms > 10000 || !url || !headers || !body)
+        return SKAC_INVALID;
+    const size_t sizes[] = {strlen(url), strlen(headers), strlen(body)};
+    if (sizes[0] > ACCESS_HTTP_URL_MAX) {
+        *error = "HTTP URL exceeds 1024 UTF-8 bytes.";
+        return SKAC_INVALID;
+    }
+    if (sizes[1] > ACCESS_HTTP_HEADERS_MAX) {
+        *error = "HTTP headers exceed 1024 UTF-8 bytes.";
+        return SKAC_INVALID;
+    }
+    if (sizes[2] > ACCESS_HTTP_BODY_MAX) {
+        *error = "HTTP body exceeds 2048 UTF-8 bytes.";
+        return SKAC_INVALID;
+    }
+    if (sizes[0] + sizes[1] + sizes[2] > ACCESS_HTTP_CONTENT_MAX) {
+        *error = "HTTP URL, headers and body exceed the combined budget of 3072 UTF-8 bytes.";
+        return SKAC_INVALID;
+    }
+    if (!http_content_valid(url, headers, body)) {
+        *error = "Enter a valid HTTP(S) URL, header lines and text body.";
+        return SKAC_INVALID;
+    }
+    const uint16_t lengths[] = {(uint16_t)sizes[0], (uint16_t)sizes[1], (uint16_t)sizes[2]};
+    if (!access_http_storage_init(info, lengths)) {
+        *error = "Not enough memory to save this HTTP request. Close other clients and retry.";
+        return SKAC_CAPACITY;
+    }
+    info->http.method = (uint8_t)method;
+    info->http.timeout_ms = timeout_ms;
+    char *data = access_http_storage(info);
+    memcpy(data, url, sizes[0] + 1u);
+    memcpy(data + sizes[0] + 1u, headers, sizes[1] + 1u);
+    memcpy(data + sizes[0] + sizes[1] + 2u, body, sizes[2] + 1u);
+    return SKAC_OK;
 }
+
+bool access_http_pack(access_action_info_t *info, access_http_method_t method, uint16_t timeout_ms,
+                      const char *url, const char *headers, const char *body)
+{
+    const char *error;
+    return pack_http(info, method, timeout_ms, url, headers, body, &error) == SKAC_OK;
+}
+
+static bool http_strings(const access_action_info_t *info, const char *strings[3])
+{
+    const char *cursor = info->http.data;
+    const char *end = cursor + sizeof(info->http.data);
+    if (info->http.is_external) {
+        const access_http_data_t *data = info->http.external;
+        if (!data || !http_lengths_valid(data->lengths) ||
+            http_content_size(data->lengths) <= ACCESS_HTTP_INLINE_MAX)
+            return false;
+        cursor = data->strings;
+        for (size_t i = 0; i < 3; i++) {
+            strings[i] = cursor;
+            const size_t length = data->lengths[i];
+            if (cursor[length] || memchr(cursor, 0, length))
+                return false;
+            cursor += length + 1u;
+        }
+        return true;
+    }
+    for (size_t i = 0; i < 3; i++) {
+        const char *separator = memchr(cursor, 0, (size_t)(end - cursor));
+        if (!separator)
+            return false;
+        strings[i] = cursor;
+        cursor = separator + 1;
+    }
+    for (; cursor < end; cursor++)
+        if (*cursor)
+            return false;
+    return true;
+}
+
+void access_http_unpack(const access_action_info_t *info, const char **url,
+                        const char **headers, const char **body)
+{
+    const char *strings[3];
+    const bool valid = info && http_strings(info, strings);
+    if (url) *url = valid ? strings[0] : "";
+    if (headers) *headers = valid ? strings[1] : "";
+    if (body) *body = valid ? strings[2] : "";
+}
+
+bool access_http_storage_valid(const access_action_info_t *info)
+{
+    const char *strings[3];
+    if (!access_http_method(info) || info->http.timeout_ms < 100 ||
+        info->http.timeout_ms > 10000 || !http_strings(info, strings))
+        return false;
+    return strings[0][0] ? http_content_valid(strings[0], strings[1], strings[2]) :
+        !strings[1][0] && !strings[2][0];
+}
+
 const char *access_http_method(const access_action_info_t *info)
 {
     static const char *const methods[]={"","GET","POST","PUT","PATCH","DELETE"};
@@ -122,14 +250,13 @@ bool access_action_template_valid(const skac_action_t *action, const access_acti
         return true;
     // Largest identifiers the runtime can substitute; buffers match the workers.
     const skac_event_id_t worst = {.boot = UINT64_MAX, .sequence = UINT64_MAX};
-    char scratch[ACCESS_HTTP_STRING_MAX];
     if (action->kind == SKAC_ACTION_HTTP) {
         const char *body = NULL;
         access_http_unpack(info, NULL, NULL, &body);
-        return access_expand_body(body, scratch, ACCESS_HTTP_STRING_MAX, worst, action->id);
+        return access_expand_length(body, ACCESS_HTTP_BODY_MAX + 1u, worst, action->id, NULL);
     }
     if (action->kind == SKAC_ACTION_MQTT && action->expand)
-        return access_expand_body(info->payload, scratch, ACCESS_PAYLOAD_SIZE, worst, action->id);
+        return access_expand_length(info->payload, ACCESS_PAYLOAD_SIZE, worst, action->id, NULL);
     return true;
 }
 size_t access_settings_invalid_template(const access_settings_t *s)
@@ -181,6 +308,49 @@ void access_settings_init(access_settings_t *s, skac_target_t target)
     s->hardware.generation = 1;
     s->core.policy.hardware_generation = 1;
 }
+void access_settings_clone(access_settings_t *dest, const access_settings_t *source)
+{
+    *dest = *source;
+    for (size_t i = 0; i < dest->core.policy.action_count; i++)
+        if (dest->core.policy.actions[i].kind == SKAC_ACTION_HTTP)
+            access_http_retain(&dest->actions[i]);
+}
+
+void access_settings_release(access_settings_t *settings)
+{
+    if (!settings)
+        return;
+    for (size_t i = 0; i < settings->core.policy.action_count && i < SKAC_MAX_ACTIONS; i++)
+        if (settings->core.policy.actions[i].kind == SKAC_ACTION_HTTP)
+            access_http_release(&settings->actions[i]);
+    memset(settings, 0, sizeof(*settings));
+}
+
+void access_settings_move(access_settings_t *dest, access_settings_t *source)
+{
+    if (dest == source)
+        return;
+    access_settings_release(dest);
+    *dest = *source;
+    memset(source, 0, sizeof(*source));
+}
+
+void access_settings_redact_http(access_settings_t *settings)
+{
+    for (size_t i = 0; i < settings->core.policy.action_count; i++) {
+        skac_action_t *action = &settings->core.policy.actions[i];
+        if (action->kind != SKAC_ACTION_HTTP)
+            continue;
+        access_action_info_t *info = &settings->actions[i];
+        const uint8_t method = info->http.method;
+        const uint16_t timeout = info->http.timeout_ms;
+        access_http_release(info);
+        info->http.method = method;
+        info->http.timeout_ms = timeout;
+        action->disabled = true;
+    }
+}
+
 static const access_device_t *device(const access_settings_t *s, uint64_t id, uint32_t gen)
 {
     for (size_t i = 0; i < s->device_count; i++)
@@ -360,24 +530,13 @@ skac_result_t access_settings_validate(const access_settings_t *s)
         if (action->kind==SKAC_ACTION_MQTT &&
             (!memchr(a->topic,0,sizeof(a->topic)) || !memchr(a->payload,0,sizeof(a->payload))))
             return SKAC_INVALID;
-        if (action->kind==SKAC_ACTION_HTTP) {
-            const char *url,*headers,*body;
-            if (!memchr(a->http.data,0,sizeof(a->http.data)))return SKAC_INVALID;
-            access_http_unpack(a,&url,&headers,&body);
-            if (!access_http_method(a) ||
-                a->http.timeout_ms<100 || a->http.timeout_ms>10000 ||
-                ((!*url || (strncmp(url,"http://",7) && strncmp(url,"https://",8))) && !action->disabled))
+        if (action->kind == SKAC_ACTION_HTTP) {
+            if (!access_http_storage_valid(a))
                 return SKAC_INVALID;
-            if(*url) {
-                access_action_info_t checked={0};
-                if(!access_http_pack(&checked,(access_http_method_t)a->http.method,a->http.timeout_ms,
-                                     url,headers,body) ||
-                   memcmp(checked.http.data,a->http.data,sizeof(a->http.data)))
-                    return SKAC_INVALID;
-            } else {
-                for(size_t byte=0;byte<sizeof(a->http.data);byte++)
-                    if(a->http.data[byte])return SKAC_INVALID;
-            }
+            const char *url;
+            access_http_unpack(a, &url, NULL, NULL);
+            if (!*url && !action->disabled)
+                return SKAC_INVALID;
         }
         if(action->kind==SKAC_ACTION_MQTT && action->expand>1)return SKAC_INVALID;
         if (action->kind == SKAC_ACTION_MQTT &&
@@ -711,10 +870,12 @@ skac_result_t access_settings_restore_edit(access_settings_t *s, const cJSON *o,
     memcpy(devices, s->devices, sizeof(devices));
     if (previous.generation >= UINT32_MAX)
         return SKAC_CAPACITY;
+    access_settings_release(s);
     if (access_settings_restore(field(o, "snapshot"), previous.target, s) != SKAC_OK) {
         *error = "Invalid or incompatible access configuration";
         return SKAC_INVALID;
     }
+    access_settings_redact_http(s);
     if (s->device_count != count) {
         *error = "Configuration must retain every currently associated keypad.";
         return SKAC_CONFLICT;
@@ -752,10 +913,11 @@ static skac_result_t restore_edit_profile(access_settings_t *settings, const cJS
         *error = "Not enough memory for JSON restore. Use a compact .skac backup.";
         return SKAC_CAPACITY;
     }
-    *restored = *settings;
+    access_settings_clone(restored, settings);
     const skac_result_t result = access_settings_restore_edit(restored, o, error);
     if (result == SKAC_OK)
-        *settings = *restored;
+        access_settings_move(settings, restored);
+    access_settings_release(restored);
     free(restored);
     return result;
 }
@@ -785,6 +947,7 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
         memcpy(devices, s->devices, sizeof(devices));
         if (generation >= UINT32_MAX)
             return SKAC_CAPACITY;
+        access_settings_release(s);
         access_settings_init(s, target);
         s->device_count = count;
         memcpy(s->devices, devices, sizeof(devices));
@@ -818,6 +981,8 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
             }
         if (index == s->core.policy.action_count)
             return SKAC_NOT_FOUND;
+        if (s->core.policy.actions[index].kind == SKAC_ACTION_HTTP)
+            access_http_release(&s->actions[index]);
         memmove(&s->core.policy.actions[index], &s->core.policy.actions[index + 1],
                 (s->core.policy.action_count - index - 1) * sizeof(skac_action_t));
         memmove(&s->actions[index], &s->actions[index + 1],
@@ -908,17 +1073,30 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
                 info.http.method=(uint8_t)http_method;
                 info.http.timeout_ms=(uint16_t)timeout;
             } else if(id && !url && !headers && !body) {
-                info=s->actions[index];
-                snprintf(info.name,sizeof(info.name),"%s",field(o,"name")->valuestring);
-                if (method) {
-                    if (!http_method) return SKAC_INVALID;
-                    info.http.method=(uint8_t)http_method;
-                }
-                if (field(o,"timeout_ms")) info.http.timeout_ms=(uint16_t)timeout;
-            } else if(!cJSON_IsString(url) ||
-                !access_http_pack(&info,http_method,(uint16_t)timeout,url->valuestring,
-                    headers?headers->valuestring:"",body?body->valuestring:"")) {
-                *error="HTTP request exceeds its URL, headers or body limit, or has invalid settings.";
+                if (s->core.policy.actions[index].kind != SKAC_ACTION_HTTP || (method && !http_method))
+                    return SKAC_INVALID;
+                info = s->actions[index];
+                access_http_retain(&info);
+                snprintf(info.name, sizeof(info.name), "%s", field(o, "name")->valuestring);
+                if (method) info.http.method = (uint8_t)http_method;
+                if (field(o, "timeout_ms")) info.http.timeout_ms = (uint16_t)timeout;
+            } else {
+                if (!cJSON_IsString(url))
+                    return SKAC_INVALID;
+                const skac_result_t packed = pack_http(&info, http_method, (uint16_t)timeout,
+                    url->valuestring, headers ? headers->valuestring : "", body ? body->valuestring : "", error);
+                if (packed != SKAC_OK)
+                    return packed;
+            }
+            if (!access_http_storage_valid(&info)) {
+                access_http_release(&info);
+                return SKAC_INVALID;
+            }
+            const char *saved_url;
+            access_http_unpack(&info, &saved_url, NULL, NULL);
+            if (!*saved_url && !action.disabled) {
+                *error = "Enter private HTTP request details before enabling this action.";
+                access_http_release(&info);
                 return SKAC_INVALID;
             }
         } else if (!strcmp(kind->valuestring, "mqtt")) {
@@ -955,10 +1133,14 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
         }
         if (!access_action_template_valid(&action, &info)) {
             *error = action.kind == SKAC_ACTION_HTTP
-                ? "HTTP body uses an unknown ${...} variable or can exceed 152 bytes when expanded. Use ${event_id}, ${sequence}, ${action_id}, ${boot_id} or $$ for a literal $."
+                ? "HTTP body uses an unknown ${...} variable or can exceed 2048 bytes when expanded. Use ${event_id}, ${sequence}, ${action_id}, ${boot_id} or $$ for a literal $."
                 : "MQTT payload uses an unknown ${...} variable or can exceed 95 bytes when expanded. Use ${event_id}, ${sequence}, ${action_id}, ${boot_id} or $$ for a literal $.";
+            if (action.kind == SKAC_ACTION_HTTP)
+                access_http_release(&info);
             return SKAC_INVALID;
         }
+        if (index < s->core.policy.action_count && s->core.policy.actions[index].kind == SKAC_ACTION_HTTP)
+            access_http_release(&s->actions[index]);
         s->core.policy.actions[index] = action;
         s->actions[index] = info;
         if (index == s->core.policy.action_count)
@@ -1268,7 +1450,7 @@ failed:
     cJSON_Delete(root);
     return NULL;
 }
-skac_result_t access_settings_restore(const cJSON *root, skac_target_t target, access_settings_t *s)
+static skac_result_t restore_profile(const cJSON *root, skac_target_t target, access_settings_t *s)
 {
     uint32_t schema, revision, generation;
     if (!number(root, "schema", 4, &schema) || schema < 1 ||
@@ -1279,7 +1461,6 @@ skac_result_t access_settings_restore(const cJSON *root, skac_target_t target, a
     if (!skac_target_supported(target) || !cJSON_IsString(chip) ||
         strcmp(chip->valuestring, skac_target_name(target)))
         return SKAC_UNSUPPORTED;
-    access_settings_init(s, target);
     char legacy_modes[SKAC_MAX_OUTPUTS]={0};
     uint32_t legacy_durations[SKAC_MAX_OUTPUTS]={0};
     const cJSON *root_outputs=field(root,"outputs");
@@ -1417,4 +1598,14 @@ skac_result_t access_settings_restore(const cJSON *root, skac_target_t target, a
     s->hardware.generation = generation;
     s->core.policy.hardware_generation = generation;
     return access_settings_validate(s);
+}
+
+
+skac_result_t access_settings_restore(const cJSON *root, skac_target_t target, access_settings_t *s)
+{
+    access_settings_init(s, target);
+    const skac_result_t result = restore_profile(root, target, s);
+    if (result != SKAC_OK)
+        access_settings_release(s);
+    return result;
 }

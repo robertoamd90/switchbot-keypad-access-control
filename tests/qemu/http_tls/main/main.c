@@ -22,7 +22,8 @@ __attribute__((noinline)) static int request(const char *url) {
     // Match the native worker frame (compiled stack measurement recorded separately).
     volatile char request_workspace[424];
     memset((void*)request_workspace,0,sizeof(request_workspace));
-    int code=access_http_send(url,"POST","Content-Type: text/plain","synthetic",3000);
+    char headers[]="Content-Type: text/plain";
+    int code=access_http_send(url,"POST",headers,"synthetic",3000);
     asm volatile ("" : : "r" (request_workspace) : "memory");
     return code;
 }

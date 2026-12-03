@@ -19,6 +19,8 @@ PRELUDE = r'''
 #define ESP_ERR_NO_MEM (-2)
 #define ESP_ERR_INVALID_STATE (-3)
 #define ESP_ERR_INVALID_ARG (-4)
+#define ESP_ERR_INVALID_SIZE (-5)
+#define ACCESS_PERSIST_CHUNK_SIZE 2048u
 #define pdTRUE 1
 #define portMAX_DELAY UINT32_MAX
 typedef int esp_err_t;
@@ -34,7 +36,10 @@ static access_settings_t expected,durable;
 static size_t allocation_count,allocation_failure,live_allocations,largest_allocation;
 static bool fail_dense;
 static unsigned dense_calls,dense_allocations;
-static void *candidate_malloc(size_t size){assert(size==sizeof(access_settings_t));++dense_allocations;return fail_dense?NULL:malloc(size);}
+static void *candidate_malloc(size_t size){
+ if(size==sizeof(access_settings_t)){++dense_allocations;return fail_dense?NULL:malloc(size);}
+ assert(size==ACCESS_PERSIST_CHUNK_SIZE);return malloc(size);
+}
 static void candidate_free(void *value){free(value);}
 void *skac_snapshot_test_malloc(size_t size){
  ++allocation_count;if(size>largest_allocation)largest_allocation=size;
@@ -53,8 +58,8 @@ static skac_hardware_policy_t hardware_policy(const access_settings_t *settings)
 // GPIO capability validation has its own pure/native tests. This test watches
 // transactional ownership and never calls a physical provider.
 skac_result_t skac_hardware_validate(const skac_config_t *config,const skac_hardware_policy_t *policy,skac_pin_error_t *error){(void)policy;(void)error;return skac_config_validate(config);}
-static esp_err_t persist_profile(access_settings_t *settings,const access_snapshot_t *image){
- assert(!settings && image && !local_locked && edit_locked);
+static esp_err_t persist_profile(const access_settings_t *settings,const access_snapshot_t *image,uint8_t *chunk){
+ assert(!settings && image && chunk && !local_locked && edit_locked);
  ++persistence_calls;
  if(persistence_calls==1){
   assert(!memcmp(&app.settings,&expected,sizeof(expected))); // preview fully rolled back before flash
@@ -111,7 +116,7 @@ static void setup(void){
  app.ingress_revision=app.settings.revision;expected=durable=app.settings;
 }
 static cJSON *command(void){cJSON *value=cJSON_Parse("{\"op\":\"action\",\"revision\":1,\"id\":0,\"name\":\"Public action\",\"kind\":\"mqtt\",\"topic\":\"public/test\",\"payload\":\"fixture\"}");assert(value);return value;}
-static void assert_released(void){assert(!local_locked && !edit_locked && !live_allocations);assert(largest_allocation<=ACCESS_SNAPSHOT_BLOCK_SIZE+2*sizeof(void *));}
+static void assert_released(void){assert(!local_locked && !edit_locked && !live_allocations);assert(largest_allocation<=ACCESS_SNAPSHOT_BLOCK_SIZE+3*sizeof(void *));}
 static void test_success_and_storage_failure(void){
  for(unsigned fail=0;fail<2;fail++){
   setup();fail_persist_call=fail;cJSON *value=command();const char *error=NULL;
@@ -163,17 +168,66 @@ static void test_adaptive_dense_candidate_and_fragmentation(void){
   else assert(dense_calls==1 && !allocation_count && !persistence_calls);
  }
 }
-int main(void){test_success_and_storage_failure();test_activation_and_rollback_failure();test_every_allocation_and_invalid_edit();test_adaptive_dense_candidate_and_fragmentation();puts("PASS exact ordinary edit transaction: partial edits, allocation faults, unlocked persistence, current admission marks, activation failure, rollback, OTA pause and adaptive dense allocation");return 0;}
+static void add_http(unsigned id,size_t length){
+ char body[ACCESS_HTTP_BODY_MAX+1];memset(body,'a',length);body[length]=0;
+ const size_t index=app.settings.core.policy.action_count++;
+ skac_action_t *action=&app.settings.core.policy.actions[index];
+ *action=(skac_action_t){.id=id,.kind=SKAC_ACTION_HTTP,.http_reference=(uint16_t)(index+1)};
+ snprintf(app.settings.actions[index].name,sizeof(app.settings.actions[index].name),"Request %u",id);
+ assert(access_http_pack(&app.settings.actions[index],ACCESS_HTTP_POST,3000,"http://example.invalid/","",body));
+}
+static void test_external_rollback(void){
+ for(unsigned failure=0;failure<3;failure++){
+  setup();add_http(1,ACCESS_HTTP_BODY_MAX);
+  access_http_data_t *request=app.settings.actions[0].http.external;
+  access_settings_clone(&expected,&app.settings);
+  cJSON *value=cJSON_Parse("{\"op\":\"delete_action\",\"revision\":1,\"id\":1}");assert(value);
+  allocation_failure=failure==0?5:0;
+  fail_persist_call=failure==1?1:0;apply_fail=failure==2;
+  const char *error=NULL;const esp_err_t result=change_settings(value,&error,0);
+  assert(result==(failure==0?ESP_ERR_NO_MEM:ESP_FAIL));assert_released();
+  assert(app.settings.actions[0].http.external==request);
+  assert(app.settings.revision==1 && !commit_calls && app.ingress_revision==1);
+  assert(persistence_calls==failure && apply_calls==(failure==2));
+  if(failure==2)assert(durable.actions[0].http.external==request);
+  cJSON_Delete(value);access_settings_release(&app.settings);
+  access_settings_release(&expected);access_settings_release(&durable);
+ }
+}
+static void test_profile_budget(void){
+ setup();
+ for(unsigned id=1;id<=11;id++)add_http(id,ACCESS_HTTP_BODY_MAX);
+ access_settings_clone(&expected,&app.settings);
+ cJSON *value=command(),*body=cJSON_CreateString("");
+ assert(value&&body);
+ char content[ACCESS_HTTP_BODY_MAX+1];memset(content,'a',sizeof(content)-1u);content[sizeof(content)-1u]=0;
+ assert(cJSON_SetValuestring(body,content));
+ assert(cJSON_SetValuestring(cJSON_GetObjectItemCaseSensitive(value,"kind"),"http"));
+ cJSON_DeleteItemFromObjectCaseSensitive(value,"topic");
+ cJSON_DeleteItemFromObjectCaseSensitive(value,"payload");
+ assert(cJSON_AddStringToObject(value,"method","POST") &&
+        cJSON_AddStringToObject(value,"url","http://example.invalid/") &&
+        cJSON_AddItemToObject(value,"body",body));
+ const char *error=NULL;
+ assert(change_settings(value,&error,0)==ESP_ERR_INVALID_SIZE && strstr(error,"24 KiB"));
+ assert_released();
+ assert(!persistence_calls && !apply_calls && app.settings.revision==1);
+ assert(!memcmp(&app.settings,&expected,sizeof(expected)));
+ cJSON_Delete(value);access_settings_release(&app.settings);access_settings_release(&expected);
+}
+int main(void){test_success_and_storage_failure();test_activation_and_rollback_failure();test_every_allocation_and_invalid_edit();test_adaptive_dense_candidate_and_fragmentation();test_external_rollback();test_profile_budget();puts("PASS exact ordinary edit transaction: partial edits, allocation faults, unlocked persistence, current admission marks, activation failure, rollback, OTA pause and adaptive dense allocation");return 0;}
 '''
 
 
 def main() -> None:
+    source = SOURCE.read_text()
+    count = extract_function(source, "static bool access_persist_count(void *context,")
     body = extract_function(
-        SOURCE.read_text(),
+        source,
         "static esp_err_t change_settings(const cJSON *command, const char **error, uint64_t forgotten)",
     )
     compile_and_run(
-        PRELUDE + "\n#define malloc candidate_malloc\n#define free candidate_free\n" + body + "\n#undef malloc\n#undef free\n" + TESTS,
+        PRELUDE + "\n" + count + "\n#define malloc candidate_malloc\n#define free candidate_free\n" + body + "\n#undef malloc\n#undef free\n" + TESTS,
         ("-Dmalloc=skac_snapshot_test_malloc", "-Dfree=skac_snapshot_test_free",
          str(ROOT / "components/access_manager/access_snapshot.c")),
     )

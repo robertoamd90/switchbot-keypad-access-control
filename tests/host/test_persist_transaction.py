@@ -92,7 +92,6 @@ static struct { uint32_t storage_bytes; bool storage_legacy; } app;
 typedef struct { nvs_handle_t nvs; char bank; uint8_t *chunk; size_t used,index,total; } access_persist_writer_t;
 typedef struct { char bank; uint8_t count; uint32_t size,generation; } access_persist_manifest_t;
 typedef struct { nvs_handle_t nvs; char bank; size_t size,position,chunk_position,chunk_length; unsigned chunk_index; uint8_t *chunk; } access_persist_reader_t;
-static bool access_persist_load(nvs_handle_t,const access_persist_manifest_t *,skac_target_t,access_settings_t *);
 static void log_op(char op,const char *key,unsigned commit){assert(operation_count<1024);log_entry_t *e=&operations[operation_count++];e->op=op;e->commit=commit;if(key)snprintf(e->key,sizeof(e->key),"%s",key);}
 static entry_t *find(entry_t *table,const char *key){for(size_t i=0;i<64;i++)if(table[i].present&&!strcmp(table[i].key,key))return &table[i];return NULL;}
 static entry_t *get_slot(entry_t *table,const char *key){entry_t *e=find(table,key);if(e)return e;for(size_t i=0;i<64;i++)if(!table[i].present){e=&table[i];memset(e,0,sizeof(*e));e->present=true;snprintf(e->key,sizeof(e->key),"%s",key);return e;}return NULL;}
@@ -124,9 +123,10 @@ static size_t event_index(char op,const char *key,unsigned commit){for(size_t i=
 TESTS = r'''
 static bool compact_mode;
 static esp_err_t save(access_settings_t *settings){
- if(!compact_mode)return persist(settings);
+ uint8_t chunk[ACCESS_PERSIST_CHUNK_SIZE];
+ if(!compact_mode)return persist_profile(settings,NULL,chunk);
  access_snapshot_t image={0};assert(access_snapshot_capture(&image,settings));
- const esp_err_t result=persist_profile(NULL,&image);access_snapshot_free(&image);return result;
+ const esp_err_t result=persist_profile(NULL,&image,chunk);access_snapshot_free(&image);return result;
 }
 static void test_chunk_failure(void){reset_store();snprintf(fail_set_key,sizeof(fail_set_key),"b00");access_settings_t next=candidate();assert(save(&next)==ESP_FAIL);assert_manifest_old();assert_active_never_erased();assert(event_index('C',NULL,3)==SIZE_MAX);}
 static void test_staging_commit_failure(void){reset_store();fail_commit_number=2;access_settings_t next=candidate();assert(save(&next)==ESP_FAIL);assert_manifest_old();assert_active_never_erased();assert(event_index('C',NULL,3)==SIZE_MAX);}
@@ -149,17 +149,16 @@ def main() -> None:
         "static bool access_manifest_read(nvs_handle_t nvs, access_persist_manifest_t *manifest,",
         "static bool access_persist_read_chunk(void *context, uint8_t *out, size_t size)",
         "static bool access_persist_write_chunk(void *context, const uint8_t *data, size_t size)",
-        "static bool access_persist_load(nvs_handle_t nvs, const access_persist_manifest_t *manifest,",
-        "static esp_err_t persist_profile(access_settings_t *settings, const access_snapshot_t *snapshot)",
-        "static esp_err_t persist(access_settings_t *settings)",
+        "static bool access_persist_compare_chunk(void *context, const uint8_t *data, size_t size)",
+        "static esp_err_t persist_profile(const access_settings_t *settings, const access_snapshot_t *snapshot,",
     ]
     functions = [extract_function(source, signature) for signature in signatures]
-    persist_body = functions[-2]
-    for token in ("access_persist_load", "nvs_set_blob", "nvs_commit", "access_manifest_read", "nvs_erase_key"):
+    persist_body = functions[-1]
+    for token in ("access_persist_compare_chunk", "nvs_set_blob", "nvs_commit", "access_manifest_read", "nvs_erase_key"):
         if token not in persist_body:
             raise AssertionError(f"production bank transaction lost expected stage: {token}")
-    if persist_body.index("access_persist_load(nvs, &staged") > persist_body.index("nvs_set_blob(nvs, \"manifest\""):
-        raise AssertionError("staged bytes must decode before publishing the new manifest")
+    if persist_body.index("access_persist_compare_chunk") > persist_body.index("nvs_set_blob(nvs, \"manifest\""):
+        raise AssertionError("staged bytes must be verified before publishing the new manifest")
     if persist_body.index("nvs_set_blob(nvs, \"manifest\"") > persist_body.index('nvs_erase_key(nvs, "state")'):
         raise AssertionError("legacy cleanup must follow manifest publication")
 

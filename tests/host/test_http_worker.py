@@ -34,6 +34,7 @@ PRELUDE = r"""
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "access_settings.h"
 #include "access_expand.h"
@@ -90,7 +91,14 @@ static uint32_t station_session;
 static int send_result = 204;
 static jmp_buf worker_end;
 static bool queue_deleted, worker_deleted;
-static char sent_body[ACCESS_HTTP_STRING_MAX];
+static char sent_body[ACCESS_HTTP_BODY_MAX + 1u];
+static unsigned allocation_count, fail_allocation_number;
+static void *test_malloc(size_t size) {
+ ++allocation_count;
+ if (allocation_count==fail_allocation_number) return NULL;
+ return malloc(size);
+}
+#define malloc test_malloc
 static void count_up(uint32_t *value) { if (*value != UINT32_MAX) ++*value; }
 static uint64_t now_ms(void) { return clock_ms; }
 static uint32_t wifi_station_session(void) { return online ? station_session : 0; }
@@ -148,6 +156,10 @@ static void run_queue(queue_t *queue) {
 static void pack(size_t index, const char *body) {
  assert(access_http_pack(&app.settings.actions[index],ACCESS_HTTP_POST,1000,
         "http://127.0.0.1/test","Content-Type: text/plain",body));
+}
+static void pack_long_headers(size_t index, const char *headers) {
+ assert(access_http_pack(&app.settings.actions[index],ACCESS_HTTP_POST,1000,
+        "http://127.0.0.1/test",headers,"payload"));
 }
 static publication_t fresh(uint64_t sequence) {
  app.ingress_revision=app.settings.revision=7; online=true; station_session=3;
@@ -221,6 +233,26 @@ static void check_expand_failure_drops_without_send(void) {
  assert(send_count==sends && app.http_dropped==dropped+1 && app.http_submitted==submitted);
  assert(app.http_last_outcome==5 && held_locks==0);
  assert(!access_action_template_valid(&app.settings.core.policy.actions[0],&app.settings.actions[0]));
+ pack(0,"event ${sequence}");
+}
+static void check_maximum_request_and_allocation_failure(void) {
+ char maximum[ACCESS_HTTP_BODY_MAX+1u];
+ memset(maximum,'x',sizeof(maximum)-1u); maximum[sizeof(maximum)-1u]='\0';
+ clock_ms=13000; pack(0,maximum); publication_t request=fresh(15);
+ unsigned sends=send_count; run_worker(&request,1);
+ assert(send_count==sends+1u && strlen(sent_body)==ACCESS_HTTP_BODY_MAX);
+ request=fresh(16); sends=send_count; uint32_t dropped=app.http_dropped;
+ allocation_count=0; fail_allocation_number=1; run_worker(&request,1);
+ assert(send_count==sends && app.http_dropped==dropped+1u && held_locks==0);
+ char long_headers[600]="X: "; memset(long_headers+3,'h',sizeof(long_headers)-4u); long_headers[sizeof(long_headers)-1u]='\0';
+ pack_long_headers(0,long_headers);
+ request=fresh(17); dropped=app.http_dropped; allocation_count=0; fail_allocation_number=1;
+ run_worker(&request,1);
+ assert(send_count==sends && app.http_dropped==dropped+1u && held_locks==0);
+ request=fresh(18); dropped=app.http_dropped; allocation_count=0; fail_allocation_number=2;
+ run_worker(&request,1);
+ assert(send_count==sends && app.http_dropped==dropped+1u && held_locks==0);
+ fail_allocation_number=0;
  pack(0,"event ${sequence}");
 }
 static void check_credential_triggered_http(void) {
@@ -319,6 +351,7 @@ int main(void) {
  check_mqtt_edit_gate_does_not_drop_http();
  check_response_accounting();
  check_expand_failure_drops_without_send();
+ check_maximum_request_and_allocation_failure();
  check_credential_triggered_http();
  check_worker_lifecycle();
  check_binary_restore_templates();

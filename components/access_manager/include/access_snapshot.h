@@ -10,6 +10,7 @@ typedef struct access_snapshot_block access_snapshot_block_t;
 typedef struct {
     access_snapshot_block_t *first, *last;
     size_t size;
+    access_http_data_t *pins[SKAC_MAX_ACTIONS];
 } access_snapshot_t;
 void access_snapshot_free(access_snapshot_t *);
 bool access_snapshot_capture(access_snapshot_t *, const access_settings_t *);

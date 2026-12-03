@@ -224,7 +224,7 @@ static void test_legacy_json_migration(void)
 }
 static void test_s3_target_roundtrip(void)
 {
-    access_settings_t source, restored, before;
+    access_settings_t source, restored, rejected;
     access_settings_init(&source,SKAC_TARGET_ESP32S3);
     source.board.configured=true;
     strcpy(source.board.name,"S3 profile");
@@ -237,9 +237,9 @@ static void test_s3_target_roundtrip(void)
     memset(&restored,0xa5,sizeof(restored));
     assert(access_settings_restore(json,SKAC_TARGET_ESP32S3,&restored)==SKAC_OK);
     assert(restored.hardware.target==SKAC_TARGET_ESP32S3 && restored.board.gpio==(UINT64_C(1)<<40));
-    before=restored;
-    assert(access_settings_restore(json,SKAC_TARGET_ESP32C3,&restored)==SKAC_UNSUPPORTED);
-    assert(!memcmp(&before,&restored,sizeof(restored)));
+    assert(access_settings_restore(json,SKAC_TARGET_ESP32C3,&rejected)==SKAC_UNSUPPORTED);
+    assert(!rejected.revision && !rejected.core.policy.action_count);
+    access_settings_release(&restored);
     cJSON_Delete(json);
 }
 static void test_boot_pairing_generation(void)

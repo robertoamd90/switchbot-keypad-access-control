@@ -12,6 +12,19 @@
 #else
 #define ACCESS_HTTP_JSON_MAX ACCESS_JSON_MAX
 #endif
+// HTTP strings and their decoded byte budgets exclude the NUL terminators.
+#define ACCESS_HTTP_DATA_SIZE 156u
+#define ACCESS_HTTP_INLINE_MAX 153u
+#define ACCESS_HTTP_URL_MAX 1024u
+#define ACCESS_HTTP_HEADERS_MAX 1024u
+#define ACCESS_HTTP_BODY_MAX 2048u
+#define ACCESS_HTTP_CONTENT_MAX 3072u
+typedef struct {
+    uint32_t refs;
+    uint16_t lengths[3];
+    char strings[];
+} access_http_data_t;
+
 // Names/publish data are configuration, never PIN values or biometric data.
 typedef struct {
     char name[ACCESS_LABEL_SIZE];
@@ -21,20 +34,30 @@ typedef struct {
         };
         struct {
             uint8_t method;
+            bool is_external;
             uint16_t timeout_ms;
-            char data[156];
+            union {
+                char data[ACCESS_HTTP_DATA_SIZE];
+                access_http_data_t *external;
+            };
         } http;
     };
 } access_action_info_t;
-// HTTP strings share the old MQTT storage, bounding RAM use for every action.
-#define ACCESS_HTTP_DATA_SIZE 156u
-#define ACCESS_HTTP_STRING_MAX 153u
 typedef enum {
     ACCESS_HTTP_GET = 1, ACCESS_HTTP_POST, ACCESS_HTTP_PUT,
     ACCESS_HTTP_PATCH, ACCESS_HTTP_DELETE
 } access_http_method_t;
 bool access_http_pack(access_action_info_t *, access_http_method_t, uint16_t,
                       const char *, const char *, const char *);
+// Builder interface for decoding. Initialize fresh HTTP storage, fill exactly
+// three terminated strings, then validate before publishing the allocation.
+bool access_http_storage_init(access_action_info_t *, const uint16_t lengths[3]);
+char *access_http_storage(access_action_info_t *);
+bool access_http_storage_valid(const access_action_info_t *);
+void access_http_retain(const access_action_info_t *);
+void access_http_release(access_action_info_t *);
+void access_http_data_retain(access_http_data_t *);
+void access_http_data_release(access_http_data_t *);
 void access_http_unpack(const access_action_info_t *, const char **, const char **, const char **);
 const char *access_http_method(const access_action_info_t *);
 // Enabled HTTP bodies and expanded MQTT payloads must expand with worst-case
@@ -60,6 +83,12 @@ typedef struct {
     size_t device_count;
 } access_settings_t;
 void access_settings_init(access_settings_t *, skac_target_t);
+// Clone into fresh storage. Move replaces an initialized destination and
+// empties its source. Release empties owned settings and accepts NULL.
+void access_settings_clone(access_settings_t *dest, const access_settings_t *source);
+void access_settings_move(access_settings_t *dest, access_settings_t *source);
+void access_settings_release(access_settings_t *);
+void access_settings_redact_http(access_settings_t *);
 bool access_device_id(const char *, uint64_t *);
 void access_device_text(uint64_t, char out[18]);
 skac_result_t access_settings_validate(const access_settings_t *);
@@ -79,4 +108,5 @@ skac_result_t access_settings_edit(access_settings_t *, const cJSON *, const cha
 // same checks as the edit API. On failure the candidate is partial; discard it.
 skac_result_t access_settings_restore_edit(access_settings_t *, const cJSON *, const char **error);
 cJSON *access_settings_export(const access_settings_t *);
+// Decode into fresh storage. Failure leaves an empty, releasable destination.
 skac_result_t access_settings_restore(const cJSON *, skac_target_t, access_settings_t *);

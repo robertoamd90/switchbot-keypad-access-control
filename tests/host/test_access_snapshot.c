@@ -60,7 +60,7 @@ static void test_small_and_maximum(void)
     allocations = largest = 0;
     assert(access_snapshot_capture(&image, &settings));
     assert(image.size < ACCESS_SNAPSHOT_BLOCK_SIZE && allocations == 1);
-    assert(largest <= ACCESS_SNAPSHOT_BLOCK_SIZE + 2u * sizeof(void *));
+    assert(largest <= ACCESS_SNAPSHOT_BLOCK_SIZE + 3u * sizeof(void *));
     assert(!access_snapshot_capture(&image, &settings)); // no accidental replacement/leak
     assert(access_snapshot_restore(&image, SKAC_TARGET_ESP32, &restored));
     assert(!memcmp(&settings, &restored, sizeof(settings)));
@@ -71,7 +71,7 @@ static void test_small_and_maximum(void)
     maximum_profile(&settings, SKAC_TARGET_ESP32);
     allocations = largest = 0;
     assert(access_snapshot_capture(&image, &settings));
-    assert(allocations > 1 && largest <= ACCESS_SNAPSHOT_BLOCK_SIZE + 2u * sizeof(void *));
+    assert(allocations > 1 && largest <= ACCESS_SNAPSHOT_BLOCK_SIZE + 3u * sizeof(void *));
     assert(access_snapshot_restore(&image, SKAC_TARGET_ESP32, &restored));
     assert(!memcmp(&settings, &restored, sizeof(settings)));
     memory_t memory = {0}; size_t written = 0;
@@ -138,6 +138,60 @@ static void test_accepted_noncanonical_padding(void)
     access_snapshot_free(&image);
     assert(!live);
 }
+static void test_pinned_http_preimage(void)
+{
+    access_settings_init(&settings, SKAC_TARGET_ESP32);
+    skac_action_t *action = &settings.core.policy.actions[0];
+    *action = (skac_action_t){.id = 1, .kind = SKAC_ACTION_HTTP, .http_reference = 1};
+    settings.core.policy.action_count = 1;
+    strcpy(settings.actions[0].name, "Synthetic request");
+    char body[ACCESS_HTTP_BODY_MAX + 1u];
+    memset(body, 'a', sizeof(body) - 1u);
+    body[sizeof(body) - 1u] = 0;
+    assert(access_http_pack(&settings.actions[0], ACCESS_HTTP_POST, 3000,
+                            "https://example.invalid/", "", body));
+    access_http_data_t *request = settings.actions[0].http.external;
+    assert(settings.actions[0].http.is_external && request->refs == 1);
+
+    access_settings_release(&restored);
+    access_settings_t clone;
+    access_settings_clone(&clone, &settings);
+    assert(request->refs == 2 && clone.actions[0].http.external == request);
+    access_settings_move(&restored, &clone);
+    assert(!clone.revision && request->refs == 2);
+    access_settings_release(&restored);
+
+    access_snapshot_t before = {0}, after = {0};
+    allocations = largest = 0;
+    assert(access_snapshot_capture(&before, &settings));
+    assert(request->refs == 2 && before.size > ACCESS_HTTP_BODY_MAX);
+    const char *error = NULL;
+    cJSON *delete = cJSON_Parse("{\"op\":\"delete_action\",\"id\":1}");
+    assert(delete && access_settings_edit(&settings, delete, &error) == SKAC_OK);
+    cJSON_Delete(delete);
+    assert(request->refs == 1);
+    failure = allocations + 1u;
+    assert(!access_snapshot_capture(&after, &settings));
+    const size_t count = allocations;
+    assert(access_snapshot_restore(&before, SKAC_TARGET_ESP32, &settings));
+    assert(allocations == count && request->refs == 2 &&
+           settings.actions[0].http.external == request);
+    failure = 0;
+
+    // Replay emits the same logical bytes as the private persistence encoder.
+    memory_t memory = {0};
+    size_t written = 0;
+    assert(access_snapshot_replay(&before, write_memory, &memory, &written));
+    memory = (memory_t){.size = written};
+    assert(access_snapshot_matches(&before, read_memory, &memory));
+    access_snapshot_free(&before);
+    assert(!live && request->refs == 1);
+    const char *saved;
+    access_http_unpack(&settings.actions[0], NULL, NULL, &saved);
+    assert(!strcmp(saved, body));
+    access_settings_release(&settings);
+}
+
 static void benchmark_maximum_preview(void)
 {
     maximum_profile(&settings, SKAC_TARGET_ESP32);
@@ -165,6 +219,7 @@ int main(void)
     test_small_and_maximum();
     test_allocation_failures();
     test_accepted_noncanonical_padding();
+    test_pinned_http_preimage();
     benchmark_maximum_preview();
     puts("PASS compact snapshots: small allocations, full capacity, replay/readback, all allocation faults and allocation-free rollback");
     return 0;

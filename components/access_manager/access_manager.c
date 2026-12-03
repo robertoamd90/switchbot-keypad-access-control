@@ -302,7 +302,10 @@ static skac_result_t apply_settings(const access_settings_t *candidate)
     }
     const uint64_t consumed = app.settings.core.last_sequence,
                    monotonic = app.settings.core.last_monotonic_ms;
-    app.settings = *candidate;
+    if (candidate != &app.settings) {
+        access_settings_release(&app.settings);
+        access_settings_clone(&app.settings, candidate);
+    }
     app.settings.core.boot_id = app.boot;
     app.settings.core.last_sequence = consumed;
     app.settings.core.last_monotonic_ms = monotonic;
@@ -521,20 +524,28 @@ static bool access_persist_write_chunk(void *context, const uint8_t *data, size_
     return true;
 }
 
-// A private candidate or a captured/validated compact image supplies immutable
-// bytes. The active local policy is never read while NVS work is in progress.
-static esp_err_t persist_profile(access_settings_t *settings, const access_snapshot_t *snapshot)
+static bool access_persist_compare_chunk(void *context, const uint8_t *data, size_t size)
+{
+    uint8_t actual[128];
+    while (size) {
+        const size_t take = size < sizeof(actual) ? size : sizeof(actual);
+        if (!access_persist_read_chunk(context, actual, take) || memcmp(data, actual, take))
+            return false;
+        size -= take;
+        data += take;
+    }
+    return true;
+}
+
+// The edit owns the chunk through staging, activation and any durable rollback.
+static esp_err_t persist_profile(const access_settings_t *settings, const access_snapshot_t *snapshot,
+                                 uint8_t *chunk)
 {
     const size_t chunk_size = ACCESS_PERSIST_CHUNK_SIZE;
-    uint8_t *chunk = malloc(chunk_size);
-    if (!chunk)
-        return ESP_ERR_NO_MEM;
     nvs_handle_t nvs;
     esp_err_t result = nvs_open_from_partition("config", "access", NVS_READWRITE, &nvs);
-    if (result != ESP_OK) {
-        free(chunk);
+    if (result != ESP_OK)
         return result;
-    }
     access_persist_manifest_t current = {0};
     bool manifest_present = false;
     if (!access_manifest_read(nvs, &current, &manifest_present)) {
@@ -631,22 +642,16 @@ static esp_err_t persist_profile(access_settings_t *settings, const access_snaps
         .size = (uint32_t)size,
         .generation = manifest_present ? current.generation + 1u : 1u,
     };
-    bool verified;
-    if (snapshot) {
-        access_persist_reader_t reader = {
-            .nvs = nvs, .bank = staged.bank, .size = staged.size, .chunk = chunk,
-        };
-        // This exact encoding was validated before capture. Checking every
-        // staged byte avoids a full decoded candidate and catches NVS damage
-        // before the manifest becomes authoritative.
-        verified = access_snapshot_matches(snapshot, access_persist_read_chunk, &reader) &&
-                   reader.position == staged.size;
-    } else {
-        free(chunk);
-        chunk = NULL;
-        verified = access_persist_load(nvs, &staged, settings->hardware.target, settings);
-    }
-    if (!verified) {
+    access_persist_reader_t reader = {
+        .nvs = nvs, .bank = staged.bank, .size = staged.size, .chunk = chunk,
+    };
+    // Compare the validated encoding byte-for-byte, without decoding another
+    // set of external allocations or replacing the caller's candidate.
+    size_t verified_size = 0;
+    const bool verified = snapshot ?
+        access_snapshot_matches(snapshot, access_persist_read_chunk, &reader) :
+        access_persist_encode_stream(settings, access_persist_compare_chunk, &reader, &verified_size);
+    if (!verified || reader.position != staged.size) {
         result = ESP_ERR_INVALID_CRC;
         goto persist_done;
     }
@@ -680,12 +685,7 @@ static esp_err_t persist_profile(access_settings_t *settings, const access_snaps
     }
 persist_done:
     nvs_close(nvs);
-    free(chunk);
     return result;
-}
-static esp_err_t persist(access_settings_t *settings)
-{
-    return persist_profile(settings, NULL);
 }
 static void history_action_append(char *out, size_t capacity, size_t *used,
                                  const skac_action_t *action)
@@ -1024,6 +1024,7 @@ static void http_worker(void *arg)
                     if(app.settings.core.policy.actions[index].id!=request.action_id)continue;
                     action=app.settings.core.policy.actions[index];
                     info=app.settings.actions[index];
+                    if(action.kind==SKAC_ACTION_HTTP)access_http_retain(&info);
                     submitted=action.kind==SKAC_ACTION_HTTP&&!action.disabled;
                     break;
                 }
@@ -1033,12 +1034,26 @@ static void http_worker(void *arg)
         int status=-1;
         bool request_started=false;
         if(submitted){
-            const char *url=NULL,*headers=NULL,*body=NULL;
-            access_http_unpack(&info,&url,&headers,&body);
-            char expanded[ACCESS_HTTP_STRING_MAX];
-            if(body && *body){
-                if(!access_expand_body(body,expanded,sizeof(expanded),request.event,action.id))submitted=false;
-            }else expanded[0]='\0';
+            const char *stored_url=NULL,*stored_headers=NULL,*body=NULL;
+            access_http_unpack(&info,&stored_url,&stored_headers,&body);
+            const size_t headers_size=strlen(stored_headers)+1u;
+            char *private_headers=NULL;
+            char *headers=(char *)stored_headers;
+            if(info.http.is_external && headers_size>1u){
+                private_headers=malloc(headers_size);
+                if(private_headers){
+                    memcpy(private_headers,stored_headers,headers_size);
+                    headers=private_headers;
+                }else submitted=false;
+            }
+            size_t expanded_size=0;
+            submitted=submitted &&
+                access_expand_length(body,ACCESS_HTTP_BODY_MAX+1u,request.event,action.id,&expanded_size);
+            char *expanded=submitted?malloc(expanded_size+1u):NULL;
+            if(!expanded)submitted=false;
+            if(submitted){
+                submitted=access_expand_body(body,expanded,expanded_size+1u,request.event,action.id);
+            }
             if(submitted){
                 const char *method=access_http_method(&info);
                 // Recheck immediately before the network client owns the request.
@@ -1057,10 +1072,13 @@ static void http_worker(void *arg)
                 }
                 xSemaphoreGive(app.mutex);
                 if(submitted){
-                    status=access_http_send(url,method,headers,expanded,info.http.timeout_ms);
+                    status=access_http_send(stored_url,method,headers,expanded,info.http.timeout_ms);
                 }
             }
+            free(expanded);
+            free(private_headers);
         }
+        if(action.kind==SKAC_ACTION_HTTP)access_http_release(&info);
         xSemaphoreTake(app.mutex,portMAX_DELAY);
         if(status>=100&&status<=599){
             if(status>=200&&status<300)count_up(&app.http_responses);
@@ -1141,9 +1159,12 @@ esp_err_t access_manager_start(skac_target_t target)
         nvs_close(nvs);
     }
     app.storage_error = !loaded && stored != ESP_ERR_NVS_NOT_FOUND;
-    if (!loaded)
+    if (!loaded) {
+        access_settings_release(&app.settings);
         access_settings_init(&app.settings, target);
+    }
     if (apply_settings(&app.settings) != SKAC_OK) {
+        access_settings_release(&app.settings);
         access_settings_init(&app.settings, target);
         app.storage_error = true;
         return ESP_FAIL;
@@ -1468,7 +1489,7 @@ esp_err_t access_manager_restore_stream(access_persist_read_fn read, void *conte
         *error = "Another configuration change is being saved.";
         return ESP_ERR_INVALID_STATE;
     }
-    access_settings_t *candidate = malloc(sizeof(*candidate));
+    access_settings_t *candidate = calloc(1, sizeof(*candidate));
     esp_err_t result = ESP_ERR_NO_MEM;
     if (!candidate) {
         *error="Not enough memory to check this backup. Close other clients and retry.";
@@ -1521,6 +1542,7 @@ esp_err_t access_manager_restore_stream(access_persist_read_fn read, void *conte
     }
     result = commit_candidate(candidate, expected_revision, NULL, 0, error);
 restore_done:
+    access_settings_release(candidate);
     free(candidate);
     xSemaphoreGive(app.edits);
     return result;
@@ -1588,31 +1610,45 @@ static esp_err_t commit_candidate(access_settings_t *candidate, uint32_t expecte
         *error = "GPIO is reserved, unavailable or conflicting. Check your module wiring.";
         return ESP_ERR_INVALID_ARG;
     }
-    esp_err_t result = persist(candidate);
+    size_t counted = 0, encoded = 0;
+    if (!access_persist_encode_stream(candidate, access_persist_count, &counted, &encoded)) {
+        *error = "Access profile exceeds its 24 KiB storage budget.";
+        return ESP_ERR_INVALID_SIZE;
+    }
+    uint8_t *chunk = malloc(ACCESS_PERSIST_CHUNK_SIZE);
+    if (!chunk) {
+        *error = "Not enough memory to save configuration. Close other clients and retry.";
+        return ESP_ERR_NO_MEM;
+    }
+    esp_err_t result = persist_profile(candidate, NULL, chunk);
     if (result != ESP_OK) {
+        free(chunk);
         *error = "Could not save configuration. No new settings were activated.";
         return result;
     }
     xSemaphoreTake(app.mutex, portMAX_DELAY);
     if (app.settings.revision != expected || app.updating) {
-        *candidate = app.settings;
         result = ESP_ERR_INVALID_STATE;
         *error = "Configuration changed during save. Refresh and try again.";
     } else if (apply_settings(candidate) != SKAC_OK) {
-        *candidate = app.settings;
         result = ESP_FAIL;
         *error = "Output initialization failed; check wiring and device fault status.";
     } else {
         settings_committed_locked(command, forgotten);
         result = ESP_OK;
     }
+    if (result != ESP_OK) {
+        access_settings_release(candidate);
+        access_settings_clone(candidate, &app.settings);
+    }
     xSemaphoreGive(app.mutex);
-    if (result != ESP_OK && persist(candidate) != ESP_OK) {
+    if (result != ESP_OK && persist_profile(candidate, NULL, chunk) != ESP_OK) {
         xSemaphoreTake(app.mutex, portMAX_DELAY);
         app.storage_error = true;
         xSemaphoreGive(app.mutex);
         *error = "Settings rollback could not be saved; inspect storage before rebooting.";
     }
+    free(chunk);
     return result;
 }
 
@@ -1641,6 +1677,7 @@ static esp_err_t prepare_restored_profile(access_settings_t *candidate, uint32_t
         *error = "Configuration generation limit reached.";
         return ESP_ERR_INVALID_STATE;
     }
+    access_settings_redact_http(candidate);
     access_settings_revalidate_wiring(candidate,previous_hardware);
     candidate->revision = revision + 1u;
     candidate->hardware.generation = previous_hardware->generation + 1u;
@@ -1670,6 +1707,7 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
         return ESP_ERR_INVALID_STATE;
     }
     access_snapshot_t before = {0}, after = {0};
+    uint8_t *chunk = NULL;
     // The codec excludes all runtime core fields. Preserve the complete prefix,
     // including admission high-water and per-keypad bindings, across previews
     // and activation. Executor/ingress ownership is untouched by the preview.
@@ -1695,7 +1733,7 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
     if (restore || stored_size >= sizeof(access_settings_t) / 2u) {
         access_settings_t *candidate = malloc(sizeof(*candidate));
         if (candidate) {
-            *candidate = app.settings;
+            access_settings_clone(candidate, &app.settings);
             xSemaphoreGive(app.mutex);
             if ((forgotten ? access_settings_forget(candidate, forgotten)
                  : restore ? access_settings_restore_edit(candidate, command, error)
@@ -1703,6 +1741,7 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
                 result = ESP_ERR_INVALID_ARG;
             else
                 result = commit_candidate(candidate, expected, command, forgotten, error);
+            access_settings_release(candidate);
             free(candidate);
             goto done;
         }
@@ -1727,11 +1766,17 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
             skac_hardware_validate(&app.settings.hardware, &hardware, NULL) != SKAC_OK) {
             *error = "GPIO is reserved, unavailable or conflicting. Check your module wiring.";
             result = ESP_ERR_INVALID_ARG;
-        } else if (!access_snapshot_capture(&after, &app.settings)) {
-            *error = "Not enough memory to prepare configuration. Close other clients and retry.";
-            result = ESP_ERR_NO_MEM;
         } else {
-            result = ESP_OK;
+            size_t counted = 0, encoded = 0;
+            if (!access_persist_encode_stream(&app.settings, access_persist_count, &counted, &encoded)) {
+                *error = "Access profile exceeds its 24 KiB storage budget.";
+                result = ESP_ERR_INVALID_SIZE;
+            } else if (!access_snapshot_capture(&after, &app.settings)) {
+                *error = "Not enough memory to prepare configuration. Close other clients and retry.";
+                result = ESP_ERR_NO_MEM;
+            } else {
+                result = ESP_OK;
+            }
         }
     }
     // Captured images are private and deterministic. Failure here is an
@@ -1743,7 +1788,13 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
     if (result != ESP_OK)
         goto done;
 
-    result = persist_profile(NULL, &after);
+    chunk = malloc(ACCESS_PERSIST_CHUNK_SIZE);
+    if (!chunk) {
+        *error = "Not enough memory to save configuration. Close other clients and retry.";
+        result = ESP_ERR_NO_MEM;
+        goto done;
+    }
+    result = persist_profile(NULL, &after, chunk);
     if (result != ESP_OK) {
         *error = "Could not save configuration. No new settings were activated.";
         goto done;
@@ -1771,13 +1822,14 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
         }
     }
     xSemaphoreGive(app.mutex);
-    if (result != ESP_OK && persist_profile(NULL, &before) != ESP_OK) {
+    if (result != ESP_OK && persist_profile(NULL, &before, chunk) != ESP_OK) {
         xSemaphoreTake(app.mutex, portMAX_DELAY);
         app.storage_error = true;
         xSemaphoreGive(app.mutex);
         *error = "Settings rollback could not be saved; inspect storage before rebooting.";
     }
 done:
+    free(chunk);
     access_snapshot_free(&before);
     access_snapshot_free(&after);
     xSemaphoreGive(app.edits);
@@ -1820,9 +1872,10 @@ cJSON *access_manager_config_export(void)
     if (!snapshot)
         return NULL;
     xSemaphoreTake(app.mutex, portMAX_DELAY);
-    *snapshot = app.settings;
+    access_settings_clone(snapshot, &app.settings);
     xSemaphoreGive(app.mutex);
     cJSON *json = access_settings_export(snapshot);
+    access_settings_release(snapshot);
     free(snapshot);
     return json;
 }

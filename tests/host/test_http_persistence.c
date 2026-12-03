@@ -5,8 +5,8 @@
 #include <stddef.h>
 #include <string.h>
 
-_Static_assert(sizeof(access_action_info_t)==ACCESS_LABEL_SIZE+ACCESS_TOPIC_SIZE+ACCESS_PAYLOAD_SIZE,
-               "HTTP request storage must overlay existing MQTT buffers");
+_Static_assert(sizeof(access_action_info_t)>=ACCESS_LABEL_SIZE+ACCESS_TOPIC_SIZE+ACCESS_PAYLOAD_SIZE,
+               "action metadata retains the MQTT compatibility view");
 
 typedef struct { uint8_t bytes[ACCESS_PERSIST_MAX]; size_t size,position; } buffer_t;
 static bool contains(const uint8_t *data,size_t size,const char *value)
@@ -15,11 +15,43 @@ static bool contains(const uint8_t *data,size_t size,const char *value)
     for(size_t i=0;i+length<=size;i++)if(!memcmp(data+i,value,length))return true;
     return false;
 }
+static const uint8_t *find_bytes(const uint8_t *data,size_t size,const char *value)
+{
+    const size_t length=strlen(value);
+    for(size_t i=0;i+length<=size;i++)if(!memcmp(data+i,value,length))return data+i;
+    return NULL;
+}
 static bool write_bytes(void *context,const uint8_t *data,size_t size)
 {
     buffer_t *buffer=context;
     if(size>sizeof(buffer->bytes)-buffer->size)return false;
     memcpy(buffer->bytes+buffer->size,data,size);buffer->size+=size;return true;
+}
+static size_t borrowed_bytes;
+static bool write_borrowed(void *context,const uint8_t *data,size_t size)
+{
+    borrowed_bytes+=size;
+    return write_bytes(context,data,size);
+}
+static bool read_bytes(void *context,uint8_t *data,size_t size)
+{
+    buffer_t *buffer=context;
+    if(size>buffer->size-buffer->position)return false;
+    memcpy(data,buffer->bytes+buffer->position,size);buffer->position+=size;return true;
+}
+static uint32_t crc32_profile(const uint8_t *data,size_t size)
+{
+    uint32_t crc=UINT32_MAX;
+    for(size_t i=0;i<size;i++){
+        crc^=data[i];
+        for(unsigned bit=0;bit<8;bit++)crc=(crc>>1)^(UINT32_C(0xedb88320)&(0u-(crc&1u)));
+    }
+    return ~crc;
+}
+static void profile_crc(buffer_t *profile)
+{
+    const uint32_t crc=crc32_profile(profile->bytes,profile->size-4);
+    for(unsigned i=0;i<4;i++)profile->bytes[profile->size-4+i]=(uint8_t)(crc>>(i*8));
 }
 int main(void)
 {
@@ -76,11 +108,78 @@ int main(void)
     assert(settings.actions[0].http.method==ACCESS_HTTP_PUT&&settings.actions[0].http.timeout_ms==4500);
     settings.core.policy.actions[0].disabled=false;
 
+    /* Long fields are held in one immutable allocation and borrowed by the
+       compact stream without a transaction-sized request copy. */
+    access_settings_t long_settings;access_settings_clone(&long_settings,&settings);
+    access_http_release(&long_settings.actions[0]);
+    char long_url[601],long_headers[601],long_body[1201];
+    memcpy(long_url,"https://h/",10);memset(long_url+10,'p',sizeof(long_url)-11);long_url[sizeof(long_url)-1]=0;
+    memcpy(long_headers,"X-Test: ",8);memset(long_headers+8,'h',sizeof(long_headers)-9);long_headers[sizeof(long_headers)-1]=0;
+    memset(long_body,'b',sizeof(long_body)-1);long_body[sizeof(long_body)-1]=0;
+    assert(access_http_pack(&long_settings.actions[0],ACCESS_HTTP_POST,3000,long_url,long_headers,long_body));
+    assert(long_settings.actions[0].http.is_external);
+    buffer_t borrowed_image={0};size_t borrowed_written=0;borrowed_bytes=0;
+    assert(access_persist_encode_borrowed(&long_settings,write_bytes,write_borrowed,
+                                          &borrowed_image,&borrowed_written));
+    assert(borrowed_image.bytes[4]==4 && borrowed_written==borrowed_image.size);
+    assert(borrowed_bytes==strlen(long_url)+strlen(long_headers)+strlen(long_body));
+    access_settings_t long_restored;
+    assert(access_persist_decode(borrowed_image.bytes,borrowed_image.size,SKAC_TARGET_ESP32,&long_restored));
+    assert(long_restored.actions[0].http.is_external);
+    access_http_unpack(&long_restored.actions[0],&url,&headers,&body);
+    assert(!strcmp(url,long_url)&&!strcmp(headers,long_headers)&&!strcmp(body,long_body));
+    buffer_t long_backup={0};
+    assert(access_persist_export_stream(&long_settings,write_bytes,&long_backup,&borrowed_written));
+    assert(!contains(long_backup.bytes,long_backup.size,long_url));
+    assert(!contains(long_backup.bytes,long_backup.size,long_headers));
+    access_settings_t long_redacted;
+    assert(access_persist_decode(long_backup.bytes,long_backup.size,SKAC_TARGET_ESP32,&long_redacted));
+    assert(long_redacted.core.policy.actions[0].id==settings.core.policy.actions[0].id &&
+           long_redacted.core.policy.actions[0].disabled);
+    access_http_data_t *pins[SKAC_MAX_ACTIONS]={0};
+    pins[0]=long_settings.actions[0].http.external;
+    access_settings_t pinned;
+    assert(access_persist_decode_pinned(borrowed_image.size,SKAC_TARGET_ESP32,
+        read_bytes,&borrowed_image,&pinned,pins));
+    assert(pinned.actions[0].http.external==pins[0]);
+    access_settings_t no_pin;
+    assert(!access_persist_decode_pinned(borrowed_image.size,SKAC_TARGET_ESP32,
+        read_bytes,&borrowed_image,&no_pin,NULL));
+    buffer_t corrupt_image=borrowed_image;corrupt_image.bytes[corrupt_image.size-1]^=1;
+    access_settings_t failed_decode;
+    assert(!access_persist_decode(corrupt_image.bytes,corrupt_image.size,SKAC_TARGET_ESP32,&failed_decode));
+
     buffer_t private_image={0};
     size_t written=0;
     assert(access_persist_encode_stream(&settings,write_bytes,&private_image,&written));
     assert(written==private_image.size);
     assert(contains(private_image.bytes,private_image.size,"private-token"));
+
+    /* A real pre-v4 HTTP record stores the fixed 156-byte inline payload. */
+    const uint8_t *name=find_bytes(private_image.bytes,private_image.size,"renamed");
+    assert(name);
+    const size_t after_name=(size_t)(name-private_image.bytes)+7;
+    const size_t content_lengths=after_name+3;
+    const size_t content_size=(size_t)private_image.bytes[content_lengths]|
+        (size_t)private_image.bytes[content_lengths+1]<<8;
+    const size_t header_size=(size_t)private_image.bytes[content_lengths+2]|
+        (size_t)private_image.bytes[content_lengths+3]<<8;
+    const size_t body_size=(size_t)private_image.bytes[content_lengths+4]|
+        (size_t)private_image.bytes[content_lengths+5]<<8;
+    const size_t v4_end=content_lengths+6+content_size+header_size+body_size;
+    buffer_t legacy_v3={0};
+    assert(write_bytes(&legacy_v3,private_image.bytes,after_name+3));
+    legacy_v3.bytes[4]=3;
+    assert(write_bytes(&legacy_v3,(const uint8_t *)settings.actions[0].http.data,
+                       ACCESS_HTTP_DATA_SIZE));
+    assert(write_bytes(&legacy_v3,private_image.bytes+v4_end,
+                       private_image.size-4-v4_end));
+    legacy_v3.size+=4;profile_crc(&legacy_v3);
+    access_settings_t legacy_restored;
+    assert(access_persist_decode(legacy_v3.bytes,legacy_v3.size,SKAC_TARGET_ESP32,&legacy_restored));
+    access_http_unpack(&legacy_restored.actions[0],&url,&headers,&body);
+    assert(!strcmp(url,"https://private.example/path?token=secret") &&
+           !strcmp(headers,"Authorization: Bearer private-token") && !strcmp(body,"{\"pin\":\"1234\"}"));
 
     buffer_t backup={0};
     assert(access_persist_export_stream(&settings,write_bytes,&backup,&written));
@@ -103,25 +202,28 @@ int main(void)
     assert(access_persist_decode(roundtrip.bytes,roundtrip.size,SKAC_TARGET_ESP32,&roundtrip_settings));
     assert(roundtrip_settings.core.policy.actions[0].disabled);
 
-    access_settings_t placeholder=restored;
+    access_settings_t placeholder;access_settings_clone(&placeholder,&restored);
     placeholder.actions[0].http.method=0;
     assert(access_http_method(&placeholder.actions[0])==NULL);
     assert(access_settings_validate(&placeholder)!=SKAC_OK);
     placeholder.actions[0].http.method=ACCESS_HTTP_GET;
     placeholder.actions[0].http.timeout_ms=3000;
-    memset(placeholder.actions[0].http.data,0,sizeof(placeholder.actions[0].http.data));
+    access_http_release(&placeholder.actions[0]);
+    memset(&placeholder.actions[0].http,0,sizeof(placeholder.actions[0].http));
+    placeholder.actions[0].http.method=ACCESS_HTTP_GET;
+    placeholder.actions[0].http.timeout_ms=3000;
     assert(access_settings_validate(&placeholder)==SKAC_OK);
-    placeholder.actions[0].http.data[1]='x';
-    assert(access_settings_validate(&placeholder)!=SKAC_OK);
+    access_settings_release(&placeholder);
 
-    char max_url[ACCESS_HTTP_STRING_MAX+1u];
+    char max_url[ACCESS_HTTP_URL_MAX+1u];
     memcpy(max_url,"http://",7);
-    memset(max_url+7,'a',ACCESS_HTTP_STRING_MAX-7u);
-    max_url[ACCESS_HTTP_STRING_MAX]=0;
+    memset(max_url+7,'a',ACCESS_HTTP_URL_MAX-7u);
+    max_url[ACCESS_HTTP_URL_MAX]=0;
     access_action_info_t max_request={0};
     assert(access_http_pack(&max_request,ACCESS_HTTP_GET,3000,max_url,"",""));
     access_http_unpack(&max_request,&url,&headers,&body);
-    assert(strlen(url)==ACCESS_HTTP_STRING_MAX && !*headers && !*body);
+    assert(strlen(url)==ACCESS_HTTP_URL_MAX && !*headers && !*body);
+    access_http_release(&max_request);
 
     access_settings_t mqtt;access_settings_init(&mqtt,SKAC_TARGET_ESP32);
     mqtt.core.policy.action_count=1;
@@ -155,8 +257,6 @@ int main(void)
     const uint32_t before_revision=templates.revision;
     static const char *const rejected[]={
         "{\"op\":\"action\",\"id\":0,\"name\":\"bad http\",\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://h\",\"body\":\"pin=${pin}\"}",
-        /* 4 x 37 + 5 = 153 bytes: one over the 152-byte runtime body. */
-        "{\"op\":\"action\",\"id\":0,\"name\":\"long http\",\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://h\",\"body\":\"${event_id}${event_id}${event_id}${event_id}$$pins\"}",
         "{\"op\":\"action\",\"id\":0,\"name\":\"bad mqtt\",\"kind\":\"mqtt\",\"topic\":\"t\",\"payload\":\"${keypad}\",\"expand\":true}",
         "{\"op\":\"action\",\"id\":0,\"name\":\"long mqtt\",\"kind\":\"mqtt\",\"topic\":\"t\",\"payload\":\"${event_id}${event_id}${event_id}\",\"expand\":true}",
     };
@@ -168,7 +268,7 @@ int main(void)
         cJSON_Delete(edit);
     }
     static const char *const accepted[]={
-        /* Exactly 152 bytes at the worst case. */
+        /* MQTT keeps its existing 95-byte expansion budget. */
         "{\"op\":\"action\",\"id\":0,\"name\":\"ok http\",\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://h\",\"body\":\"${event_id}${event_id}${event_id}${event_id}$$pin\"}",
         "{\"op\":\"action\",\"id\":0,\"name\":\"ok mqtt\",\"kind\":\"mqtt\",\"topic\":\"t\",\"payload\":\"${event_id}${event_id}\",\"expand\":true}",
         /* Literal MQTT payloads are never expanded and keep their exact text. */
@@ -205,5 +305,18 @@ int main(void)
     cJSON_AddItemToObject(restore,"snapshot",exported);
     assert(access_settings_edit(&target,restore,&error)==SKAC_OK && target.core.policy.action_count==4);
     cJSON_Delete(restore);
+    access_settings_release(&settings);
+    access_settings_release(&restored);
+    access_settings_release(&roundtrip_settings);
+    access_settings_release(&json_restored);
+    access_settings_release(&long_settings);
+    access_settings_release(&long_restored);
+    access_settings_release(&pinned);
+    access_settings_release(&long_redacted);
+    access_settings_release(&legacy_restored);
+    access_settings_release(&mqtt);
+    access_settings_release(&mqtt_restored);
+    access_settings_release(&templates);
+    access_settings_release(&target);
     return 0;
 }

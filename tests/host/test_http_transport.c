@@ -15,11 +15,13 @@ static struct mock_client {
     const char *path, *verb;
     char headers[256];
     unsigned timeout;
+    int buffer_size_tx;
 } client;
 int esp_crt_bundle_attach(void *p){(void)p;return ESP_OK;}
 esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *c)
 {
     assert(c->disable_auto_redirect && c->max_authorization_retries==-1);
+    assert(c->buffer_size==512 && c->buffer_size_tx>=512);
     if(!strncmp(c->url,"https://",8)){
         assert(c->crt_bundle_attach==esp_crt_bundle_attach);
         return NULL; // simulate TLS verifier failure
@@ -33,12 +35,14 @@ esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *c)
     client.fd=-1;
     client.headers[0]=0;
     client.timeout=(unsigned)c->timeout_ms;
+    client.buffer_size_tx=c->buffer_size_tx;
     static const char *verbs[]={"GET","POST","PUT","PATCH","DELETE"};
     client.verb=verbs[c->method];
     return &client;
 }
 esp_err_t esp_http_client_set_header(esp_http_client_handle_t c,const char *name,const char *value)
 {
+    assert(c->buffer_size_tx >= (int)(strlen(name)+strlen(value)+5u));
     size_t used=strlen(c->headers);
     int n=snprintf(c->headers+used,sizeof(c->headers)-used,"%s: %s\r\n",name,value);
     return n>=0 && (size_t)n<sizeof(c->headers)-used?ESP_OK:ESP_FAIL;
@@ -72,6 +76,7 @@ esp_err_t esp_http_client_cleanup(esp_http_client_handle_t c){if(c->fd>=0)close(
 int main(int argc,char **argv)
 {
     assert(argc==4);
-    int status=access_http_send(argv[1],argv[2],"Authorization: Bearer synthetic\nContent-Type: application/json","{\"event\":42}",200);
+    char headers[]="Authorization: Bearer synthetic\nContent-Type: application/json";
+    int status=access_http_send(argv[1],argv[2],headers,"{\"event\":42}",200);
     assert(status==atoi(argv[3]));
 }

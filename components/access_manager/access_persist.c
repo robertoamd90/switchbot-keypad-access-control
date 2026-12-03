@@ -3,16 +3,18 @@
 #include "access_persist.h"
 #include <string.h>
 
-#define ACCESS_PERSIST_VERSION 3u
+#define ACCESS_PERSIST_VERSION 4u
 #define ACCESS_PERSIST_HEADER_SIZE 6u
 #define ACCESS_PERSIST_CRC_SIZE 4u
 
 typedef struct {
     access_persist_write_fn write;
+    access_persist_write_fn borrow;
     void *context;
     size_t position;
     uint32_t crc_state;
     bool ok;
+    uint8_t version;
 } writer_t;
 
 typedef struct {
@@ -37,6 +39,18 @@ static bool write_bytes(writer_t *w, const void *data, size_t size)
 {
     if (!w->ok || size > ACCESS_PERSIST_MAX - ACCESS_PERSIST_CRC_SIZE - w->position ||
         !w->write(w->context, data, size)) {
+        w->ok = false;
+        return false;
+    }
+    w->position += size;
+    w->crc_state = crc_update(w->crc_state, data, size);
+    return true;
+}
+
+static bool write_borrowed_bytes(writer_t *w, const void *data, size_t size)
+{
+    if (!w->ok || size > ACCESS_PERSIST_MAX - ACCESS_PERSIST_CRC_SIZE - w->position ||
+        !(w->borrow ? w->borrow(w->context, data, size) : w->write(w->context, data, size))) {
         w->ok = false;
         return false;
     }
@@ -168,11 +182,28 @@ static void write_action(writer_t *w, const skac_action_t *action,
     if(action->kind==SKAC_ACTION_HTTP) {
         write_u8(w,info->http.method);
         write_u16(w,info->http.timeout_ms);
-        if(redact) {
-            uint8_t empty[ACCESS_HTTP_DATA_SIZE]={0};
-            (void)write_bytes(w,empty,sizeof(empty));
+        if(w->version >= 4u && !redact) {
+            const char *url, *headers, *body;
+            access_http_unpack(info, &url, &headers, &body);
+            const size_t lengths[] = {strlen(url), strlen(headers), strlen(body)};
+            for (size_t field = 0; field < 3; field++) {
+                if (lengths[field] > UINT16_MAX) { w->ok = false; return; }
+                write_u16(w, (uint16_t)lengths[field]);
+            }
+            if (info->http.is_external) {
+                (void)write_borrowed_bytes(w, url, lengths[0]);
+                (void)write_borrowed_bytes(w, headers, lengths[1]);
+                (void)write_borrowed_bytes(w, body, lengths[2]);
+            } else {
+                (void)write_bytes(w, url, lengths[0]);
+                (void)write_bytes(w, headers, lengths[1]);
+                (void)write_bytes(w, body, lengths[2]);
+            }
+        } else if(redact) {
+            write_u16(w, 0); write_u16(w, 0); write_u16(w, 0);
         } else {
-            (void)write_bytes(w,(const uint8_t *)info->http.data,sizeof(info->http.data));
+            w->ok = false;
+            return;
         }
     } else {
         write_string(w, info->topic, sizeof(info->topic));
@@ -186,14 +217,14 @@ bool access_persist_has_magic(const uint8_t *data, size_t size)
 }
 
 static bool encode_stream(const access_settings_t *settings, access_persist_write_fn write,
-                          void *context, size_t *written, bool redact)
+                          access_persist_write_fn borrow, void *context, size_t *written, bool redact)
 {
     if (written)
         *written = 0;
     if (!settings || !write || !written ||
         access_settings_validate(settings) != SKAC_OK)
         return false;
-    writer_t w = {.write = write, .context = context, .position = 0,
+    writer_t w = {.write = write, .borrow = borrow, .context = context, .position = 0,
                   .crc_state = UINT32_MAX, .ok = true};
     const uint8_t magic[] = {'S', 'K', 'A', 'P'};
     (void)write_bytes(&w, magic, sizeof(magic));
@@ -201,11 +232,10 @@ static bool encode_stream(const access_settings_t *settings, access_persist_writ
     uint8_t version = 2;
     for (size_t i = 0; i < settings->core.policy.action_count; i++) {
         const skac_action_t *action = &settings->core.policy.actions[i];
-        if (action->kind == SKAC_ACTION_HTTP || (action->kind == SKAC_ACTION_MQTT && action->expand)) {
-            version = ACCESS_PERSIST_VERSION;
-            break;
-        }
+        if (action->kind == SKAC_ACTION_HTTP) version = 4;
+        else if (action->kind == SKAC_ACTION_MQTT && action->expand && version < 3) version = 3;
     }
+    w.version = version;
     write_u8(&w, version);
     write_u8(&w, (uint8_t)settings->hardware.target);
 
@@ -289,10 +319,13 @@ static bool encode_stream(const access_settings_t *settings, access_persist_writ
 }
 bool access_persist_encode_stream(const access_settings_t *settings,access_persist_write_fn write,
                                   void *context,size_t *written)
-{ return encode_stream(settings,write,context,written,false); }
+{ return encode_stream(settings,write,NULL,context,written,false); }
+bool access_persist_encode_borrowed(const access_settings_t *settings,access_persist_write_fn write,
+                                    access_persist_write_fn borrow,void *context,size_t *written)
+{ return encode_stream(settings,write,borrow,context,written,false); }
 bool access_persist_export_stream(const access_settings_t *settings,access_persist_write_fn write,
                                   void *context,size_t *written)
-{ return encode_stream(settings,write,context,written,true); }
+{ return encode_stream(settings,write,NULL,context,written,true); }
 
 typedef struct {
     uint8_t *data;
@@ -319,8 +352,9 @@ bool access_persist_encode(const access_settings_t *settings, uint8_t *out, size
     return access_persist_encode_stream(settings, memory_write, &memory, written);
 }
 
-bool access_persist_decode_stream(size_t size, skac_target_t target, access_persist_read_fn read,
-                                  void *context, access_settings_t *settings)
+static bool decode_stream_internal(size_t size, skac_target_t target, access_persist_read_fn read,
+                                   void *context, access_settings_t *settings,
+                                   access_http_data_t *const pins[SKAC_MAX_ACTIONS])
 {
     if (!read || !settings || size < ACCESS_PERSIST_HEADER_SIZE + ACCESS_PERSIST_CRC_SIZE ||
         size > ACCESS_PERSIST_MAX)
@@ -332,12 +366,11 @@ bool access_persist_decode_stream(size_t size, skac_target_t target, access_pers
     (void)read_bytes(&r, magic, sizeof(magic));
     const uint8_t version = read_u8(&r), encoded_target = read_u8(&r);
     if (!r.ok || memcmp(magic, "SKAP", sizeof(magic)) ||
-        (version != 1u && version != 2u && version != ACCESS_PERSIST_VERSION) ||
+        (version != 1u && version != 2u && version != 3u && version != ACCESS_PERSIST_VERSION) ||
         encoded_target != (uint8_t)target ||
         !skac_target_supported(target))
         return false;
     const size_t data_end = size - ACCESS_PERSIST_CRC_SIZE;
-    access_settings_init(settings, target);
     settings->revision = read_u32(&r);
     if (!read_bool(&r, &settings->board.configured) ||
         !read_string(&r, settings->board.name, sizeof(settings->board.name)))
@@ -412,7 +445,50 @@ bool access_persist_decode_stream(size_t size, skac_target_t target, access_pers
         action->mqtt_reference = read_u16(&r);
         if (!read_string(&r, info->name, sizeof(info->name)))
             return false;
-        if(version>=3 && action->kind==SKAC_ACTION_HTTP) {
+        if(version==4u && action->kind==SKAC_ACTION_HTTP) {
+            info->http.method=read_u8(&r);
+            info->http.timeout_ms=read_u16(&r);
+            uint16_t lengths[3];
+            for (size_t field = 0; field < 3; field++) lengths[field] = read_u16(&r);
+            if (!r.ok || lengths[0] > ACCESS_HTTP_URL_MAX ||
+                lengths[1] > ACCESS_HTTP_HEADERS_MAX || lengths[2] > ACCESS_HTTP_BODY_MAX ||
+                (size_t)lengths[0] + lengths[1] + lengths[2] > ACCESS_HTTP_CONTENT_MAX)
+                return false;
+            if (pins && !pins[i] && (size_t)lengths[0] + lengths[1] + lengths[2] > ACCESS_HTTP_INLINE_MAX)
+                return false;
+            if (pins && pins[i]) {
+                access_http_data_t *pin = pins[i];
+                if (memcmp(pin->lengths, lengths, sizeof(lengths))) return false;
+                const char *strings = pin->strings;
+                uint8_t scratch[64];
+                for (size_t field = 0; field < 3; field++) {
+                    size_t remaining = lengths[field];
+                    while (remaining) {
+                        size_t chunk = remaining < sizeof(scratch) ? remaining : sizeof(scratch);
+                        if (!read_bytes(&r, scratch, chunk) || memcmp(scratch, strings, chunk)) return false;
+                        strings += chunk;
+                        remaining -= chunk;
+                    }
+                    strings++;
+                }
+                info->http.is_external = true;
+                info->http.external = pin;
+                access_http_retain(info);
+                if (!access_http_storage_valid(info)) return false;
+            } else {
+                if (!access_http_storage_init(info, lengths)) return false;
+                char *strings = access_http_storage(info);
+                for (size_t field = 0; field < 3; field++) {
+                    if (!read_bytes(&r, strings, lengths[field]) || memchr(strings, 0, lengths[field])) return false;
+                    strings[lengths[field]] = 0;
+                    strings += lengths[field] + 1u;
+                }
+                if (lengths[0] || lengths[1] || lengths[2]) {
+                    if (!access_http_storage_valid(info)) return false;
+                }
+            }
+            if (!lengths[0] && !lengths[1] && !lengths[2]) action->disabled = true;
+        } else if(version==3u && action->kind==SKAC_ACTION_HTTP) {
             info->http.method=read_u8(&r);
             info->http.timeout_ms=read_u16(&r);
             if(!read_bytes(&r,(uint8_t *)info->http.data,sizeof(info->http.data)))return false;
@@ -468,6 +544,27 @@ bool access_persist_decode_stream(size_t size, skac_target_t target, access_pers
     return true;
 }
 
+bool access_persist_decode_stream(size_t size, skac_target_t target, access_persist_read_fn read,
+                                  void *context, access_settings_t *settings)
+{
+    if (!settings) return false;
+    access_settings_init(settings, target);
+    if (decode_stream_internal(size,target,read,context,settings,NULL)) return true;
+    access_settings_release(settings);
+    return false;
+}
+
+bool access_persist_decode_pinned(size_t size, skac_target_t target, access_persist_read_fn read,
+                                  void *context, access_settings_t *settings,
+                                  access_http_data_t *const pins[SKAC_MAX_ACTIONS])
+{
+    if (!settings) return false;
+    access_settings_init(settings, target);
+    if (decode_stream_internal(size,target,read,context,settings,pins)) return true;
+    access_settings_release(settings);
+    return false;
+}
+
 typedef struct {
     const uint8_t *data;
     size_t size, position;
@@ -484,8 +581,12 @@ static bool memory_read(void *context, uint8_t *data, size_t size)
 bool access_persist_decode(const uint8_t *data, size_t size, skac_target_t target,
                            access_settings_t *settings)
 {
-    if (!data || !access_persist_has_magic(data, size))
+    if (!settings)
         return false;
+    access_settings_init(settings, target);
+    if (!data || !access_persist_has_magic(data, size)) return false;
     memory_reader_t memory = {.data = data, .size = size, .position = 0};
-    return access_persist_decode_stream(size, target, memory_read, &memory, settings);
+    if (decode_stream_internal(size,target,memory_read,&memory,settings,NULL)) return true;
+    access_settings_release(settings);
+    return false;
 }

@@ -4,10 +4,10 @@
 #include <stdio.h>
 #include <string.h>
 
-bool access_expand_body(const char *input, char *out, size_t capacity,
-                        skac_event_id_t event, uint32_t action_id)
+static bool expand(const char *input, char *out, size_t capacity,
+                   skac_event_id_t event, uint32_t action_id, size_t *size)
 {
-    if (!out || !capacity) return false;
+    if (!capacity) return false;
     size_t written = 0;
     if (!input) goto failed;
     while (*input) {
@@ -34,12 +34,23 @@ bool access_expand_body(const char *input, char *out, size_t capacity,
             length = strlen(number);
         } else ++input;
         if (length >= capacity - written) goto failed;
-        memcpy(out + written, part, length);
+        if (out) memcpy(out + written, part, length);
         written += length;
     }
-    out[written] = 0;
+    if (out) out[written] = 0;
+    if (size) *size = written;
     return true;
 failed:
-    out[0] = 0;
+    if (out) out[0] = 0;
     return false;
+}
+bool access_expand_body(const char *input, char *out, size_t capacity,
+                        skac_event_id_t event, uint32_t action_id)
+{
+    return out && expand(input, out, capacity, event, action_id, NULL);
+}
+bool access_expand_length(const char *input, size_t capacity, skac_event_id_t event,
+                          uint32_t action_id, size_t *length)
+{
+    return expand(input, NULL, capacity, event, action_id, length);
 }

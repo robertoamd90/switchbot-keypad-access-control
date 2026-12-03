@@ -14,6 +14,12 @@ typedef bool (*access_persist_read_fn)(void *context, uint8_t *data, size_t size
 bool access_persist_has_magic(const uint8_t *data, size_t size);
 bool access_persist_encode_stream(const access_settings_t *settings, access_persist_write_fn write,
                                   void *context, size_t *written);
+// Borrowed writes carry immutable request spans without copying them into a
+// transaction buffer. The callback receives only those request string bytes.
+bool access_persist_encode_borrowed(const access_settings_t *settings,
+                                    access_persist_write_fn write,
+                                    access_persist_write_fn borrow, void *context,
+                                    size_t *written);
 // Portable backup codec with HTTP request fields redacted and HTTP actions disabled.
 bool access_persist_export_stream(const access_settings_t *settings, access_persist_write_fn write,
                                   void *context, size_t *written);
@@ -23,6 +29,9 @@ bool access_persist_export_stream(const access_settings_t *settings, access_pers
 // exclusive ownership; callers must never expose a partial decode to runtime.
 bool access_persist_decode_stream(size_t size, skac_target_t target, access_persist_read_fn read,
                                   void *context, access_settings_t *settings);
+bool access_persist_decode_pinned(size_t size, skac_target_t target, access_persist_read_fn read,
+                                  void *context, access_settings_t *settings,
+                                  access_http_data_t *const pins[SKAC_MAX_ACTIONS]);
 bool access_persist_encode(const access_settings_t *settings, uint8_t *out, size_t capacity,
                           size_t *written);
 bool access_persist_decode(const uint8_t *data, size_t size, skac_target_t target,

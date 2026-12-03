@@ -198,6 +198,25 @@ static bool valid_write_type(httpd_req_t *req,const char *content_type)
     return true; // no CORS/preflight allowance; JSON prevents cross-origin simple writes
 }
 static bool valid_write(httpd_req_t *req){return valid_write_type(req,"application/json");}
+static bool is_http_action_request(httpd_req_t *req)
+{
+    char marker[2]={0};
+    return httpd_req_get_hdr_value_len(req,"X-SKAC-HTTP-Action")==1&&
+        httpd_req_get_hdr_value_str(req,"X-SKAC-HTTP-Action",marker,sizeof(marker))==ESP_OK&&
+        marker[0]=='1';
+}
+static bool contains_json_nul_escape(const char *json)
+{
+    for(const char *cursor=json;*cursor;cursor++){
+        if(*cursor!='\\')continue;
+        const char *escape=cursor;
+        while(*cursor=='\\')cursor++;
+        if(((size_t)(cursor-escape)&1u)&&!strncmp(cursor,"u0000",5))return true;
+        if(!*cursor)break;
+        cursor--;
+    }
+    return false;
+}
 static void wipe_json(cJSON *root)
 {
     cJSON *item=NULL;
@@ -585,13 +604,26 @@ static esp_err_t handle(httpd_req_t *req)
     }
     if (req->method!=HTTP_POST || !valid_write(req)) return send_error(req,"Invalid request");
     char small_body[512]={0};char *body=small_body;size_t capacity=sizeof(small_body);
+    bool oversized_http_candidate=false;
+    const bool access_edit=!strcmp(req->uri,"/api/access");
+    const bool http_action_marker=access_edit&&is_http_action_request(req);
     if((!strcmp(req->uri,"/api/access")||!strcmp(req->uri,"/api/settings/restore"))&&req->content_len>=sizeof(small_body)){
-        if(req->content_len>=ACCESS_HTTP_JSON_MAX)return send_error(req,"JSON settings exceed this chip's memory limit; restore a compact .skac backup instead");
+        if(req->content_len>=ACCESS_HTTP_JSON_MAX){
+            const size_t http_action_body_max=20u*1024u;
+            if(strcmp(req->uri,"/api/access")||!http_action_marker||req->content_len>=http_action_body_max)return send_error(req,"JSON settings exceed this chip's memory limit; restore a compact .skac backup instead");
+            oversized_http_candidate=true;
+        }
         capacity=req->content_len+1;body=calloc(1,capacity);if(!body)return send_error(req,"Not enough memory for this configuration");
     }
     if(read_body(req,body,capacity)!=ESP_OK){mbedtls_platform_zeroize(body,capacity);if(body!=small_body)free(body);return send_error(req,"Invalid body size");}
-    cJSON *o=cJSON_Parse(body);mbedtls_platform_zeroize(body,capacity);if(body!=small_body)free(body);
+    const bool nul_escape=access_edit&&(memchr(body,0,req->content_len)||contains_json_nul_escape(body));
+    cJSON *o=nul_escape?NULL:cJSON_Parse(body);mbedtls_platform_zeroize(body,capacity);if(body!=small_body)free(body);
+    if(nul_escape)return send_error(req,"HTTP action fields cannot contain escaped NUL bytes");
     if (!cJSON_IsObject(o)) { wipe_json(o); return send_error(req,"Invalid JSON object"); }
+    if(oversized_http_candidate){
+        cJSON *operation=cJSON_GetObjectItemCaseSensitive(o,"op"),*kind=cJSON_GetObjectItemCaseSensitive(o,"kind");
+        if(!cJSON_IsString(operation)||strcmp(operation->valuestring,"action")||!cJSON_IsString(kind)||strcmp(kind->valuestring,"http")){wipe_json(o);return send_error(req,"Large settings requests are accepted only for HTTP action saves");}
+    }
     esp_err_t result=ESP_ERR_INVALID_ARG;
     bool handoff=false;
     if (!strcmp(req->uri,"/api/actions/test")) {
