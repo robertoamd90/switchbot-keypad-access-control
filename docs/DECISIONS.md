@@ -390,3 +390,12 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 - **Decision:** Add ESP32-C6 on `4m-dev-v2` with its own build identity and lock. Preserve runtime board templates and actual GPIO ownership checks. Keep the two-target beta manifest.
 - **Evidence:** [C6 SDK settings, linker report and image checks](ESP32_C6_QUALIFICATION.md).
 - **Consequences:** Hardware boot, radio, GPIO, OTA and resource headroom remain acceptance work before C6 installer inclusion.
+
+## ADR-038 — Optional HTTP Request actions
+
+- **Status:** Accepted and implemented in the prototype. Isolated hardware acceptance is pending.
+- **Context:** Installations need to control LAN devices such as Tasmota or Shelly, call authenticated webhooks and send notifications (ntfy, Gotify) without a broker. GPIO, BLE and MQTT must stay independent of slow or failing endpoints.
+- **Decision:** Add `http` as an action kind alongside GPIO and MQTT. A single optional worker and an eight-entry queue exist only while an enabled HTTP action is configured. The worker snapshots the request under the access mutex, rechecks the committed revision, freshness (two seconds) and Wi-Fi generation immediately before submission, and holds no lock during network I/O. It does not use the MQTT edit gate. Each request makes one attempt with redirects and replay disabled; HTTPS uses the certificate bundle with date verification. Requests are processed in queue order, so a slow request can make later ones expire.
+- **Templates:** Bodies, and MQTT payloads with `expand`, accept `${event_id}`, `${boot_id}`, `${sequence}`, `${action_id}` and `$$`. Saving, enabling and restoring an enabled action rejects unknown expressions and worst-case expansion overflow. The worker still drops an unexpandable request from an older profile.
+- **Limits:** URL, headers and body share 153 bytes inside the existing 208-byte action record. The variables carry no credential, keypad or outcome names. Both are recognized functional limitations left open for a separate design decision; see [open questions](OPEN_QUESTIONS.md).
+- **Consequences:** The shared mbedTLS date check means MQTT over TLS also needs a valid clock. Firmware older than this change cannot read a v3 profile or the HTTP history outcomes. Resource evidence: [HTTP action resource measurements](HTTP_ACTION_RESOURCES.md).

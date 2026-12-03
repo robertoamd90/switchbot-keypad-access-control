@@ -40,6 +40,12 @@ With a 4,096-byte stack, plaintext succeeded and the verified TLS handshake over
 
 The heap readings include the emulated controller's concurrent TCP/IP stack. Stack remaining is the task's cumulative high-water measurement. The samples describe short connections to the synthetic endpoints. Immediate post-close readings include TCP/IP lifetime effects and do not establish long-term memory recovery.
 
+The bench source and runner are in [`tests/qemu/http_tls`](../tests/qemu/http_tls/README.md). They were recovered unchanged from the original work directory. The only edits replace the fixed clock and stack size with generated values. A build-only reproduction with ESP-IDF v6.0.3 produced the same SDK configuration as the recorded run, apart from the certificate path. The emulator measurements were not repeated.
+
+### Representativeness
+
+The bench is a standalone image. It omits Wi-Fi, BLE, MQTT, the web server, SKAC tasks and their heap fragmentation, and so does not represent integrated firmware peaks or largest free block. The worker stack frame was matched to the C3 disassembly of `http_worker`. The 1,920 bytes of remaining stack is therefore the relevant C3 result. Removing the MQTT edit gate from `http_worker` changed only lock calls and adds no stack buffer. Xtensa ESP32 stack use was not measured. A deeper certificate chain or larger server certificates can increase both stack and heap use.
+
 ## Remaining hardware acceptance
 
 Measure repeated HTTP and verified HTTPS requests on the Relay AC X2 and SuperMini with BLE, MQTT and the normal web UI active. Use a harmless synthetic endpoint, record free heap, minimum free heap, largest block, worker stack headroom and concurrent keypad latency. Certificate chain length and endpoint behavior can change the peak. S3, C6 and C5 retain build-only qualification.
