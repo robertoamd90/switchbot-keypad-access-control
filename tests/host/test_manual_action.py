@@ -64,6 +64,7 @@ PRELUDE = r'''
 #include <string.h>
 #include <sys/time.h>
 #include "access_settings.h"
+#include "access_expand.h"
 #include "access_history.h"
 #include "skac_executor.h"
 #include "skac_hardware.h"
@@ -81,11 +82,20 @@ typedef struct { bool busy; } fake_sem_t;
 typedef fake_sem_t *SemaphoreHandle_t;
 static int xSemaphoreTake(SemaphoreHandle_t sem,uint32_t wait){(void)wait;if(!sem||sem->busy)return 0;sem->busy=true;return pdTRUE;}
 static void xSemaphoreGive(SemaphoreHandle_t sem){assert(sem&&sem->busy);sem->busy=false;}
+typedef struct {
+    uint64_t seen_ms;
+    int64_t wall_time_ms;
+    uint64_t keypad;
+    uint32_t generation, credential_id;
+    uint8_t method;
+    bool wall_time_available, manual_test;
+} dispatch_context_t;
 static struct {
     SemaphoreHandle_t mutex, edits;
     access_settings_t settings;
     skac_executor_t executor;
-    uint64_t boot, sequence, dispatch_seen_ms;
+    uint64_t boot, sequence;
+    dispatch_context_t dispatch;
     bool ready, storage_error, updating;
 } app;
 static fake_sem_t mutex_sem, edits_sem;
@@ -251,6 +261,7 @@ int main(void){
 
 def main() -> None:
     source = SOURCE.read_text()
+    wall_time = extract_function(source, "static bool capture_wall_time(")
     handler = extract_function(source, "esp_err_t access_manager_test_action(")
     formatter = extract_function(source, "static void history_action_append(char *out, size_t capacity, size_t *used,")
     if "cJSON_GetArraySize(request)!=3" not in handler or ".manual_test=true" not in handler:
@@ -260,7 +271,7 @@ def main() -> None:
     if not match:
         raise AssertionError("host build cache lacks the pinned cJSON source path")
     json_include = Path(match.group(1)) / "cJSON"
-    program = PRELUDE + "\n" + handler + "\n" + formatter + "\n" + TESTS
+    program = PRELUDE + "\n" + wall_time + "\n" + handler + "\n" + formatter + "\n" + TESTS
     with tempfile.TemporaryDirectory(prefix="skac-manual-action-") as tmp:
         c_path = Path(tmp) / "test_manual_action.c"
         binary = Path(tmp) / "test_manual_action"

@@ -23,21 +23,12 @@ SHIM = r'''
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
+#include "access_expand.h"
 #include "access_history.h"
 #include "access_runtime_policy.h"
 #include "mqtt_publish_gate.h"
 #include "mqtt_manager.h"
 #include "skac_executor.h"
-static bool access_expand_body(const char *input,char *out,size_t capacity,
-                               skac_event_id_t event,uint32_t action_id)
-{
-    (void)event;(void)action_id;
-    if(!input||!out||!capacity)return false;
-    const size_t length=strlen(input);
-    if(length>=capacity)return false;
-    memcpy(out,input,length+1u);
-    return true;
-}
 
 #define pdTRUE 1
 #define portMAX_DELAY UINT32_MAX
@@ -56,13 +47,33 @@ static uint64_t worker_ms;
 static publication_t pending;
 static _Thread_local bool owns_local, owns_edits, owns_broker;
 typedef publication_t *QueueHandle_t;
+static char last_published_topic[ACCESS_TOPIC_SIZE];
+static char last_published_payload[ACCESS_MQTT_EXPANDED_MAX + 1u];
+static const char *expected_topic = "fixture/topic";
+static const char *expected_payload = "fixture-payload";
+
+typedef struct {
+    uint64_t seen_ms;
+    int64_t wall_time_ms;
+    uint64_t keypad;
+    uint32_t generation, credential_id;
+    uint8_t method;
+    bool wall_time_available, manual_test;
+} dispatch_context_t;
+typedef struct {
+    uint64_t id;
+    uint32_t generation;
+    char name[ACCESS_KEYPAD_NAME_SIZE];
+} keypad_name_t;
 
 static struct {
     SemaphoreHandle_t mutex, edits;
     access_settings_t settings;
     skac_executor_t executor;
     QueueHandle_t publications;
-    uint64_t dispatch_seen_ms, boot, sequence;
+    uint64_t boot, sequence;
+    dispatch_context_t dispatch;
+    keypad_name_t keypad_names[SKAC_MAX_KEYPADS];
     uint32_t ingress_revision, mqtt_queued, mqtt_submitted, mqtt_dropped;
     skac_event_id_t mqtt_last_event;
     uint8_t mqtt_last_outcome;
@@ -139,7 +150,10 @@ static int esp_mqtt_client_publish(void *client, const char *topic, const char *
 {
     assert(client == s_client && !length && !qos && !retain);
     assert(in_worker && owns_edits && !owns_local);
-    assert(!strcmp(topic, "fixture/topic") && !strcmp(payload, "fixture-payload"));
+    snprintf(last_published_topic, sizeof(last_published_topic), "%s", topic);
+    snprintf(last_published_payload, sizeof(last_published_payload), "%s", payload);
+    if (expected_topic) assert(!strcmp(topic, expected_topic));
+    if (expected_payload) assert(!strcmp(payload, expected_payload));
     ++sdk_calls;
     return 17;
 }
@@ -222,7 +236,7 @@ static void scenario(const char *label, bool manual, bool before_release,
         skac_action_plan_t plan={.event_id={1,1},.decision=SKAC_DECISION_ALLOW,.count=1,
             .policy_revision=7,.hardware_generation=3,.actions={{.rule_id=42,.action=action}}};
         skac_execution_report_t report={0};
-        app.dispatch_seen_ms=1000;
+        app.dispatch=(dispatch_context_t){.seen_ms=1000};
         assert(skac_executor_submit(&app.executor,&plan,1000,&report)==SKAC_OK);
         assert(report.outcomes[0]==SKAC_ACTION_MQTT_QUEUED);
         xSemaphoreGive(app.mutex);
@@ -267,6 +281,58 @@ static void scenario(const char *label, bool manual, bool before_release,
     printf("%s: queued=%u submitted=%u dropped=%u edit_busy=%u SDK calls=%u\n",
            label,app.mqtt_queued,app.mqtt_submitted,app.mqtt_dropped,edit_busy,sdk_calls);
 }
+static void scenario_mqtt_substitution(void)
+{
+    init_mutex(&local); init_mutex(&edits); init_mutex(&broker);
+    memset(&app,0,sizeof(app));
+    app.mutex=&local;app.edits=&edits;app.publications=&pending;
+    app.ready=true;app.boot=2;app.settings.revision=app.ingress_revision=7;
+    app.settings.hardware.generation=3;
+    app.settings.core.policy.action_count=1;
+    app.settings.core.policy.credential_count=1;
+    app.settings.core.policy.credentials[0]=(skac_credential_t){
+        .id=12,.enabled=true,.label="Alice \"K\" \\",
+        .key={.keypad=UINT64_C(0xa1b2c3d4e5f6),.pairing_generation=3,.method=SKAC_METHOD_NFC,.device_reference=7}};
+    app.keypad_names[0]=(keypad_name_t){.id=UINT64_C(0xa1b2c3d4e5f6),.generation=3,.name="Side \"Gate\""};
+    const skac_action_t action={.id=6,.kind=SKAC_ACTION_MQTT,.mqtt_reference=1,.escape_mode=SKAC_ESCAPE_JSON};
+    app.settings.core.policy.actions[0]=action;
+    strcpy(app.settings.actions[0].topic,"skac/${literal}");
+    strcpy(app.settings.actions[0].payload,
+           "{\"id\":\"${event_id}\",\"c\":\"${credential}\",\"k\":\"${keypad}\",\"m\":\"${method}\",\"t\":\"${timestamp}\"}");
+    app.executor=(skac_executor_t){.boot_id=app.boot,.policy_revision=7,.configured=true,.armed=true,
+        .config=app.settings.hardware,.providers={.enqueue_mqtt=enqueue_mqtt}};
+    early=false; permit_receive=true; wifi_online=true; s_status=MQTT_STATUS_UP;
+    enqueued=dequeued=reached_reporting=false;
+    edit_busy=drops_logged=sdk_calls=history_calls=0; worker_ms=1000;
+    expected_topic="skac/${literal}";
+    expected_payload="{\"id\":\"0000000000000002-1\",\"c\":\"Alice \\\"K\\\" \\\\\",\"k\":\"Side \\\"Gate\\\"\",\"m\":\"NFC\",\"t\":\"2026-04-12T13:20:00.321Z\"}";
+    pthread_t thread;
+    assert(!pthread_create(&thread,NULL,run_worker,NULL));
+    assert(xSemaphoreTake(app.mutex,portMAX_DELAY)==pdTRUE);
+    skac_action_plan_t plan={.event_id={2,1},.decision=SKAC_DECISION_ALLOW,.count=1,
+        .policy_revision=7,.hardware_generation=3,.actions={{.rule_id=42,.action=action}}};
+    skac_execution_report_t report={0};
+    app.dispatch=(dispatch_context_t){.seen_ms=1000,.wall_time_ms=INT64_C(1776000000321),
+        .wall_time_available=true,.keypad=UINT64_C(0xa1b2c3d4e5f6),.generation=3,
+        .credential_id=12,.method=2,.manual_test=false};
+    assert(skac_executor_submit(&app.executor,&plan,1000,&report)==SKAC_OK);
+    xSemaphoreGive(app.mutex);
+    assert(!pthread_join(thread,NULL));
+    assert(sdk_calls==1 && app.mqtt_submitted==1 && !app.mqtt_dropped);
+
+    /* Obsolete saved template drops safely without publishing. */
+    strcpy(app.settings.actions[0].payload,"legacy ${action_id}");
+    plan.event_id.sequence=2;
+    enqueued=dequeued=reached_reporting=false; sdk_calls=drops_logged=0;
+    expected_topic=NULL; expected_payload=NULL;
+    assert(!pthread_create(&thread,NULL,run_worker,NULL));
+    assert(xSemaphoreTake(app.mutex,portMAX_DELAY)==pdTRUE);
+    assert(skac_executor_submit(&app.executor,&plan,1000,&report)==SKAC_OK);
+    xSemaphoreGive(app.mutex);
+    assert(!pthread_join(thread,NULL));
+    assert(sdk_calls==0 && app.mqtt_dropped==1 && drops_logged==1);
+    expected_topic="fixture/topic"; expected_payload="fixture-payload";
+}
 int main(void)
 {
     scenario("manual / early forced schedule",true,true,SCENARIO_NORMAL,true);
@@ -277,6 +343,7 @@ int main(void)
     scenario("manual / stale at dequeue",true,false,SCENARIO_EXPIRED,false);
     scenario("manual / disconnected after enqueue",true,false,SCENARIO_DISCONNECTED,false);
     scenario("manual / broker operation mutex busy",true,false,SCENARIO_OPERATION_BUSY,false);
+    scenario_mqtt_substitution();
 }
 '''
 
@@ -293,7 +360,10 @@ def main() -> None:
     publication = re.search(r"typedef struct \{[^{}]*\} publication_t;", access)
     assert publication
     functions = [extract_function(access, sig) for sig in (
-        "static void count_up(", "static bool enqueue_mqtt(", "static bool mqtt_publication_still_valid(",
+        "static void count_up(", "static bool capture_wall_time(",
+        "static skac_method_t core_method(",
+        "static void resolve_event_metadata_locked(",
+        "static bool enqueue_mqtt(", "static bool mqtt_publication_still_valid(",
         "static bool mqtt_try_edit_lock(", "static int mqtt_publish_under_edit_lock(",
         "static void mqtt_release_edit_lock(", "static int mqtt_publish_if_edits_idle(",
         "static void mqtt_track_network(", "static void mqtt_worker(", "esp_err_t access_manager_test_action(",
@@ -312,7 +382,7 @@ def main() -> None:
         program.write_text("\n".join(["#define _POSIX_C_SOURCE 200809L",
                                        '#include "access_settings.h"', publication[0], SHIM,
                                        *publish_functions, *functions, HARNESS]))
-        libraries = ["skac_executor", "skac_access", "skac_hardware", "skac_config", "skac_json"]
+        libraries = ["access_settings", "skac_executor", "skac_access", "skac_hardware", "skac_config", "skac_json"]
         subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread",
                         "-fsanitize=address,undefined", *[f"-I{p}" for p in [*dirs, json, ROOT / "tests/host/web_shim"]],
                         str(program), *[str(BUILD / f"lib{lib}.a") for lib in libraries], "-lm", "-o", str(binary)],

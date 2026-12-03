@@ -151,10 +151,12 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
              !string(&w,s->hardware.outputs[v->output_index].name,sizeof(s->hardware.outputs[v->output_index].name)))) ||
            (v->kind==SKAC_ACTION_PULSE && (!literal(&w,",\"pulse_ms\":") || !number(&w,v->pulse_ms))) ||
            (v->kind==SKAC_ACTION_MQTT &&
-            ((v->expand && !literal(&w,",\"expand\":true")) || !literal(&w,",\"topic\":") || !string(&w,info->topic,sizeof(info->topic)) ||
+            (!literal(&w,v->escape_mode==SKAC_ESCAPE_JSON?",\"escape_mode\":\"json\"":",\"escape_mode\":\"text\"") ||
+             !literal(&w,",\"topic\":") || !string(&w,info->topic,sizeof(info->topic)) ||
              !literal(&w,",\"payload\":") || !string(&w,info->payload,sizeof(info->payload)))) ||
            (v->kind==SKAC_ACTION_HTTP &&
-            (!literal(&w,",\"method\":") || !string(&w,http_method,strlen(http_method)+1) ||
+            (!literal(&w,v->escape_mode==SKAC_ESCAPE_JSON?",\"escape_mode\":\"json\"":",\"escape_mode\":\"text\"") ||
+             !literal(&w,",\"method\":") || !string(&w,http_method,strlen(http_method)+1) ||
              !literal(&w,",\"timeout_ms\":") || !number(&w,info->http.timeout_ms) ||
              !literal(&w,",\"url\":\"\",\"headers\":\"\",\"body\":\"\",\"secrets_configured\":") ||
              !boolean(&w,!config_only && url[0]!=0))) || !literal(&w,"}"))return false;

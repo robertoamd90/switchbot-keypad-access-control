@@ -202,11 +202,11 @@ static skac_result_t validate_plan(const skac_executor_t *x, const skac_action_p
         if (!a->id || !p->actions[i].rule_id) return SKAC_INVALID;
         if (a->disabled) return SKAC_DENIED;
         if (a->kind == SKAC_ACTION_MQTT) {
-            if (!a->mqtt_reference || a->output_index > 1 || a->pulse_ms) return SKAC_INVALID;
+            if (!a->mqtt_reference || a->escape_mode > SKAC_ESCAPE_JSON || a->pulse_ms) return SKAC_INVALID;
             continue;
         }
         if (a->kind == SKAC_ACTION_HTTP) {
-            if (!a->http_reference || a->output_index || a->pulse_ms) return SKAC_INVALID;
+            if (!a->http_reference || a->escape_mode > SKAC_ESCAPE_JSON || a->pulse_ms) return SKAC_INVALID;
             continue;
         }
         if (a->output_index >= x->config.output_count || a->mqtt_reference) return SKAC_INVALID;

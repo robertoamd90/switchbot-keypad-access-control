@@ -124,7 +124,7 @@ class Handler(BaseHTTPRequestHandler):
      token=lines[bearer[0]].split(':',1)[1].strip()[7:];headers='\n'.join(line for i,line in enumerate(lines) if i!=bearer[0]);auth_mode='bearer'
    elif auth_mode=='bearer' and auth_lines:
     self.send_response(409);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Saved Bearer authentication conflicts with a custom Authorization header."}');return
-   result={'id':action['id'],'revision':access['revision'],'name':action['name'],'enabled':action.get('enabled',True),'method':action.get('method','GET'),'timeout_ms':action.get('timeout_ms',3000),'url':action.get('url',''),'headers':headers,'body':action.get('body',''),'auth_mode':auth_mode,'token_configured':bool(token)}
+   result={'id':action['id'],'revision':access['revision'],'name':action['name'],'enabled':action.get('enabled',True),'method':action.get('method','GET'),'timeout_ms':action.get('timeout_ms',3000),'escape_mode':action.get('escape_mode','text'),'url':action.get('url',''),'headers':headers,'body':action.get('body',''),'auth_mode':auth_mode,'token_configured':bool(token)}
    body=json.dumps(result).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(body);return
   if self.path=='/api/access':
    if data['revision']!=access['revision']:

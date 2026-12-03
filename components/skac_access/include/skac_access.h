@@ -45,12 +45,16 @@ typedef enum {
     SKAC_ACTION_SET_INACTIVE = 3, SKAC_ACTION_MQTT = 4,
     SKAC_ACTION_TOGGLE = 5, SKAC_ACTION_HTTP = 6
 } skac_action_kind_t;
+typedef enum {
+    SKAC_ESCAPE_TEXT = 0,
+    SKAC_ESCAPE_JSON = 1
+} skac_escape_mode_t;
 typedef struct {
     uint32_t id;
     skac_action_kind_t kind;
     union {
         uint8_t output_index; // logical output handle, never a GPIO number
-        uint8_t expand; // MQTT payload template opt-in
+        uint8_t escape_mode;  // SKAC_ESCAPE_TEXT (0) or SKAC_ESCAPE_JSON (1) for HTTP/MQTT
     };
     bool disabled; // default false preserves existing active actions
     union {

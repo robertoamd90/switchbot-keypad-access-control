@@ -352,7 +352,7 @@ esp_err_t touch_manager_start(void)
     // Pairing records are authoritative even before the first event after a reboot.
     for(size_t i=0;i<state.keypad_count;i++) {
         const touch_device_record_t *record=&state.keypads[i].record;
-        if(access_manager_reconcile_keypad(record->mac,record->generation)!=ESP_OK) {
+        if(access_manager_reconcile_keypad(record->mac,record->generation,record->name)!=ESP_OK) {
             state.storage_error=true;
             return ESP_ERR_INVALID_STATE;
         }
@@ -539,7 +539,7 @@ static void pair_worker(void *argument)
     result=save_devices(&updated);
     if(result==ESP_OK) {
         // Keep the new durable key even if access settings require recovery.
-        result=access_manager_reconcile_keypad(record->mac,record->generation);
+        result=access_manager_reconcile_keypad(record->mac,record->generation,record->name);
         error="Association saved; access settings could not be synchronized";
         xSemaphoreTake(state.mutex,portMAX_DELAY);
         skac_crypto_zero(&state.keypads[request->slot],sizeof(keypad_t));state.keypads[request->slot].record=*record;

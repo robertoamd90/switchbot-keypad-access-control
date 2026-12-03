@@ -51,9 +51,9 @@ skac_result_t skac_access_policy_validate(const skac_access_policy_t *p)
         for (size_t j = 0; j < i; ++j)
             if (a->id == p->actions[j].id) return SKAC_CONFLICT;
         if (a->kind == SKAC_ACTION_MQTT) {
-            if (!a->mqtt_reference || a->expand > 1 || a->pulse_ms) return SKAC_INVALID;
+            if (!a->mqtt_reference || a->escape_mode > SKAC_ESCAPE_JSON || a->pulse_ms) return SKAC_INVALID;
         } else if (a->kind == SKAC_ACTION_HTTP) {
-            if (!a->http_reference || a->output_index || a->pulse_ms) return SKAC_INVALID;
+            if (!a->http_reference || a->escape_mode > SKAC_ESCAPE_JSON || a->pulse_ms) return SKAC_INVALID;
         } else {
             if (a->output_index >= p->output_count || a->mqtt_reference) return SKAC_INVALID;
             if (a->kind == SKAC_ACTION_PULSE) {

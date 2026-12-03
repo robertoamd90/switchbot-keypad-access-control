@@ -57,12 +57,26 @@ typedef void *SemaphoreHandle_t;
 typedef struct queue *QueueHandle_t;
 typedef int BaseType_t;
 typedef struct {
+ uint64_t seen_ms;
+ int64_t wall_time_ms;
+ uint64_t keypad;
+ uint32_t generation, credential_id;
+ uint8_t method;
+ bool wall_time_available, manual_test;
+} dispatch_context_t;
+typedef struct {
+ uint64_t id;
+ uint32_t generation;
+ char name[ACCESS_KEYPAD_NAME_SIZE];
+} keypad_name_t;
+typedef struct {
  access_settings_t settings;
  skac_executor_t executor;
  bool updating, storage_error;
  bool http_enabled;
  uint32_t ingress_revision;
- uint64_t dispatch_seen_ms;
+ dispatch_context_t dispatch;
+ keypad_name_t keypad_names[SKAC_MAX_KEYPADS];
  uint32_t http_queued;
  uint32_t http_submitted, http_responses, http_failed, http_dropped;
  skac_event_id_t http_last_event;
@@ -77,7 +91,14 @@ typedef struct {
  uint32_t action_id;
  skac_event_id_t event;
  uint64_t received_ms;
+ int64_t wall_time_ms;
+ uint64_t keypad;
+ uint32_t generation;
+ uint32_t credential_id;
  uint32_t revision, station_session;
+ uint8_t method;
+ bool wall_time_available;
+ bool manual_test;
 } publication_t;
 typedef struct queue { publication_t items[8]; size_t count, index; bool full; } queue_t;
 static app_state_t app;
@@ -91,7 +112,9 @@ static uint32_t station_session;
 static int send_result = 204;
 static jmp_buf worker_end;
 static bool queue_deleted, worker_deleted;
+static char sent_headers[ACCESS_HTTP_HEADERS_MAX + 1u];
 static char sent_body[ACCESS_HTTP_BODY_MAX + 1u];
+static const char *expected_headers = "Content-Type: text/plain";
 static unsigned allocation_count, fail_allocation_number;
 static bool remove_on_allocate, remove_on_submit;
 static void remove_request(void) {
@@ -145,8 +168,11 @@ static int access_http_send(const char *url,const char *method,const char *heade
                             const char *body,unsigned timeout) {
  if(remove_on_submit){remove_on_submit=false;remove_request();}
  assert(held_locks==0); assert(!strcmp(url,"http://127.0.0.1/test"));
- assert(!strcmp(method,"POST") && !strcmp(headers,"Content-Type: text/plain"));
- assert(timeout==1000); snprintf(sent_body,sizeof(sent_body),"%s",body); ++send_count;
+ assert(!strcmp(method,"POST"));
+ if(expected_headers) assert(!strcmp(headers,expected_headers));
+ assert(timeout==1000);
+ snprintf(sent_headers,sizeof(sent_headers),"%s",headers);
+ snprintf(sent_body,sizeof(sent_body),"%s",body); ++send_count;
  /* No lock is held during I/O, so a configuration commit can land here. */
  ++app.ingress_revision; return send_result;
 }
@@ -191,7 +217,7 @@ static void check_queue_admission_and_expiry(void) {
  clock_ms=1100; run_worker(batch,4);
  assert(send_count==1 && app.http_submitted==1 && app.http_responses==1 && app.http_dropped==3);
  /* Entry 3 is sent; the commit simulated during its I/O makes entry 4 stale. */
- assert(!strcmp(sent_body,"event 3") && held_locks==0);
+ assert(!strcmp(sent_body,"event 0000000000000009-3") && held_locks==0);
  /* Expired and offline work is dropped without replay. */
  publication_t aged={.reference=1,.action_id=42,.event={.boot=9,.sequence=5},
   .received_ms=2000,.revision=7,.station_session=3};
@@ -199,7 +225,7 @@ static void check_queue_admission_and_expiry(void) {
  assert(send_count==1 && app.http_dropped==4);
  /* Queue saturation drops admission before any HTTP call. */
  memset(&full_queue,0,sizeof(full_queue)); full_queue.full=true;
- app.http_requests=&full_queue; app.dispatch_seen_ms=clock_ms; online=true;
+ app.http_requests=&full_queue; app.dispatch=(dispatch_context_t){.seen_ms=clock_ms}; online=true;
  station_session=3; app.ingress_revision=7;
  assert(!enqueue_http(NULL,1,(skac_event_id_t){.boot=9,.sequence=6},7));
  assert(app.http_dropped==5 && send_count==1 && held_locks==0);
@@ -218,7 +244,7 @@ static void check_mqtt_edit_gate_does_not_drop_http(void) {
  clock_ms=10000; publication_t request=fresh(10);
  const unsigned sends=send_count, attempts=edit_attempts; const uint32_t dropped=app.http_dropped;
  edits_busy=true; run_worker(&request,1); edits_busy=false;
- assert(send_count==sends+1 && app.http_dropped==dropped && !strcmp(sent_body,"event 10"));
+ assert(send_count==sends+1 && app.http_dropped==dropped && !strcmp(sent_body,"event 0000000000000009-10"));
  assert(edit_attempts==attempts && held_locks==0 && app.http_last_outcome==3);
 }
 static void check_response_accounting(void) {
@@ -236,15 +262,15 @@ static void check_response_accounting(void) {
  send_result=204;
 }
 static void check_expand_failure_drops_without_send(void) {
- /* Profiles saved before save-time validation can still hold a bad body. */
- clock_ms=12000; pack(0,"pin=${pin}");
+ /* Profiles saved before consolidation can hold removed or unknown templates. */
+ clock_ms=12000; pack(0,"old=${action_id}");
  publication_t request=fresh(14);
  const unsigned sends=send_count; const uint32_t dropped=app.http_dropped, submitted=app.http_submitted;
  run_worker(&request,1);
  assert(send_count==sends && app.http_dropped==dropped+1 && app.http_submitted==submitted);
  assert(app.http_last_outcome==5 && held_locks==0);
  assert(!access_action_template_valid(&app.settings.core.policy.actions[0],&app.settings.actions[0]));
- pack(0,"event ${sequence}");
+ pack(0,"event ${event_id}");
 }
 static void check_maximum_request_and_allocation_failure(void) {
  char maximum[ACCESS_HTTP_BODY_MAX+1u];
@@ -264,7 +290,7 @@ static void check_maximum_request_and_allocation_failure(void) {
  run_worker(&request,1);
  assert(send_count==sends && app.http_dropped==dropped+1u && held_locks==0);
  fail_allocation_number=0;
- pack(0,"event ${sequence}");
+ pack(0,"event ${event_id}");
 }
 static void check_request_released_during_edit(void) {
  char body[ACCESS_HTTP_BODY_MAX+1u];memset(body,'x',sizeof(body)-1u);body[sizeof(body)-1u]=0;
@@ -280,7 +306,7 @@ static void check_request_released_during_edit(void) {
   if(phase==1)assert(!strcmp(sent_body,body));
  }
  app.settings.core.policy.action_count=1;
- pack(0,"event ${sequence}");
+ pack(0,"event ${event_id}");
 }
 static void check_credential_triggered_http(void) {
  /* Real planner and executor: one credential grants MQTT then HTTP. */
@@ -289,15 +315,20 @@ static void check_credential_triggered_http(void) {
  skac_access_policy_t policy={0};
  policy.hardware_generation=5; policy.credential_count=1;
  policy.credentials[0]=(skac_credential_t){.id=11,.key={.keypad=UINT64_C(0xc00000000001),
-  .pairing_generation=1,.method=SKAC_METHOD_FINGERPRINT,.device_reference=3},.enabled=true,.label="Owner"};
+  .pairing_generation=1,.method=SKAC_METHOD_FINGERPRINT,.device_reference=3},.enabled=true,.label="Owner \"A\" \\"};
  policy.action_count=2;
- policy.actions[0]=(skac_action_t){.id=42,.kind=SKAC_ACTION_HTTP,.http_reference=1};
+ policy.actions[0]=(skac_action_t){.id=42,.kind=SKAC_ACTION_HTTP,.http_reference=1,.escape_mode=SKAC_ESCAPE_JSON};
  policy.actions[1]=(skac_action_t){.id=50,.kind=SKAC_ACTION_MQTT,.mqtt_reference=2};
  policy.rule_count=1;
  policy.rules[0]=(skac_rule_t){.id=1,.enabled=true,.event_kind=SKAC_EVENT_CREDENTIAL,
   .credential_id=11,.action_count=2,.action_ids={50,42}};
  assert(skac_access_apply(&s->core,&policy,0)==SKAC_OK);
  s->core.revision=7;
+ app.keypad_names[0]=(keypad_name_t){.id=UINT64_C(0xc00000000001),.generation=1,.name="Front \"Door\""};
+ access_http_release(&s->actions[0]);
+ assert(access_http_pack(&s->actions[0],ACCESS_HTTP_POST,1000,"http://127.0.0.1/test",
+        "Authorization: Bearer tok${notavar}\nX-Cred: ${credential}\nX-Pad: ${keypad}\nX-Method: ${method}\nX-Time: ${timestamp}",
+        "{\"id\":\"${event_id}\",\"c\":\"${credential}\",\"k\":\"${keypad}\",\"m\":\"${method}\",\"t\":\"${timestamp}\"}"));
  skac_config_t config; skac_config_defaults(SKAC_TARGET_ESP32,&config); config.generation=5;
  const skac_hardware_policy_t hardware={.target=SKAC_TARGET_ESP32,.valid_gpio_mask=UINT64_MAX,
   .output_gpio_mask=UINT64_MAX,.module_confirmed=true};
@@ -313,15 +344,55 @@ static void check_credential_triggered_http(void) {
   .assurance=SKAC_INTERNAL_LIMITED_NATIVE};
  skac_action_plan_t plan; skac_execution_report_t report;
  assert(skac_access_evaluate_native(&s->core,&event,&plan)==SKAC_DECISION_ALLOW && plan.count==2);
- app.dispatch_seen_ms=clock_ms;
+ app.dispatch=(dispatch_context_t){.seen_ms=clock_ms,.wall_time_ms=INT64_C(1776000000123),
+  .wall_time_available=true,.keypad=UINT64_C(0xc00000000001),.generation=1,.credential_id=11,
+  .method=3,.manual_test=false};
  assert(skac_executor_submit(&app.executor,&plan,clock_ms,&report)==SKAC_OK);
  assert(report.outcomes[0]==SKAC_ACTION_MQTT_QUEUED && report.outcomes[1]==SKAC_ACTION_HTTP_QUEUED);
  assert(mqtt_enqueued==1 && queue.count==1 && queue.items[0].action_id==42 &&
         queue.items[0].event.sequence==30 && queue.items[0].revision==7);
  /* MQTT is publishing under app.edits while the HTTP worker runs. */
+ expected_headers=NULL;
  const unsigned sends=send_count; edits_busy=true; clock_ms+=100; run_queue(&queue); edits_busy=false;
- assert(send_count==sends+1 && !strcmp(sent_body,"event 30") && app.http_last_outcome==3);
+ assert(send_count==sends+1 && app.http_last_outcome==3);
+ assert(!strcmp(sent_headers,
+        "Authorization: Bearer tok${notavar}\nX-Cred: Owner \"A\" \\\nX-Pad: Front \"Door\"\nX-Method: Fingerprint\nX-Time: 2026-04-12T13:20:00.123Z"));
+ assert(!strcmp(sent_body,
+        "{\"id\":\"0000000000000009-30\",\"c\":\"Owner \\\"A\\\" \\\\\",\"k\":\"Front \\\"Door\\\"\",\"m\":\"Fingerprint\",\"t\":\"2026-04-12T13:20:00.123Z\"}"));
  assert(app.http_last_action==42 && app.http_last_event.sequence==30);
+
+ /* Lock event: credential uses lock_name, keypad uses Touch friendly name (not lock_name),
+    and unavailable receipt clock expands timestamp to empty text. */
+ s->device_count=1;
+ s->devices[0]=(access_device_t){.id=UINT64_C(0xc00000000001),.generation=1,.lock_name="Main Lock"};
+ publication_t lock_pub=fresh(31);
+ lock_pub.keypad=UINT64_C(0xc00000000001); lock_pub.generation=1;
+ lock_pub.credential_id=0; lock_pub.method=4;
+ lock_pub.wall_time_available=false; lock_pub.wall_time_ms=INT64_C(1776000000999);
+ run_worker(&lock_pub,1);
+ assert(!strcmp(sent_body,
+        "{\"id\":\"0000000000000009-31\",\"c\":\"Main Lock\",\"k\":\"Front \\\"Door\\\"\",\"m\":\"Lock\",\"t\":\"\"}"));
+
+ /* Generation mismatch or missing friendly name falls back to MAC representation. */
+ s->devices[0].generation=2;
+ lock_pub=fresh(32);
+ lock_pub.keypad=UINT64_C(0xc00000000001); lock_pub.generation=2;
+ lock_pub.credential_id=0; lock_pub.method=4;
+ run_worker(&lock_pub,1);
+ assert(!strcmp(sent_body,
+        "{\"id\":\"0000000000000009-32\",\"c\":\"Main Lock\",\"k\":\"C0:00:00:00:00:01\",\"m\":\"Lock\",\"t\":\"\"}"));
+
+ /* Manual Test semantics: own event ID, test receipt timestamp, Manual test, empty credential & keypad. */
+ publication_t manual_pub=fresh(33);
+ manual_pub.manual_test=true; manual_pub.wall_time_available=true;
+ manual_pub.wall_time_ms=INT64_C(1776000000500);
+ run_worker(&manual_pub,1);
+ assert(!strcmp(sent_body,
+        "{\"id\":\"0000000000000009-33\",\"c\":\"\",\"k\":\"\",\"m\":\"Manual test\",\"t\":\"2026-04-12T13:20:00.500Z\"}"));
+
+ expected_headers="Content-Type: text/plain";
+ s->core.policy.actions[0].escape_mode=SKAC_ESCAPE_TEXT;
+ pack(0,"event ${event_id}");
 }
 static void check_worker_lifecycle(void) {
  skac_action_t *action=&app.settings.core.policy.actions[0];
@@ -333,7 +404,7 @@ static void check_worker_lifecycle(void) {
  /* Queue allocation failure leaves HTTP unavailable and drops admission only. */
  fail_queue_create=true; start_http_if_configured_locked(); fail_queue_create=false;
  assert(app.http_enabled && !app.http_requests && queue_creates==1 && !task_creates && worker_warnings==1);
- const uint32_t dropped=app.http_dropped; (void)fresh(40); app.dispatch_seen_ms=clock_ms;
+ const uint32_t dropped=app.http_dropped; (void)fresh(40); app.dispatch=(dispatch_context_t){.seen_ms=clock_ms};
  assert(!enqueue_http(NULL,1,(skac_event_id_t){.boot=9,.sequence=40},7) && app.http_dropped==dropped+1);
  /* Task creation failure releases its queue. */
  queue_deleted=false; fail_task_create=true; start_http_if_configured_locked(); fail_task_create=false;
@@ -357,14 +428,14 @@ static void check_worker_lifecycle(void) {
 static void check_binary_restore_templates(void) {
  access_settings_t candidate; access_settings_init(&candidate,SKAC_TARGET_ESP32);
  candidate.core.policy.action_count=1;
- candidate.core.policy.actions[0]=(skac_action_t){.id=2,.kind=SKAC_ACTION_MQTT,.mqtt_reference=1,.expand=1};
+ candidate.core.policy.actions[0]=(skac_action_t){.id=2,.kind=SKAC_ACTION_MQTT,.mqtt_reference=1};
  strcpy(candidate.actions[0].name,"notify");strcpy(candidate.actions[0].topic,"skac/event");
- strcpy(candidate.actions[0].payload,"${keypad}");
+ strcpy(candidate.actions[0].payload,"${action_id}");
  const skac_config_t previous=candidate.hardware; const char *error=NULL;
  access_settings_t copy=candidate;
  assert(prepare_restored_profile(&copy,1,&previous,NULL,0,&error)==ESP_ERR_INVALID_ARG);
  assert(error && strstr(error,"template"));
- strcpy(candidate.actions[0].payload,"${event_id}"); copy=candidate; error=NULL;
+ strcpy(candidate.actions[0].payload,"${keypad} ${credential} ${timestamp}"); copy=candidate; error=NULL;
  assert(prepare_restored_profile(&copy,1,&previous,NULL,0,&error)==ESP_OK && copy.revision==2);
 }
 int main(void) {
@@ -373,7 +444,7 @@ int main(void) {
  skac_action_t *action=&app.settings.core.policy.actions[0];
  action->id=42; action->kind=SKAC_ACTION_HTTP; action->http_reference=1;
  app.settings.core.policy.action_count=1; app.settings.revision=7;
- pack(0,"event ${sequence}");
+ pack(0,"event ${event_id}");
  check_queue_admission_and_expiry();
  check_mqtt_edit_gate_does_not_drop_http();
  check_response_accounting();
@@ -401,6 +472,8 @@ def main() -> None:
     build = Path(sys.argv[2])
     c_source = "\n".join((
         PRELUDE,
+        extract("static skac_method_t core_method("),
+        extract("static void resolve_event_metadata_locked(const publication_t *pub,"),
         extract("static bool enqueue_http(void *context, uint16_t reference, skac_event_id_t event,"),
         extract("static void http_worker(void *arg)"),
         extract("static void start_http_if_configured_locked(void)", definition=True),

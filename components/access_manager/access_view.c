@@ -128,6 +128,7 @@ bool access_view_backup_write(access_persist_write_fn write,void *ctx,size_t *wr
 typedef struct {
     uint32_t id, revision;
     bool current, found, http, enabled;
+    uint8_t escape_mode;
     access_action_info_t info;
 } action_details_capture_t;
 static bool capture_action_details(const access_settings_t *s, void *context)
@@ -142,6 +143,7 @@ static bool capture_action_details(const access_settings_t *s, void *context)
         capture->http=action->kind==SKAC_ACTION_HTTP;
         if(!capture->http)return true;
         capture->enabled=!action->disabled;
+        capture->escape_mode=action->escape_mode;
         capture->info=s->actions[i];
         access_http_retain(&capture->info);
         return true;
@@ -188,6 +190,7 @@ skac_result_t access_view_action_details(uint32_t id,uint32_t revision,cJSON **d
         cJSON_AddNumberToObject(root,"revision",capture.revision)&&
         cJSON_AddStringToObject(root,"name",capture.info.name)&&
         cJSON_AddBoolToObject(root,"enabled",capture.enabled)&&
+        cJSON_AddStringToObject(root,"escape_mode",capture.escape_mode==SKAC_ESCAPE_JSON?"json":"text")&&
         cJSON_AddStringToObject(root,"method",access_http_method(&capture.info))&&
         cJSON_AddNumberToObject(root,"timeout_ms",capture.info.http.timeout_ms)&&
         cJSON_AddStringToObject(root,"url",url)&&

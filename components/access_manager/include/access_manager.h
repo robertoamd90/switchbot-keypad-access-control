@@ -48,7 +48,7 @@ typedef struct {
 // Copies commanded executor state under its owner lock, never reads relay feedback.
 bool access_manager_output_snapshot(access_output_snapshot_t *);
 // Internal lifecycle operation, not an event injection or public policy command.
-esp_err_t access_manager_reconcile_keypad(const uint8_t mac[6], uint32_t generation);
+esp_err_t access_manager_reconcile_keypad(const uint8_t mac[6], uint32_t generation, const char *name);
 esp_err_t access_manager_forget_keypad(const uint8_t mac[6]);
 
 // Explicit administrator-initiated update maintenance: safe inactive outputs.

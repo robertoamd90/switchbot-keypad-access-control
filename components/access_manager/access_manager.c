@@ -45,6 +45,8 @@ typedef struct {
     uint32_t generation, reference, revision;
     unsigned method;
     uint64_t seen;
+    int64_t wall_time_ms;
+    bool wall_time_available;
 } input_t;
 typedef struct {
     input_t input;
@@ -58,19 +60,38 @@ typedef struct {
     uint32_t action_id;
     skac_event_id_t event;
     uint64_t received_ms;
+    int64_t wall_time_ms;
+    uint64_t keypad;
+    uint32_t generation, credential_id;
     uint32_t revision, station_session;
+    uint8_t method;
+    bool wall_time_available, manual_test;
 } publication_t;
+typedef struct {
+    uint64_t seen_ms;
+    int64_t wall_time_ms;
+    uint64_t keypad;
+    uint32_t generation, credential_id;
+    uint8_t method;
+    bool wall_time_available, manual_test;
+} dispatch_context_t;
+typedef struct {
+    uint64_t id;
+    uint32_t generation;
+    char name[ACCESS_KEYPAD_NAME_SIZE];
+} keypad_name_t;
 static struct {
     SemaphoreHandle_t mutex, edits;
     QueueHandle_t events, publications;
     access_settings_t settings;
+    keypad_name_t keypad_names[SKAC_MAX_KEYPADS];
     skac_executor_t executor;
     peripheral_manager_t peripherals;
     bool peripheral_fault;
     observation_t observed[OBSERVED_MAX];
     size_t observed_count;
     uint64_t boot, sequence, owned_pins;
-    uint64_t dispatch_seen_ms;
+    dispatch_context_t dispatch;
     uint32_t dropped, ingress_revision;
     uint32_t mqtt_queued, mqtt_submitted, mqtt_dropped;
     QueueHandle_t http_requests;
@@ -100,6 +121,84 @@ static void recovery_event_handler(void *context, esp_event_base_t base, int32_t
     if(current && !wifi_ap_is_active())wifi_start_ap();
 }
 static uint64_t now_ms(void) { return (uint64_t)esp_timer_get_time() / 1000; }
+static bool capture_wall_time(int64_t *wall_ms)
+{
+    struct timeval wall;
+    if (gettimeofday(&wall, NULL) == 0 && wall.tv_sec >= ACCESS_WALL_TIME_MIN_SEC) {
+        *wall_ms = (int64_t)wall.tv_sec * INT64_C(1000) + wall.tv_usec / 1000;
+        return true;
+    }
+    *wall_ms = 0;
+    return false;
+}
+static void set_keypad_name_locked(uint64_t id, uint32_t generation, const char *name)
+{
+    if (!id || !generation) return;
+    size_t slot = SKAC_MAX_KEYPADS;
+    for (size_t i = 0; i < SKAC_MAX_KEYPADS; i++) {
+        if (app.keypad_names[i].id == id) { slot = i; break; }
+        if (!app.keypad_names[i].id && slot == SKAC_MAX_KEYPADS) slot = i;
+    }
+    if (slot == SKAC_MAX_KEYPADS) {
+        for (size_t i = 0; i < SKAC_MAX_KEYPADS; i++) {
+            bool active = false;
+            for (size_t j = 0; j < app.settings.device_count; j++)
+                if (app.settings.devices[j].id == app.keypad_names[i].id) { active = true; break; }
+            if (!active) { slot = i; break; }
+        }
+    }
+    if (slot == SKAC_MAX_KEYPADS) return;
+    app.keypad_names[slot].id = id;
+    app.keypad_names[slot].generation = generation;
+    if (name && skac_label_valid(name, sizeof(app.keypad_names[slot].name)))
+        snprintf(app.keypad_names[slot].name, sizeof(app.keypad_names[slot].name), "%s", name);
+    else
+        app.keypad_names[slot].name[0] = 0;
+}
+static void clear_keypad_name_locked(uint64_t id)
+{
+    for (size_t i = 0; i < SKAC_MAX_KEYPADS; i++)
+        if (app.keypad_names[i].id == id)
+            memset(&app.keypad_names[i], 0, sizeof(app.keypad_names[i]));
+}
+static void resolve_event_metadata_locked(const publication_t *pub,
+                                          char credential[ACCESS_LABEL_SIZE],
+                                          char keypad[ACCESS_KEYPAD_NAME_SIZE])
+{
+    credential[0] = 0;
+    keypad[0] = 0;
+    if (!pub || pub->manual_test) return;
+    if (pub->method == 4) {
+        for (size_t i = 0; i < app.settings.device_count; i++) {
+            if (app.settings.devices[i].id == pub->keypad &&
+                app.settings.devices[i].generation == pub->generation) {
+                snprintf(credential, ACCESS_LABEL_SIZE, "%s", app.settings.devices[i].lock_name);
+                break;
+            }
+        }
+    } else if (pub->credential_id) {
+        for (size_t i = 0; i < app.settings.core.policy.credential_count; i++) {
+            const skac_credential_t *c = &app.settings.core.policy.credentials[i];
+            if (c->id == pub->credential_id && c->key.keypad == pub->keypad &&
+                c->key.pairing_generation == pub->generation) {
+                snprintf(credential, ACCESS_LABEL_SIZE, "%s", c->label);
+                break;
+            }
+        }
+    }
+    if (pub->keypad) {
+        for (size_t i = 0; i < SKAC_MAX_KEYPADS; i++) {
+            if (app.keypad_names[i].id == pub->keypad &&
+                app.keypad_names[i].generation == pub->generation &&
+                skac_label_valid(app.keypad_names[i].name, sizeof(app.keypad_names[i].name))) {
+                snprintf(keypad, ACCESS_KEYPAD_NAME_SIZE, "%s", app.keypad_names[i].name);
+                break;
+            }
+        }
+        if (!keypad[0])
+            access_device_text(pub->keypad, keypad);
+    }
+}
 static void count_up(uint32_t *count)
 {
     if (*count != UINT32_MAX)
@@ -158,8 +257,15 @@ static bool enqueue_mqtt(void *context, uint16_t reference, skac_event_id_t even
     const publication_t publish = {
         .reference = reference,
         .event = event,
-        .received_ms = app.dispatch_seen_ms,
+        .received_ms = app.dispatch.seen_ms,
+        .wall_time_ms = app.dispatch.wall_time_ms,
+        .keypad = app.dispatch.keypad,
+        .generation = app.dispatch.generation,
+        .credential_id = app.dispatch.credential_id,
         .revision = (uint32_t)revision,
+        .method = app.dispatch.method,
+        .wall_time_available = app.dispatch.wall_time_available,
+        .manual_test = app.dispatch.manual_test,
     };
     if (xQueueSend(app.publications, &publish, 0) != pdTRUE) {
         count_up(&app.mqtt_dropped);
@@ -179,9 +285,21 @@ static bool enqueue_http(void *context, uint16_t reference, skac_event_id_t even
     const uint32_t session = wifi_station_session();
     const skac_action_t *action = reference && reference <= app.settings.core.policy.action_count
         ? &app.settings.core.policy.actions[reference - 1u] : NULL;
-    const publication_t request = {.reference=reference, .action_id=action ? action->id : 0,
-        .event=event, .received_ms=app.dispatch_seen_ms, .revision=(uint32_t)revision,
-        .station_session=session};
+    const publication_t request = {
+        .reference = reference,
+        .action_id = action ? action->id : 0,
+        .event = event,
+        .received_ms = app.dispatch.seen_ms,
+        .wall_time_ms = app.dispatch.wall_time_ms,
+        .keypad = app.dispatch.keypad,
+        .generation = app.dispatch.generation,
+        .credential_id = app.dispatch.credential_id,
+        .revision = (uint32_t)revision,
+        .station_session = session,
+        .method = app.dispatch.method,
+        .wall_time_available = app.dispatch.wall_time_available,
+        .manual_test = app.dispatch.manual_test,
+    };
     const bool queued = app.http_requests && session && action && action->kind==SKAC_ACTION_HTTP &&
         !action->disabled && revision==__atomic_load_n(&app.ingress_revision,__ATOMIC_ACQUIRE) &&
         xQueueSend(app.http_requests,&request,0)==pdTRUE;
@@ -223,13 +341,23 @@ static int mqtt_publish_under_edit_lock(void *context)
     if (action->kind != SKAC_ACTION_MQTT || action->disabled)
         return -1;
     const access_action_info_t *info = &app.settings.actions[index];
-    if(action->expand){
-        char payload[ACCESS_PAYLOAD_SIZE];
-        if(!access_expand_body(info->payload,payload,sizeof(payload),publication->event,action->id))
-            return -1;
-        return mqtt_publish(info->topic,payload,mqtt_publication_still_valid,context);
-    }
-    return mqtt_publish(info->topic, info->payload, mqtt_publication_still_valid, context);
+    char credential[ACCESS_LABEL_SIZE], keypad[ACCESS_KEYPAD_NAME_SIZE];
+    resolve_event_metadata_locked(publication, credential, keypad);
+    const access_expand_context_t ctx = {
+        .event = publication->event,
+        .credential = credential,
+        .keypad = keypad,
+        .method = access_expand_method_text(core_method(publication->method),
+                                            publication->method == 4,
+                                            publication->manual_test),
+        .wall_time_ms = publication->wall_time_ms,
+        .wall_time_available = publication->wall_time_available,
+    };
+    char payload[ACCESS_MQTT_EXPANDED_MAX + 1u];
+    if (access_expand_body(info->payload, (skac_escape_mode_t)action->escape_mode,
+                           payload, sizeof(payload), &ctx, NULL) != ACCESS_EXPAND_OK)
+        return -1;
+    return mqtt_publish(info->topic, payload, mqtt_publication_still_valid, context);
 }
 static void mqtt_release_edit_lock(void *context)
 {
@@ -422,15 +550,14 @@ esp_err_t access_manager_test_action(const cJSON *request,cJSON **feedback,const
     if(app.sequence==UINT64_MAX){*error="Event sequence limit reached. Restart before testing.";goto done;}
     const skac_action_t action=app.settings.core.policy.actions[index];
     const uint64_t now=now_ms();
+    int64_t wall_ms = 0;
+    const bool wall_ok = capture_wall_time(&wall_ms);
     record=(access_history_record_t){.boot_id=app.boot,.sequence=++app.sequence,
-        .uptime_ms=now,.manual_test=true,.action_count=1,.action_ids_known=true,.failed=true};
+        .uptime_ms=now,.wall_time_ms=wall_ms,.time_valid=wall_ok,
+        .manual_test=true,.action_count=1,.action_ids_known=true,.failed=true};
     record.action_ids[0]=action.id;snprintf(record.label,sizeof(record.label),"Manual action test");
     size_t text_used=0;history_action_append(record.actions,sizeof(record.actions),&text_used,&action);
     record_ready=true;
-    struct timeval wall;
-    if(gettimeofday(&wall,NULL)==0 && wall.tv_sec>=INT64_C(1704067200)){
-        record.time_valid=true;record.wall_time_ms=(int64_t)wall.tv_sec*INT64_C(1000)+wall.tv_usec/1000;
-    }
     if(app.updating){*error="Firmware update in progress. Action testing is paused.";goto done;}
     if(app.storage_error || app.executor.fault || !app.executor.armed){*error="Controller outputs are paused or faulted. Resolve the fault before testing.";goto done;}
     if(action.disabled){*error="This saved action is disabled. Enable and save it before testing.";goto done;}
@@ -441,7 +568,12 @@ esp_err_t access_manager_test_action(const cJSON *request,cJSON **feedback,const
     plan->event_id=(skac_event_id_t){app.boot,record.sequence};plan->decision=SKAC_DECISION_ALLOW;
     plan->policy_revision=app.settings.revision;plan->hardware_generation=app.settings.hardware.generation;
     plan->count=1;plan->actions[0]=(skac_planned_action_t){.rule_id=UINT32_MAX,.action=action};
-    app.dispatch_seen_ms=now;
+    app.dispatch = (dispatch_context_t){
+        .seen_ms = now,
+        .wall_time_ms = wall_ms,
+        .wall_time_available = wall_ok,
+        .manual_test = true,
+    };
     skac_execution_report_t report={0};
     if (action.kind == SKAC_ACTION_MQTT || action.kind == SKAC_ACTION_HTTP) {
         // The worker can run as soon as the queue is posted. Release the edit
@@ -751,13 +883,16 @@ static skac_result_t bind_keypad_locked(uint64_t id, uint32_t generation)
     return result;
 }
 
-esp_err_t access_manager_reconcile_keypad(const uint8_t mac[6], uint32_t generation)
+esp_err_t access_manager_reconcile_keypad(const uint8_t mac[6], uint32_t generation, const char *name)
 {
     if (!mac || !app.ready)
         return ESP_ERR_INVALID_STATE;
+    const uint64_t id = keypad_id(mac);
     xSemaphoreTake(app.edits, portMAX_DELAY);
     xSemaphoreTake(app.mutex, portMAX_DELAY);
-    skac_result_t result = bind_keypad_locked(keypad_id(mac), generation);
+    skac_result_t result = bind_keypad_locked(id, generation);
+    if (result == SKAC_OK)
+        set_keypad_name_locked(id, generation, name);
     xSemaphoreGive(app.mutex);
     xSemaphoreGive(app.edits);
     return result == SKAC_OK ? ESP_OK : ESP_ERR_INVALID_STATE;
@@ -821,7 +956,9 @@ static void process(input_t input)
                                 input.reference},
                  .kind = input.method == 4 ? SKAC_EVENT_LOCK : SKAC_EVENT_CREDENTIAL,
                  .session_generation = 1,
-                 .monotonic_ms = input.seen},
+                 .monotonic_ms = input.seen,
+                 .wall_time_available = input.wall_time_available,
+                 .wall_time_ms = input.wall_time_ms},
         .assurance = SKAC_INTERNAL_LIMITED_NATIVE};
     skac_action_plan_t plan;
     skac_decision_t decision = skac_access_evaluate_native(&app.settings.core, &verified, &plan);
@@ -850,7 +987,16 @@ static void process(input_t input)
             decision = SKAC_DENY_NO_RULE;
     }
     if (decision == SKAC_DECISION_ALLOW) {
-        app.dispatch_seen_ms = input.seen;
+        app.dispatch = (dispatch_context_t){
+            .seen_ms = input.seen,
+            .wall_time_ms = input.wall_time_ms,
+            .keypad = input.keypad,
+            .generation = input.generation,
+            .credential_id = plan.credential_id,
+            .method = (uint8_t)input.method,
+            .wall_time_available = input.wall_time_available,
+            .manual_test = false,
+        };
         failed = skac_executor_submit(&app.executor, &plan, now_ms(), &report) != SKAC_OK;
         actions = plan.count;
         if (!failed)
@@ -916,11 +1062,8 @@ static void process(input_t input)
     for (size_t i = 0; i < plan.count; i++)
         history_action_append(record.actions, sizeof(record.actions), &action_text_used,
                               &plan.actions[i].action);
-    struct timeval wall;
-    if (gettimeofday(&wall, NULL) == 0 && wall.tv_sec >= INT64_C(1704067200)) {
-        record.time_valid = true;
-        record.wall_time_ms = (int64_t)wall.tv_sec * INT64_C(1000) + wall.tv_usec / 1000;
-    }
+    record.time_valid = input.wall_time_available;
+    record.wall_time_ms = input.wall_time_ms;
     xSemaphoreGive(app.mutex);
     (void)access_history_record(&record);
 }
@@ -1012,6 +1155,7 @@ static void http_worker(void *arg)
         bool submitted=false;
         access_action_info_t info={0};
         skac_action_t action={0};
+        char credential[ACCESS_LABEL_SIZE]={0}, keypad[ACCESS_KEYPAD_NAME_SIZE]={0};
         // Snapshot under app.mutex only: every commit replaces settings and
         // revision under this mutex, so revision equality identifies the
         // committed action. The MQTT edit gate is not needed here.
@@ -1026,6 +1170,7 @@ static void http_worker(void *arg)
                     info=app.settings.actions[index];
                     if(action.kind==SKAC_ACTION_HTTP)access_http_retain(&info);
                     submitted=action.kind==SKAC_ACTION_HTTP&&!action.disabled;
+                    if(submitted)resolve_event_metadata_locked(&request,credential,keypad);
                     break;
                 }
             }
@@ -1036,24 +1181,38 @@ static void http_worker(void *arg)
         if(submitted){
             const char *stored_url=NULL,*stored_headers=NULL,*body=NULL;
             access_http_unpack(&info,&stored_url,&stored_headers,&body);
-            const size_t headers_size=strlen(stored_headers)+1u;
-            char *private_headers=NULL;
-            char *headers=(char *)stored_headers;
-            if(info.http.is_external && headers_size>1u){
-                private_headers=malloc(headers_size);
-                if(private_headers){
-                    memcpy(private_headers,stored_headers,headers_size);
-                    headers=private_headers;
-                }else submitted=false;
+            const access_expand_context_t ctx = {
+                .event = request.event,
+                .credential = credential,
+                .keypad = keypad,
+                .method = access_expand_method_text(core_method(request.method),
+                                                    request.method == 4,
+                                                    request.manual_test),
+                .wall_time_ms = request.wall_time_ms,
+                .wall_time_available = request.wall_time_available,
+            };
+            size_t expanded_headers_size=0;
+            submitted = access_expand_headers(stored_headers, NULL, ACCESS_HTTP_HEADERS_MAX + 1u,
+                                              &ctx, &expanded_headers_size) == ACCESS_EXPAND_OK;
+            char empty_headers[1] = {0};
+            char *expanded_headers = NULL;
+            if (submitted && expanded_headers_size > 0) {
+                expanded_headers = malloc(expanded_headers_size + 1u);
+                if (!expanded_headers ||
+                    access_expand_headers(stored_headers, expanded_headers,
+                                          expanded_headers_size + 1u, &ctx, NULL) != ACCESS_EXPAND_OK)
+                    submitted = false;
             }
             size_t expanded_size=0;
-            submitted=submitted &&
-                access_expand_length(body,ACCESS_HTTP_BODY_MAX+1u,request.event,action.id,&expanded_size);
-            char *expanded=submitted?malloc(expanded_size+1u):NULL;
-            if(!expanded)submitted=false;
-            if(submitted){
-                submitted=access_expand_body(body,expanded,expanded_size+1u,request.event,action.id);
-            }
+            submitted = submitted &&
+                access_expand_body(body, (skac_escape_mode_t)action.escape_mode,
+                                   NULL, ACCESS_HTTP_BODY_MAX + 1u, &ctx, &expanded_size) == ACCESS_EXPAND_OK;
+            char *expanded = submitted ? malloc(expanded_size + 1u) : NULL;
+            if (!expanded) submitted = false;
+            if (submitted &&
+                access_expand_body(body, (skac_escape_mode_t)action.escape_mode,
+                                   expanded, expanded_size + 1u, &ctx, NULL) != ACCESS_EXPAND_OK)
+                submitted = false;
             if(submitted){
                 const char *method=access_http_method(&info);
                 // Recheck immediately before the network client owns the request.
@@ -1072,11 +1231,12 @@ static void http_worker(void *arg)
                 }
                 xSemaphoreGive(app.mutex);
                 if(submitted){
-                    status=access_http_send(stored_url,method,headers,expanded,info.http.timeout_ms);
+                    status=access_http_send(stored_url,method,
+                        expanded_headers?expanded_headers:empty_headers,expanded,info.http.timeout_ms);
                 }
             }
             free(expanded);
-            free(private_headers);
+            free(expanded_headers);
         }
         if(action.kind==SKAC_ACTION_HTTP)access_http_release(&info);
         xSemaphoreTake(app.mutex,portMAX_DELAY);
@@ -1236,11 +1396,15 @@ void access_manager_event(const uint8_t mac[6], uint32_t generation, unsigned me
     if (!app.ready || !mac || !generation || method < 1 || method > 4)
         return;
     const uint64_t id = keypad_id(mac);
+    int64_t wall_ms = 0;
+    const bool wall_ok = capture_wall_time(&wall_ms);
     input_t input = {.keypad = id,
                      .generation = generation,
                      .reference = reference,
                      .method = method,
                      .seen = now_ms(),
+                     .wall_time_ms = wall_ms,
+                     .wall_time_available = wall_ok,
                      .revision = __atomic_load_n(&app.ingress_revision, __ATOMIC_ACQUIRE)};
     if (xQueueSend(app.events, &input, 0) != pdTRUE)
         __atomic_fetch_add(&app.dropped, 1, __ATOMIC_RELAXED);
@@ -1576,6 +1740,7 @@ static void settings_committed_locked(const cJSON *command, uint64_t forgotten)
         (!command && !forgotten))
         app.observed_count = 0;
     if (forgotten) {
+        clear_keypad_name_locked(forgotten);
         for (size_t i = 0; i < app.observed_count;)
             if (app.observed[i].input.keypad == forgotten) {
                 memmove(&app.observed[i], &app.observed[i + 1],
@@ -1701,7 +1866,7 @@ static esp_err_t prepare_restored_profile(access_settings_t *candidate, uint32_t
         return ESP_ERR_INVALID_ARG;
     }
     if (access_settings_invalid_template(candidate) < SKAC_MAX_ACTIONS) {
-        *error = "Backup contains an enabled action whose HTTP body or MQTT payload template is invalid or too long when expanded.";
+        *error = "Backup contains an enabled action whose HTTP headers, HTTP body or MQTT payload template is invalid or too long when expanded.";
         return ESP_ERR_INVALID_ARG;
     }
     return ESP_OK;

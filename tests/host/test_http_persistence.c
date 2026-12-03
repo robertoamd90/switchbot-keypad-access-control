@@ -360,7 +360,7 @@ int main(void)
     /* GPIO and MQTT additions stay admitted at the HTTP ceiling. */
     op_edit=cJSON_Parse("{\"op\":\"action\",\"id\":0,\"name\":\"gpio\",\"kind\":\"pulse\",\"output\":\"Relay\",\"pulse_ms\":500}");
     assert(op_edit&&access_settings_edit(&ops,op_edit,&budget_error)==SKAC_OK);cJSON_Delete(op_edit);
-    op_edit=cJSON_Parse("{\"op\":\"action\",\"id\":0,\"name\":\"mqtt\",\"kind\":\"mqtt\",\"topic\":\"t/1\",\"payload\":\"${event_id}\",\"expand\":true}");
+    op_edit=cJSON_Parse("{\"op\":\"action\",\"id\":0,\"name\":\"mqtt\",\"kind\":\"mqtt\",\"topic\":\"t/1\",\"payload\":\"${event_id}\"}");
     assert(op_edit&&access_settings_edit(&ops,op_edit,&budget_error)==SKAC_OK);cJSON_Delete(op_edit);
     assert(access_persist_budget(&ops).http_content_bytes==at_ceiling.http_content_bytes &&
            access_persist_budget(&ops).reserved_bytes==at_ceiling.reserved_bytes &&
@@ -750,20 +750,45 @@ int main(void)
 
     access_settings_t mqtt;access_settings_init(&mqtt,SKAC_TARGET_ESP32);
     mqtt.core.policy.action_count=1;
-    mqtt.core.policy.actions[0]=(skac_action_t){.id=2,.kind=SKAC_ACTION_MQTT,.mqtt_reference=1,.expand=1};
+    mqtt.core.policy.actions[0]=(skac_action_t){.id=2,.kind=SKAC_ACTION_MQTT,.mqtt_reference=1,.escape_mode=SKAC_ESCAPE_JSON};
     strcpy(mqtt.actions[0].name,"template");
-    strcpy(mqtt.actions[0].topic,"test/topic");strcpy(mqtt.actions[0].payload,"template");
+    strcpy(mqtt.actions[0].topic,"test/topic");strcpy(mqtt.actions[0].payload,"{\"c\":\"${credential}\"}");
     buffer_t mqtt_image={0};assert(access_persist_encode_stream(&mqtt,write_bytes,&mqtt_image,&written));
-    assert(mqtt_image.bytes[4]==3);
+    assert(mqtt_image.bytes[4]==5);
     access_settings_t mqtt_restored;
     assert(access_persist_decode(mqtt_image.bytes,mqtt_image.size,SKAC_TARGET_ESP32,&mqtt_restored));
-    assert(mqtt_restored.core.policy.actions[0].expand==1);
-    mqtt.core.policy.actions[0].expand=0;
+    assert(mqtt_restored.core.policy.actions[0].escape_mode==SKAC_ESCAPE_JSON);
+    mqtt.core.policy.actions[0].escape_mode=SKAC_ESCAPE_TEXT;
     memset(&mqtt_image,0,sizeof(mqtt_image));
     assert(access_persist_encode_stream(&mqtt,write_bytes,&mqtt_image,&written));
     assert(mqtt_image.bytes[4]==2);
     assert(access_persist_decode(mqtt_image.bytes,mqtt_image.size,SKAC_TARGET_ESP32,&mqtt_restored));
-    assert(mqtt_restored.core.policy.actions[0].expand==0);
+    assert(mqtt_restored.core.policy.actions[0].escape_mode==SKAC_ESCAPE_TEXT);
+
+    /* Legacy SKAP v3/v4 profiles with old MQTT expand=1 and obsolete templates
+       still decode safely at boot (as Text mode, never misread as JSON). */
+    mqtt.core.policy.actions[0].escape_mode=SKAC_ESCAPE_JSON;
+    strcpy(mqtt.actions[0].payload,"legacy ${action_id} $$");
+    memset(&mqtt_image,0,sizeof(mqtt_image));
+    assert(access_persist_encode_stream(&mqtt,write_bytes,&mqtt_image,&written));
+    assert(mqtt_image.bytes[4]==5);
+    /* Rewrite version byte to 3 and recompute CRC to synthesize a saved v3 profile
+       whose action byte held legacy expand=1 and obsolete ${action_id}. */
+    mqtt_image.bytes[4]=3;
+    uint32_t legacy_crc=UINT32_MAX;
+    for(size_t i=0;i+4<mqtt_image.size;i++){
+        legacy_crc^=mqtt_image.bytes[i];
+        for(unsigned b=0;b<8;b++)legacy_crc=(legacy_crc>>1)^(0xedb88320u&(0u-(legacy_crc&1u)));
+    }
+    legacy_crc^=UINT32_MAX;
+    mqtt_image.bytes[mqtt_image.size-4]=(uint8_t)legacy_crc;
+    mqtt_image.bytes[mqtt_image.size-3]=(uint8_t)(legacy_crc>>8);
+    mqtt_image.bytes[mqtt_image.size-2]=(uint8_t)(legacy_crc>>16);
+    mqtt_image.bytes[mqtt_image.size-1]=(uint8_t)(legacy_crc>>24);
+    assert(access_persist_decode(mqtt_image.bytes,mqtt_image.size,SKAC_TARGET_ESP32,&mqtt_restored));
+    assert(mqtt_restored.core.policy.actions[0].escape_mode==SKAC_ESCAPE_TEXT);
+    assert(!strcmp(mqtt_restored.actions[0].payload,"legacy ${action_id} $$"));
+    assert(access_settings_invalid_template(&mqtt_restored)==0);
 
     access_action_info_t malformed={0};
     memset(malformed.http.data,'x',sizeof(malformed.http.data));
@@ -774,28 +799,35 @@ int main(void)
     assert(!access_http_pack(&malformed,ACCESS_HTTP_GET,3000,"http://?q=no-host","",""));
     assert(access_http_pack(&malformed,ACCESS_HTTP_GET,3000,"https://localhost/@endpoint?to=user@example.org","",""));
 
-    /* Enabled templates are rejected at save time instead of being dropped at
-       every run: unknown references and worst-case expansion overflow. */
+    /* Enabled templates are validated at save time: exact 5 variables, backslash
+       escaping, Text/JSON escaping modes, dynamic custom headers, and worst-case
+       expansion bounds. */
     access_settings_t templates;access_settings_init(&templates,SKAC_TARGET_ESP32);
     const uint32_t before_revision=templates.revision;
     static const char *const rejected[]={
         "{\"op\":\"action\",\"id\":0,\"name\":\"bad http\",\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://h\",\"body\":\"pin=${pin}\"}",
-        "{\"op\":\"action\",\"id\":0,\"name\":\"bad mqtt\",\"kind\":\"mqtt\",\"topic\":\"t\",\"payload\":\"${keypad}\",\"expand\":true}",
-        "{\"op\":\"action\",\"id\":0,\"name\":\"long mqtt\",\"kind\":\"mqtt\",\"topic\":\"t\",\"payload\":\"${event_id}${event_id}${event_id}\",\"expand\":true}",
+        "{\"op\":\"action\",\"id\":0,\"name\":\"removed http\",\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://h\",\"body\":\"${action_id}\"}",
+        "{\"op\":\"action\",\"id\":0,\"name\":\"bad hdr\",\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://h\",\"headers\":\"X-Id: ${boot_id}\",\"body\":\"ok\"}",
+        "{\"op\":\"action\",\"id\":0,\"name\":\"bad json http\",\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://h\",\"escape_mode\":\"json\",\"body\":\"{\\\"c\\\":${credential}}\"}",
+        "{\"op\":\"action\",\"id\":0,\"name\":\"bad mqtt\",\"kind\":\"mqtt\",\"topic\":\"t\",\"payload\":\"${sequence}\"}",
+        "{\"op\":\"action\",\"id\":0,\"name\":\"bad json mqtt\",\"kind\":\"mqtt\",\"topic\":\"t\",\"escape_mode\":\"json\",\"payload\":\"plain\"}",
+        "{\"op\":\"action\",\"id\":0,\"name\":\"long mqtt\",\"kind\":\"mqtt\",\"topic\":\"t\",\"escape_mode\":\"json\",\"payload\":\"[\\\"${keypad}\\\",\\\"${keypad}\\\",\\\"${keypad}\\\",\\\"${keypad}\\\",\\\"${keypad}\\\"]\"}",
+        "{\"op\":\"action\",\"id\":0,\"name\":\"bad mode\",\"kind\":\"mqtt\",\"topic\":\"t\",\"escape_mode\":\"xml\",\"payload\":\"ok\"}",
     };
     for(size_t i=0;i<sizeof(rejected)/sizeof(rejected[0]);i++){
         edit=cJSON_Parse(rejected[i]);error=NULL;
         assert(edit && access_settings_edit(&templates,edit,&error)==SKAC_INVALID);
-        assert(error && strstr(error,"unknown ${...} variable") && strstr(error,"when expanded"));
+        assert(error && *error);
         assert(!templates.core.policy.action_count && templates.revision==before_revision);
         cJSON_Delete(edit);
     }
     static const char *const accepted[]={
-        /* MQTT keeps its existing 95-byte expansion budget. */
-        "{\"op\":\"action\",\"id\":0,\"name\":\"ok http\",\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://h\",\"body\":\"${event_id}${event_id}${event_id}${event_id}$$pin\"}",
-        "{\"op\":\"action\",\"id\":0,\"name\":\"ok mqtt\",\"kind\":\"mqtt\",\"topic\":\"t\",\"payload\":\"${event_id}${event_id}\",\"expand\":true}",
-        /* Literal MQTT payloads are never expanded and keep their exact text. */
-        "{\"op\":\"action\",\"id\":0,\"name\":\"literal\",\"kind\":\"mqtt\",\"topic\":\"t\",\"payload\":\"${keypad}\"}",
+        /* HTTP JSON mode + dynamic header + literal URL/Bearer containing ${...}. */
+        "{\"op\":\"action\",\"id\":0,\"name\":\"ok http\",\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://h/${notavar}\",\"auth_mode\":\"bearer\",\"bearer_token\":\"tok${notavar}\",\"headers\":\"X-Who: ${credential}\\nX-Lit: \\\\${keypad}\",\"escape_mode\":\"json\",\"body\":\"{\\\"c\\\":\\\"${credential}\\\",\\\"m\\\":\\\"${method}\\\",\\\"t\\\":\\\"${timestamp}\\\"}\"}",
+        /* MQTT automatic substitution in Text mode with escaped literal and $$. */
+        "{\"op\":\"action\",\"id\":0,\"name\":\"ok mqtt\",\"kind\":\"mqtt\",\"topic\":\"t/${literal}\",\"payload\":\"${credential} ${keypad} \\\\${unknown} $$ $100\"}",
+        /* MQTT JSON mode with all 5 variables. */
+        "{\"op\":\"action\",\"id\":0,\"name\":\"json mqtt\",\"kind\":\"mqtt\",\"topic\":\"t/json\",\"escape_mode\":\"json\",\"payload\":\"{\\\"id\\\":\\\"${event_id}\\\",\\\"c\\\":\\\"${credential}\\\",\\\"k\\\":\\\"${keypad}\\\",\\\"m\\\":\\\"${method}\\\",\\\"t\\\":\\\"${timestamp}\\\"}\"}",
         /* Disabled actions are not delivered, so they are checked when enabled. */
         "{\"op\":\"action\",\"id\":0,\"name\":\"draft\",\"enabled\":false,\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://h\",\"body\":\"${pin}\"}",
     };
@@ -805,12 +837,16 @@ int main(void)
         cJSON_Delete(edit);
     }
     assert(templates.core.policy.action_count==4 && templates.core.policy.actions[3].disabled);
+    assert(templates.core.policy.actions[0].escape_mode==SKAC_ESCAPE_JSON);
+    assert(templates.core.policy.actions[1].escape_mode==SKAC_ESCAPE_TEXT);
+    assert(templates.core.policy.actions[2].escape_mode==SKAC_ESCAPE_JSON);
     assert(access_settings_invalid_template(&templates)==SKAC_MAX_ACTIONS);
     edit=cJSON_Parse("{\"op\":\"action\",\"id\":4,\"name\":\"draft\",\"enabled\":true,\"kind\":\"http\"}");
     assert(edit && access_settings_edit(&templates,edit,&error)==SKAC_INVALID && templates.core.policy.actions[3].disabled);
     cJSON_Delete(edit);
-    /* JSON restore replays each action through the same edit validation. */
-    templates.core.policy.actions[1].expand=1;strcpy(templates.actions[1].payload,"${keypad}");
+    /* JSON restore replays each action through the same edit validation, and
+       redacted JSON-mode HTTP backups restore cleanly as disabled. */
+    strcpy(templates.actions[1].payload,"${action_id}");
     assert(access_settings_invalid_template(&templates)==1);
     exported=access_settings_export(&templates);
     cJSON *restore=cJSON_CreateObject();
@@ -821,12 +857,14 @@ int main(void)
     assert(access_settings_edit(&target,restore,&error)==SKAC_INVALID &&
            !target.core.policy.action_count && target.revision==before);
     cJSON_Delete(restore);
-    /* Control: the same snapshot restores once the template is valid. */
-    templates.core.policy.actions[1].expand=0;
+    /* Control: the same snapshot restores once the template is valid, preserving escape_mode. */
+    strcpy(templates.actions[1].payload,"\\${action_id}");
     exported=access_settings_export(&templates);restore=cJSON_CreateObject();
     assert(exported && restore && cJSON_AddStringToObject(restore,"op","restore"));
     cJSON_AddItemToObject(restore,"snapshot",exported);
     assert(access_settings_edit(&target,restore,&error)==SKAC_OK && target.core.policy.action_count==4);
+    assert(target.core.policy.actions[0].escape_mode==SKAC_ESCAPE_JSON && target.core.policy.actions[0].disabled);
+    assert(target.core.policy.actions[2].escape_mode==SKAC_ESCAPE_JSON);
     cJSON_Delete(restore);
     access_settings_t lifecycle;access_settings_clone(&lifecycle,&settings);
     const size_t lifecycle_baseline=alloc_live;

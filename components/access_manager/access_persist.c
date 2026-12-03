@@ -3,7 +3,7 @@
 #include "access_persist.h"
 #include <string.h>
 
-#define ACCESS_PERSIST_VERSION 4u
+#define ACCESS_PERSIST_VERSION 5u
 #define ACCESS_PERSIST_HEADER_SIZE 6u
 #define ACCESS_PERSIST_CRC_SIZE 4u
 
@@ -284,12 +284,16 @@ static bool encode_stream(const access_settings_t *settings, access_persist_writ
                   .crc_state = UINT32_MAX, .ok = true};
     const uint8_t magic[] = {'S', 'K', 'A', 'P'};
     (void)write_bytes(&w, magic, sizeof(magic));
-    // Keep an unchanged GPIO/literal-MQTT profile readable by the previous firmware.
+    // Keep an unchanged GPIO/text-MQTT profile in v2, text-HTTP in v4, and
+    // JSON-escaped HTTP/MQTT actions in v5 so legacy v3/v4 expand bits are
+    // never confused with JSON mode.
     uint8_t version = 2;
     for (size_t i = 0; i < settings->core.policy.action_count; i++) {
         const skac_action_t *action = &settings->core.policy.actions[i];
-        if (action->kind == SKAC_ACTION_HTTP) version = 4;
-        else if (action->kind == SKAC_ACTION_MQTT && action->expand && version < 3) version = 3;
+        if (action->kind == SKAC_ACTION_HTTP && version < 4) version = 4;
+        if ((action->kind == SKAC_ACTION_HTTP || action->kind == SKAC_ACTION_MQTT) &&
+            action->escape_mode != SKAC_ESCAPE_TEXT)
+            version = 5;
     }
     w.version = version;
     write_u8(&w, version);
@@ -422,7 +426,7 @@ static bool decode_stream_internal(size_t size, skac_target_t target, access_per
     (void)read_bytes(&r, magic, sizeof(magic));
     const uint8_t version = read_u8(&r), encoded_target = read_u8(&r);
     if (!r.ok || memcmp(magic, "SKAP", sizeof(magic)) ||
-        (version != 1u && version != 2u && version != 3u && version != ACCESS_PERSIST_VERSION) ||
+        version < 1u || version > ACCESS_PERSIST_VERSION ||
         encoded_target != (uint8_t)target ||
         !skac_target_supported(target))
         return false;
@@ -483,9 +487,22 @@ static bool decode_stream_internal(size_t size, skac_target_t target, access_per
         action->id = read_u32(&r);
         action->kind = (skac_action_kind_t)read_u8(&r);
         action->output_index = read_u8(&r);
-        if(version<3u && (action->kind==SKAC_ACTION_HTTP ||
-                           (action->kind==SKAC_ACTION_MQTT && action->output_index)))
+        if (version < 3u && (action->kind == SKAC_ACTION_HTTP ||
+                             (action->kind == SKAC_ACTION_MQTT && action->output_index)))
             return false;
+        if (version < 5u) {
+            if (action->kind == SKAC_ACTION_MQTT) {
+                if (action->output_index > 1u) return false;
+                // Legacy v3/v4 stored the obsolete MQTT expand opt-in here; decode as default Text mode.
+                action->escape_mode = SKAC_ESCAPE_TEXT;
+            } else if (action->kind == SKAC_ACTION_HTTP) {
+                if (action->output_index != 0u) return false;
+                action->escape_mode = SKAC_ESCAPE_TEXT;
+            }
+        } else if ((action->kind == SKAC_ACTION_MQTT || action->kind == SKAC_ACTION_HTTP) &&
+                   action->escape_mode > SKAC_ESCAPE_JSON) {
+            return false;
+        }
         if(version>=2u)action->pulse_ms=read_u32(&r);
         if (!read_bool(&r, &action->disabled))
             return false;
@@ -501,7 +518,7 @@ static bool decode_stream_internal(size_t size, skac_target_t target, access_per
         action->mqtt_reference = read_u16(&r);
         if (!read_string(&r, info->name, sizeof(info->name)))
             return false;
-        if(version==4u && action->kind==SKAC_ACTION_HTTP) {
+        if(version>=4u && action->kind==SKAC_ACTION_HTTP) {
             info->http.method=read_u8(&r);
             info->http.timeout_ms=read_u16(&r);
             uint16_t lengths[3];

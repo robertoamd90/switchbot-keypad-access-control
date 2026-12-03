@@ -67,8 +67,8 @@ typedef struct {
 // header. Ambiguous Authorization data must not be shown in the editor.
 bool access_http_split_bearer(const char *headers, access_http_bearer_t *bearer);
 const char *access_http_method(const access_action_info_t *);
-// Enabled HTTP bodies and expanded MQTT payloads must expand with worst-case
-// event identifiers into the runtime buffers; disabled actions are not checked.
+// Enabled HTTP headers/bodies and MQTT payloads must validate against worst-case
+// metadata limits and escaping rules; disabled actions are checked when enabled.
 bool access_action_template_valid(const skac_action_t *, const access_action_info_t *);
 typedef struct {
     uint64_t id;

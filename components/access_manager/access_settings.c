@@ -412,20 +412,67 @@ const char *access_http_method(const access_action_info_t *info)
     return info && info->http.method>=ACCESS_HTTP_GET &&
         info->http.method<=ACCESS_HTTP_DELETE?methods[info->http.method]:NULL;
 }
-bool access_action_template_valid(const skac_action_t *action, const access_action_info_t *info)
+static bool access_action_template_check(const skac_action_t *action,
+                                         const access_action_info_t *info,
+                                         const char **error)
 {
     if (!action || !info || action->disabled)
         return true;
-    // Largest identifiers the runtime can substitute; buffers match the workers.
-    const skac_event_id_t worst = {.boot = UINT64_MAX, .sequence = UINT64_MAX};
     if (action->kind == SKAC_ACTION_HTTP) {
-        const char *body = NULL;
-        access_http_unpack(info, NULL, NULL, &body);
-        return access_expand_length(body, ACCESS_HTTP_BODY_MAX + 1u, worst, action->id, NULL);
+        const char *headers = NULL, *body = NULL;
+        access_http_unpack(info, NULL, &headers, &body);
+        const access_expand_status_t hst =
+            access_expand_validate_headers(headers, ACCESS_HTTP_HEADERS_MAX);
+        if (hst != ACCESS_EXPAND_OK) {
+            if (error) {
+                *error = hst == ACCESS_EXPAND_OVERFLOW
+                    ? "Expanded HTTP headers can exceed 1024 bytes."
+                    : hst == ACCESS_EXPAND_INVALID_HEADER
+                    ? "Invalid HTTP header format or forbidden header."
+                    : "HTTP custom header values use an unknown or malformed ${...} variable. "
+                      "Supported variables: ${event_id}, ${credential}, ${keypad}, ${method}, ${timestamp}. "
+                      "Escape literal expressions with \\${...}.";
+            }
+            return false;
+        }
+        const access_expand_status_t bst = access_expand_validate_body(
+            body, (skac_escape_mode_t)action->escape_mode, ACCESS_HTTP_BODY_MAX);
+        if (bst != ACCESS_EXPAND_OK) {
+            if (error) {
+                *error = bst == ACCESS_EXPAND_OVERFLOW
+                    ? "Expanded HTTP body can exceed 2048 bytes."
+                    : bst == ACCESS_EXPAND_INVALID_JSON
+                    ? "HTTP body is not valid JSON in JSON escape mode."
+                    : "HTTP body uses an unknown or malformed ${...} variable. "
+                      "Supported variables: ${event_id}, ${credential}, ${keypad}, ${method}, ${timestamp}. "
+                      "Escape literal expressions with \\${...}.";
+            }
+            return false;
+        }
+        return true;
     }
-    if (action->kind == SKAC_ACTION_MQTT && action->expand)
-        return access_expand_length(info->payload, ACCESS_PAYLOAD_SIZE, worst, action->id, NULL);
+    if (action->kind == SKAC_ACTION_MQTT) {
+        const access_expand_status_t mst = access_expand_validate_body(
+            info->payload, (skac_escape_mode_t)action->escape_mode, ACCESS_MQTT_EXPANDED_MAX);
+        if (mst != ACCESS_EXPAND_OK) {
+            if (error) {
+                *error = mst == ACCESS_EXPAND_OVERFLOW
+                    ? "Expanded MQTT payload can exceed 512 bytes."
+                    : mst == ACCESS_EXPAND_INVALID_JSON
+                    ? "MQTT payload is not valid JSON in JSON escape mode."
+                    : "MQTT payload uses an unknown or malformed ${...} variable. "
+                      "Supported variables: ${event_id}, ${credential}, ${keypad}, ${method}, ${timestamp}. "
+                      "Escape literal expressions with \\${...}.";
+            }
+            return false;
+        }
+        return true;
+    }
     return true;
+}
+bool access_action_template_valid(const skac_action_t *action, const access_action_info_t *info)
+{
+    return access_action_template_check(action, info, NULL);
 }
 size_t access_settings_invalid_template(const access_settings_t *s)
 {
@@ -706,7 +753,9 @@ skac_result_t access_settings_validate(const access_settings_t *s)
             if (!*url && !action->disabled)
                 return SKAC_INVALID;
         }
-        if(action->kind==SKAC_ACTION_MQTT && action->expand>1)return SKAC_INVALID;
+        if ((action->kind == SKAC_ACTION_MQTT || action->kind == SKAC_ACTION_HTTP) &&
+            action->escape_mode > SKAC_ESCAPE_JSON)
+            return SKAC_INVALID;
         if (action->kind == SKAC_ACTION_MQTT &&
             (!a->topic[0] || strchr(a->topic, '#') || strchr(a->topic, '+')))
             return SKAC_INVALID;
@@ -1222,6 +1271,21 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
                 return SKAC_INVALID;
             action.kind=SKAC_ACTION_HTTP;
             action.http_reference=(uint16_t)(index+1);
+            const cJSON *escape_field = field(o, "escape_mode");
+            if (escape_field) {
+                if (!cJSON_IsString(escape_field) ||
+                    (strcmp(escape_field->valuestring, "text") &&
+                     strcmp(escape_field->valuestring, "json"))) {
+                    *error = "Invalid escape mode. Use text or json.";
+                    return SKAC_INVALID;
+                }
+                action.escape_mode = !strcmp(escape_field->valuestring, "json")
+                    ? SKAC_ESCAPE_JSON : SKAC_ESCAPE_TEXT;
+            } else if (id && s->core.policy.actions[index].kind == SKAC_ACTION_HTTP) {
+                action.escape_mode = s->core.policy.actions[index].escape_mode;
+            } else {
+                action.escape_mode = SKAC_ESCAPE_TEXT;
+            }
             uint32_t timeout=3000;
             if(field(o,"timeout_ms") && !number(o,"timeout_ms",10000,&timeout))return SKAC_INVALID;
             const cJSON *url=field(o,"url"),*method=field(o,"method"),*headers=field(o,"headers"),*body=field(o,"body");
@@ -1283,9 +1347,21 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
             if(field(o,"pulse_ms"))return SKAC_INVALID;
             action.kind = SKAC_ACTION_MQTT;
             action.mqtt_reference = (uint16_t)(index + 1);
-            const cJSON *expand=field(o,"expand");
-            if(expand && !cJSON_IsBool(expand))return SKAC_INVALID;
-            action.expand=expand && cJSON_IsTrue(expand);
+            const cJSON *escape_field = field(o, "escape_mode");
+            if (escape_field) {
+                if (!cJSON_IsString(escape_field) ||
+                    (strcmp(escape_field->valuestring, "text") &&
+                     strcmp(escape_field->valuestring, "json"))) {
+                    *error = "Invalid escape mode. Use text or json.";
+                    return SKAC_INVALID;
+                }
+                action.escape_mode = !strcmp(escape_field->valuestring, "json")
+                    ? SKAC_ESCAPE_JSON : SKAC_ESCAPE_TEXT;
+            } else if (id && s->core.policy.actions[index].kind == SKAC_ACTION_MQTT) {
+                action.escape_mode = s->core.policy.actions[index].escape_mode;
+            } else {
+                action.escape_mode = SKAC_ESCAPE_TEXT;
+            }
             if (!text(o, "topic", info.topic, sizeof(info.topic), true) ||
                 !text(o, "payload", info.payload, sizeof(info.payload), false))
                 return SKAC_INVALID;
@@ -1295,6 +1371,7 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
                 return SKAC_INVALID;
             }
         } else {
+            if (field(o, "escape_mode")) return SKAC_INVALID;
             uint32_t pulse_ms=0;
             const cJSON *output_name=field(o,"output"),*duration=field(o,"pulse_ms");
             if(!cJSON_IsString(output_name))return SKAC_INVALID;
@@ -1311,10 +1388,7 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
                 action.pulse_ms=pulse_ms;
             } else if(duration)return SKAC_INVALID;
         }
-        if (!access_action_template_valid(&action, &info)) {
-            *error = action.kind == SKAC_ACTION_HTTP
-                ? "HTTP body uses an unknown ${...} variable or can exceed 2048 bytes when expanded. Use ${event_id}, ${sequence}, ${action_id}, ${boot_id} or $$ for a literal $."
-                : "MQTT payload uses an unknown ${...} variable or can exceed 95 bytes when expanded. Use ${event_id}, ${sequence}, ${action_id}, ${boot_id} or $$ for a literal $.";
+        if (!access_action_template_check(&action, &info, error)) {
             if (action.kind == SKAC_ACTION_HTTP)
                 access_http_release(&info);
             return SKAC_INVALID;
@@ -1590,11 +1664,12 @@ cJSON *access_settings_export(const access_settings_t *s)
             goto failed;
         if(v->kind==SKAC_ACTION_PULSE && !cJSON_AddNumberToObject(o,"pulse_ms",v->pulse_ms))goto failed;
         if(v->kind==SKAC_ACTION_MQTT) {
-            if ((v->expand && !cJSON_AddBoolToObject(o,"expand",true)) ||
+            if (!cJSON_AddStringToObject(o, "escape_mode", v->escape_mode == SKAC_ESCAPE_JSON ? "json" : "text") ||
                 !cJSON_AddStringToObject(o, "topic", info->topic) ||
                 !cJSON_AddStringToObject(o, "payload", info->payload))goto failed;
         } else if(v->kind==SKAC_ACTION_HTTP) {
-            if(!cJSON_AddStringToObject(o,"method",access_http_method(info)) ||
+            if(!cJSON_AddStringToObject(o,"escape_mode",v->escape_mode==SKAC_ESCAPE_JSON?"json":"text") ||
+               !cJSON_AddStringToObject(o,"method",access_http_method(info)) ||
                !cJSON_AddNumberToObject(o,"timeout_ms",info->http.timeout_ms) ||
                !cJSON_AddStringToObject(o,"url","") ||
                !cJSON_AddStringToObject(o,"headers","") ||

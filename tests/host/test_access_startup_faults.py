@@ -39,6 +39,7 @@ PRELUDE = r"""
 #include <stdlib.h>
 #include <string.h>
 #include "access_settings.h"
+#include "access_expand.h"
 #include "access_runtime_policy.h"
 #include "mqtt_publish_gate.h"
 
@@ -56,11 +57,26 @@ typedef void (*TaskFunction_t)(void *);
 """
 
 FIXTURE = r"""
+typedef struct {
+    uint64_t seen_ms;
+    int64_t wall_time_ms;
+    uint64_t keypad;
+    uint32_t generation, credential_id;
+    uint8_t method;
+    bool wall_time_available, manual_test;
+} dispatch_context_t;
+typedef struct {
+    uint64_t id;
+    uint32_t generation;
+    char name[ACCESS_KEYPAD_NAME_SIZE];
+} keypad_name_t;
+
 static struct {
     SemaphoreHandle_t mutex, edits;
     QueueHandle_t events, publications;
     access_settings_t settings;
-    uint64_t dispatch_seen_ms;
+    dispatch_context_t dispatch;
+    keypad_name_t keypad_names[SKAC_MAX_KEYPADS];
     uint32_t ingress_revision, mqtt_queued, mqtt_dropped;
     skac_event_id_t mqtt_last_event;
     uint8_t mqtt_last_outcome;
@@ -78,16 +94,6 @@ static TaskFunction_t task_function;
 static void *task_argument;
 static mqtt_status_t mqtt_status;
 static bool wifi_online;
-bool access_expand_body(const char *input,char *out,size_t capacity,
-                        skac_event_id_t event,uint32_t action_id)
-{
-    (void)event;(void)action_id;
-    if(!input||!out||!capacity)return false;
-    size_t length=strlen(input);
-    if(length>=capacity)return false;
-    memcpy(out,input,length+1u);
-    return true;
-}
 static uint64_t clock_ms;
 static unsigned publish_calls, publishes;
 
@@ -170,7 +176,7 @@ static int send_message(void *context, const char *topic, const char *payload)
 {
     const publication_t *publication = context;
     const access_action_info_t *info = &app.settings.actions[publication->reference - 1u];
-    assert(topic == info->topic && payload == info->payload);
+    assert(topic == info->topic && !strcmp(payload, info->payload));
     pthread_t writer;
     assert(pthread_create(&writer, NULL, attempt_edit, NULL) == 0);
     assert(pthread_join(writer, NULL) == 0);
@@ -210,7 +216,7 @@ static void reset_fixture(void)
     strcpy(app.settings.actions[0].topic, "access/events");
     strcpy(app.settings.actions[0].payload, "recognized");
     app.settings.revision = app.ingress_revision = 9;
-    app.dispatch_seen_ms = 1234;
+    app.dispatch = (dispatch_context_t){.seen_ms = 1234};
     queue_fail = task_fail = published_under_lock = false;
     mqtt_init_result = true;
     queue_create_calls = task_calls = deleted_queues = mqtt_init_calls = lock_depth = 0;
@@ -219,7 +225,7 @@ static void reset_fixture(void)
     task_argument = NULL;
     mqtt_status = MQTT_STATUS_UP;
     wifi_online = true;
-    clock_ms = app.dispatch_seen_ms;
+    clock_ms = app.dispatch.seen_ms;
     publish_calls = publishes = 0;
 }
 """
@@ -392,6 +398,8 @@ def main() -> None:
     assert publication, "production publication_t definition missing"
     functions = [extract_function(source, signature) for signature in (
         "static void count_up(uint32_t *count)",
+        "static skac_method_t core_method(",
+        "static void resolve_event_metadata_locked(const publication_t *pub,",
         "static bool enqueue_mqtt(void *context, uint16_t reference, skac_event_id_t event,",
         "static bool mqtt_publication_still_valid(void *context)",
         "static bool mqtt_try_edit_lock(void *context)",
@@ -406,7 +414,7 @@ def main() -> None:
     if not match:
         raise AssertionError("host build cache lacks the pinned cJSON source path")
     json_include = Path(match.group(1)) / "cJSON"
-    program = "\n".join([PRELUDE, publication.group(0), FIXTURE, *functions, TESTS])
+    program = "\n".join(["#define _POSIX_C_SOURCE 200809L", PRELUDE, publication.group(0), FIXTURE, *functions, TESTS])
     with tempfile.TemporaryDirectory(prefix="skac-access-startup-") as tmp:
         c_path = Path(tmp) / "test_access_startup_faults.c"
         binary = Path(tmp) / "test_access_startup_faults"
@@ -419,10 +427,11 @@ def main() -> None:
             json_include,
         ]
         command = ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion", "-Wshadow", "-Wpedantic"]
-        command += ["-pthread"]
+        command += ["-pthread", "-fsanitize=address,undefined"]
         for include in includes:
             command += ["-I", str(include)]
-        command += [str(c_path), "-o", str(binary)]
+        command += [str(c_path), str(BUILD / "libaccess_settings.a"), str(BUILD / "libskac_access.a"),
+                    str(BUILD / "libskac_config.a"), str(BUILD / "libskac_json.a"), "-lm", "-o", str(binary)]
         subprocess.run(command, check=True)
         subprocess.run([str(binary)], check=True)
 
