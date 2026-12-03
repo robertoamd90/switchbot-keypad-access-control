@@ -15,6 +15,8 @@ root = here.parents[2]
 parser = argparse.ArgumentParser()
 parser.add_argument("--stack", type=int, default=6144)
 parser.add_argument("--build-only", action="store_true")
+parser.add_argument("--plaintext-max", action="store_true",
+                    help="send maximum configured URL, headers and body to the synthetic plaintext endpoint")
 args = parser.parse_args()
 base = Path(os.environ.get("SKAC_QEMU_BENCH", "/tmp/skac-http-qemu"))
 if any(c.isspace() for c in str(base)):
@@ -33,7 +35,8 @@ size = next(l.split()[2] for l in (root / "components/access_manager/include/acc
             if l.startswith("#define ACCESS_HTTP_DATA_SIZE "))
 (include / "access_settings.h").write_text(f"#pragma once\n#define ACCESS_HTTP_DATA_SIZE {size}\n")
 (include / "bench_config.h").write_text(
-    f"#pragma once\n#define BENCH_EPOCH {int(time.time())}\n#define BENCH_STACK_BYTES {args.stack}\n")
+    f"#pragma once\n#define BENCH_EPOCH {int(time.time())}\n#define BENCH_STACK_BYTES {args.stack}\n"
+    f"#define BENCH_PLAINTEXT_MAX {1 if args.plaintext_max else 0}\n")
 shutil.copytree(root / "partitions", app / "partitions")
 
 # Synthetic RSA-2048 CA and a leaf for 10.0.2.100; 10.0.2.101 exercises a name mismatch.
@@ -65,19 +68,27 @@ efuse = bytearray(1024); efuse[0x26] = 0x0C  # Same eFuse image as the recorded 
 
 class Endpoint(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
-        assert self.rfile.read(int(self.headers["Content-Length"])) == b"synthetic"
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if args.plaintext_max:
+            assert self.path == "/" + "p" * (1024 - len("http://10.0.2.100:8081/"))
+            assert self.headers["X-Test"] == "h" * (1024 - len("X-Test: "))
+            assert body == b"x" * 2048
+        else:
+            assert body == b"synthetic"
         self.send_response(204); self.send_header("Content-Length", "0"); self.end_headers()
     def log_message(self, *args): pass
 servers = []
-for secure in (False, True, True):
+for secure in ((False,) if args.plaintext_max else (False, True, True)):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Endpoint)
     if secure:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(base / "test-leaf.pem", base / "test-leaf.key")
         server.socket = context.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start(); servers.append(server)
+guest_addresses = ["10.0.2.100"] if args.plaintext_max else ["10.0.2.100", "10.0.2.100", "10.0.2.101"]
+guest_ports = [8081] if args.plaintext_max else [8081, 8443, 8444]
 forwards = "".join(f",guestfwd=tcp:{a}:{g}-tcp:127.0.0.1:{s.server_port}"
-                   for a, g, s in zip(["10.0.2.100", "10.0.2.100", "10.0.2.101"], [8081, 8443, 8444], servers))
+                   for a, g, s in zip(guest_addresses, guest_ports, servers))
 serial = base / "serial.log"
 serial.write_bytes(b"")
 qemu = os.environ.get("SKAC_QEMU", "qemu-system-riscv32")

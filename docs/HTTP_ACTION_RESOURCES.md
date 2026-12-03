@@ -1,6 +1,53 @@
 # HTTP action resource measurements
 
-The baseline is `3e8ea72`, immediately before HTTP Actions. Firmware and installer checks use the pinned ESP-IDF v6.0.3 and the existing 1,900,544-byte OTA slot. HTTP shares the existing MQTT configuration union. The action metadata record stays at 208 bytes for each of the 32 action slots.
+## Phase A versus `eff71b4`
+
+The pinned ESP-IDF v6.0.3 builds use a 1,900,544-byte OTA slot. The C3 DWARF reports a 208-byte action record and a 17,392-byte access settings record in both revisions. The C3 `app` symbol remains 19,664 bytes. The pointer fits inside the MQTT/HTTP union on 32-bit targets. The 64-bit host record grows from 208 to 216 bytes because of pointer alignment.
+
+### Firmware measurements
+
+Local builds used separate source snapshots for the baseline and Phase A. Application image sizes are padded `skac.bin` sizes. Static RAM is the SDK linker size for the listed RAM region.
+
+| Target | Baseline image | Phase A image | Increase | OTA margin | Static RAM in both builds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ESP32 | 1,351,696 B | 1,355,632 B | 3936 B | 544,912 B | 86,383 B DRAM |
+| ESP32-C3 | 1,437,360 B | 1,441,424 B | 4064 B | 459,120 B | 155,313 B DRAM |
+| ESP32-S3 | 1,344,912 B | 1,348,736 B | 3824 B | 551,808 B | 160,100 B DIRAM |
+| ESP32-C5 | 1,668,256 B | 1,672,080 B | 3824 B | 228,464 B | 184,881 B HP SRAM |
+| ESP32-C6 | 1,664,032 B | 1,667,888 B | 3856 B | 232,656 B | 199,549 B DIRAM |
+
+Reproduce the linker totals with `scripts/build.sh TARGET build size` for each revision and target, using separate `SKAC_BUILD_ROOT` directories.
+
+### Settings heap and persistence
+
+Host allocator instrumentation measured the requested bytes for live settings, compact pre/post snapshots and the 2048-byte persistence scratch buffer in the sparse edit path. The figures exclude allocator overhead, the cJSON tree, SDK NVS and transport allocations. The short fixture uses all 153 inline content bytes. The large fixture uses 512 URL bytes, 512 header bytes and 2048 body bytes.
+
+| Fixture and edit | Compact bytes at `eff71b4` | Phase A compact bytes | Phase A idle requested heap | Edit peak at `eff71b4` | Phase A edit peak |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Empty profile, reset | 50 | 50 | 0 | 3104 | 2196 |
+| One inline request, rename | 230 | 233 | 0 | 3104 | 2564 |
+| One inline request, replace | 232 | 235 | 0 | 3104 | 2566 |
+| One large request, rename | — | 3152 | 3087 | — | 5537 |
+| One large request, replace | — | 3154 | 3087 | — | 8626 |
+| Seven large requests, rename via snapshot fallback | — | 21776 | 21609 | — | 25595 |
+
+The zero-idle figures cover request storage. An enabled HTTP action still starts one worker with a 6144-byte stack and eight 40-byte queue entries, plus FreeRTOS control blocks and allocation overhead. A long request allocates `12 + URL + headers + body + 3` bytes before allocator overhead, up to 3087 bytes. A rename retains the same allocation. Replacement can retain both old and new request data until the transaction and any already-submitted job release their references. Dense edits first try a 17,392-byte target candidate which shares unchanged allocations. The snapshot fallback above adds 3986 requested bytes above the seven-request idle profile on the host.
+
+The 24 KiB codec cap allows up to twelve 2048-byte chunks per bank. Two maximum banks contain 49,152 bytes of profile payload before chunk metadata, NVS overhead and GC headroom. Seven requests in the measured fixture use 43,552 bytes of payload in two banks. The `config` partition has 65,536 bytes shared with other settings and history. The size cap, 32 action slots and NVS headroom are distinct limits.
+
+The C3 keeps its 8 KiB configuration JSON cap. The opted-in HTTP action save accepts JSON under 20 KiB. Fully escaped request content alone can reach 18,432 wire bytes. Pinned cJSON allocates each string based on its scanned encoded size minus escape introducers. A fully `\uXXXX`-encoded 3072-byte request can therefore use about 15 KiB of string space while the roughly 18 KiB receive body is still live. The server frees the body before editing settings. Fragmentation, live external requests and concurrent network services can constrain saves. Physical C3 populated-profile heap and latency remain unmeasured.
+
+### Worker and SDK transport
+
+The Phase A C3 build allocates 384 bytes in the compiled `http_worker` frame and 240 in `access_http_send`, down from 528 and 384. These are compiled frame sizes. The worker stack remains 6144 bytes. The worker retains the URL and source body, allocates a mutable header copy of up to 1025 bytes only for external requests, and allocates an expanded body of up to 2049 bytes. A queued job holds an action ID and admission metadata. These allocations occur only after a worker selects a committed action.
+
+In the pinned SDK, the request line must fit in the TX buffer. Headers paginate, and strict header buffer checking rejects an entry that cannot fit. Phase A sizes TX to the greater of 512 bytes and URL length plus header length plus 32, at most 2080 bytes for a saved request. RX stays at 512 bytes. Request bodies use repeated native writes on the same connection. No retry or TLS policy changed.
+
+The C3 QEMU plaintext fixture exercised the transport with a 1024-byte URL, 1024-byte headers field and 2048-byte body in the same synthetic request, beyond the combined storage limit to cover all three transport maxima together. The endpoint returned HTTP 204 and verified request bytes. Free heap was 297,004 B before, 285,716 B minimum and 296,652 B after cleanup. The transient drop was 11,288 B and stack high-water headroom was 4504 B. The fixture used static request buffers and the standalone C3 network stack. The earlier short TLS measurement below remains historical evidence. Phase A has no integrated TLS high-water or physical resource measurement.
+
+## Original HTTP implementation baseline
+
+The baseline for the following historical measurements is `3e8ea72`, immediately before HTTP Actions. Firmware and installer checks use the pinned ESP-IDF v6.0.3 and the existing 1,900,544-byte OTA slot. HTTP shares the existing MQTT configuration union. The action metadata record stays at 208 bytes for each of the 32 action slots.
 
 ## Flash and static RAM
 
@@ -24,7 +71,7 @@ Local builds of baseline `3e8ea72` and the firmware with the measured stack size
 | ESP32-C5 HP SRAM | 184,809 B | 184,881 B | +72 B |
 | ESP32-C6 DIRAM | 199,477 B | 199,549 B | +72 B |
 
-An enabled HTTP action allocates a single worker and eight 40-byte queue entries. The worker releases the queue and exits after the last HTTP action is disabled or removed and outstanding work has drained. The selected worker stack is 6,144 bytes, giving 6,464 bytes for stack plus queue entries before FreeRTOS control blocks and allocator overhead. The native client requests 512 bytes each for its TX and RX buffers during a request.
+An enabled HTTP action allocates a single worker and eight 40-byte queue entries. The worker releases the queue and exits after the last HTTP action is disabled or removed and outstanding work has drained. The selected worker stack is 6,144 bytes, giving 6,464 bytes for stack plus queue entries before FreeRTOS control blocks and allocator overhead. The original native client requested 512 bytes each for its TX and RX buffers during a request.
 
 ## ESP32-C3 emulated transport
 
@@ -48,4 +95,4 @@ The bench is a standalone image. It omits Wi-Fi, BLE, MQTT, the web server, SKAC
 
 ## Remaining hardware acceptance
 
-Measure repeated HTTP and verified HTTPS requests on the Relay AC X2 and SuperMini with BLE, MQTT and the normal web UI active. Use a harmless synthetic endpoint, record free heap, minimum free heap, largest block, worker stack headroom and concurrent keypad latency. Certificate chain length and endpoint behavior can change the peak. S3, C6 and C5 retain build-only qualification.
+Measure repeated short and maximum configured HTTP and verified HTTPS requests on the Relay AC X2 and SuperMini with BLE, MQTT and the normal web UI active. Use a harmless synthetic endpoint, record free heap, minimum free heap, largest block, worker stack headroom and concurrent keypad latency. Certificate chain length and endpoint behavior can change the peak. S3, C6 and C5 retain build-only qualification.

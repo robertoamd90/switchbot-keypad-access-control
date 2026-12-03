@@ -93,8 +93,16 @@ static jmp_buf worker_end;
 static bool queue_deleted, worker_deleted;
 static char sent_body[ACCESS_HTTP_BODY_MAX + 1u];
 static unsigned allocation_count, fail_allocation_number;
+static bool remove_on_allocate, remove_on_submit;
+static void remove_request(void) {
+ assert(held_locks==0);
+ access_http_release(&app.settings.actions[0]);
+ app.settings.core.policy.action_count=0;
+ app.ingress_revision=++app.settings.revision;
+}
 static void *test_malloc(size_t size) {
  ++allocation_count;
+ if(remove_on_allocate){remove_on_allocate=false;remove_request();}
  if (allocation_count==fail_allocation_number) return NULL;
  return malloc(size);
 }
@@ -135,6 +143,7 @@ static BaseType_t xTaskCreate(void (*fn)(void *), const char *name, unsigned sta
 }
 static int access_http_send(const char *url,const char *method,const char *headers,
                             const char *body,unsigned timeout) {
+ if(remove_on_submit){remove_on_submit=false;remove_request();}
  assert(held_locks==0); assert(!strcmp(url,"http://127.0.0.1/test"));
  assert(!strcmp(method,"POST") && !strcmp(headers,"Content-Type: text/plain"));
  assert(timeout==1000); snprintf(sent_body,sizeof(sent_body),"%s",body); ++send_count;
@@ -154,10 +163,12 @@ static void run_queue(queue_t *queue) {
  if (!setjmp(worker_end)) http_worker(queue);
 }
 static void pack(size_t index, const char *body) {
+ access_http_release(&app.settings.actions[index]);
  assert(access_http_pack(&app.settings.actions[index],ACCESS_HTTP_POST,1000,
         "http://127.0.0.1/test","Content-Type: text/plain",body));
 }
 static void pack_long_headers(size_t index, const char *headers) {
+ access_http_release(&app.settings.actions[index]);
  assert(access_http_pack(&app.settings.actions[index],ACCESS_HTTP_POST,1000,
         "http://127.0.0.1/test",headers,"payload"));
 }
@@ -253,6 +264,22 @@ static void check_maximum_request_and_allocation_failure(void) {
  run_worker(&request,1);
  assert(send_count==sends && app.http_dropped==dropped+1u && held_locks==0);
  fail_allocation_number=0;
+ pack(0,"event ${sequence}");
+}
+static void check_request_released_during_edit(void) {
+ char body[ACCESS_HTTP_BODY_MAX+1u];memset(body,'x',sizeof(body)-1u);body[sizeof(body)-1u]=0;
+ for(unsigned phase=0;phase<2;phase++){
+  app.settings.core.policy.action_count=1;pack(0,body);
+  assert(app.settings.actions[0].http.is_external);
+  publication_t requests_to_send[]={fresh(19),fresh(20)};
+  const unsigned sent=send_count;const uint32_t dropped=app.http_dropped;
+  remove_on_allocate=phase==0;remove_on_submit=phase==1;
+  run_worker(requests_to_send,2);
+  assert(!app.settings.core.policy.action_count&&send_count==sent+phase);
+  assert(app.http_dropped==dropped+2u-phase);
+  if(phase==1)assert(!strcmp(sent_body,body));
+ }
+ app.settings.core.policy.action_count=1;
  pack(0,"event ${sequence}");
 }
 static void check_credential_triggered_http(void) {
@@ -352,6 +379,7 @@ int main(void) {
  check_response_accounting();
  check_expand_failure_drops_without_send();
  check_maximum_request_and_allocation_failure();
+ check_request_released_during_edit();
  check_credential_triggered_http();
  check_worker_lifecycle();
  check_binary_restore_templates();

@@ -200,14 +200,14 @@ await until(`document.querySelector('[data-action-feedback="1"]').textContent.in
 await evaluate(`[...document.querySelectorAll('#action-rows tr:not(.feedback-row)')][2].querySelectorAll('button')[2].click()`);
 await until(`accessSnapshot.actions.length===2`);
 // HTTP action lifecycle uses the normal editor and saved-action Test flow. Secret request fields are redacted on reads and stay out of rows and errors.
-await evaluate(`openAction(null);const f=document.querySelector('#action-form').elements;f.kind.value='http';f.kind.dispatchEvent(new Event('change'));f.name.value='Synthetic webhook';f.url.value='http://127.0.0.1:8080/action';f.method.value='POST';f.headers.value='Authorization: Bearer synthetic';f.body.value=String.fromCharCode(1).repeat(2048);f.timeout_ms.value='1500';document.querySelector('#action-form').requestSubmit()`);
+await evaluate(`openAction(null);const f=document.querySelector('#action-form').elements;f.kind.value='http';f.kind.dispatchEvent(new Event('change'));f.name.value='Synthetic webhook';f.url.value='http://127.0.0.1:8080/action';f.method.value='POST';f.headers.value='Authorization: Bearer synthetic';f.body.value=String.fromCharCode(9,34,233).repeat(512);f.timeout_ms.value='1500';document.querySelector('#action-form').requestSubmit()`);
 await until(`accessSnapshot.actions.some(action=>action.kind==='http')`);
 await evaluate(`window.httpAction=()=>accessSnapshot.actions.find(action=>action.kind==='http')`);
 assert.equal(await evaluate(`httpAction().secrets_configured`),true);
 assert.equal(await evaluate(`JSON.stringify(httpAction()).includes('Bearer synthetic')`),false);
 let httpPost=(await posts()).findLast(post=>post.path==='/api/access'&&post.data.op==='action');
-assert.deepEqual([httpPost.data.kind,httpPost.data.url,httpPost.data.method,httpPost.data.headers,httpPost.data.body.length,httpPost.data.body.charCodeAt(2047),httpPost.data.timeout_ms],
- ['http','http://127.0.0.1:8080/action','POST','Authorization: Bearer synthetic',2048,1,1500]);
+assert.deepEqual([httpPost.data.kind,httpPost.data.url,httpPost.data.method,httpPost.data.headers,httpPost.data.body.length,new TextEncoder().encode(httpPost.data.body).length,httpPost.data.timeout_ms],
+ ['http','http://127.0.0.1:8080/action','POST','Authorization: Bearer synthetic',1536,2048,1500]);
 assert.doesNotMatch(await evaluate(`document.querySelector('#action-rows').textContent`),/Bearer synthetic|127\.0\.0\.1/);
 assert.equal(await evaluate(`actionLabel(httpAction())`),'HTTP Request · POST');
 assert.equal(await evaluate(`(()=>{openAction(httpAction());const f=document.querySelector('#action-form').elements;const ok=f.output.selectedIndex===0&&f.output.value===accessSnapshot.outputs[0].name;closeAction();return ok})()`),true);
@@ -277,6 +277,7 @@ await evaluate(`(async()=>{globalThis.restoreFixture=await api('/api/settings/ex
 assert.equal((await(await fetch(base+'/test/state')).json()).posts.length,beforeReview);
 assert.equal(await evaluate(`document.querySelectorAll('[data-restore-scope]').length`),6);
 for(const version of [1,2,3,4])assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${version}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));return validateSettingsFile(value)===value;})()`),true);
+assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v2-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(3,2,0,0,0,0));return validateSettingsFile(value)===value;})()`),true);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,target:'esp32'});return false;}catch{return true;}})()`),true);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,sections:{...restoreFixture.sections,auth:{...restoreFixture.sections.auth,password:'forbidden'}}});return false;}catch{return true;}})()`),true);
 await evaluate(`prepareSettingsScope('mqtt')`);

@@ -1022,7 +1022,11 @@ function validateSettingsFile(data){
  if(data.schema===2&&(!wifi||!ap||!mqtt||!auth))throw Error('Settings file is missing a declared section.');
  const compactVersion=typeof data.access_encoding==='string'?Number(data.access_encoding.match(/^skac-compact-v([1-4])-base64$/)?.[1]):0;
  if(compactVersion){
-  const value=data.sections.access_compact;if(typeof value!=='string'||value.length>32768)throw Error('Invalid compact access section.');const raw=atob(value);if(raw.length<10||raw.length>24576||raw.slice(0,4)!=='SKAP'||raw.charCodeAt(4)!==compactVersion)throw Error('Invalid compact access section.');
+  const value=data.sections.access_compact;if(typeof value!=='string'||value.length>32768)throw Error('Invalid compact access section.');
+  const raw=atob(value),version=raw.charCodeAt(4);
+  // Older exports labeled every compact profile v2, including v3 HTTP.
+  const legacy=compactVersion<=2&&version>=1&&version<=2||compactVersion===2&&version===3;
+  if(raw.length<10||raw.length>24576||raw.slice(0,4)!=='SKAP'||(!legacy&&version!==compactVersion))throw Error('Invalid compact access section.');
  }else if(!data.sections.access||data.sections.access.target!==data.target)throw Error('Missing or incompatible access configuration.');
  return data;
 }

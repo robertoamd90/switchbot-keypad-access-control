@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <sys/types.h>
 typedef enum { HTTP_GET, HTTP_POST } httpd_method_t;
-typedef struct {const char *uri;httpd_method_t method;size_t content_len;const char *body,*authorization,*origin,*host,*type;size_t read;int status;char response[2048];} httpd_req_t;
+typedef struct {const char *uri;httpd_method_t method;size_t content_len;const char *body,*authorization,*origin,*host,*type,*http_action_marker;size_t read;int status;char response[2048];} httpd_req_t;
 typedef void *httpd_handle_t;
 typedef int httpd_err_code_t;
 #define HTTPD_404_NOT_FOUND 4

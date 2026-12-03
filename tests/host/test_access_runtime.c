@@ -147,7 +147,7 @@ static void test_event_age(void)
 }
 static void test_s3_persistence_identity(void)
 {
-    access_settings_t source, restored, before;
+    access_settings_t source, restored, rejected;
     access_settings_init(&source,SKAC_TARGET_ESP32S3);
     source.board.configured=true;
     strcpy(source.board.name,"S3 persisted board");
@@ -159,9 +159,9 @@ static void test_s3_persistence_identity(void)
     assert(access_persist_decode(bytes,size,SKAC_TARGET_ESP32S3,&restored));
     assert(restored.hardware.target==SKAC_TARGET_ESP32S3 &&
            restored.board.gpio==(UINT64_C(1)<<40));
-    before=restored;
-    assert(!access_persist_decode(bytes,size,SKAC_TARGET_ESP32C3,&restored));
-    assert(!memcmp(&before,&restored,sizeof(restored)));
+    assert(!access_persist_decode(bytes,size,SKAC_TARGET_ESP32C3,&rejected));
+    assert(!rejected.revision && !rejected.core.policy.action_count);
+    access_settings_release(&restored);
 }
 
 static void test_maximum_access_snapshot(void)

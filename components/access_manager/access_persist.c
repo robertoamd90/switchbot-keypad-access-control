@@ -544,25 +544,28 @@ static bool decode_stream_internal(size_t size, skac_target_t target, access_per
     return true;
 }
 
-bool access_persist_decode_stream(size_t size, skac_target_t target, access_persist_read_fn read,
-                                  void *context, access_settings_t *settings)
-{
-    if (!settings) return false;
-    access_settings_init(settings, target);
-    if (decode_stream_internal(size,target,read,context,settings,NULL)) return true;
-    access_settings_release(settings);
-    return false;
-}
-
-bool access_persist_decode_pinned(size_t size, skac_target_t target, access_persist_read_fn read,
-                                  void *context, access_settings_t *settings,
-                                  access_http_data_t *const pins[SKAC_MAX_ACTIONS])
+static bool decode_profile(size_t size, skac_target_t target, access_persist_read_fn read,
+                           void *context, access_settings_t *settings,
+                           access_http_data_t *const pins[SKAC_MAX_ACTIONS])
 {
     if (!settings) return false;
     access_settings_init(settings, target);
     if (decode_stream_internal(size,target,read,context,settings,pins)) return true;
     access_settings_release(settings);
     return false;
+}
+
+bool access_persist_decode_stream(size_t size, skac_target_t target, access_persist_read_fn read,
+                                  void *context, access_settings_t *settings)
+{
+    return decode_profile(size, target, read, context, settings, NULL);
+}
+
+bool access_persist_decode_pinned(size_t size, skac_target_t target, access_persist_read_fn read,
+                                  void *context, access_settings_t *settings,
+                                  access_http_data_t *const pins[SKAC_MAX_ACTIONS])
+{
+    return decode_profile(size, target, pins ? read : NULL, context, settings, pins);
 }
 
 typedef struct {
@@ -581,12 +584,6 @@ static bool memory_read(void *context, uint8_t *data, size_t size)
 bool access_persist_decode(const uint8_t *data, size_t size, skac_target_t target,
                            access_settings_t *settings)
 {
-    if (!settings)
-        return false;
-    access_settings_init(settings, target);
-    if (!data || !access_persist_has_magic(data, size)) return false;
     memory_reader_t memory = {.data = data, .size = size, .position = 0};
-    if (decode_stream_internal(size,target,memory_read,&memory,settings,NULL)) return true;
-    access_settings_release(settings);
-    return false;
+    return decode_profile(size, target, data ? memory_read : NULL, &memory, settings, NULL);
 }

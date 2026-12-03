@@ -6,6 +6,7 @@
 #include "web_manager.h"
 #include "cJSON.h"
 #include "access_manager.h"
+#include "access_settings.h"
 #include "mqtt_manager.h"
 #include <assert.h>
 #include <stdio.h>
@@ -24,7 +25,28 @@ esp_err_t httpd_register_err_handler(httpd_handle_t h,httpd_err_code_t e,esp_err
 cJSON *access_manager_config_export(void){return cJSON_CreateObject();}
 cJSON *access_manager_export(void){return cJSON_CreateObject();}
 cJSON *access_manager_status_export(void){return cJSON_CreateObject();}
-esp_err_t access_manager_edit(const cJSON *o,const char **error){(void)o;(void)error;return ESP_OK;}
+static unsigned access_edits;
+static size_t edited_http_body_length;
+static char edited_http_body[ACCESS_HTTP_BODY_MAX+1];
+static char edited_http_url[ACCESS_HTTP_URL_MAX+1];
+static char edited_http_headers[ACCESS_HTTP_HEADERS_MAX+1];
+esp_err_t access_manager_edit(const cJSON *o,const char **error)
+{
+    (void)error;
+    ++access_edits;
+    cJSON *kind=cJSON_GetObjectItemCaseSensitive(o,"kind");
+    if(cJSON_IsString(kind)&&!strcmp(kind->valuestring,"http")){
+        cJSON *body=cJSON_GetObjectItemCaseSensitive(o,"body");
+        cJSON *url=cJSON_GetObjectItemCaseSensitive(o,"url"),*headers=cJSON_GetObjectItemCaseSensitive(o,"headers");
+        assert(cJSON_IsString(url)&&cJSON_IsString(headers)&&cJSON_IsString(body));
+        assert(strlen(url->valuestring)<=ACCESS_HTTP_URL_MAX&&strlen(headers->valuestring)<=ACCESS_HTTP_HEADERS_MAX);
+        strcpy(edited_http_url,url->valuestring);strcpy(edited_http_headers,headers->valuestring);
+        edited_http_body_length=strlen(body->valuestring);
+        assert(edited_http_body_length<=ACCESS_HTTP_BODY_MAX);
+        memcpy(edited_http_body,body->valuestring,edited_http_body_length+1);
+    }
+    return ESP_OK;
+}
 static unsigned manual_tests;
 esp_err_t access_manager_test_action(const cJSON *o,cJSON **feedback,const char **error){
     (void)o;(void)error;++manual_tests;*feedback=cJSON_CreateObject();
@@ -97,7 +119,7 @@ esp_err_t wifi_ntp_save(const char *server)
 esp_err_t httpd_start(httpd_handle_t *h,const httpd_config_t *c){assert(c->max_open_sockets==4&&c->lru_purge_enable);*h=routes;return ESP_OK;}
 esp_err_t httpd_stop(httpd_handle_t h){(void)h;return ESP_OK;}
 esp_err_t httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *r){(void)h;assert(count<44);routes[count++]=*r;return ESP_OK;}
-static const char *header(httpd_req_t *r,const char *name){if(!strcmp(name,"Authorization"))return r->authorization;if(!strcmp(name,"Origin"))return r->origin;if(!strcmp(name,"Host"))return r->host;if(!strcmp(name,"Content-Type"))return r->type;return NULL;}
+static const char *header(httpd_req_t *r,const char *name){if(!strcmp(name,"Authorization"))return r->authorization;if(!strcmp(name,"Origin"))return r->origin;if(!strcmp(name,"Host"))return r->host;if(!strcmp(name,"Content-Type"))return r->type;if(!strcmp(name,"X-SKAC-HTTP-Action"))return r->http_action_marker;return NULL;}
 size_t httpd_req_get_hdr_value_len(httpd_req_t *r,const char *n){const char *v=header(r,n);return v?strlen(v):0;}
 esp_err_t httpd_req_get_hdr_value_str(httpd_req_t *r,const char *n,char *out,size_t cap){const char *v=header(r,n);if(!v||strlen(v)>=cap)return ESP_FAIL;memcpy(out,v,strlen(v)+1);return ESP_OK;}
 int httpd_req_recv(httpd_req_t *r,char *out,size_t n){size_t left=r->content_len-r->read;if(n>left)n=left;memcpy(out,r->body+r->read,n);r->read+=n;return (int)n;}
@@ -147,10 +169,12 @@ static void finish_scan(esp_err_t err,const char *json)
     assert(async_closed==async_opened);
 }
 cJSON *wifi_config_export(wifi_export_view_t v){(void)v;return cJSON_CreateObject();}
-static httpd_req_t request(const char *uri,httpd_method_t method,const char *body,bool auth,const char *origin,const char *type){httpd_req_t r={.uri=uri,.method=method,.body=body,.content_len=body?strlen(body):0,.status=200,.authorization=auth?"Basic dXNlcjpwYXNzd29yZA==":NULL,.origin=origin,.host="192.168.4.1",.type=type};for(size_t i=0;i<count;++i)if(!strcmp(routes[i].uri,uri)&&routes[i].method==method){assert(routes[i].handler(&r)==ESP_OK);return r;}assert(false);return r;}
+static httpd_req_t request_marked(const char *uri,httpd_method_t method,const char *body,bool auth,const char *origin,const char *type,const char *marker){httpd_req_t r={.uri=uri,.method=method,.body=body,.content_len=body?strlen(body):0,.status=200,.authorization=auth?"Basic dXNlcjpwYXNzd29yZA==":NULL,.origin=origin,.host="192.168.4.1",.type=type,.http_action_marker=marker};for(size_t i=0;i<count;++i)if(!strcmp(routes[i].uri,uri)&&routes[i].method==method){assert(routes[i].handler(&r)==ESP_OK);return r;}assert(false);return r;}
+static httpd_req_t request(const char *uri,httpd_method_t method,const char *body,bool auth,const char *origin,const char *type){return request_marked(uri,method,body,auth,origin,type,NULL);}
 int main(void)
 {
     assert(web_manager_start()==ESP_OK&&count==39);
+    assert(ACCESS_HTTP_JSON_MAX==8u*1024u);
     httpd_req_t portal={.uri="/generate_204",.method=HTTP_GET};assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==302);
     portal.uri="/api/missing";assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==404);
     httpd_req_t r=request("/api/status",HTTP_GET,NULL,false,NULL,NULL);
@@ -167,6 +191,32 @@ int main(void)
     assert(r.status==200 && ntp_saves==1);
     r=request("/api/wifi/config",HTTP_POST,"{\"ntp_server\":42}",false,NULL,"application/json");
     assert(r.status==400 && ntp_saves==1);
+    static const char prefix[] =
+        "{\"op\":\"action\",\"kind\":\"http\",\"name\":\"Webhook\",\"method\":\"POST\","
+        "\"url\":\"https://example.invalid/path\",\"headers\":\"X-Label: \\\"café\\\"\\t\",\"body\":\"";
+    char large_http_json[sizeof(prefix) + 6u * ACCESS_HTTP_BODY_MAX + 2u];
+    memcpy(large_http_json, prefix, sizeof(prefix) - 1u);
+    char *tail = large_http_json + sizeof(prefix) - 1u;
+    for (size_t i = 0; i < ACCESS_HTTP_BODY_MAX; i++, tail += 6)
+        memcpy(tail, "\\u0009", 6);
+    memcpy(tail, "\"}", 3);
+    assert(strlen(large_http_json) > ACCESS_HTTP_JSON_MAX);
+    const unsigned edits_before_http = access_edits;
+    r=request_marked("/api/access",HTTP_POST,large_http_json,false,NULL,"application/json","1");
+    assert(r.status==200&&access_edits==edits_before_http+1);
+    assert(edited_http_body_length==ACCESS_HTTP_BODY_MAX);
+    assert(strspn(edited_http_body,"\t")==ACCESS_HTTP_BODY_MAX);
+    assert(!strcmp(edited_http_url,"https://example.invalid/path"));
+    assert(!strcmp(edited_http_headers,"X-Label: \"café\"\t"));
+    r=request("/api/access",HTTP_POST,large_http_json,false,NULL,"application/json");
+    assert(r.status==400&&!r.read&&access_edits==edits_before_http+1);
+    char *kind = strstr(large_http_json, "\"http\"");
+    assert(kind);
+    memcpy(kind + 1, "mqtt", 4);
+    r=request_marked("/api/access",HTTP_POST,large_http_json,false,NULL,"application/json","1");
+    assert(r.status==400&&access_edits==edits_before_http+1);
+    r=request_marked("/api/access",HTTP_POST,"{\"op\":\"action\",\"kind\":\"http\",\"body\":\"bad\\u0000tail\"}",false,NULL,"application/json","1");
+    assert(r.status==400&&access_edits==edits_before_http+1);
     r=request("/api/wifi/connect",HTTP_POST,"{\"ssid\":\"lab\",\"password\":\"fixture\"}",false,NULL,"application/json");
     assert(r.status==200&&saves==1); // no forced administrator setup
     const char *manual="{\"id\":1,\"revision\":1,\"confirm\":true}";

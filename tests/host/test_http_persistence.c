@@ -3,7 +3,22 @@
 #include <cJSON.h>
 #include <assert.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
+
+#ifdef ACCESS_SETTINGS_ALLOCATOR_TEST
+static size_t alloc_calls,alloc_fail_at,alloc_live;
+void *access_test_malloc(size_t size)
+{
+    ++alloc_calls;
+    if(alloc_fail_at && alloc_calls==alloc_fail_at)return NULL;
+    void *value=malloc(size);if(value)++alloc_live;return value;
+}
+void access_test_free(void *value)
+{
+    if(value){assert(alloc_live);--alloc_live;free(value);}
+}
+#endif
 
 _Static_assert(sizeof(access_action_info_t)>=ACCESS_LABEL_SIZE+ACCESS_TOPIC_SIZE+ACCESS_PAYLOAD_SIZE,
                "action metadata retains the MQTT compatibility view");
@@ -107,6 +122,25 @@ int main(void)
     assert(!strcmp(body,"{\"pin\":\"1234\"}"));
     assert(settings.actions[0].http.method==ACCESS_HTTP_PUT&&settings.actions[0].http.timeout_ms==4500);
     settings.core.policy.actions[0].disabled=false;
+#ifdef ACCESS_SETTINGS_ALLOCATOR_TEST
+    char replacement_body[401];memset(replacement_body,'r',sizeof(replacement_body)-1);replacement_body[400]=0;
+    cJSON *replacement=cJSON_CreateObject();
+    assert(replacement&&cJSON_AddStringToObject(replacement,"op","action")&&
+           cJSON_AddNumberToObject(replacement,"id",1)&&
+           cJSON_AddStringToObject(replacement,"name","replacement")&&
+           cJSON_AddBoolToObject(replacement,"enabled",false)&&
+           cJSON_AddStringToObject(replacement,"kind","http")&&
+           cJSON_AddStringToObject(replacement,"method","POST")&&
+           cJSON_AddStringToObject(replacement,"url","https://replacement.example/")&&
+           cJSON_AddStringToObject(replacement,"body",replacement_body));
+    alloc_calls=0;alloc_fail_at=1;error=NULL;
+    assert(access_settings_edit(&settings,replacement,&error)==SKAC_CAPACITY);
+    alloc_fail_at=0;cJSON_Delete(replacement);
+    access_http_unpack(&settings.actions[0],&url,&headers,&body);
+    assert(!strcmp(url,"https://private.example/path?token=secret")&&
+           !strcmp(headers,"Authorization: Bearer private-token")&&
+           !strcmp(body,"{\"pin\":\"1234\"}")&&!alloc_live);
+#endif
 
     /* Long fields are held in one immutable allocation and borrowed by the
        compact stream without a transaction-sized request copy. */
@@ -118,16 +152,31 @@ int main(void)
     memset(long_body,'b',sizeof(long_body)-1);long_body[sizeof(long_body)-1]=0;
     assert(access_http_pack(&long_settings.actions[0],ACCESS_HTTP_POST,3000,long_url,long_headers,long_body));
     assert(long_settings.actions[0].http.is_external);
+    long_settings.core.policy.action_count=2;
+    long_settings.core.policy.actions[1]=(skac_action_t){.id=2,.kind=SKAC_ACTION_HTTP,.http_reference=2,.disabled=true};
+    strcpy(long_settings.actions[1].name,"second webhook");
+    char second_body[801];memset(second_body,'s',sizeof(second_body)-1);second_body[sizeof(second_body)-1]=0;
+    assert(access_http_pack(&long_settings.actions[1],ACCESS_HTTP_POST,3000,
+                            "https://second.example/",long_headers,second_body));
     buffer_t borrowed_image={0};size_t borrowed_written=0;borrowed_bytes=0;
     assert(access_persist_encode_borrowed(&long_settings,write_bytes,write_borrowed,
                                           &borrowed_image,&borrowed_written));
     assert(borrowed_image.bytes[4]==4 && borrowed_written==borrowed_image.size);
-    assert(borrowed_bytes==strlen(long_url)+strlen(long_headers)+strlen(long_body));
+    assert(borrowed_bytes==strlen(long_url)+2*strlen(long_headers)+strlen(long_body)+
+           strlen("https://second.example/")+strlen(second_body));
     access_settings_t long_restored;
     assert(access_persist_decode(borrowed_image.bytes,borrowed_image.size,SKAC_TARGET_ESP32,&long_restored));
     assert(long_restored.actions[0].http.is_external);
     access_http_unpack(&long_restored.actions[0],&url,&headers,&body);
     assert(!strcmp(url,long_url)&&!strcmp(headers,long_headers)&&!strcmp(body,long_body));
+#ifdef ACCESS_SETTINGS_ALLOCATOR_TEST
+    const size_t allocations_before=alloc_live;
+    alloc_calls=0;alloc_fail_at=2;
+    access_settings_t allocation_failed;
+    assert(!access_persist_decode(borrowed_image.bytes,borrowed_image.size,SKAC_TARGET_ESP32,&allocation_failed));
+    alloc_fail_at=0;
+    assert(alloc_live==allocations_before);
+#endif
     buffer_t long_backup={0};
     assert(access_persist_export_stream(&long_settings,write_bytes,&long_backup,&borrowed_written));
     assert(!contains(long_backup.bytes,long_backup.size,long_url));
@@ -135,19 +184,29 @@ int main(void)
     access_settings_t long_redacted;
     assert(access_persist_decode(long_backup.bytes,long_backup.size,SKAC_TARGET_ESP32,&long_redacted));
     assert(long_redacted.core.policy.actions[0].id==settings.core.policy.actions[0].id &&
-           long_redacted.core.policy.actions[0].disabled);
+           long_redacted.core.policy.actions[0].disabled &&
+           long_redacted.core.policy.actions[1].id==2 && long_redacted.core.policy.actions[1].disabled);
     access_http_data_t *pins[SKAC_MAX_ACTIONS]={0};
     pins[0]=long_settings.actions[0].http.external;
+    pins[1]=long_settings.actions[1].http.external;
     access_settings_t pinned;
     assert(access_persist_decode_pinned(borrowed_image.size,SKAC_TARGET_ESP32,
         read_bytes,&borrowed_image,&pinned,pins));
     assert(pinned.actions[0].http.external==pins[0]);
+    assert(pinned.actions[1].http.external==pins[1]);
     access_settings_t no_pin;
+    borrowed_image.position=0;
     assert(!access_persist_decode_pinned(borrowed_image.size,SKAC_TARGET_ESP32,
         read_bytes,&borrowed_image,&no_pin,NULL));
     buffer_t corrupt_image=borrowed_image;corrupt_image.bytes[corrupt_image.size-1]^=1;
     access_settings_t failed_decode;
     assert(!access_persist_decode(corrupt_image.bytes,corrupt_image.size,SKAC_TARGET_ESP32,&failed_decode));
+#ifdef ACCESS_SETTINGS_ALLOCATOR_TEST
+    const size_t before_invalid=alloc_live;
+    uint8_t invalid_magic[8]={0};
+    assert(!access_persist_decode(invalid_magic,sizeof(invalid_magic),SKAC_TARGET_ESP32,&failed_decode));
+    assert(failed_decode.core.policy.action_count==0 && alloc_live==before_invalid);
+#endif
 
     buffer_t private_image={0};
     size_t written=0;
@@ -318,5 +377,8 @@ int main(void)
     access_settings_release(&mqtt_restored);
     access_settings_release(&templates);
     access_settings_release(&target);
+#ifdef ACCESS_SETTINGS_ALLOCATOR_TEST
+    assert(!alloc_live);
+#endif
     return 0;
 }

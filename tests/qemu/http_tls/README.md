@@ -11,6 +11,7 @@ Requirements: exported ESP-IDF v6.0.3, OpenSSL, and Espressif QEMU 9.2.2 for RIS
 ```sh
 python3 tests/qemu/http_tls/bench.py              # selected 6,144-byte worker stack
 python3 tests/qemu/http_tls/bench.py --stack 4096 # recorded TLS overflow
+python3 tests/qemu/http_tls/bench.py --plaintext-max # maximum URL, headers and body
 python3 tests/qemu/http_tls/bench.py --build-only
 ```
 
