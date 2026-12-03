@@ -142,6 +142,28 @@ if(SKAC_SANITIZERS)
  target_link_options(test_http_persistence PRIVATE -fsanitize=address,undefined)
 endif()
 add_test(NAME http_persistence COMMAND test_http_persistence)
+# The 64-credential target leaves enough profile headroom to exercise the
+# aggregate HTTP limit independently of the conservative legacy reservation.
+add_library(access_settings_c3_fault STATIC ../../components/access_manager/access_expand.c
+    ../../components/access_manager/access_settings.c ../../components/access_manager/access_persist.c
+    ../../components/access_manager/access_snapshot.c)
+target_include_directories(access_settings_c3_fault PUBLIC ../../components/access_manager/include)
+target_link_libraries(access_settings_c3_fault PUBLIC skac_access_c3 skac_json m)
+target_compile_definitions(access_settings_c3_fault PRIVATE malloc=access_test_malloc free=access_test_free
+                           SKAC_CREDENTIAL_CAPACITY=64)
+target_compile_options(access_settings_c3_fault PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_executable(test_http_persistence_c3 test_http_persistence.c)
+target_link_libraries(test_http_persistence_c3 PRIVATE access_settings_c3_fault)
+target_compile_definitions(test_http_persistence_c3 PRIVATE ACCESS_SETTINGS_ALLOCATOR_TEST
+                           SKAC_CREDENTIAL_CAPACITY=64)
+target_compile_options(test_http_persistence_c3 PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+if(SKAC_SANITIZERS)
+ target_compile_options(access_settings_c3_fault PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+ target_link_options(access_settings_c3_fault PRIVATE -fsanitize=address,undefined)
+ target_compile_options(test_http_persistence_c3 PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+ target_link_options(test_http_persistence_c3 PRIVATE -fsanitize=address,undefined)
+endif()
+add_test(NAME http_persistence_c3 COMMAND test_http_persistence_c3)
 add_executable(test_access_expand test_access_expand.c)
 target_link_libraries(test_access_expand PRIVATE access_settings)
 target_compile_options(test_access_expand PRIVATE -Wall -Wextra -Werror -UNDEBUG)

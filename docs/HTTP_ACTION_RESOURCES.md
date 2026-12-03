@@ -1,5 +1,13 @@
 # HTTP action resource measurements
 
+## Phase A admission correction
+
+New configurations can save at most 8192 bytes of HTTP URL, header and body content combined. This includes inline requests and private details retained by disabled actions. Using the measured 12-byte allocation header and three terminators per external request, the calculated bound for resident packed allocations on C3 is **8672 requested bytes** (8192 content bytes plus up to 32 × 15). This excludes allocator overhead, edit or worker buffers and earlier valid profiles retained during recovery.
+
+The conservative codec reservation is 15,213 bytes on C3 (64 credential slots) and 22,573 bytes on 128-credential targets. It covers the maximum supported legacy profile, including four keypads and Lock rules, eight outputs, 32 action slots, the target's credential slots, maximum labels and maximum-length MQTT fields. An HTTP action adds only the excess of its nine v4 field bytes plus content over its slot's 160-byte MQTT allowance. The reservation must fit within 24,576 bytes. The actual encoding and NVS space checks remain in force.
+
+The seven-request measurement below is historical. That fixture exceeds the corrected admission limits. Earlier valid profiles load without rewriting or removing their settings. Edits can preserve or reduce each over-budget usage until the profile is within bounds.
+
 ## Phase A versus `eff71b4`
 
 The pinned ESP-IDF v6.0.3 builds use a 1,900,544-byte OTA slot. The C3 DWARF reports a 208-byte action record and a 17,392-byte access settings record in both revisions. The C3 `app` symbol remains 19,664 bytes. The pointer fits inside the MQTT/HTTP union on 32-bit targets. The 64-bit host record grows from 208 to 216 bytes because of pointer alignment.
@@ -29,7 +37,7 @@ Host allocator instrumentation measured the requested bytes for live settings, c
 | One inline request, replace | 232 | 235 | 0 | 3104 | 2566 |
 | One large request, rename | — | 3152 | 3087 | — | 5537 |
 | One large request, replace | — | 3154 | 3087 | — | 8626 |
-| Seven large requests, rename via snapshot fallback | — | 21776 | 21609 | — | 25595 |
+| Seven large requests, rename via snapshot fallback (historical over-budget profile) | — | 21776 | 21609 | — | 25595 |
 
 The zero-idle figures cover request storage. An enabled HTTP action still starts one worker with a 6144-byte stack and eight 40-byte queue entries, plus FreeRTOS control blocks and allocation overhead. A long request allocates `12 + URL + headers + body + 3` bytes before allocator overhead, up to 3087 bytes. A rename retains the same allocation. Replacement can retain both old and new request data until the transaction and any already-submitted job release their references. Dense edits first try a 17,392-byte target candidate which shares unchanged allocations. The snapshot fallback above adds 3986 requested bytes above the seven-request idle profile on the host.
 

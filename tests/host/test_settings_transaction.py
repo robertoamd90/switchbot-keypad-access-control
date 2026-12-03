@@ -12,6 +12,7 @@ PRELUDE = r'''
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include "access_persist.h"
 #include "access_snapshot.h"
 #include "skac_hardware.h"
 #define ESP_OK 0
@@ -20,6 +21,7 @@ PRELUDE = r'''
 #define ESP_ERR_INVALID_STATE (-3)
 #define ESP_ERR_INVALID_ARG (-4)
 #define ESP_ERR_INVALID_SIZE (-5)
+#define ESP_ERR_NVS_NOT_ENOUGH_SPACE (-6)
 #define ACCESS_PERSIST_CHUNK_SIZE 2048u
 #define pdTRUE 1
 #define portMAX_DELAY UINT32_MAX
@@ -30,12 +32,13 @@ static struct {
  uint32_t ingress_revision,storage_bytes;
  bool ready,updating,storage_error;
 } app;
-static bool local_locked,edit_locked,pending,apply_fail,pause_during_save;
+static bool local_locked,edit_locked,pending,apply_fail,pause_during_save,nvs_no_space;
 static unsigned persistence_calls,apply_calls,commit_calls,fail_persist_call;
 static access_settings_t expected,durable;
 static size_t allocation_count,allocation_failure,live_allocations,largest_allocation;
 static bool fail_dense;
 static unsigned dense_calls,dense_allocations;
+static size_t last_dense_http_bytes;
 static void *candidate_malloc(size_t size){
  if(size==sizeof(access_settings_t)){++dense_allocations;return fail_dense?NULL:malloc(size);}
  assert(size==ACCESS_PERSIST_CHUNK_SIZE);return malloc(size);
@@ -70,7 +73,7 @@ static esp_err_t persist_profile(const access_settings_t *settings,const access_
   expected.core.last_monotonic_ms=app.settings.core.last_monotonic_ms;
   if(pause_during_save)app.updating=true;
  }
- if(persistence_calls==fail_persist_call)return ESP_FAIL;
+ if(persistence_calls==fail_persist_call)return nvs_no_space?ESP_ERR_NVS_NOT_ENOUGH_SPACE:ESP_FAIL;
  assert(access_snapshot_restore(image,SKAC_TARGET_ESP32,&durable));
  return ESP_OK;
 }
@@ -88,18 +91,22 @@ static void settings_committed_locked(const cJSON *command,uint64_t forgotten){
 }
 static esp_err_t commit_candidate(access_settings_t *candidate,uint32_t expected_revision,const cJSON *command,uint64_t forgotten,const char **error){
  (void)command;(void)forgotten;(void)error;
- assert(!local_locked && edit_locked && expected_revision==1 && candidate->revision==2);
- assert(app.storage_bytes>=sizeof(access_settings_t)/2u);++dense_calls;return ESP_OK;
+ assert(!local_locked && edit_locked && candidate->revision==expected_revision+1u);
+ last_dense_http_bytes=access_persist_budget(candidate).http_content_bytes;
+ ++dense_calls;return ESP_OK;
 }
+static esp_err_t prepare_restored_profile(access_settings_t *candidate,uint32_t revision,
+ const skac_config_t *previous_hardware,const access_device_t *devices,size_t device_count,
+ const char **error);
 '''
 
 TESTS = r'''
 static void setup(void){
  assert(!live_allocations);memset(&app,0,sizeof(app));app.mutex=1;app.edits=2;app.ready=true;
- local_locked=edit_locked=pending=apply_fail=pause_during_save=false;
+ local_locked=edit_locked=pending=apply_fail=pause_during_save=nvs_no_space=false;
  persistence_calls=apply_calls=commit_calls=fail_persist_call=0;
  allocation_count=allocation_failure=largest_allocation=0;
- fail_dense=false;dense_calls=dense_allocations=0;
+ fail_dense=false;dense_calls=dense_allocations=0;last_dense_http_bytes=SIZE_MAX;
  access_settings_init(&app.settings,SKAC_TARGET_ESP32);
  app.settings.device_count=2;
  app.settings.devices[0]=(access_device_t){.id=UINT64_C(0xc00000000001),.generation=11};
@@ -176,6 +183,30 @@ static void add_http(unsigned id,size_t length){
  snprintf(app.settings.actions[index].name,sizeof(app.settings.actions[index].name),"Request %u",id);
  assert(access_http_pack(&app.settings.actions[index],ACCESS_HTTP_POST,3000,"http://example.invalid/","",body));
 }
+static bool count_bytes(void *context,const uint8_t *data,size_t size){(void)data;*(size_t *)context+=size;return true;}
+static size_t compact_size(const access_settings_t *settings){
+ size_t count=0,written=0;assert(access_persist_encode_stream(settings,count_bytes,&count,&written));
+ assert(count==written);return count;
+}
+static void replace_last_http_body(size_t length){
+ const size_t index=11;char body[ACCESS_HTTP_BODY_MAX+1];memset(body,'a',length);body[length]=0;
+ access_http_release(&app.settings.actions[index]);
+ snprintf(app.settings.actions[index].name,sizeof(app.settings.actions[index].name),"Request 12");
+ assert(access_http_pack(&app.settings.actions[index],ACCESS_HTTP_POST,3000,
+                         "http://example.invalid/","",body));
+}
+static cJSON *http_command(size_t body_length){
+ cJSON *value=command(),*body=cJSON_CreateString("");assert(value&&body);
+ char content[ACCESS_HTTP_BODY_MAX+1];memset(content,'a',body_length);content[body_length]=0;
+ assert(cJSON_SetValuestring(body,content));
+ assert(cJSON_SetValuestring(cJSON_GetObjectItemCaseSensitive(value,"kind"),"http"));
+ cJSON_DeleteItemFromObjectCaseSensitive(value,"topic");
+ cJSON_DeleteItemFromObjectCaseSensitive(value,"payload");
+ assert(cJSON_AddStringToObject(value,"method","POST") &&
+        cJSON_AddStringToObject(value,"url","http://example.invalid/") &&
+        cJSON_AddItemToObject(value,"body",body));
+ return value;
+}
 static void test_external_rollback(void){
  for(unsigned failure=0;failure<3;failure++){
   setup();add_http(1,ACCESS_HTTP_BODY_MAX);
@@ -194,40 +225,169 @@ static void test_external_rollback(void){
   access_settings_release(&expected);access_settings_release(&durable);
  }
 }
-static void test_profile_budget(void){
- setup();
- for(unsigned id=1;id<=11;id++)add_http(id,ACCESS_HTTP_BODY_MAX);
+static void test_aggregate_and_reserve_admission(void){
+ // Aggregate rejection is applied before both the sparse transaction and the
+ // dense-candidate commit path. The old profile and its private strings stay intact.
+ for(unsigned dense=0;dense<2;dense++){
+  setup();app.storage_bytes=dense?sizeof(access_settings_t):0;
+  for(unsigned id=1;id<=3;id++)add_http(id,ACCESS_HTTP_BODY_MAX);
+  access_settings_clone(&expected,&app.settings);
+  const access_http_data_t *saved=app.settings.actions[0].http.external;
+  cJSON *value=http_command(ACCESS_HTTP_BODY_MAX);const char *error=NULL;
+  assert(change_settings(value,&error,0)==ESP_ERR_INVALID_SIZE && strstr(error,"8192-byte"));
+  cJSON_Delete(value);assert_released();
+  assert(!persistence_calls && !apply_calls && !commit_calls && !dense_calls);
+  assert(app.settings.revision==1 && app.settings.actions[0].http.external==saved);
+  assert(!memcmp(&app.settings,&expected,sizeof(expected)));
+  access_settings_release(&app.settings);access_settings_release(&expected);
+ }
+ // Two large requests exceed the reserved worst-case profile capacity while
+ // remaining below the aggregate HTTP content cap. This must also stop before
+ // NVS or activation in both transaction paths.
+ for(unsigned dense=0;dense<2;dense++){
+  setup();app.storage_bytes=dense?sizeof(access_settings_t):0;
+  add_http(1,ACCESS_HTTP_BODY_MAX);
+  access_settings_clone(&expected,&app.settings);
+  cJSON *value=http_command(ACCESS_HTTP_BODY_MAX);const char *error=NULL;
+  const esp_err_t result=change_settings(value,&error,0);
+  assert(result==ESP_ERR_INVALID_SIZE && strstr(error,"reserving"));
+  cJSON_Delete(value);assert_released();
+  assert(!persistence_calls && !apply_calls && !commit_calls && !dense_calls);
+  assert(app.settings.revision==1 && app.settings.core.policy.action_count==1);
+  assert(!memcmp(&app.settings,&expected,sizeof(expected)));
+  access_settings_release(&app.settings);access_settings_release(&expected);
+ }
+}
+static void test_grandfathered_recovery(void){
+ // Existing profiles above both new limits remain readable and can make a
+ // reducing change even while their resulting totals still exceed the limits.
+ setup();for(unsigned id=1;id<=11;id++)add_http(id,ACCESS_HTTP_BODY_MAX);
  access_settings_clone(&expected,&app.settings);
- cJSON *value=command(),*body=cJSON_CreateString("");
- assert(value&&body);
- char content[ACCESS_HTTP_BODY_MAX+1];memset(content,'a',sizeof(content)-1u);content[sizeof(content)-1u]=0;
- assert(cJSON_SetValuestring(body,content));
- assert(cJSON_SetValuestring(cJSON_GetObjectItemCaseSensitive(value,"kind"),"http"));
- cJSON_DeleteItemFromObjectCaseSensitive(value,"topic");
- cJSON_DeleteItemFromObjectCaseSensitive(value,"payload");
- assert(cJSON_AddStringToObject(value,"method","POST") &&
-        cJSON_AddStringToObject(value,"url","http://example.invalid/") &&
-        cJSON_AddItemToObject(value,"body",body));
+ cJSON *value=cJSON_Parse("{\"op\":\"delete_action\",\"revision\":1,\"id\":1}");assert(value);
  const char *error=NULL;
+ assert(change_settings(value,&error,0)==ESP_OK);cJSON_Delete(value);assert_released();
+ assert(persistence_calls==1 && apply_calls==1 && commit_calls==1);
+ assert(app.settings.core.policy.action_count==10 && app.settings.revision==2);
+ const access_persist_budget_t after=access_persist_budget(&app.settings);
+ assert(after.http_content_bytes>ACCESS_HTTP_PROFILE_CONTENT_MAX);
+ assert(after.reserved_bytes>ACCESS_PERSIST_MAX);
+ access_settings_release(&app.settings);access_settings_release(&expected);access_settings_release(&durable);
+}
+static void test_legacy_codec_limit_remains_authoritative(void){
+ setup();for(unsigned id=1;id<=11;id++)add_http(id,ACCESS_HTTP_BODY_MAX);add_http(12,0);
+ const size_t initial_size=compact_size(&app.settings);
+ const size_t body_length=ACCESS_PERSIST_MAX-initial_size;
+ assert(body_length<=ACCESS_HTTP_BODY_MAX);
+ replace_last_http_body(body_length);
+ // v4 uses fixed-width lengths, so these body bytes take the valid legacy
+ // profile exactly to the independent codec boundary in one measured encode.
+ assert(compact_size(&app.settings)==ACCESS_PERSIST_MAX);
+ access_settings_clone(&expected,&app.settings);
+ const access_persist_budget_t previous=access_persist_budget(&app.settings);
+ cJSON *value=cJSON_Parse("{\"op\":\"action\",\"revision\":1,\"id\":1,\"name\":\"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstu\",\"kind\":\"http\"}");assert(value);
+ const char *error=NULL;
+ // The old profile is grandfathered because neither budget increased, but
+ // its encoded compact image still cannot cross the hard 24 KiB codec bound.
  assert(change_settings(value,&error,0)==ESP_ERR_INVALID_SIZE && strstr(error,"24 KiB"));
- assert_released();
+ assert(access_persist_budget(&app.settings).http_content_bytes==previous.http_content_bytes);
+ assert(access_persist_budget(&app.settings).reserved_bytes==previous.reserved_bytes);
+ cJSON_Delete(value);assert_released();
  assert(!persistence_calls && !apply_calls && app.settings.revision==1);
  assert(!memcmp(&app.settings,&expected,sizeof(expected)));
- cJSON_Delete(value);access_settings_release(&app.settings);access_settings_release(&expected);
+ access_settings_release(&app.settings);access_settings_release(&expected);
 }
-int main(void){test_success_and_storage_failure();test_activation_and_rollback_failure();test_every_allocation_and_invalid_edit();test_adaptive_dense_candidate_and_fragmentation();test_external_rollback();test_profile_budget();puts("PASS exact ordinary edit transaction: partial edits, allocation faults, unlocked persistence, current admission marks, activation failure, rollback, OTA pause and adaptive dense allocation");return 0;}
+static void test_nvs_space_and_failed_replacement(void){
+ // Actual NVS out-of-space error is reported distinctly and preserves committed
+ // configuration and external allocation ownership.
+ setup();add_http(1,ACCESS_HTTP_BODY_MAX);
+ access_http_data_t *saved=app.settings.actions[0].http.external;
+ access_settings_clone(&expected,&app.settings);
+ fail_persist_call=1;nvs_no_space=true;
+ cJSON *value=command();const char *error=NULL;
+ assert(change_settings(value,&error,0)==ESP_ERR_NVS_NOT_ENOUGH_SPACE && strstr(error,"NVS storage space"));
+ cJSON_Delete(value);assert_released();
+ assert(persistence_calls==1 && !apply_calls && !commit_calls);
+ assert(app.settings.revision==1 && app.settings.actions[0].http.external==saved);
+ assert(!memcmp(&app.settings,&expected,sizeof(expected)));
+ access_settings_release(&app.settings);access_settings_release(&expected);
+ // Failed replacement of an existing external HTTP action preserves its original
+ // allocation and committed state across both sparse and dense transaction paths.
+ for(unsigned dense=0;dense<2;dense++){
+  setup();app.storage_bytes=dense?sizeof(access_settings_t):0;
+  add_http(1,1000u);add_http(2,1000u);
+  access_http_data_t *first=app.settings.actions[0].http.external;
+  access_http_data_t *second=app.settings.actions[1].http.external;
+  access_settings_clone(&expected,&app.settings);
+  cJSON *replace=http_command(ACCESS_HTTP_BODY_MAX);
+  cJSON_ReplaceItemInObjectCaseSensitive(replace,"id",cJSON_CreateNumber(2));
+  const char *replace_error=NULL;
+  assert(change_settings(replace,&replace_error,0)==ESP_ERR_INVALID_SIZE && strstr(replace_error,"reserving"));
+  cJSON_Delete(replace);assert_released();
+  assert(!persistence_calls && !apply_calls && !commit_calls && !dense_calls);
+  assert(app.settings.revision==1 && app.settings.actions[0].http.external==first &&
+         app.settings.actions[1].http.external==second);
+  assert(!memcmp(&app.settings,&expected,sizeof(expected)));
+  access_settings_release(&app.settings);access_settings_release(&expected);
+ }
+}
+typedef struct {uint8_t bytes[ACCESS_PERSIST_MAX];size_t size,pos;} restore_buf_t;
+static bool restore_write(void *context,const uint8_t *data,size_t size){
+ restore_buf_t *b=context;if(b->size+size>sizeof(b->bytes))return false;
+ memcpy(b->bytes+b->size,data,size);b->size+=size;return true;
+}
+static bool restore_read(void *context,uint8_t *data,size_t size){
+ restore_buf_t *b=context;if(b->pos+size>b->size)return false;
+ memcpy(data,b->bytes+b->pos,size);b->pos+=size;return true;
+}
+static void test_grandfathered_edits_and_restores(void){
+ // Grandfathered profile allows non-HTTP edits and HTTP shrinking, blocks growth.
+ setup();for(unsigned id=1;id<=5;id++)add_http(id,ACCESS_HTTP_BODY_MAX);
+ access_settings_clone(&expected,&app.settings);
+ cJSON *grow=http_command(ACCESS_HTTP_BODY_MAX);const char *error=NULL;
+ assert(change_settings(grow,&error,0)==ESP_ERR_INVALID_SIZE && strstr(error,"8192-byte"));
+ cJSON_Delete(grow);assert_released();
+ assert(!memcmp(&app.settings,&expected,sizeof(expected)));
+ cJSON *rename=cJSON_Parse("{\"op\":\"action\",\"revision\":1,\"id\":1,\"name\":\"Renamed\",\"enabled\":false,\"kind\":\"http\"}");assert(rename);
+ assert(change_settings(rename,&error,0)==ESP_OK);cJSON_Delete(rename);assert_released();
+ assert(app.settings.revision==2 && app.settings.core.policy.actions[0].disabled);
+ // JSON restore over an oversized live profile redacts HTTP secrets and succeeds.
+ cJSON *snapshot=access_settings_export(&app.settings);assert(snapshot);
+ cJSON *restore_cmd=cJSON_CreateObject();assert(restore_cmd);
+ cJSON_AddStringToObject(restore_cmd,"op","restore");
+ cJSON_AddNumberToObject(restore_cmd,"revision",2);
+ cJSON_AddItemToObject(restore_cmd,"snapshot",snapshot);
+ assert(change_settings(restore_cmd,&error,0)==ESP_OK);cJSON_Delete(restore_cmd);assert_released();
+ assert(dense_calls==1 && last_dense_http_bytes==0u);
+ access_settings_release(&app.settings);access_settings_release(&expected);access_settings_release(&durable);
+ // Compact binary restore (.skac) redacts private HTTP fields (even if an
+ // unredacted oversized v4 blob is supplied) and admits the restored profile.
+ setup();for(unsigned id=1;id<=5;id++)add_http(id,ACCESS_HTTP_BODY_MAX);
+ restore_buf_t raw_over={0};size_t written=0;
+ assert(access_persist_encode_stream(&app.settings,restore_write,&raw_over,&written));
+ assert(written==raw_over.size);
+ raw_over.pos=0;error=NULL;
+ assert(access_manager_restore_stream(restore_read,&raw_over,raw_over.size,1,true,&error)==ESP_OK);
+ assert(!dense_calls);
+ raw_over.pos=0;error=NULL;
+ assert(access_manager_restore_stream(restore_read,&raw_over,raw_over.size,1,false,&error)==ESP_OK);
+ assert(dense_calls==1 && last_dense_http_bytes==0u);
+ access_settings_release(&app.settings);
+}
+int main(void){test_success_and_storage_failure();test_activation_and_rollback_failure();test_every_allocation_and_invalid_edit();test_adaptive_dense_candidate_and_fragmentation();test_external_rollback();test_aggregate_and_reserve_admission();test_grandfathered_recovery();test_legacy_codec_limit_remains_authoritative();test_nvs_space_and_failed_replacement();test_grandfathered_edits_and_restores();puts("PASS exact ordinary edit transaction: partial edits, allocation faults, unlocked persistence, current admission marks, activation failure, rollback, OTA pause, adaptive dense allocation, profile budget admission, NVS space error and compact/JSON restore");return 0;}
 '''
 
 
 def main() -> None:
     source = SOURCE.read_text()
     count = extract_function(source, "static bool access_persist_count(void *context,")
+    prep = extract_function(source, "static esp_err_t prepare_restored_profile(")
+    restore_stream = extract_function(source, "esp_err_t access_manager_restore_stream(")
     body = extract_function(
         source,
         "static esp_err_t change_settings(const cJSON *command, const char **error, uint64_t forgotten)",
     )
     compile_and_run(
-        PRELUDE + "\n" + count + "\n#define malloc candidate_malloc\n#define free candidate_free\n" + body + "\n#undef malloc\n#undef free\n" + TESTS,
+        PRELUDE + "\n" + count + "\n" + prep + "\n" + restore_stream + "\n#define malloc candidate_malloc\n#define free candidate_free\n" + body + "\n#undef malloc\n#undef free\n" + TESTS,
         ("-Dmalloc=skac_snapshot_test_malloc", "-Dfree=skac_snapshot_test_free",
          str(ROOT / "components/access_manager/access_snapshot.c")),
     )

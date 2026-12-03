@@ -7,6 +7,18 @@
 #include "access_settings.h"
 
 #define ACCESS_PERSIST_MAX (24u * 1024u)
+#define ACCESS_HTTP_PROFILE_CONTENT_MAX 8192u
+
+typedef struct {
+    size_t http_content_bytes;
+    size_t reserved_bytes;
+} access_persist_budget_t;
+
+// Admission for configuration edits. Keep this separate from the codec so
+// existing profiles, private snapshots and rollback images remain readable.
+access_persist_budget_t access_persist_budget(const access_settings_t *settings);
+bool access_persist_admit(const access_settings_t *settings, access_persist_budget_t previous,
+                          const char **error);
 
 typedef bool (*access_persist_write_fn)(void *context, const uint8_t *data, size_t size);
 typedef bool (*access_persist_read_fn)(void *context, uint8_t *data, size_t size);

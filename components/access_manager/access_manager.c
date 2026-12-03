@@ -1284,6 +1284,7 @@ cJSON *access_manager_status_export(void)
         uint16_t credentials;
         uint8_t rules, actions, outputs;
         size_t keypads;
+        access_persist_budget_t budget;
         bool fault, storage_error, storage_legacy, updating, peripheral_fault;
     } snapshot;
     xSemaphoreTake(app.mutex, portMAX_DELAY);
@@ -1308,6 +1309,7 @@ cJSON *access_manager_status_export(void)
     snapshot.actions = app.settings.core.policy.action_count;
     snapshot.outputs = app.settings.hardware.output_count;
     snapshot.keypads = app.settings.device_count;
+    snapshot.budget = access_persist_budget(&app.settings);
     snapshot.fault = app.executor.fault;
     snapshot.storage_error = app.storage_error;
     snapshot.peripheral_fault=app.peripheral_fault;
@@ -1338,6 +1340,10 @@ cJSON *access_manager_status_export(void)
                                  snapshot.storage_legacy ? "legacy_json"
                                  : snapshot.storage_bytes ? "compact" : "none") ||
         !cJSON_AddNumberToObject(root, "storage_used_bytes", (double)snapshot.storage_bytes) ||
+        !cJSON_AddNumberToObject(root, "compact_reserved_bytes", (double)snapshot.budget.reserved_bytes) ||
+        !cJSON_AddNumberToObject(root, "compact_limit_bytes", (double)ACCESS_PERSIST_MAX) ||
+        !cJSON_AddNumberToObject(root, "http_content_used_bytes", (double)snapshot.budget.http_content_bytes) ||
+        !cJSON_AddNumberToObject(root, "http_content_limit_bytes", (double)ACCESS_HTTP_PROFILE_CONTENT_MAX) ||
         !cJSON_AddNumberToObject(root, "storage_limit_bytes",
                                  snapshot.storage_legacy ? (double)ACCESS_JSON_MAX
                                                          : (double)ACCESS_PERSIST_MAX) ||
@@ -1525,6 +1531,10 @@ esp_err_t access_manager_restore_stream(access_persist_read_fn read, void *conte
                                       devices, device_count, error);
     if (result != ESP_OK)
         goto restore_done;
+    if (!access_persist_admit(candidate, (access_persist_budget_t){0}, error)) {
+        result = ESP_ERR_INVALID_SIZE;
+        goto restore_done;
+    }
     skac_hardware_policy_t policy = hardware_policy(candidate);
     skac_pin_error_t pin;
     if (!board_capable(candidate) ||
@@ -1625,7 +1635,9 @@ static esp_err_t commit_candidate(access_settings_t *candidate, uint32_t expecte
     esp_err_t result = persist_profile(candidate, NULL, chunk);
     if (result != ESP_OK) {
         free(chunk);
-        *error = "Could not save configuration. No new settings were activated.";
+        *error = result == ESP_ERR_NVS_NOT_ENOUGH_SPACE
+            ? "Not enough NVS storage space to save configuration. Shorten or remove saved HTTP request details or clear history."
+            : "Could not save configuration. No new settings were activated.";
         return result;
     }
     xSemaphoreTake(app.mutex, portMAX_DELAY);
@@ -1727,6 +1739,7 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
     }
     const cJSON *operation = cJSON_GetObjectItemCaseSensitive(command, "op");
     const bool restore = cJSON_IsString(operation) && !strcmp(operation->valuestring, "restore");
+    const access_persist_budget_t previous = access_persist_budget(&app.settings);
     // Two compact images can cost more than one complete candidate for a dense
     // profile. Retain the old representation when it fits, using last durable
     // size only as an allocation heuristic (never as a validation decision).
@@ -1741,6 +1754,8 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
                  : restore ? access_settings_restore_edit(candidate, command, error)
                            : access_settings_edit(candidate, command, error)) != SKAC_OK)
                 result = ESP_ERR_INVALID_ARG;
+            else if (!access_persist_admit(candidate, previous, error))
+                result = ESP_ERR_INVALID_SIZE;
             else
                 result = commit_candidate(candidate, expected, command, forgotten, error);
             access_settings_release(candidate);
@@ -1762,6 +1777,8 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
          : restore ? access_settings_restore_edit(&app.settings, command, error)
                    : access_settings_edit(&app.settings, command, error)) != SKAC_OK) {
         result = ESP_ERR_INVALID_ARG;
+    } else if (!access_persist_admit(&app.settings, previous, error)) {
+        result = ESP_ERR_INVALID_SIZE;
     } else {
         skac_hardware_policy_t hardware = hardware_policy(&app.settings);
         if (!board_capable(&app.settings) ||
@@ -1798,7 +1815,9 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
     }
     result = persist_profile(NULL, &after, chunk);
     if (result != ESP_OK) {
-        *error = "Could not save configuration. No new settings were activated.";
+        *error = result == ESP_ERR_NVS_NOT_ENOUGH_SPACE
+            ? "Not enough NVS storage space to save configuration. Shorten or remove saved HTTP request details or clear history."
+            : "Could not save configuration. No new settings were activated.";
         goto done;
     }
     xSemaphoreTake(app.mutex, portMAX_DELAY);

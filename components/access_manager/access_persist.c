@@ -7,6 +7,62 @@
 #define ACCESS_PERSIST_HEADER_SIZE 6u
 #define ACCESS_PERSIST_CRC_SIZE 4u
 
+// Worst-case SKAP wire sizes, independent of in-memory record alignment.
+enum {
+    PROFILE_FIXED_MAX = ACCESS_PERSIST_HEADER_SIZE + ACCESS_PERSIST_CRC_SIZE +
+        4 + 1 + ACCESS_LABEL_SIZE + 8 + 8 + 8 + 4 + 6, // revision, board, roles, counts
+    PROFILE_OUTPUT_MAX = 3 + SKAC_OUTPUT_NAME_SIZE,
+    PROFILE_DEVICE_MAX = 8 + 4 + ACCESS_LABEL_SIZE,
+    PROFILE_ACTION_PREFIX_MAX = 4 + 1 + 1 + 4 + 1 + 2 + ACCESS_LABEL_SIZE,
+    PROFILE_MQTT_FIELDS_MAX = ACCESS_TOPIC_SIZE + ACCESS_PAYLOAD_SIZE,
+    PROFILE_HTTP_FIELDS_FIXED = 1 + 2 + 3 * 2, // method, timeout, v4 lengths
+    PROFILE_CREDENTIAL_MAX = 4 + 8 + 4 + 1 + 4 + 4 + 1 + SKAC_CREDENTIAL_LABEL_SIZE,
+    PROFILE_RULE_MAX = 4 + 2 + 1 + 1 + 4 + 8 + 4 + 1 + SKAC_RULE_ACTIONS * 4,
+    PROFILE_LEGACY_MAX = PROFILE_FIXED_MAX +
+        SKAC_MAX_OUTPUTS * PROFILE_OUTPUT_MAX + SKAC_MAX_KEYPADS * PROFILE_DEVICE_MAX +
+        SKAC_MAX_ACTIONS * (PROFILE_ACTION_PREFIX_MAX + PROFILE_MQTT_FIELDS_MAX) +
+        SKAC_MAX_CREDENTIALS * PROFILE_CREDENTIAL_MAX + SKAC_MAX_RULES * PROFILE_RULE_MAX,
+};
+_Static_assert(PROFILE_LEGACY_MAX <= ACCESS_PERSIST_MAX, "SKAP must fit the legacy capacities");
+
+access_persist_budget_t access_persist_budget(const access_settings_t *settings)
+{
+    access_persist_budget_t budget = {.reserved_bytes = PROFILE_LEGACY_MAX};
+    if (!settings)
+        return budget;
+    for (size_t i = 0; i < settings->core.policy.action_count && i < SKAC_MAX_ACTIONS; i++) {
+        if (settings->core.policy.actions[i].kind != SKAC_ACTION_HTTP)
+            continue;
+        const char *url, *headers, *body;
+        access_http_unpack(&settings->actions[i], &url, &headers, &body);
+        const size_t content = strlen(url) + strlen(headers) + strlen(body);
+        budget.http_content_bytes += content;
+        const size_t fields = PROFILE_HTTP_FIELDS_FIXED + content;
+        if (fields > PROFILE_MQTT_FIELDS_MAX)
+            budget.reserved_bytes += fields - PROFILE_MQTT_FIELDS_MAX;
+    }
+    return budget;
+}
+
+bool access_persist_admit(const access_settings_t *settings, access_persist_budget_t previous,
+                          const char **error)
+{
+    const char *ignored = NULL;
+    if (!error)
+        error = &ignored;
+    const access_persist_budget_t next = access_persist_budget(settings);
+    if (next.http_content_bytes > ACCESS_HTTP_PROFILE_CONTENT_MAX &&
+        next.http_content_bytes > previous.http_content_bytes) {
+        *error = "HTTP actions exceed the 8192-byte combined content limit. Shorten or remove saved request details, including those on disabled actions.";
+        return false;
+    }
+    if (next.reserved_bytes > ACCESS_PERSIST_MAX && next.reserved_bytes > previous.reserved_bytes) {
+        *error = "This change exceeds the 24 KiB profile budget after reserving space for credentials, outputs and actions. Shorten or remove saved HTTP request details.";
+        return false;
+    }
+    return true;
+}
+
 typedef struct {
     access_persist_write_fn write;
     access_persist_write_fn borrow;

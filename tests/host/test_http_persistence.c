@@ -3,8 +3,10 @@
 #include <cJSON.h>
 #include <assert.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "maximum_profile.h"
 
 #ifdef ACCESS_SETTINGS_ALLOCATOR_TEST
 static size_t alloc_calls,alloc_fail_at,alloc_live;
@@ -79,10 +81,330 @@ static skac_result_t edit_http(access_settings_t *settings,const char *url,
     cJSON_AddStringToObject(edit,"body",body);
     const skac_result_t result=access_settings_edit(settings,edit,error);cJSON_Delete(edit);return result;
 }
+static void fill_http_request(access_settings_t *settings,size_t index,size_t content_bytes)
+{
+    assert(content_bytes>=8u && content_bytes<=ACCESS_HTTP_CONTENT_MAX);
+    char url[ACCESS_HTTP_URL_MAX+1u];
+    char body[ACCESS_HTTP_BODY_MAX+1u];
+    const size_t url_size=content_bytes<ACCESS_HTTP_URL_MAX?content_bytes:ACCESS_HTTP_URL_MAX;
+    assert(url_size>=8u);
+    memcpy(url,"http://h",8u);
+    memset(url+8u,'u',url_size-8u);
+    url[url_size]=0;
+    const size_t body_size=content_bytes-url_size;
+    assert(body_size<=ACCESS_HTTP_BODY_MAX);
+    memset(body,'b',body_size);body[body_size]=0;
+    settings->core.policy.actions[index]=(skac_action_t){
+        .id=(uint32_t)(index+1u),.kind=SKAC_ACTION_HTTP,
+        .http_reference=(uint16_t)(index+1u),.disabled=true};
+    (void)snprintf(settings->actions[index].name,sizeof(settings->actions[index].name),
+                   "http%zu",index+1u);
+    assert(access_http_pack(&settings->actions[index],ACCESS_HTTP_POST,3000,url,"",body));
+}
+static void make_budget_fixture(access_settings_t *settings,size_t first,size_t second,size_t third)
+{
+    access_settings_init(settings,SKAC_TARGET_ESP32);
+    settings->core.policy.action_count=3;
+    fill_http_request(settings,0,first);
+    fill_http_request(settings,1,second);
+    fill_http_request(settings,2,third);
+}
+static void make_single_http_fixture(access_settings_t *settings,size_t content_bytes)
+{
+    access_settings_init(settings,SKAC_TARGET_ESP32);
+    settings->core.policy.action_count=1;
+    fill_http_request(settings,0,content_bytes);
+}
 int main(void)
 {
     access_settings_t settings,restored;
     const char *url,*headers,*body;
+
+    access_settings_t empty_budget;
+    access_settings_init(&empty_budget,SKAC_TARGET_ESP32);
+    const access_persist_budget_t empty_reserve=access_persist_budget(&empty_budget);
+#if SKAC_CREDENTIAL_CAPACITY == 64u
+    assert(empty_reserve.reserved_bytes==15213u);
+#else
+    assert(empty_reserve.reserved_bytes==22573u);
+#endif
+    assert(empty_reserve.http_content_bytes==0u);
+
+    access_settings_t maximum_legacy;
+    maximum_profile(&maximum_legacy,SKAC_TARGET_ESP32);
+    for(size_t i=0;i<SKAC_MAX_ACTIONS;i++) {
+        maximum_legacy.core.policy.actions[i].kind=SKAC_ACTION_MQTT;
+        maximum_legacy.core.policy.actions[i].mqtt_reference=(uint16_t)(i+1u);
+        maximum_legacy.core.policy.actions[i].output_index=0;
+        maximum_legacy.core.policy.actions[i].pulse_ms=0;
+    }
+    assert(access_settings_validate(&maximum_legacy)==SKAC_OK);
+    buffer_t maximum_legacy_image={0};size_t maximum_legacy_written=0;
+    assert(access_persist_encode_stream(&maximum_legacy,write_bytes,&maximum_legacy_image,
+                                        &maximum_legacy_written));
+    assert(maximum_legacy_written==maximum_legacy_image.size);
+    assert(empty_reserve.reserved_bytes==maximum_legacy_written);
+    assert(empty_reserve.reserved_bytes<=ACCESS_PERSIST_MAX);
+    /* Fill the remaining slots around the maximum admitted HTTP configuration
+       and verify the real codec output never exceeds the conservative reserve. */
+#if SKAC_CREDENTIAL_CAPACITY == 64u
+    fill_http_request(&maximum_legacy,0,3072u);
+    fill_http_request(&maximum_legacy,1,3072u);
+    fill_http_request(&maximum_legacy,2,2048u);
+    for(size_t i=0;i<3u;i++){
+        memset(maximum_legacy.actions[i].name,'a',sizeof(maximum_legacy.actions[i].name)-1u);
+        maximum_legacy.actions[i].name[sizeof(maximum_legacy.actions[i].name)-1u]=0;
+    }
+#else
+    fill_http_request(&maximum_legacy,0,2154u);
+    memset(maximum_legacy.actions[0].name,'a',sizeof(maximum_legacy.actions[0].name)-1u);
+    maximum_legacy.actions[0].name[sizeof(maximum_legacy.actions[0].name)-1u]=0;
+#endif
+    const char *budget_error=NULL;
+    const access_persist_budget_t max_with_http=access_persist_budget(&maximum_legacy);
+    assert(max_with_http.reserved_bytes<=ACCESS_PERSIST_MAX);
+    assert(access_persist_admit(&maximum_legacy,empty_reserve,&budget_error));
+    buffer_t max_with_http_image={0};size_t max_with_http_written=0;
+    assert(access_persist_encode_stream(&maximum_legacy,write_bytes,&max_with_http_image,
+                                        &max_with_http_written));
+    assert(max_with_http_written==max_with_http_image.size &&
+           max_with_http_written==max_with_http.reserved_bytes &&
+           max_with_http_written<=ACCESS_PERSIST_MAX);
+    /* Replacing an MQTT slot with GPIO does not consume HTTP or reserved budget. */
+    maximum_legacy.core.policy.actions[SKAC_MAX_ACTIONS-1u]=(skac_action_t){
+        .id=SKAC_MAX_ACTIONS,.kind=SKAC_ACTION_PULSE,.output_index=0,.pulse_ms=1000};
+    maximum_legacy.actions[SKAC_MAX_ACTIONS-1u].topic[0]=0;
+    maximum_legacy.actions[SKAC_MAX_ACTIONS-1u].payload[0]=0;
+    assert(access_persist_budget(&maximum_legacy).http_content_bytes==max_with_http.http_content_bytes);
+    assert(access_persist_budget(&maximum_legacy).reserved_bytes==max_with_http.reserved_bytes);
+    access_settings_release(&maximum_legacy);
+
+    access_settings_t reserved_slot;
+    access_settings_clone(&reserved_slot,&empty_budget);
+    reserved_slot.core.policy.action_count=1;
+    fill_http_request(&reserved_slot,0,512u);
+    const access_persist_budget_t with_request=access_persist_budget(&reserved_slot);
+    assert(with_request.http_content_bytes==512u);
+    /* A larger request allocation is admitted against its v4 growth while
+       legacy credential, output and action capacity stays reserved. */
+    assert(with_request.reserved_bytes==empty_reserve.reserved_bytes+361u);
+    access_settings_release(&reserved_slot);
+
+    access_settings_t exact_budget,over_budget;
+    make_budget_fixture(&exact_budget,3072u,3072u,2048u);
+    make_budget_fixture(&over_budget,3072u,3072u,2049u);
+    const access_persist_budget_t exact=access_persist_budget(&exact_budget);
+    const access_persist_budget_t over=access_persist_budget(&over_budget);
+    assert(exact.http_content_bytes==ACCESS_HTTP_PROFILE_CONTENT_MAX);
+    assert(over.http_content_bytes==ACCESS_HTTP_PROFILE_CONTENT_MAX+1u);
+    const access_persist_budget_t no_http=access_persist_budget(&empty_budget);
+    budget_error=NULL;
+    access_settings_t single_http_probe;
+    make_single_http_fixture(&single_http_probe,2154u);
+    assert(access_persist_budget(&single_http_probe).http_content_bytes==2154u);
+#if SKAC_CREDENTIAL_CAPACITY == 64u
+    assert(exact.reserved_bytes<ACCESS_PERSIST_MAX);
+    assert(access_persist_admit(&exact_budget,no_http,&budget_error));
+    assert(access_persist_admit(&single_http_probe,no_http,&budget_error));
+#else
+    assert(exact.reserved_bytes>ACCESS_PERSIST_MAX);
+    assert(!access_persist_admit(&exact_budget,no_http,&budget_error));
+    assert(budget_error&&strstr(budget_error,"24 KiB"));
+#endif
+    access_settings_release(&single_http_probe);
+    budget_error=NULL;
+    assert(!access_persist_admit(&over_budget,no_http,&budget_error));
+    assert(budget_error&&strstr(budget_error,"8192-byte"));
+
+    /* A profile already over either bound may be retained or reduced, but
+       cannot grow its existing overage. Disabled HTTP actions are counted. */
+    const access_persist_budget_t over_before=access_persist_budget(&over_budget);
+    budget_error=NULL;
+    assert(access_persist_admit(&over_budget,over_before,&budget_error));
+    access_settings_t reduced_budget;
+    make_budget_fixture(&reduced_budget,3072u,3072u,2048u);
+    assert(access_persist_admit(&reduced_budget,over_before,&budget_error));
+    access_settings_t increased_budget;
+    make_budget_fixture(&increased_budget,3072u,3072u,2050u);
+    assert(!access_persist_admit(&increased_budget,over_before,&budget_error));
+
+#if SKAC_CREDENTIAL_CAPACITY != 64u
+    access_settings_t exact_reserved_fit,over_reserved_fit;
+    make_single_http_fixture(&exact_reserved_fit,2154u);
+    make_single_http_fixture(&over_reserved_fit,2155u);
+    const access_persist_budget_t exact_reserved=access_persist_budget(&exact_reserved_fit);
+    assert(exact_reserved.reserved_bytes==ACCESS_PERSIST_MAX);
+    assert(access_persist_admit(&exact_reserved_fit,no_http,&budget_error));
+    assert(access_persist_budget(&over_reserved_fit).reserved_bytes==ACCESS_PERSIST_MAX+1u);
+    assert(!access_persist_admit(&over_reserved_fit,no_http,&budget_error));
+    buffer_t exact_reserved_image={0};size_t exact_reserved_written=0;
+    assert(access_persist_encode_stream(&exact_reserved_fit,write_bytes,&exact_reserved_image,
+                                        &exact_reserved_written));
+    assert(exact_reserved_written==exact_reserved_image.size&&exact_reserved_written<ACCESS_PERSIST_MAX);
+    access_settings_release(&exact_reserved_fit);
+    access_settings_release(&over_reserved_fit);
+
+    access_settings_t reserved_overage,reserved_reduced,reserved_increased;
+    make_budget_fixture(&reserved_overage,1000u,1000u,1000u);
+    const access_persist_budget_t reserved_before=access_persist_budget(&reserved_overage);
+    assert(reserved_before.http_content_bytes==3000u);
+    assert(reserved_before.reserved_bytes>ACCESS_PERSIST_MAX);
+    budget_error=NULL;
+    assert(!access_persist_admit(&reserved_overage,no_http,&budget_error));
+    assert(budget_error&&strstr(budget_error,"24 KiB"));
+    assert(access_persist_admit(&reserved_overage,reserved_before,&budget_error));
+    make_budget_fixture(&reserved_reduced,999u,1000u,1000u);
+    assert(access_persist_admit(&reserved_reduced,reserved_before,&budget_error));
+    make_budget_fixture(&reserved_increased,1001u,1000u,1000u);
+    assert(!access_persist_admit(&reserved_increased,reserved_before,&budget_error));
+    access_settings_release(&reserved_overage);
+    access_settings_release(&reserved_reduced);
+    access_settings_release(&reserved_increased);
+#endif
+
+    /* A legacy full-capacity reservation is retained even though this profile
+       has no such records today; the compact backup still redacts private
+       request strings while preserving disabled action IDs. */
+    assert(no_http.reserved_bytes==empty_reserve.reserved_bytes);
+    buffer_t over_limit_private={0};size_t over_limit_private_written=0;
+    assert(access_persist_encode_stream(&over_budget,write_bytes,&over_limit_private,
+                                        &over_limit_private_written));
+    access_settings_t over_limit_private_restored;
+    assert(access_persist_decode(over_limit_private.bytes,over_limit_private.size,
+                                 SKAC_TARGET_ESP32,&over_limit_private_restored));
+    assert(access_persist_budget(&over_limit_private_restored).http_content_bytes==
+           ACCESS_HTTP_PROFILE_CONTENT_MAX+1u);
+    access_settings_release(&over_limit_private_restored);
+    buffer_t over_limit_backup={0};size_t over_limit_written=0;
+    assert(access_settings_validate(&over_budget)==SKAC_OK);
+    assert(access_persist_export_stream(&over_budget,write_bytes,&over_limit_backup,&over_limit_written));
+    assert(!contains(over_limit_backup.bytes,over_limit_backup.size,"http://h"));
+    access_settings_t over_limit_restored;
+    assert(access_persist_decode(over_limit_backup.bytes,over_limit_backup.size,
+                                 SKAC_TARGET_ESP32,&over_limit_restored));
+    assert(over_limit_restored.core.policy.action_count==3u);
+    for(size_t i=0;i<3u;i++)
+        assert(over_limit_restored.core.policy.actions[i].id==i+1u&&
+               over_limit_restored.core.policy.actions[i].disabled);
+    access_settings_release(&over_limit_restored);
+
+    /* Lifecycle budget checks: disabled HTTP retention, exact ceiling
+       replacement/overflow, deletion, provider conversion, GPIO/MQTT at
+       ceiling, and JSON restore over an oversized profile. */
+    access_settings_t ops;
+    access_settings_init(&ops,SKAC_TARGET_ESP32);
+    cJSON *op_edit=cJSON_Parse("{\"op\":\"template\",\"schema\":4,\"target\":\"esp32\",\"name\":\"Board\",\"gpio\":[3],\"reserved_gpio\":[],\"led\":null,\"button\":null}");
+    assert(op_edit&&access_settings_edit(&ops,op_edit,&budget_error)==SKAC_OK);cJSON_Delete(op_edit);
+    op_edit=cJSON_Parse("{\"op\":\"output\",\"name\":\"Relay\",\"gpio\":3,\"active_low\":false,\"enabled\":true}");
+    assert(op_edit&&access_settings_edit(&ops,op_edit,&budget_error)==SKAC_OK);cJSON_Delete(op_edit);
+    ops.core.policy.action_count=1;
+    fill_http_request(&ops,0,1000u);
+    ops.core.policy.actions[0].disabled=false;
+    const access_persist_budget_t enabled_budget=access_persist_budget(&ops);
+    assert(enabled_budget.http_content_bytes==1000u);
+    op_edit=cJSON_Parse("{\"op\":\"action\",\"id\":1,\"name\":\"http1\",\"enabled\":false,\"kind\":\"http\"}");
+    assert(op_edit&&access_settings_edit(&ops,op_edit,&budget_error)==SKAC_OK);cJSON_Delete(op_edit);
+    assert(ops.core.policy.actions[0].disabled &&
+           access_persist_budget(&ops).http_content_bytes==1000u &&
+           access_persist_budget(&ops).reserved_bytes==enabled_budget.reserved_bytes);
+    op_edit=cJSON_Parse("{\"op\":\"action\",\"id\":1,\"name\":\"http1\",\"enabled\":false,\"kind\":\"http\",\"method\":\"POST\",\"secrets_configured\":false}");
+    assert(op_edit&&access_settings_edit(&ops,op_edit,&budget_error)==SKAC_OK);cJSON_Delete(op_edit);
+    assert(access_persist_budget(&ops).http_content_bytes==0u &&
+           access_persist_budget(&ops).reserved_bytes==empty_reserve.reserved_bytes);
+    /* Fill to exact admitted ceiling, verify same-size replacement fits,
+       +1 byte fails, GPIO/MQTT edits still fit, and delete/conversion free budget. */
+#if SKAC_CREDENTIAL_CAPACITY == 64u
+    ops.core.policy.action_count=3;
+    fill_http_request(&ops,0,3072u);
+    fill_http_request(&ops,1,3072u);
+    fill_http_request(&ops,2,2048u);
+    const unsigned ceiling_id=3;const size_t ceiling_tail=2048u;
+#else
+    ops.core.policy.action_count=1;
+    fill_http_request(&ops,0,2154u);
+    const unsigned ceiling_id=1;const size_t ceiling_tail=2154u;
+#endif
+    const access_persist_budget_t at_ceiling=access_persist_budget(&ops);
+    assert(access_persist_admit(&ops,no_http,&budget_error));
+    char same_url[ACCESS_HTTP_URL_MAX+1u],same_body[ACCESS_HTTP_BODY_MAX+1u];
+    memcpy(same_url,"http://r",8u);memset(same_url+8u,'u',ACCESS_HTTP_URL_MAX-8u);same_url[ACCESS_HTTP_URL_MAX]=0;
+    const size_t tail_body=ceiling_tail-ACCESS_HTTP_URL_MAX;
+    memset(same_body,'b',tail_body);same_body[tail_body]=0;
+    access_settings_t candidate;access_settings_clone(&candidate,&ops);
+    op_edit=cJSON_CreateObject();assert(op_edit);
+    cJSON_AddStringToObject(op_edit,"op","action");cJSON_AddNumberToObject(op_edit,"id",ceiling_id);
+    cJSON_AddStringToObject(op_edit,"name","replaced");cJSON_AddBoolToObject(op_edit,"enabled",false);
+    cJSON_AddStringToObject(op_edit,"kind","http");cJSON_AddStringToObject(op_edit,"method","POST");
+    cJSON_AddStringToObject(op_edit,"url",same_url);cJSON_AddStringToObject(op_edit,"body",same_body);
+    assert(access_settings_edit(&candidate,op_edit,&budget_error)==SKAC_OK);
+    assert(access_persist_admit(&candidate,at_ceiling,&budget_error));
+    access_settings_release(&candidate);cJSON_Delete(op_edit);
+    /* One byte over ceiling on replacement must be rejected. */
+    memset(same_body,'b',tail_body+1u);same_body[tail_body+1u]=0;
+    access_settings_clone(&candidate,&ops);
+    op_edit=cJSON_CreateObject();assert(op_edit);
+    cJSON_AddStringToObject(op_edit,"op","action");cJSON_AddNumberToObject(op_edit,"id",ceiling_id);
+    cJSON_AddStringToObject(op_edit,"name","overflow");cJSON_AddBoolToObject(op_edit,"enabled",false);
+    cJSON_AddStringToObject(op_edit,"kind","http");cJSON_AddStringToObject(op_edit,"method","POST");
+    cJSON_AddStringToObject(op_edit,"url",same_url);cJSON_AddStringToObject(op_edit,"body",same_body);
+    assert(access_settings_edit(&candidate,op_edit,&budget_error)==SKAC_OK);
+    budget_error=NULL;
+    assert(!access_persist_admit(&candidate,at_ceiling,&budget_error)&&budget_error);
+    access_settings_release(&candidate);cJSON_Delete(op_edit);
+    /* GPIO and MQTT additions stay admitted at the HTTP ceiling. */
+    op_edit=cJSON_Parse("{\"op\":\"action\",\"id\":0,\"name\":\"gpio\",\"kind\":\"pulse\",\"output\":\"Relay\",\"pulse_ms\":500}");
+    assert(op_edit&&access_settings_edit(&ops,op_edit,&budget_error)==SKAC_OK);cJSON_Delete(op_edit);
+    op_edit=cJSON_Parse("{\"op\":\"action\",\"id\":0,\"name\":\"mqtt\",\"kind\":\"mqtt\",\"topic\":\"t/1\",\"payload\":\"${event_id}\",\"expand\":true}");
+    assert(op_edit&&access_settings_edit(&ops,op_edit,&budget_error)==SKAC_OK);cJSON_Delete(op_edit);
+    assert(access_persist_budget(&ops).http_content_bytes==at_ceiling.http_content_bytes &&
+           access_persist_budget(&ops).reserved_bytes==at_ceiling.reserved_bytes &&
+           access_persist_admit(&ops,at_ceiling,&budget_error));
+    /* Provider conversion HTTP -> MQTT -> GPIO frees HTTP budget; MQTT -> HTTP charges it. */
+    char convert_cmd[160];
+    snprintf(convert_cmd,sizeof(convert_cmd),
+             "{\"op\":\"action\",\"id\":%u,\"name\":\"now mqtt\",\"kind\":\"mqtt\",\"topic\":\"t/2\",\"payload\":\"ok\"}",ceiling_id);
+    op_edit=cJSON_Parse(convert_cmd);
+    assert(op_edit&&access_settings_edit(&ops,op_edit,&budget_error)==SKAC_OK);cJSON_Delete(op_edit);
+    assert(access_persist_budget(&ops).http_content_bytes==at_ceiling.http_content_bytes-ceiling_tail);
+    snprintf(convert_cmd,sizeof(convert_cmd),
+             "{\"op\":\"action\",\"id\":%u,\"name\":\"now gpio\",\"kind\":\"on\",\"output\":\"Relay\"}",ceiling_id);
+    op_edit=cJSON_Parse(convert_cmd);
+    assert(op_edit&&access_settings_edit(&ops,op_edit,&budget_error)==SKAC_OK);cJSON_Delete(op_edit);
+    assert(access_persist_budget(&ops).http_content_bytes==at_ceiling.http_content_bytes-ceiling_tail);
+    /* Deletion of an HTTP action frees its budget. */
+    if(ceiling_id>1u) {
+        op_edit=cJSON_Parse("{\"op\":\"delete_action\",\"id\":1}");
+        assert(op_edit&&access_settings_edit(&ops,op_edit,&budget_error)==SKAC_OK);cJSON_Delete(op_edit);
+        assert(access_persist_budget(&ops).http_content_bytes==3072u);
+    }
+    /* JSON restore redacts crafted private HTTP fields and safely replaces an oversized profile. */
+    cJSON *over_json=access_settings_export(&over_budget);
+    assert(over_json);
+    cJSON *over_actions=cJSON_GetObjectItemCaseSensitive(over_json,"actions");
+    cJSON *first_action=cJSON_GetArrayItem(over_actions,0);
+    cJSON_ReplaceItemInObjectCaseSensitive(first_action,"url",cJSON_CreateString("https://crafted.example/secret"));
+    cJSON_ReplaceItemInObjectCaseSensitive(first_action,"body",cJSON_CreateString("secret-body"));
+    cJSON_ReplaceItemInObjectCaseSensitive(first_action,"secrets_configured",cJSON_CreateBool(true));
+    cJSON *json_restore_cmd=cJSON_CreateObject();
+    assert(json_restore_cmd&&cJSON_AddStringToObject(json_restore_cmd,"op","restore")&&
+           cJSON_AddItemToObject(json_restore_cmd,"snapshot",over_json));
+    access_settings_t over_target;access_settings_clone(&over_target,&over_budget);
+    const access_persist_budget_t over_target_before=access_persist_budget(&over_target);
+    assert(access_settings_restore_edit(&over_target,json_restore_cmd,&budget_error)==SKAC_OK);
+    cJSON_Delete(json_restore_cmd);
+    assert(access_persist_budget(&over_target).http_content_bytes==0u &&
+           access_persist_budget(&over_target).reserved_bytes==empty_reserve.reserved_bytes &&
+           access_persist_admit(&over_target,over_target_before,&budget_error));
+    for(size_t i=0;i<3u;i++)
+        assert(over_target.core.policy.actions[i].id==i+1u &&
+               over_target.core.policy.actions[i].disabled);
+    access_settings_release(&over_target);
+    access_settings_release(&ops);
+
+    access_settings_release(&over_budget);
+    access_settings_release(&exact_budget);
+    access_settings_release(&reduced_budget);
+    access_settings_release(&increased_budget);
 
     access_settings_init(&settings,SKAC_TARGET_ESP32);
     assert(skac_access_init(&settings.core,1,UINT64_C(0xc00000000001),1)==SKAC_OK);
