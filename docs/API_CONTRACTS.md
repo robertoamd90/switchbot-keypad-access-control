@@ -36,6 +36,8 @@ HTTP bodies support these substitutions. MQTT payloads enable the same syntax on
 
 For example, `{"event":"${event_id}","action":${action_id}}` produces a JSON string and a number. Only generated numeric, hexadecimal and hyphen characters enter substitutions. Write `$$` before a literal brace expression to preserve it. Unknown expressions and size overflow drop the request before network submission. Expanded HTTP bodies allow 152 bytes and MQTT payloads 95. URL, header and topic fields are literal. The compact settings codec reads versions 1–3. Profiles containing only GPIO and literal MQTT actions still write version 2. HTTP requests and templated MQTT payloads require version 3. Older firmware cannot read a v3 profile. The shared mbedTLS configuration checks certificate validity dates for outbound TLS, including MQTT over TLS. Ensure the configured NTP server is reachable for those integrations.
 
+Measured flash, static RAM and emulated TLS heap/stack usage are recorded in [HTTP action resource measurements](HTTP_ACTION_RESOURCES.md).
+
 ## Resource limits
 
 | Resource | ESP32 | ESP32-C3 | ESP32-S3, ESP32-C6 and ESP32-C5 (build only) |

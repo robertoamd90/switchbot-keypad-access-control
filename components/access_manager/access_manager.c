@@ -34,6 +34,8 @@
 #define EVENT_QUEUE_MAX 32
 #define MQTT_QUEUE_MAX 16
 #define HTTP_QUEUE_MAX 8
+// The verified TLS path exceeded 4 KiB in the C3 transport benchmark.
+#define HTTP_WORKER_STACK_BYTES 6144
 // Rate bound for retrying a failed MQTT client init/start on an unchanged network.
 #define MQTT_START_RETRY_MS 10000u
 #define ACCESS_PERSIST_CHUNK_SIZE 2048u
@@ -1195,7 +1197,7 @@ static void start_http_if_configured_locked(void)
         }
     } else if (app.http_enabled) {
         QueueHandle_t queue=xQueueCreate(HTTP_QUEUE_MAX,sizeof(publication_t));
-        if (queue && xTaskCreate(http_worker,"http-actions",4096,queue,3,NULL)==pdPASS)
+        if (queue && xTaskCreate(http_worker,"http-actions",HTTP_WORKER_STACK_BYTES,queue,3,NULL)==pdPASS)
             app.http_requests=queue;
         else {
             if (queue) vQueueDelete(queue);
