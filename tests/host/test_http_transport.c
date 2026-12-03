@@ -55,7 +55,10 @@ esp_err_t esp_http_client_open(esp_http_client_handle_t c,int size)
     if(connect(c->fd,(void *)&addr,sizeof(addr))<0)return ESP_FAIL;
     struct timeval limit={.tv_sec=c->timeout/1000,.tv_usec=(c->timeout%1000)*1000};
     assert(setsockopt(c->fd,SOL_SOCKET,SO_RCVTIMEO,&limit,sizeof(limit))==0);
-    char request[512];
+    // The pinned SDK needs its request line and default User-Agent on
+    // the first TX page even when the caller provides no custom headers.
+    assert((size_t)c->buffer_size_tx >= strlen(c->verb) + strlen(c->path) + 12u + 38u);
+    char request[2048];
     int n=snprintf(request,sizeof(request),"%s %s HTTP/1.0\r\n%sContent-Length: %d\r\n\r\n",c->verb,c->path,c->headers,size);
     assert(n>0 && n<(int)sizeof(request));
     return write(c->fd,request,(size_t)n)==n?ESP_OK:ESP_FAIL;
@@ -75,8 +78,12 @@ int esp_http_client_get_status_code(esp_http_client_handle_t c){return c->status
 esp_err_t esp_http_client_cleanup(esp_http_client_handle_t c){if(c->fd>=0)close(c->fd);return ESP_OK;}
 int main(int argc,char **argv)
 {
-    assert(argc==4);
+    assert(argc==4 || argc==5);
     char headers[]="Authorization: Bearer synthetic\nContent-Type: application/json";
+    if (argc==5) {
+        assert(!strcmp(argv[4],"no-headers"));
+        headers[0]=0;
+    }
     int status=access_http_send(argv[1],argv[2],headers,"{\"event\":42}",200);
     assert(status==atoi(argv[3]));
 }

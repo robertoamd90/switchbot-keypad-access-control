@@ -68,25 +68,33 @@ efuse = bytearray(1024); efuse[0x26] = 0x0C  # Same eFuse image as the recorded 
 
 class Endpoint(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
-        body = self.rfile.read(int(self.headers["Content-Length"]))
+        self.check_request_body(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+        self.send_response(204); self.send_header("Content-Length", "0"); self.end_headers()
+    def do_DELETE(self):
+        self.check_request_body(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+        self.send_response(204); self.send_header("Content-Length", "0"); self.end_headers()
+    def check_request_body(self, body):
         if args.plaintext_max:
-            assert self.path == "/" + "p" * (1024 - len("http://10.0.2.100:8081/"))
-            assert self.headers["X-Test"] == "h" * (1024 - len("X-Test: "))
-            assert body == b"x" * 2048
+            if self.command == "POST":
+                assert self.path == "/" + "p" * (1024 - len("http://10.0.2.100:8081/"))
+                assert self.headers["X-Test"] == "h" * (1024 - len("X-Test: "))
+                assert body == b"x" * 2048
+            else:
+                assert self.command == "DELETE" and self.path == "/" + "p" * (1024 - len("http://10.0.2.100:8081/"))
+                assert "X-Test" not in self.headers and not body
         else:
             assert body == b"synthetic"
-        self.send_response(204); self.send_header("Content-Length", "0"); self.end_headers()
     def log_message(self, *args): pass
 servers = []
-for secure in ((False,) if args.plaintext_max else (False, True, True)):
+for secure in ((False, False) if args.plaintext_max else (False, True, True)):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Endpoint)
     if secure:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(base / "test-leaf.pem", base / "test-leaf.key")
         server.socket = context.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start(); servers.append(server)
-guest_addresses = ["10.0.2.100"] if args.plaintext_max else ["10.0.2.100", "10.0.2.100", "10.0.2.101"]
-guest_ports = [8081] if args.plaintext_max else [8081, 8443, 8444]
+guest_addresses = ["10.0.2.100", "10.0.2.100"] if args.plaintext_max else ["10.0.2.100", "10.0.2.100", "10.0.2.101"]
+guest_ports = [8081, 8082] if args.plaintext_max else [8081, 8443, 8444]
 forwards = "".join(f",guestfwd=tcp:{a}:{g}-tcp:127.0.0.1:{s.server_port}"
                    for a, g, s in zip(guest_addresses, guest_ports, servers))
 serial = base / "serial.log"

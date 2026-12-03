@@ -46,15 +46,16 @@ int access_http_send(const char *url, const char *method, char *headers,
     else if (!strcmp(method, "PATCH")) verb = HTTP_METHOD_PATCH;
     else if (!strcmp(method, "DELETE")) verb = HTTP_METHOD_DELETE;
     else return -1;
+    // The pinned client packs its request line and the first header into
+    // the same page. Include framing and the SDK's default User-Agent even
+    // for a long URL with no custom headers.
+    const size_t tx_needed = strlen(url) + strlen(headers) + 64u;
     const esp_http_client_config_t config = {
         .url = url, .method = verb, .timeout_ms = (int)timeout_ms,
         .crt_bundle_attach = tls ? esp_crt_bundle_attach : NULL,
         .disable_auto_redirect = true, .max_authorization_retries = -1,
-        // The native client formats its request line and generated headers
-        // in one TX buffer. Size for their combined configured upper bounds.
         .buffer_size = 512,
-        .buffer_size_tx = (int)(strlen(url) + strlen(headers) + 32u > 512u
-            ? strlen(url) + strlen(headers) + 32u : 512u),
+        .buffer_size_tx = (int)(tx_needed > 512u ? tx_needed : 512u),
     };
     esp_http_client_handle_t client = esp_http_client_init(&config);
     if (!client) return -1;

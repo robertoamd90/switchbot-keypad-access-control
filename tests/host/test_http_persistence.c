@@ -68,6 +68,17 @@ static void profile_crc(buffer_t *profile)
     const uint32_t crc=crc32_profile(profile->bytes,profile->size-4);
     for(unsigned i=0;i<4;i++)profile->bytes[profile->size-4+i]=(uint8_t)(crc>>(i*8));
 }
+static skac_result_t edit_http(access_settings_t *settings,const char *url,
+                               const char *headers,const char *body,const char **error)
+{
+    cJSON *edit=cJSON_CreateObject();assert(edit);
+    cJSON_AddStringToObject(edit,"op","action");cJSON_AddNumberToObject(edit,"id",1);
+    cJSON_AddStringToObject(edit,"name","lifecycle");cJSON_AddBoolToObject(edit,"enabled",false);
+    cJSON_AddStringToObject(edit,"kind","http");cJSON_AddStringToObject(edit,"method","POST");
+    cJSON_AddStringToObject(edit,"url",url);cJSON_AddStringToObject(edit,"headers",headers);
+    cJSON_AddStringToObject(edit,"body",body);
+    const skac_result_t result=access_settings_edit(settings,edit,error);cJSON_Delete(edit);return result;
+}
 int main(void)
 {
     access_settings_t settings,restored;
@@ -364,6 +375,50 @@ int main(void)
     cJSON_AddItemToObject(restore,"snapshot",exported);
     assert(access_settings_edit(&target,restore,&error)==SKAC_OK && target.core.policy.action_count==4);
     cJSON_Delete(restore);
+    access_settings_t lifecycle;access_settings_clone(&lifecycle,&settings);
+    const size_t lifecycle_baseline=alloc_live;
+    assert(edit_http(&lifecycle,"https://short.example/","","short",&error)==SKAC_OK);
+    assert(!lifecycle.actions[0].http.is_external);
+    char lifecycle_url[201],lifecycle_body[201];
+    memcpy(lifecycle_url,"https://long.example/",21);memset(lifecycle_url+21,'u',179);lifecycle_url[200]=0;
+    memset(lifecycle_body,'b',sizeof(lifecycle_body)-1);lifecycle_body[200]=0;
+    assert(edit_http(&lifecycle,lifecycle_url,"",lifecycle_body,&error)==SKAC_OK);
+    assert(lifecycle.actions[0].http.is_external);
+    lifecycle_body[0]='C';
+    assert(edit_http(&lifecycle,lifecycle_url,"",lifecycle_body,&error)==SKAC_OK);
+    access_http_unpack(&lifecycle.actions[0],NULL,NULL,&body);
+    assert(!strcmp(body,lifecycle_body)&&alloc_live==lifecycle_baseline+1u);
+    assert(edit_http(&lifecycle,"https://short.example/","","short",&error)==SKAC_OK);
+    assert(!lifecycle.actions[0].http.is_external);
+    assert(edit_http(&lifecycle,lifecycle_url,"",lifecycle_body,&error)==SKAC_OK);
+    assert(lifecycle.actions[0].http.is_external);
+    edit=cJSON_Parse("{\"op\":\"action\",\"id\":1,\"name\":\"as mqtt\",\"kind\":\"mqtt\",\"topic\":\"test/topic\",\"payload\":\"ok\"}");
+    assert(edit&&access_settings_edit(&lifecycle,edit,&error)==SKAC_OK);cJSON_Delete(edit);
+    assert(lifecycle.core.policy.actions[0].kind==SKAC_ACTION_MQTT&&alloc_live==lifecycle_baseline);
+    edit=cJSON_Parse("{\"op\":\"template\",\"schema\":4,\"target\":\"esp32\",\"name\":\"Test board\",\"gpio\":[3],\"reserved_gpio\":[],\"led\":null,\"button\":null}");
+    assert(edit&&access_settings_edit(&lifecycle,edit,&error)==SKAC_OK);cJSON_Delete(edit);
+    edit=cJSON_Parse("{\"op\":\"output\",\"name\":\"Gate\",\"gpio\":3,\"active_low\":false,\"enabled\":true}");
+    assert(edit&&access_settings_edit(&lifecycle,edit,&error)==SKAC_OK);cJSON_Delete(edit);
+    assert(edit_http(&lifecycle,lifecycle_url,"",lifecycle_body,&error)==SKAC_OK);
+    edit=cJSON_Parse("{\"op\":\"action\",\"id\":1,\"name\":\"as gpio\",\"kind\":\"off\",\"output\":\"Gate\"}");
+    assert(edit&&access_settings_edit(&lifecycle,edit,&error)==SKAC_OK);cJSON_Delete(edit);
+    assert(lifecycle.core.policy.actions[0].kind==SKAC_ACTION_SET_INACTIVE&&alloc_live==lifecycle_baseline);
+
+    char over_url[ACCESS_HTTP_URL_MAX+2u],field_headers[ACCESS_HTTP_HEADERS_MAX+2u];
+    memcpy(over_url,"https://h/",10);memset(over_url+10,'x',sizeof(over_url)-11);over_url[sizeof(over_url)-1]=0;
+    assert(edit_http(&lifecycle,over_url,"","",&error)==SKAC_INVALID&&strstr(error,"1024"));
+    memcpy(field_headers,"X-Test: ",8);memset(field_headers+8,'h',sizeof(field_headers)-9);field_headers[sizeof(field_headers)-1]=0;
+    assert(edit_http(&lifecycle,"https://h/",field_headers,"",&error)==SKAC_INVALID&&strstr(error,"1024"));
+    char over_body[ACCESS_HTTP_BODY_MAX+2u];
+    memset(over_body,'b',sizeof(over_body)-1u);over_body[sizeof(over_body)-1u]=0;
+    assert(edit_http(&lifecycle,"https://h/","",over_body,&error)==SKAC_INVALID&&strstr(error,"2048"));
+    char aggregate_headers[1025];memcpy(aggregate_headers,"X-Test: ",8);memset(aggregate_headers+8,'h',1016);aggregate_headers[1024]=0;
+    char aggregate_body[2041];memset(aggregate_body,'b',2040);aggregate_body[2040]=0;
+    assert(edit_http(&lifecycle,"https://h/",aggregate_headers,aggregate_body,&error)==SKAC_INVALID&&strstr(error,"combined budget"));
+    assert(edit_http(&lifecycle,lifecycle_url,"",lifecycle_body,&error)==SKAC_OK);
+    edit=cJSON_Parse("{\"op\":\"reset\"}");
+    assert(edit&&access_settings_edit(&lifecycle,edit,&error)==SKAC_OK);cJSON_Delete(edit);
+    assert(!lifecycle.core.policy.action_count&&alloc_live==lifecycle_baseline);
     access_settings_release(&settings);
     access_settings_release(&restored);
     access_settings_release(&roundtrip_settings);
@@ -377,6 +432,7 @@ int main(void)
     access_settings_release(&mqtt_restored);
     access_settings_release(&templates);
     access_settings_release(&target);
+    access_settings_release(&lifecycle);
 #ifdef ACCESS_SETTINGS_ALLOCATOR_TEST
     assert(!alloc_live);
 #endif

@@ -1169,8 +1169,10 @@ esp_err_t access_manager_start(skac_target_t target)
         app.storage_error = true;
         return ESP_FAIL;
     }
-    if (xTaskCreate(worker, "local-access", 6144, NULL, 6, NULL) != pdPASS)
+    if (xTaskCreate(worker, "local-access", 6144, NULL, 6, NULL) != pdPASS) {
+        access_settings_release(&app.settings);
         return ESP_ERR_NO_MEM;
+    }
     app.ready = true;
     xSemaphoreTake(app.mutex,portMAX_DELAY);
     start_http_if_configured_locked();

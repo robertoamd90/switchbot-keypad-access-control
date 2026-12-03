@@ -10,11 +10,11 @@ Local builds used separate source snapshots for the baseline and Phase A. Applic
 
 | Target | Baseline image | Phase A image | Increase | OTA margin | Static RAM in both builds |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| ESP32 | 1,351,696 B | 1,355,632 B | 3936 B | 544,912 B | 86,383 B DRAM |
-| ESP32-C3 | 1,437,360 B | 1,441,424 B | 4064 B | 459,120 B | 155,313 B DRAM |
-| ESP32-S3 | 1,344,912 B | 1,348,736 B | 3824 B | 551,808 B | 160,100 B DIRAM |
-| ESP32-C5 | 1,668,256 B | 1,672,080 B | 3824 B | 228,464 B | 184,881 B HP SRAM |
-| ESP32-C6 | 1,664,032 B | 1,667,888 B | 3856 B | 232,656 B | 199,549 B DIRAM |
+| ESP32 | 1,351,696 B | 1,355,664 B | 3968 B | 544,880 B | 86,383 B DRAM |
+| ESP32-C3 | 1,437,360 B | 1,441,456 B | 4096 B | 459,088 B | 155,313 B DRAM |
+| ESP32-S3 | 1,344,912 B | 1,348,752 B | 3840 B | 551,792 B | 160,100 B DIRAM |
+| ESP32-C5 | 1,668,256 B | 1,672,112 B | 3856 B | 228,432 B | 184,881 B HP SRAM |
+| ESP32-C6 | 1,664,032 B | 1,667,920 B | 3888 B | 232,624 B | 199,549 B DIRAM |
 
 Reproduce the linker totals with `scripts/build.sh TARGET build size` for each revision and target, using separate `SKAC_BUILD_ROOT` directories.
 
@@ -39,11 +39,18 @@ The C3 keeps its 8 KiB configuration JSON cap. The opted-in HTTP action save acc
 
 ### Worker and SDK transport
 
-The Phase A C3 build allocates 384 bytes in the compiled `http_worker` frame and 240 in `access_http_send`, down from 528 and 384. These are compiled frame sizes. The worker stack remains 6144 bytes. The worker retains the URL and source body, allocates a mutable header copy of up to 1025 bytes only for external requests, and allocates an expanded body of up to 2049 bytes. A queued job holds an action ID and admission metadata. These allocations occur only after a worker selects a committed action.
+The Phase A C3 build allocates 384 bytes in the compiled `http_worker` frame and 256 in `access_http_send`, down from 528 and 384. These are compiled frame sizes. The worker stack remains 6144 bytes. The worker retains the URL and source body, allocates a mutable header copy of up to 1025 bytes only for external requests, and allocates an expanded body of up to 2049 bytes. A queued job holds an action ID and admission metadata. These allocations occur only after a worker selects a committed action.
 
-In the pinned SDK, the request line must fit in the TX buffer. Headers paginate, and strict header buffer checking rejects an entry that cannot fit. Phase A sizes TX to the greater of 512 bytes and URL length plus header length plus 32, at most 2080 bytes for a saved request. RX stays at 512 bytes. Request bodies use repeated native writes on the same connection. No retry or TLS policy changed.
+In the pinned SDK, the request line must fit in the TX buffer. Headers paginate, and strict header buffer checking rejects an entry that cannot fit. Phase A sizes TX to the greater of 512 bytes and URL length plus header length plus 64, at most 2112 bytes for a saved request. RX stays at 512 bytes. Request bodies use repeated native writes on the same connection. No retry or TLS policy changed.
 
-The C3 QEMU plaintext fixture exercised the transport with a 1024-byte URL, 1024-byte headers field and 2048-byte body in the same synthetic request, beyond the combined storage limit to cover all three transport maxima together. The endpoint returned HTTP 204 and verified request bytes. Free heap was 297,004 B before, 285,716 B minimum and 296,652 B after cleanup. The transient drop was 11,288 B and stack high-water headroom was 4504 B. The fixture used static request buffers and the standalone C3 network stack. The earlier short TLS measurement below remains historical evidence. Phase A has no integrated TLS high-water or physical resource measurement.
+The C3 QEMU plaintext fixture exercised a 1024-byte URL, 1024-byte headers field and 2048-byte body in the same synthetic POST. This exceeds the combined storage limit to cover all three transport maxima together. A second request sent DELETE to a 1024-byte URL with empty custom headers and body. Both loopback endpoints returned HTTP 204 and verified request bytes.
+
+| Request | Free before | Minimum free | Free after | Peak decrease | Stack headroom |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Maximum fields POST | 295,964 B | 284,676 B | 295,612 B | 11,288 B | 4424 B |
+| Maximum URL DELETE | 295,612 B | 288,128 B | 295,400 B | 7484 B | 4424 B |
+
+The fixture used static request buffers and the standalone C3 network stack. The earlier short TLS measurement below remains historical evidence. Phase A has no integrated TLS high-water or physical resource measurement.
 
 ## Original HTTP implementation baseline
 

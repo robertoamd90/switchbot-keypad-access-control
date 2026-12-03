@@ -18,8 +18,8 @@ class Endpoint(http.server.BaseHTTPRequestHandler):
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_action
 
-def run(url, method, status):
-    subprocess.run([sys.argv[1], url, method, str(status)], check=True, timeout=5)
+def run(url, method, status, *options):
+    subprocess.run([sys.argv[1], url, method, str(status), *options], check=True, timeout=5)
 
 with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as server:
     base = f'http://127.0.0.1:{server.server_port}'
@@ -30,8 +30,10 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as server:
         cases += [('GET','/redirect',307), ('POST','/timeout',-1)]
         for verb, path, status in cases:
             run(base+path, verb, status)
+        long_path = "/long?q=" + "x" * (1024 - len(base) - len("/long?q="))
+        run(base + long_path, "DELETE", 201, "no-headers")
         assert requests == [(verb,path,'Bearer synthetic','application/json',b'{"event":42}')
-                            for verb,path,_ in cases]
+                            for verb,path,_ in cases] + [("DELETE",long_path,None,None,b'{"event":42}')]
     finally:
         server.shutdown()
         thread.join()

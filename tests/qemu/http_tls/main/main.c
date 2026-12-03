@@ -18,21 +18,18 @@
 static TaskHandle_t main_handle;
 #if BENCH_PLAINTEXT_MAX
 static char maximum_url[1025];
+static char maximum_url_empty_headers[1025];
 static char maximum_headers[1025];
 static char maximum_body[2049];
 #endif
 static void ip_ready(void *arg,esp_event_base_t base,int32_t id,void *data){xTaskNotifyGive(main_handle);}
 
-__attribute__((noinline)) static int request(const char *url) {
+__attribute__((noinline)) static int request(const char *url, const char *method,
+                                             char *headers, const char *body) {
     // Match the native worker frame (compiled stack measurement recorded separately).
     volatile char request_workspace[424];
     memset((void*)request_workspace,0,sizeof(request_workspace));
-#if BENCH_PLAINTEXT_MAX
-    int code=access_http_send(url,"POST",maximum_headers,maximum_body,3000);
-#else
-    char headers[]="Content-Type: text/plain";
-    int code=access_http_send(url,"POST",headers,"synthetic",3000);
-#endif
+    int code=access_http_send(url,method,headers,body,3000);
     asm volatile ("" : : "r" (request_workspace) : "memory");
     return code;
 }
@@ -43,6 +40,10 @@ static void benchmark(void *context) {
     size_t path_prefix=strlen(maximum_url);
     memset(maximum_url+path_prefix,'p',sizeof(maximum_url)-path_prefix-1u);
     maximum_url[sizeof(maximum_url)-1u]=0;
+    strcpy(maximum_url_empty_headers,"http://10.0.2.100:8082/");
+    path_prefix=strlen(maximum_url_empty_headers);
+    memset(maximum_url_empty_headers+path_prefix,'p',sizeof(maximum_url_empty_headers)-path_prefix-1u);
+    maximum_url_empty_headers[sizeof(maximum_url_empty_headers)-1u]=0;
     memcpy(maximum_headers,"X-Test: ",8);
     memset(maximum_headers+8,'h',sizeof(maximum_headers)-9u);
     maximum_headers[sizeof(maximum_headers)-1u]=0;
@@ -50,10 +51,19 @@ static void benchmark(void *context) {
     maximum_body[sizeof(maximum_body)-1u]=0;
     size_t before=heap_caps_get_free_size(MALLOC_CAP_8BIT);
     ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_start());
-    int code=request(maximum_url);
+    int code=request(maximum_url,"POST",maximum_headers,maximum_body);
     size_t minimum=heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT);
     ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_stop());
     printf("MEASURE plaintext-max code=%d before=%u minimum=%u after=%u stack_free=%u\n",
+        code,(unsigned)before,(unsigned)minimum,(unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+        (unsigned)uxTaskGetStackHighWaterMark(NULL));
+    before=heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_start());
+    char empty_headers[1]={0};
+    code=request(maximum_url_empty_headers,"DELETE",empty_headers,"");
+    minimum=heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT);
+    ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_stop());
+    printf("MEASURE plaintext-max-empty-headers code=%d before=%u minimum=%u after=%u stack_free=%u\n",
         code,(unsigned)before,(unsigned)minimum,(unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
         (unsigned)uxTaskGetStackHighWaterMark(NULL));
     puts("BENCH_DONE"); fflush(stdout); vTaskDelete(NULL);
@@ -62,7 +72,8 @@ static void benchmark(void *context) {
     for (unsigned i=0;i<3;i++){
         size_t before=heap_caps_get_free_size(MALLOC_CAP_8BIT);
         ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_start());
-        int code=request(urls[i]);
+        char headers[]="Content-Type: text/plain";
+        int code=request(urls[i],"POST",headers,"synthetic");
         size_t minimum=heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT);
         ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_stop());
         printf("MEASURE transport=%s code=%d before=%u minimum=%u after=%u stack_free=%u\n",
