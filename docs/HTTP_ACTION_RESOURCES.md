@@ -4,7 +4,7 @@ The baseline is `3e8ea72`, immediately before HTTP Actions. Firmware and install
 
 ## Flash and static RAM
 
-The following are application image sizes from the two private five-target bundles, in bytes. At `bc54611` all five firmware builds, both installer packages, the browser suite and the host suite passed. [Private CI run](https://github.com/robertoamd90/switchbot-keypad-access-control/actions/runs/47052389471)
+The following are application image sizes from the two private five-target bundles, in bytes. At `b476b80` all five firmware builds, both installer packages, the browser suite and the host suite passed. [Private CI run](https://github.com/robertoamd90/switchbot-keypad-access-control/actions/runs/47053942461)
 
 | Target | Baseline image | HTTP image | Increase | OTA margin |
 | --- | ---: | ---: | ---: | ---: |
@@ -14,11 +14,13 @@ The following are application image sizes from the two private five-target bundl
 | ESP32-C6 | 1,654,256 | 1,663,280 | 9,024 | 237,264 |
 | ESP32-C5 | 1,658,496 | 1,667,520 | 9,024 | 233,024 |
 
-Separate clean local builds of the same two revisions gave these IDF linker-map totals. Each increased by 64 bytes of BSS and 8 bytes of initialized data. To reproduce, run `scripts/build.sh TARGET build size` from each revision with separate empty `SKAC_BUILD_ROOT` directories.
+Local builds of baseline `3e8ea72` and the firmware with the measured stack size, `b476b80`, gave these IDF linker-map totals. The increase is 72–80 bytes across the five targets. Worker stack and queue allocations are accounted for separately below. To reproduce, run `scripts/build.sh TARGET build size` from each revision with separate empty `SKAC_BUILD_ROOT` directories.
 
 | Target and IDF memory region | Baseline static use | HTTP static use | Change |
 | --- | ---: | ---: | ---: |
+| ESP32 DRAM | 86,311 B | 86,383 B | +72 B |
 | ESP32-C3 DRAM | 155,241 B | 155,313 B | +72 B |
+| ESP32-S3 DIRAM | 160,020 B | 160,100 B | +80 B |
 | ESP32-C5 HP SRAM | 184,809 B | 184,881 B | +72 B |
 | ESP32-C6 DIRAM | 199,477 B | 199,549 B | +72 B |
 
