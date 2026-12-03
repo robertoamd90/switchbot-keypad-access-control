@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Loopback-only TCP adapter for the ESP HTTP client calls made by SKAC.
 #include "access_http_send.h"
+#include "access_settings.h"
 #include "esp_http_client.h"
 #include <arpa/inet.h>
 #include <assert.h>
@@ -17,6 +18,42 @@ static struct mock_client {
     unsigned timeout;
     int buffer_size_tx;
 } client;
+
+static int send_saved_bearer(const char *url, const char *method, int expected,
+                            const char *token)
+{
+    access_settings_t settings;
+    access_settings_init(&settings, SKAC_TARGET_ESP32);
+    cJSON *edit = cJSON_CreateObject();
+    assert(edit && cJSON_AddStringToObject(edit, "op", "action") &&
+           cJSON_AddNumberToObject(edit, "id", 0) &&
+           cJSON_AddStringToObject(edit, "name", "loopback bearer") &&
+           cJSON_AddStringToObject(edit, "kind", "http") &&
+           cJSON_AddStringToObject(edit, "method", method) &&
+           cJSON_AddStringToObject(edit, "url", url) &&
+           cJSON_AddStringToObject(edit, "headers", "Content-Type: application/json") &&
+           cJSON_AddStringToObject(edit, "body", "{\"event\":42}") &&
+           cJSON_AddStringToObject(edit, "auth_mode", "bearer") &&
+           cJSON_AddStringToObject(edit, "bearer_token", token));
+    const char *error = NULL;
+    assert(access_settings_edit(&settings, edit, &error) == SKAC_OK);
+    cJSON_Delete(edit);
+    const char *saved_url, *saved_headers, *saved_body;
+    access_http_unpack(&settings.actions[0], &saved_url, &saved_headers, &saved_body);
+    const char *saved_method = access_http_method(&settings.actions[0]);
+    assert(saved_method && !strcmp(saved_method, method));
+    /* access_http_send parses header lines in place, as the worker does with
+       its private request copy. Preserve the committed packed settings here. */
+    char *transport_headers = malloc(strlen(saved_headers) + 1u);
+    assert(transport_headers);
+    strcpy(transport_headers, saved_headers);
+    const int status = access_http_send(saved_url, saved_method, transport_headers,
+                                        saved_body, 200);
+    free(transport_headers);
+    access_settings_release(&settings);
+    assert(status == expected);
+    return status;
+}
 int esp_crt_bundle_attach(void *p){(void)p;return ESP_OK;}
 esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *c)
 {
@@ -78,6 +115,10 @@ int esp_http_client_get_status_code(esp_http_client_handle_t c){return c->status
 esp_err_t esp_http_client_cleanup(esp_http_client_handle_t c){if(c->fd>=0)close(c->fd);return ESP_OK;}
 int main(int argc,char **argv)
 {
+    if (argc == 6 && !strcmp(argv[1], "--saved-bearer")) {
+        (void)send_saved_bearer(argv[2], argv[3], atoi(argv[4]), argv[5]);
+        return 0;
+    }
     assert(argc==4 || argc==5);
     char headers[]="Authorization: Bearer synthetic\nContent-Type: application/json";
     if (argc==5) {

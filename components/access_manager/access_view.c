@@ -125,6 +125,80 @@ bool access_view_backup_write(access_persist_write_fn write,void *ctx,size_t *wr
     if(ok)*written=capture.size;
     return ok;
 }
+typedef struct {
+    uint32_t id, revision;
+    bool current, found, http, enabled;
+    access_action_info_t info;
+} action_details_capture_t;
+static bool capture_action_details(const access_settings_t *s, void *context)
+{
+    action_details_capture_t *capture=context;
+    capture->current=s->revision==capture->revision;
+    if(!capture->current)return true;
+    for(size_t i=0;i<s->core.policy.action_count;i++){
+        const skac_action_t *action=&s->core.policy.actions[i];
+        if(action->id!=capture->id)continue;
+        capture->found=true;
+        capture->http=action->kind==SKAC_ACTION_HTTP;
+        if(!capture->http)return true;
+        capture->enabled=!action->disabled;
+        capture->info=s->actions[i];
+        access_http_retain(&capture->info);
+        return true;
+    }
+    return true;
+}
+skac_result_t access_view_action_details(uint32_t id,uint32_t revision,cJSON **details,const char **error)
+{
+    if(details)*details=NULL;
+    if(error)*error="HTTP action details are unavailable";
+    if(!id||!revision||!details||!error)return SKAC_INVALID;
+    action_details_capture_t capture={.id=id,.revision=revision};
+    if(!access_manager_read(capture_action_details,&capture))return SKAC_PROVIDER_ERROR;
+    if(!capture.current){
+        *error="Configuration revision changed; reload actions and try again";
+        return SKAC_CONFLICT;
+    }
+    if(!capture.found){*error="Action was not found at this configuration revision";return SKAC_NOT_FOUND;}
+    if(!capture.http){*error="Selected action is not an HTTP action";return SKAC_INVALID;}
+    const char *url=NULL,*headers=NULL,*body=NULL;
+    access_http_unpack(&capture.info,&url,&headers,&body);
+    access_http_bearer_t bearer={0};
+    if(!access_http_split_bearer(headers,&bearer)){
+        access_http_release(&capture.info);
+        *error="The saved request has ambiguous Authorization headers. Replace the action to edit its private fields.";
+        return SKAC_CONFLICT;
+    }
+    char *filtered_headers=NULL;const char *custom_headers=headers;
+    if(bearer.line){
+        size_t prefix=(size_t)(bearer.line-headers);
+        const char *suffix=bearer.line+bearer.length;
+        if(*suffix=='\n')suffix++;
+        if(!*suffix&&prefix)prefix--; // remove the separator before a final line
+        const size_t suffix_size=strlen(suffix);
+        filtered_headers=malloc(prefix+suffix_size+1);
+        if(!filtered_headers){access_http_release(&capture.info);*error="Not enough memory to read HTTP action details";return SKAC_CAPACITY;}
+        memcpy(filtered_headers,headers,prefix);
+        memcpy(filtered_headers+prefix,suffix,suffix_size);
+        filtered_headers[prefix+suffix_size]=0;custom_headers=filtered_headers;
+    }
+    cJSON *root=cJSON_CreateObject();
+    const bool ok=root&&
+        cJSON_AddNumberToObject(root,"id",capture.id)&&
+        cJSON_AddNumberToObject(root,"revision",capture.revision)&&
+        cJSON_AddStringToObject(root,"name",capture.info.name)&&
+        cJSON_AddBoolToObject(root,"enabled",capture.enabled)&&
+        cJSON_AddStringToObject(root,"method",access_http_method(&capture.info))&&
+        cJSON_AddNumberToObject(root,"timeout_ms",capture.info.http.timeout_ms)&&
+        cJSON_AddStringToObject(root,"url",url)&&
+        cJSON_AddStringToObject(root,"headers",custom_headers)&&
+        cJSON_AddStringToObject(root,"body",body)&&
+        cJSON_AddStringToObject(root,"auth_mode",bearer.line?"bearer":"none")&&
+        cJSON_AddBoolToObject(root,"token_configured",bearer.line!=NULL);
+    free(filtered_headers);access_http_release(&capture.info);
+    if(!ok){cJSON_Delete(root);*error="Not enough memory to build HTTP action details";return SKAC_CAPACITY;}
+    *details=root;return SKAC_OK;
+}
 bool access_view_write(access_json_callback_t write,void *ctx,bool config_only)
 {
     view_capture_t *snapshot=calloc(1,sizeof(*snapshot));

@@ -81,6 +81,12 @@ static skac_result_t edit_http(access_settings_t *settings,const char *url,
     cJSON_AddStringToObject(edit,"body",body);
     const skac_result_t result=access_settings_edit(settings,edit,error);cJSON_Delete(edit);return result;
 }
+static skac_result_t edit_http_json(access_settings_t *settings,const char *json,const char **error)
+{
+    cJSON *edit=cJSON_Parse(json);assert(edit);
+    const skac_result_t result=access_settings_edit(settings,edit,error);
+    cJSON_Delete(edit);return result;
+}
 static void fill_http_request(access_settings_t *settings,size_t index,size_t content_bytes)
 {
     assert(content_bytes>=8u && content_bytes<=ACCESS_HTTP_CONTENT_MAX);
@@ -455,6 +461,130 @@ int main(void)
     assert(!strcmp(body,"{\"pin\":\"1234\"}"));
     assert(settings.actions[0].http.method==ACCESS_HTTP_PUT&&settings.actions[0].http.timeout_ms==4500);
     settings.core.policy.actions[0].disabled=false;
+
+    /* Dedicated Bearer editing stores the generated header in the existing
+       packed request representation. Empty input preserves, new input replaces,
+       and selecting None removes the credential. */
+    access_settings_t auth_settings;access_settings_init(&auth_settings,SKAC_TARGET_ESP32);
+    assert(edit_http_json(&auth_settings,
+        "{\"op\":\"action\",\"id\":0,\"name\":\"bearer\",\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://127.0.0.1/\",\"headers\":\"X-Keep: yes\",\"body\":\"{}\",\"auth_mode\":\"bearer\",\"bearer_token\":\"token-one\"}",&error)==SKAC_OK);
+    const char *auth_url,*auth_headers,*auth_body;
+    access_http_unpack(&auth_settings.actions[0],&auth_url,&auth_headers,&auth_body);
+    assert(!strcmp(auth_headers,"X-Keep: yes\nAuthorization: Bearer token-one"));
+    assert(!strcmp(auth_body,"{}"));
+    /* An edit that leaves the token field empty keeps the saved token. */
+    assert(edit_http_json(&auth_settings,
+        "{\"op\":\"action\",\"id\":1,\"name\":\"renamed bearer\",\"kind\":\"http\",\"method\":\"PUT\",\"url\":\"http://127.0.0.1/\",\"headers\":\"X-Keep: yes\",\"body\":\"{\\\"changed\\\":true}\",\"auth_mode\":\"bearer\",\"bearer_token\":\"\"}",&error)==SKAC_OK);
+    access_http_unpack(&auth_settings.actions[0],NULL,&auth_headers,&auth_body);
+    assert(strstr(auth_headers,"Authorization: Bearer token-one")&&!strcmp(auth_body,"{\"changed\":true}"));
+    assert(edit_http_json(&auth_settings,
+        "{\"op\":\"action\",\"id\":1,\"name\":\"renamed bearer\",\"kind\":\"http\",\"method\":\"PUT\",\"url\":\"http://127.0.0.1/\",\"headers\":\"X-Keep: yes\",\"body\":\"{\\\"changed\\\":true}\",\"auth_mode\":\"bearer\",\"bearer_token\":\"token-two\"}",&error)==SKAC_OK);
+    access_http_unpack(&auth_settings.actions[0],NULL,&auth_headers,NULL);
+    assert(strstr(auth_headers,"Authorization: Bearer token-two")&&!strstr(auth_headers,"token-one"));
+    assert(edit_http_json(&auth_settings,
+        "{\"op\":\"action\",\"id\":1,\"name\":\"renamed bearer\",\"kind\":\"http\",\"method\":\"PUT\",\"url\":\"http://127.0.0.1/\",\"headers\":\"X-Keep: yes\",\"body\":\"{}\",\"auth_mode\":\"none\"}",&error)==SKAC_OK);
+    access_http_unpack(&auth_settings.actions[0],NULL,&auth_headers,NULL);
+    assert(!strstr(auth_headers,"Authorization")&&!strcmp(auth_headers,"X-Keep: yes"));
+    assert(edit_http_json(&auth_settings,
+        "{\"op\":\"action\",\"id\":0,\"name\":\"persist bearer\",\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://127.0.0.1/\",\"headers\":\"\",\"body\":\"{}\",\"auth_mode\":\"bearer\",\"bearer_token\":\"token-two\"}",&error)==SKAC_OK);
+
+    /* Missing credentials and custom Authorization conflicts fail clearly;
+       header matching is case insensitive. */
+    assert(edit_http_json(&auth_settings,
+        "{\"op\":\"action\",\"id\":0,\"name\":\"missing token\",\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://h/\",\"headers\":\"\",\"auth_mode\":\"bearer\",\"bearer_token\":\"\"}",&error)==SKAC_INVALID);
+    assert(error&&strstr(error,"token"));
+    assert(edit_http_json(&auth_settings,
+        "{\"op\":\"action\",\"id\":0,\"name\":\"conflict\",\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://h/\",\"headers\":\"aUtHoRiZaTiOn: Basic abc\",\"auth_mode\":\"bearer\",\"bearer_token\":\"new-token\"}",&error)==SKAC_CONFLICT);
+    assert(error&&strstr(error,"Authorization"));
+
+    /* Legacy configured requests are recognized without modifying storage.
+       Repeated or comma-combined Authorization values are explicitly ambiguous. */
+    access_http_bearer_t split;
+    assert(access_http_split_bearer("X-Keep: yes\nAuthorization: bEaReR legacy-token\nX-End: yes",&split));
+    assert(split.line&&split.length==strlen("Authorization: bEaReR legacy-token"));
+    assert(access_http_split_bearer("Authorization: Basic abc",&split)&&!split.line);
+    assert(!access_http_split_bearer("Authorization: Bearer one\nauthorization: Bearer two",&split));
+    assert(!access_http_split_bearer("Authorization: Basic abc, Bearer legacy-token",&split));
+    access_settings_t ambiguous_legacy;access_settings_init(&ambiguous_legacy,SKAC_TARGET_ESP32);
+    ambiguous_legacy.core.policy.action_count=1;
+    ambiguous_legacy.core.policy.actions[0]=(skac_action_t){.id=1,.kind=SKAC_ACTION_HTTP,.http_reference=1};
+    strcpy(ambiguous_legacy.actions[0].name,"legacy ambiguous");
+    assert(access_http_pack(&ambiguous_legacy.actions[0],ACCESS_HTTP_GET,3000,"http://h/",
+        "Authorization: Bearer one\nauthorization: Bearer two",""));
+    assert(edit_http_json(&ambiguous_legacy,
+        "{\"op\":\"action\",\"id\":1,\"name\":\"legacy ambiguous\",\"kind\":\"http\",\"method\":\"GET\",\"url\":\"http://h/\",\"headers\":\"\",\"auth_mode\":\"bearer\",\"bearer_token\":\"\"}",&error)==SKAC_INVALID);
+    assert(error&&strstr(error,"ambiguous"));
+
+    /* Generated credentials use the same URL/header/body limits and count
+       toward both the header field ceiling and aggregate request budget. */
+    char boundary_token[ACCESS_HTTP_HEADERS_MAX+1u];
+    const char prefix[]="Authorization: Bearer ";
+    const size_t exact_token=ACCESS_HTTP_HEADERS_MAX-(sizeof(prefix)-1u);
+    memset(boundary_token,'t',exact_token);boundary_token[exact_token]=0;
+    cJSON *budget=cJSON_CreateObject();assert(budget);
+    assert(cJSON_AddStringToObject(budget,"op","action")&&cJSON_AddNumberToObject(budget,"id",0)&&
+        cJSON_AddStringToObject(budget,"name","budget")&&cJSON_AddStringToObject(budget,"kind","http")&&
+        cJSON_AddStringToObject(budget,"method","POST")&&cJSON_AddStringToObject(budget,"url","http://h")&&
+        cJSON_AddStringToObject(budget,"headers","")&&cJSON_AddStringToObject(budget,"body","")&&
+        cJSON_AddStringToObject(budget,"auth_mode","bearer")&&cJSON_AddStringToObject(budget,"bearer_token",boundary_token));
+    assert(access_settings_edit(&auth_settings,budget,&error)==SKAC_OK);cJSON_Delete(budget);
+    access_http_unpack(&auth_settings.actions[2],NULL,&auth_headers,NULL);
+    assert(strlen(auth_headers)==ACCESS_HTTP_HEADERS_MAX);
+    boundary_token[exact_token]='t';boundary_token[exact_token+1u]=0;
+    budget=cJSON_CreateObject();assert(budget);
+    assert(cJSON_AddStringToObject(budget,"op","action")&&cJSON_AddNumberToObject(budget,"id",0)&&
+        cJSON_AddStringToObject(budget,"name","over header")&&cJSON_AddStringToObject(budget,"kind","http")&&
+        cJSON_AddStringToObject(budget,"method","POST")&&cJSON_AddStringToObject(budget,"url","http://h")&&
+        cJSON_AddStringToObject(budget,"auth_mode","bearer")&&cJSON_AddStringToObject(budget,"bearer_token",boundary_token));
+    assert(access_settings_edit(&auth_settings,budget,&error)==SKAC_INVALID);cJSON_Delete(budget);
+    assert(error&&strstr(error,"1024"));
+
+    char aggregate_url[ACCESS_HTTP_URL_MAX+1u],aggregate_body_bearer[ACCESS_HTTP_BODY_MAX+1u];
+    memcpy(aggregate_url,"http://h",8u);memset(aggregate_url+8u,'u',ACCESS_HTTP_URL_MAX-8u);aggregate_url[ACCESS_HTTP_URL_MAX]=0;
+    /* URL 1024 + Authorization line 23 + body 2025 = exact 3072. */
+    memset(aggregate_body_bearer,'b',2025u);aggregate_body_bearer[2025]=0;
+    /* Exercise the aggregate ceiling with byte-exact fields via a JSON object. */
+    budget=cJSON_CreateObject();assert(budget);
+    assert(cJSON_AddStringToObject(budget,"op","action")&&cJSON_AddNumberToObject(budget,"id",0)&&
+        cJSON_AddStringToObject(budget,"name","aggregate limit")&&cJSON_AddStringToObject(budget,"kind","http")&&
+        cJSON_AddStringToObject(budget,"method","POST")&&cJSON_AddStringToObject(budget,"url",aggregate_url)&&
+        cJSON_AddStringToObject(budget,"headers","")&&cJSON_AddStringToObject(budget,"body",aggregate_body_bearer)&&
+        cJSON_AddStringToObject(budget,"auth_mode","bearer")&&cJSON_AddStringToObject(budget,"bearer_token","x"));
+    assert(access_settings_edit(&auth_settings,budget,&error)==SKAC_OK);cJSON_Delete(budget);
+    access_http_unpack(&auth_settings.actions[3],&auth_url,&auth_headers,&auth_body);
+    assert(strlen(auth_url)==ACCESS_HTTP_URL_MAX&&strlen(auth_headers)==strlen(prefix)+1u&&strlen(auth_body)==2025u);
+    assert(strlen(auth_url)+strlen(auth_headers)+strlen(auth_body)==ACCESS_HTTP_CONTENT_MAX);
+    memset(aggregate_body_bearer,'b',2026u);aggregate_body_bearer[2026]=0;
+    budget=cJSON_CreateObject();assert(budget);
+    assert(cJSON_AddStringToObject(budget,"op","action")&&cJSON_AddNumberToObject(budget,"id",0)&&
+        cJSON_AddStringToObject(budget,"name","aggregate over")&&cJSON_AddStringToObject(budget,"kind","http")&&
+        cJSON_AddStringToObject(budget,"method","POST")&&cJSON_AddStringToObject(budget,"url",aggregate_url)&&
+        cJSON_AddStringToObject(budget,"headers","")&&cJSON_AddStringToObject(budget,"body",aggregate_body_bearer)&&
+        cJSON_AddStringToObject(budget,"auth_mode","bearer")&&cJSON_AddStringToObject(budget,"bearer_token","x"));
+    assert(access_settings_edit(&auth_settings,budget,&error)==SKAC_INVALID);cJSON_Delete(budget);
+    assert(error&&strstr(error,"combined budget"));
+
+    /* Compact v4 persistence retains the generated Authorization line, while
+       backup and ordinary configuration JSON remain redacted. */
+    buffer_t auth_image={0};size_t auth_written=0;
+    assert(access_persist_encode_stream(&auth_settings,write_bytes,&auth_image,&auth_written));
+    assert(auth_image.bytes[4]==4&&contains(auth_image.bytes,auth_image.size,"token-two"));
+    access_settings_t auth_restored;
+    assert(access_persist_decode(auth_image.bytes,auth_image.size,SKAC_TARGET_ESP32,&auth_restored));
+    access_http_unpack(&auth_restored.actions[1],NULL,&auth_headers,NULL);
+    assert(strstr(auth_headers,"token-two"));
+    buffer_t auth_backup={0};
+    assert(access_persist_export_stream(&auth_settings,write_bytes,&auth_backup,&auth_written));
+    assert(!contains(auth_backup.bytes,auth_backup.size,"token-two"));
+    exported=access_settings_export(&auth_settings);assert(exported);
+    json=cJSON_PrintUnformatted(exported);
+    assert(json&&!strstr(json,"token-two")&&!strstr(json,"Authorization"));
+    cJSON_free(json);cJSON_Delete(exported);
+    assert(edit_http_json(&auth_settings,
+        "{\"op\":\"action\",\"id\":0,\"name\":\"manual auth\",\"kind\":\"http\",\"method\":\"GET\",\"url\":\"http://h/\",\"headers\":\"Authorization: Basic supported\",\"auth_mode\":\"none\"}",&error)==SKAC_OK);
+    access_http_unpack(&auth_settings.actions[4],NULL,&auth_headers,NULL);
+    assert(!strcmp(auth_headers,"Authorization: Basic supported"));
+
 #ifdef ACCESS_SETTINGS_ALLOCATOR_TEST
     char replacement_body[401];memset(replacement_body,'r',sizeof(replacement_body)-1);replacement_body[400]=0;
     cJSON *replacement=cJSON_CreateObject();
@@ -466,13 +596,14 @@ int main(void)
            cJSON_AddStringToObject(replacement,"method","POST")&&
            cJSON_AddStringToObject(replacement,"url","https://replacement.example/")&&
            cJSON_AddStringToObject(replacement,"body",replacement_body));
+    const size_t before_failed_edit=alloc_live;
     alloc_calls=0;alloc_fail_at=1;error=NULL;
     assert(access_settings_edit(&settings,replacement,&error)==SKAC_CAPACITY);
     alloc_fail_at=0;cJSON_Delete(replacement);
     access_http_unpack(&settings.actions[0],&url,&headers,&body);
     assert(!strcmp(url,"https://private.example/path?token=secret")&&
            !strcmp(headers,"Authorization: Bearer private-token")&&
-           !strcmp(body,"{\"pin\":\"1234\"}")&&!alloc_live);
+           !strcmp(body,"{\"pin\":\"1234\"}")&&alloc_live==before_failed_edit);
 #endif
 
     /* Long fields are held in one immutable allocation and borrowed by the
@@ -742,6 +873,9 @@ int main(void)
     assert(edit&&access_settings_edit(&lifecycle,edit,&error)==SKAC_OK);cJSON_Delete(edit);
     assert(!lifecycle.core.policy.action_count&&alloc_live==lifecycle_baseline);
     access_settings_release(&settings);
+    access_settings_release(&ambiguous_legacy);
+    access_settings_release(&auth_settings);
+    access_settings_release(&auth_restored);
     access_settings_release(&restored);
     access_settings_release(&roundtrip_settings);
     access_settings_release(&json_restored);

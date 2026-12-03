@@ -7,5 +7,9 @@
 bool access_view_write(access_json_callback_t, void *, bool config_only);
 // Compact .skac backup with the same lock-scoped capture; nothing is written on failure.
 bool access_view_backup_write(access_persist_write_fn, void *, size_t *written);
+// Revision checked private HTTP editor view. The returned object owns copies;
+// Bearer Authorization values are removed before leaving this API.
+skac_result_t access_view_action_details(uint32_t id, uint32_t revision, cJSON **details,
+                                         const char **error);
 cJSON *access_output_array_json(const access_output_snapshot_t *, uint64_t now_ms);
 cJSON *access_output_snapshot_json(const access_output_snapshot_t *, uint64_t now_ms);

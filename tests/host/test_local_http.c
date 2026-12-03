@@ -7,6 +7,7 @@
 #include "cJSON.h"
 #include "access_manager.h"
 #include "access_settings.h"
+#include "access_view.h"
 #include "mqtt_manager.h"
 #include <assert.h>
 #include <stdio.h>
@@ -25,6 +26,16 @@ esp_err_t httpd_register_err_handler(httpd_handle_t h,httpd_err_code_t e,esp_err
 cJSON *access_manager_config_export(void){return cJSON_CreateObject();}
 cJSON *access_manager_export(void){return cJSON_CreateObject();}
 cJSON *access_manager_status_export(void){return cJSON_CreateObject();}
+static unsigned details_reads;static uint32_t details_id,details_revision;static bool details_ok=true;
+skac_result_t access_view_action_details(uint32_t id,uint32_t revision,cJSON **details,const char **error)
+{
+    ++details_reads;details_id=id;details_revision=revision;
+    if(!details_ok){*error="Configuration revision changed; reload actions and try again";return SKAC_CONFLICT;}
+    *error=NULL;*details=cJSON_CreateObject();
+    cJSON_AddNumberToObject(*details,"id",id);cJSON_AddNumberToObject(*details,"revision",revision);
+    cJSON_AddStringToObject(*details,"auth_mode","bearer");cJSON_AddBoolToObject(*details,"token_configured",true);
+    return SKAC_OK;
+}
 static unsigned access_edits;
 static size_t edited_http_body_length;
 static char edited_http_body[ACCESS_HTTP_BODY_MAX+1];
@@ -173,7 +184,7 @@ static httpd_req_t request_marked(const char *uri,httpd_method_t method,const ch
 static httpd_req_t request(const char *uri,httpd_method_t method,const char *body,bool auth,const char *origin,const char *type){return request_marked(uri,method,body,auth,origin,type,NULL);}
 int main(void)
 {
-    assert(web_manager_start()==ESP_OK&&count==39);
+    assert(web_manager_start()==ESP_OK&&count==40);
     assert(ACCESS_HTTP_JSON_MAX==8u*1024u);
     httpd_req_t portal={.uri="/generate_204",.method=HTTP_GET};assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==302);
     portal.uri="/api/missing";assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==404);
@@ -191,6 +202,18 @@ int main(void)
     assert(r.status==200 && ntp_saves==1);
     r=request("/api/wifi/config",HTTP_POST,"{\"ntp_server\":42}",false,NULL,"application/json");
     assert(r.status==400 && ntp_saves==1);
+    r=request("/api/actions/details",HTTP_POST,"{\"id\":7,\"revision\":3}",false,"http://192.168.4.1","application/json");
+    assert(r.status==200&&details_reads==1&&details_id==7&&details_revision==3&&strstr(r.response,"token_configured"));
+    r=request("/api/actions/details",HTTP_POST,"{\"id\":7,\"revision\":3}",false,"http://attacker","application/json");
+    assert(r.status==400&&details_reads==1);
+    r=request("/api/actions/details",HTTP_POST,"{\"id\":7,\"revision\":3}",false,NULL,"text/plain");
+    assert(r.status==400&&details_reads==1);
+    details_ok=false;r=request("/api/actions/details",HTTP_POST,"{\"id\":7,\"revision\":3}",false,NULL,"application/json");
+    assert(r.status==409&&details_reads==2&&strstr(r.response,"revision"));details_ok=true;
+    r=request("/api/actions/details",HTTP_POST,"{\"id\":7.5,\"revision\":3}",false,NULL,"application/json");
+    assert(r.status==400&&details_reads==2);
+    r=request("/api/actions/details",HTTP_POST,"{\"id\":7,\"revision\":3} trailing",false,NULL,"application/json");
+    assert(r.status==400&&details_reads==2);
     static const char prefix[] =
         "{\"op\":\"action\",\"kind\":\"http\",\"name\":\"Webhook\",\"method\":\"POST\","
         "\"url\":\"https://example.invalid/path\",\"headers\":\"X-Label: \\\"café\\\"\\t\",\"body\":\"";

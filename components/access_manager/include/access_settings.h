@@ -59,6 +59,13 @@ void access_http_release(access_action_info_t *);
 void access_http_data_retain(access_http_data_t *);
 void access_http_data_release(access_http_data_t *);
 void access_http_unpack(const access_action_info_t *, const char **, const char **, const char **);
+typedef struct {
+    const char *line;
+    size_t length;
+} access_http_bearer_t;
+// Borrow a unique, well-formed Bearer header. A NULL line means no Bearer
+// header. Ambiguous Authorization data must not be shown in the editor.
+bool access_http_split_bearer(const char *headers, access_http_bearer_t *bearer);
 const char *access_http_method(const access_action_info_t *);
 // Enabled HTTP bodies and expanded MQTT payloads must expand with worst-case
 // event identifiers into the runtime buffers; disabled actions are not checked.

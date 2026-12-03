@@ -17,10 +17,10 @@
 #include "web_setup_gate.h"
 #include "touch_manager.h"
 #include "access_manager.h"
+#include "access_view.h"
 #ifndef SKAC_HTTP_HOST_TEST
 #include "access_history.h"
 #include "device_backup.h"
-#include "access_view.h"
 #endif
 #include "mqtt_manager.h"
 #ifndef SKAC_HTTP_HOST_TEST
@@ -129,6 +129,49 @@ static esp_err_t send_error(httpd_req_t *req, const char *msg)
     httpd_resp_set_status(req, "400 Bad Request");
     send_cjson(req, obj);
     return ESP_OK;
+}
+static bool valid_write(httpd_req_t *req);
+static void wipe_json(cJSON *root);
+static esp_err_t send_error_status(httpd_req_t *req,const char *status,const char *msg)
+{
+    cJSON *obj=cJSON_CreateObject();
+    if(!obj)return ESP_ERR_NO_MEM;
+    cJSON_AddBoolToObject(obj,"ok",false);cJSON_AddStringToObject(obj,"error",msg);
+    httpd_resp_set_status(req,status);send_cjson(req,obj);return ESP_OK;
+}
+static esp_err_t action_details_request(httpd_req_t *req)
+{
+    if(req->method!=HTTP_POST||!valid_write(req))return send_error(req,"Use a same-origin JSON request to read action details");
+    char body[160]={0};
+    if(!req->content_len||req->content_len>=sizeof(body)||read_body(req,body,sizeof(body))!=ESP_OK||
+        memchr(body,0,req->content_len))
+        return send_error(req,"Invalid action details request size");
+    cJSON *input=cJSON_ParseWithOpts(body,NULL,true);uint32_t id=0,revision=0;
+    cJSON *jid=input?cJSON_GetObjectItemCaseSensitive(input,"id"):NULL;
+    cJSON *jrevision=input?cJSON_GetObjectItemCaseSensitive(input,"revision"):NULL;
+    bool valid=cJSON_IsObject(input)&&cJSON_GetArraySize(input)==2&&cJSON_IsNumber(jid)&&
+        cJSON_IsNumber(jrevision)&&jid->valuedouble>=1&&jid->valuedouble<=UINT32_MAX&&
+        jrevision->valuedouble>=1&&jrevision->valuedouble<=UINT32_MAX&&
+        (double)(uint32_t)jid->valuedouble==jid->valuedouble&&
+        (double)(uint32_t)jrevision->valuedouble==jrevision->valuedouble;
+    if(valid){id=(uint32_t)jid->valuedouble;revision=(uint32_t)jrevision->valuedouble;}
+    cJSON_Delete(input);
+    if(!valid)return send_error(req,"Provide a saved action ID and configuration revision");
+    cJSON *details=NULL;const char *error=NULL;
+    const skac_result_t result=access_view_action_details(id,revision,&details,&error);
+    if(result!=SKAC_OK){
+        if(result==SKAC_CONFLICT)
+            return send_error_status(req,"409 Conflict",error);
+        if(result==SKAC_NOT_FOUND)
+            return send_error_status(req,"404 Not Found",error);
+        if(result==SKAC_PROVIDER_ERROR||result==SKAC_CAPACITY)
+            return send_error_status(req,"503 Service Unavailable",error);
+        return send_error(req,error?error:"HTTP action details unavailable");
+    }
+    char *response=cJSON_PrintUnformatted(details);
+    if(!response){wipe_json(details);return send_error_status(req,"500 Internal Server Error","Could not build HTTP action details");}
+    const size_t response_size=strlen(response);send_json(req,response);
+    mbedtls_platform_zeroize(response,response_size);cJSON_free(response);wipe_json(details);return ESP_OK;
 }
 
 static void wifi_scan_reply(void *context, esp_err_t error, cJSON *networks)
@@ -580,6 +623,7 @@ static esp_err_t handle(httpd_req_t *req)
         cJSON *o=access_manager_export();if(!o)return send_error(req,"Local access configuration unavailable");send_cjson(req,o);return ESP_OK;
 #endif
     }
+    if(!strcmp(req->uri,"/api/actions/details"))return action_details_request(req);
     if (req->method==HTTP_GET && !strcmp(req->uri,"/api/mqtt/config")) {
         cJSON *o=mqtt_config_export(MQTT_EXPORT_VIEW_FE);if(!o)return send_error(req,"MQTT configuration unavailable");
         cJSON_AddStringToObject(o,"status",mqtt_status_str(mqtt_get_status()));send_cjson(req,o);return ESP_OK;
@@ -791,7 +835,7 @@ esp_err_t web_manager_start(void)
     config.max_uri_handlers=44;
     esp_err_t err=httpd_start(&server,&config); if (err!=ESP_OK) return err;
     static const char *get[]={"/","/wifi-handoff","/api/status","/api/wifi/config","/api/wifi/scan","/api/ap/config","/api/auth/config","/api/keypad","/api/keypad/progress","/api/access","/api/access/status","/api/history","/api/settings/export","/api/mqtt/config","/api/system","/api/console/stream","/api/access/config","/api/access/backup"};
-    static const char *post[]={"/api/access/backup","/api/access/backup/validate","/api/settings/restore","/api/history","/api/system/update","/api/access","/api/actions/test","/api/mqtt/config","/api/auth/config","/api/wifi/connect","/api/wifi/config","/api/wifi/clear","/api/keypad/scan","/api/keypad/pair","/api/keypad/account","/api/keypad/logout","/api/keypad/remove","/api/ap/handoff/complete","/api/ap/config","/api/ap/start","/api/ap/stop"};
+    static const char *post[]={"/api/access/backup","/api/access/backup/validate","/api/settings/restore","/api/history","/api/system/update","/api/access","/api/actions/test","/api/actions/details","/api/mqtt/config","/api/auth/config","/api/wifi/connect","/api/wifi/config","/api/wifi/clear","/api/keypad/scan","/api/keypad/pair","/api/keypad/account","/api/keypad/logout","/api/keypad/remove","/api/ap/handoff/complete","/api/ap/config","/api/ap/start","/api/ap/stop"};
     for (size_t i=0;i<sizeof(get)/sizeof(get[0]);++i) {
         httpd_uri_t route={.uri=get[i],.method=HTTP_GET,.handler=handle};
         err=httpd_register_uri_handler(server,&route); if (err!=ESP_OK) break;

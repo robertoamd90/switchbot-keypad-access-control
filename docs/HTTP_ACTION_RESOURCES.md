@@ -8,6 +8,10 @@ The conservative codec reservation is 15,213 bytes on C3 (64 credential slots) a
 
 The seven-request measurement below is historical. That fixture exceeds the corrected admission limits. Earlier valid profiles load without rewriting or removing their settings. Edits can preserve or reduce each over-budget usage until the profile is within bounds.
 
+## HTTP editor and Bearer authentication
+
+The editor read captures one action and retains its packed request while building the private JSON response. A Bearer line is removed in a request-sized header copy. Unambiguous saved request tokens stay in the packed Authorization line. A new token adds that line's bytes and any separator to the same header, request and profile budgets. Saving a generated header uses at most 1025 temporary bytes for the merged header string. The 208-byte action record, SKAP versions and worker resource limits stay the same. These are storage and allocation bounds. Integrated heap and stack peaks for the private editor endpoint have not been measured on hardware.
+
 ## Phase A versus `eff71b4`
 
 The pinned ESP-IDF v6.0.3 builds use a 1,900,544-byte OTA slot. The C3 DWARF reports a 208-byte action record and a 17,392-byte access settings record in both revisions. The C3 `app` symbol remains 19,664 bytes. The pointer fits inside the MQTT/HTTP union on 32-bit targets. The 64-bit host record grows from 208 to 216 bytes because of pointer alignment.

@@ -214,6 +214,26 @@ int main(void)
     strcpy(live.actions[0].name,"Webhook");
     assert(access_http_pack(&live.actions[0],ACCESS_HTTP_GET,3000,
                             "http://private.local/","Authorization: Bearer secret",""));
+    cJSON *details=NULL;const char *detail_error=NULL;
+    assert(access_view_action_details(1,7,&details,&detail_error)==SKAC_OK);
+    assert(field(details,"id")->valuedouble==1&&field(details,"revision")->valuedouble==7);
+    assert(!strcmp(field(details,"url")->valuestring,"http://private.local/"));
+    assert(!strcmp(field(details,"headers")->valuestring,""));
+    assert(!strcmp(field(details,"auth_mode")->valuestring,"bearer"));
+    assert(cJSON_IsTrue(field(details,"token_configured")));
+    char *details_text=cJSON_PrintUnformatted(details);assert(details_text&&!strstr(details_text,"secret"));
+    cJSON_free(details_text);cJSON_Delete(details);
+    access_http_release(&live.actions[0]);
+    assert(access_http_pack(&live.actions[0],ACCESS_HTTP_GET,3000,"http://private.local/",
+        "X-One: 1\nAuthorization: Bearer secret\nX-Two: 2",""));
+    assert(access_view_action_details(1,7,&details,&detail_error)==SKAC_OK);
+    assert(!strcmp(field(details,"headers")->valuestring,"X-One: 1\nX-Two: 2"));cJSON_Delete(details);
+    access_http_release(&live.actions[0]);
+    assert(access_http_pack(&live.actions[0],ACCESS_HTTP_GET,3000,
+        "http://private.local/","Authorization: Bearer secret",""));
+    assert(access_view_action_details(1,6,&details,&detail_error)==SKAC_CONFLICT&&strstr(detail_error,"revision"));
+    assert(access_view_action_details(2,7,&details,&detail_error)==SKAC_NOT_FOUND);
+    assert(access_view_action_details(1,0,&details,&detail_error)==SKAC_INVALID);
     sink=sink_new();assert(access_view_write(collect,&sink,false));json=parse(&sink);
     const cJSON *http_action=cJSON_GetArrayItem(field(field(json,"config"),"actions"),0);
     assert(cJSON_IsTrue(field(http_action,"secrets_configured")));

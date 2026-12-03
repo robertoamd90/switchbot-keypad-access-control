@@ -2,10 +2,16 @@
 #include "access_settings.h"
 #include "access_expand.h"
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
 #include <ctype.h>
+
+#ifdef ESP_PLATFORM
+_Static_assert(sizeof(access_action_info_t) == 208u, "Keep the target action record within its storage budget");
+#endif
+
 static const cJSON *field(const cJSON *o, const char *key)
 {
     return cJSON_GetObjectItemCaseSensitive(o, key);
@@ -50,6 +56,81 @@ static bool http_lengths_valid(const uint16_t lengths[3])
 static size_t http_content_size(const uint16_t lengths[3])
 {
     return (size_t)lengths[0] + lengths[1] + lengths[2];
+}
+
+static const char *authorization_line(const char *headers)
+{
+    static const char name[] = "Authorization:";
+    for (const char *line = headers; *line;) {
+        if (!strncasecmp(line, name, sizeof(name) - 1u))
+            return line;
+        const char *end = strchr(line, '\n');
+        if (!end)
+            break;
+        line = end + 1;
+    }
+    return NULL;
+}
+
+static bool bearer_token_valid(const char *token, size_t length)
+{
+    if (!length)
+        return false;
+    for (size_t i = 0; i < length; i++) {
+        const unsigned char byte = (unsigned char)token[i];
+        if (byte <= ' ' || byte >= 127 || byte == ',')
+            return false;
+    }
+    return true;
+}
+
+static const char *skip_header_space(const char *value, const char *end)
+{
+    while (value < end && (*value == ' ' || *value == '\t'))
+        ++value;
+    return value;
+}
+
+static bool begins_bearer(const char *value, const char *end)
+{
+    const size_t length = (size_t)(end - value);
+    static const char scheme_punctuation[] = "!#$%&'*+-.^_`|~";
+    return length >= 6u && !strncasecmp(value, "Bearer", 6) &&
+           (length == 6u || (!isalnum((unsigned char)value[6]) &&
+                            !strchr(scheme_punctuation, value[6])));
+}
+
+bool access_http_split_bearer(const char *headers, access_http_bearer_t *bearer)
+{
+    *bearer = (access_http_bearer_t){0};
+    const char *line = authorization_line(headers);
+    if (!line)
+        return true;
+    const char *newline = strchr(line, '\n');
+    if (newline && authorization_line(newline + 1))
+        return false;
+    const char *end = newline ? newline : line + strlen(line);
+    const char *value = skip_header_space(strchr(line, ':') + 1, end);
+    if (!begins_bearer(value, end)) {
+        // A combined legacy Authorization value can contain a Bearer token
+        // alongside another scheme. Keep the entire value private in this case.
+        for (const char *comma = memchr(value, ',', (size_t)(end - value)); comma;
+             comma = memchr(comma + 1, ',', (size_t)(end - comma - 1)))
+            if (begins_bearer(skip_header_space(comma + 1, end), end))
+                return false;
+        return true;
+    }
+    if (value + 6 == end || (value[6] != ' ' && value[6] != '\t'))
+        return false;
+    const char *token = skip_header_space(value + 6, end);
+    const char *tail = end;
+    while (tail > token && (tail[-1] == ' ' || tail[-1] == '\t'))
+        --tail;
+    if (!bearer_token_valid(token, (size_t)(tail - token)))
+        return false;
+    bearer->line = line;
+    bearer->length = (size_t)(end - line);
+    return true;
 }
 
 bool access_http_storage_init(access_action_info_t *info, const uint16_t lengths[3])
@@ -177,6 +258,93 @@ static skac_result_t pack_http(access_action_info_t *info, access_http_method_t 
     memcpy(data + sizes[0] + 1u, headers, sizes[1] + 1u);
     memcpy(data + sizes[0] + sizes[1] + 2u, body, sizes[2] + 1u);
     return SKAC_OK;
+}
+
+static skac_result_t pack_http_edit(access_action_info_t *info, access_http_method_t method,
+                                  uint16_t timeout, const char *url, const char *headers,
+                                  const char *body, const access_action_info_t *saved,
+                                  const cJSON *mode, const cJSON *token, const char **error)
+{
+    const bool bearer_mode = mode && !strcmp(mode->valuestring, "bearer");
+    const char *new_token = token ? token->valuestring : "";
+    const char *saved_headers;
+    access_http_unpack(saved, NULL, &saved_headers, NULL);
+    access_http_bearer_t existing;
+    if (!access_http_split_bearer(saved_headers, &existing)) {
+        if (!mode && !strcmp(headers, saved_headers))
+            return pack_http(info, method, timeout, url, headers, body, error);
+        *error = "The saved request has ambiguous Authorization headers. Review or replace it explicitly before editing its private details.";
+        return SKAC_INVALID;
+    }
+
+    const bool custom_auth = authorization_line(headers) != NULL;
+    if (bearer_mode && custom_auth) {
+        *error = "Remove the custom Authorization header before selecting Bearer Token.";
+        return SKAC_CONFLICT;
+    }
+    if (mode && !bearer_mode && custom_auth) {
+        access_http_bearer_t supplied;
+        if (!access_http_split_bearer(headers, &supplied)) {
+            *error = "Enter a single unambiguous custom Authorization header.";
+            return SKAC_CONFLICT;
+        }
+    }
+    // Older clients can send literal Authorization headers. For a replacement
+    // with no Authorization field, retain a saved Bearer line by default.
+    if (!bearer_mode && (mode || custom_auth || !existing.line))
+        return pack_http(info, method, timeout, url, headers, body, error);
+
+    static const char prefix[] = "Authorization: Bearer ";
+    const size_t token_length = strlen(new_token);
+    if (token_length && !bearer_token_valid(new_token, token_length)) {
+        *error = "Enter a single ASCII Bearer token without whitespace or commas.";
+        return SKAC_INVALID;
+    }
+    if (!token_length && !existing.line) {
+        *error = "Enter a Bearer token.";
+        return SKAC_INVALID;
+    }
+    const size_t custom_length = strlen(headers);
+    if (!token_length && bearer_mode) {
+        // An ordinary edit can preserve the original spacing and position of
+        // the saved Authorization line when the other headers still match.
+        const char *suffix = existing.line + existing.length;
+        if (*suffix == '\n')
+            ++suffix;
+        size_t before = (size_t)(existing.line - saved_headers);
+        if (!*suffix && before)
+            --before;
+        const size_t after = strlen(suffix);
+        if (custom_length == before + after && !memcmp(headers, saved_headers, before) &&
+            !memcmp(headers + before, suffix, after))
+            return pack_http(info, method, timeout, url, saved_headers, body, error);
+    }
+    const size_t line_length = token_length ? sizeof(prefix) - 1u + token_length : existing.length;
+    const bool separator = custom_length && headers[custom_length - 1u] != '\n';
+    const size_t merged_length = custom_length + separator + line_length;
+    if (merged_length > ACCESS_HTTP_HEADERS_MAX) {
+        *error = "Custom headers and Bearer authentication exceed the 1024-byte headers limit.";
+        return SKAC_INVALID;
+    }
+    char *merged = malloc(merged_length + 1u);
+    if (!merged) {
+        *error = "Not enough memory to save this HTTP request. Close other clients and retry.";
+        return SKAC_CAPACITY;
+    }
+    memcpy(merged, headers, custom_length);
+    if (separator)
+        merged[custom_length] = '\n';
+    char *line = merged + custom_length + separator;
+    if (token_length) {
+        memcpy(line, prefix, sizeof(prefix) - 1u);
+        memcpy(line + sizeof(prefix) - 1u, new_token, token_length);
+    } else {
+        memcpy(line, existing.line, existing.length);
+    }
+    merged[merged_length] = '\0';
+    const skac_result_t result = pack_http(info, method, timeout, url, merged, body, error);
+    free(merged);
+    return result;
 }
 
 bool access_http_pack(access_action_info_t *info, access_http_method_t method, uint16_t timeout_ms,
@@ -1058,6 +1226,13 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
             if(field(o,"timeout_ms") && !number(o,"timeout_ms",10000,&timeout))return SKAC_INVALID;
             const cJSON *url=field(o,"url"),*method=field(o,"method"),*headers=field(o,"headers"),*body=field(o,"body");
             const cJSON *secrets_configured=field(o,"secrets_configured");
+            const cJSON *mode=field(o,"auth_mode"),*token=field(o,"bearer_token");
+            if ((mode && (!cJSON_IsString(mode) || (strcmp(mode->valuestring, "none") &&
+                                                   strcmp(mode->valuestring, "bearer")))) ||
+                (token && (!cJSON_IsString(token) || !mode || strcmp(mode->valuestring, "bearer")))) {
+                *error = "Choose None or Bearer Token for HTTP authentication.";
+                return SKAC_INVALID;
+            }
             if(secrets_configured && !cJSON_IsBool(secrets_configured))return SKAC_INVALID;
             if(!(id && !url && !headers && !body && !method) && !cJSON_IsString(method))
                 return SKAC_INVALID;
@@ -1069,10 +1244,12 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
                 !strcmp(method->valuestring,"PATCH")?ACCESS_HTTP_PATCH:
                 !strcmp(method->valuestring,"DELETE")?ACCESS_HTTP_DELETE:0;
             if(secrets_configured && !cJSON_IsTrue(secrets_configured)) {
+                if (mode)
+                    return SKAC_INVALID;
                 action.disabled=true;
                 info.http.method=(uint8_t)http_method;
                 info.http.timeout_ms=(uint16_t)timeout;
-            } else if(id && !url && !headers && !body) {
+            } else if(id && !url && !headers && !body && !mode) {
                 if (s->core.policy.actions[index].kind != SKAC_ACTION_HTTP || (method && !http_method))
                     return SKAC_INVALID;
                 info = s->actions[index];
@@ -1083,8 +1260,11 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
             } else {
                 if (!cJSON_IsString(url))
                     return SKAC_INVALID;
-                const skac_result_t packed = pack_http(&info, http_method, (uint16_t)timeout,
-                    url->valuestring, headers ? headers->valuestring : "", body ? body->valuestring : "", error);
+                const access_action_info_t *saved = id && s->core.policy.actions[index].kind == SKAC_ACTION_HTTP
+                    ? &s->actions[index] : NULL;
+                const skac_result_t packed = pack_http_edit(&info, http_method, (uint16_t)timeout,
+                    url->valuestring, headers ? headers->valuestring : "", body ? body->valuestring : "",
+                    saved, mode, token, error);
                 if (packed != SKAC_OK)
                     return packed;
             }

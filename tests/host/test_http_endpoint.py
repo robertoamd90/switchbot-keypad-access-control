@@ -32,8 +32,12 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as server:
             run(base+path, verb, status)
         long_path = "/long?q=" + "x" * (1024 - len(base) - len("/long?q="))
         run(base + long_path, "DELETE", 201, "no-headers")
+        subprocess.run([sys.argv[1], '--saved-bearer', base + '/saved-bearer',
+                        'POST', '201', 'integration-token'], check=True, timeout=5)
         assert requests == [(verb,path,'Bearer synthetic','application/json',b'{"event":42}')
-                            for verb,path,_ in cases] + [("DELETE",long_path,None,None,b'{"event":42}')]
+                            for verb,path,_ in cases] + [("DELETE",long_path,None,None,b'{"event":42}'),
+                             ('POST','/saved-bearer','Bearer integration-token',
+                              'application/json',b'{"event":42}')]
     finally:
         server.shutdown()
         thread.join()

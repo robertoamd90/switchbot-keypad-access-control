@@ -200,14 +200,14 @@ await until(`document.querySelector('[data-action-feedback="1"]').textContent.in
 await evaluate(`[...document.querySelectorAll('#action-rows tr:not(.feedback-row)')][2].querySelectorAll('button')[2].click()`);
 await until(`accessSnapshot.actions.length===2`);
 // HTTP action lifecycle uses the normal editor and saved-action Test flow. Secret request fields are redacted on reads and stay out of rows and errors.
-await evaluate(`openAction(null);const f=document.querySelector('#action-form').elements;f.kind.value='http';f.kind.dispatchEvent(new Event('change'));f.name.value='Synthetic webhook';f.url.value='http://127.0.0.1:8080/action';f.method.value='POST';f.headers.value='Authorization: Bearer synthetic';f.body.value=String.fromCharCode(9,34,233).repeat(512);f.timeout_ms.value='1500';document.querySelector('#action-form').requestSubmit()`);
+await evaluate(`openAction(null);const f=document.querySelector('#action-form').elements;f.kind.value='http';f.kind.dispatchEvent(new Event('change'));f.name.value='Synthetic webhook';f.url.value='http://127.0.0.1:8080/action';f.method.value='POST';f.headers.value='Authorization: Bearer synthetic';f.body.value=String.fromCharCode(9,34,233).repeat(511)+'\\r\\n';f.timeout_ms.value='1500';document.querySelector('#action-form').requestSubmit()`);
 await until(`accessSnapshot.actions.some(action=>action.kind==='http')`);
 await evaluate(`window.httpAction=()=>accessSnapshot.actions.find(action=>action.kind==='http')`);
 assert.equal(await evaluate(`httpAction().secrets_configured`),true);
 assert.equal(await evaluate(`JSON.stringify(httpAction()).includes('Bearer synthetic')`),false);
 let httpPost=(await posts()).findLast(post=>post.path==='/api/access'&&post.data.op==='action');
 assert.deepEqual([httpPost.data.kind,httpPost.data.url,httpPost.data.method,httpPost.data.headers,httpPost.data.body.length,new TextEncoder().encode(httpPost.data.body).length,httpPost.data.timeout_ms],
- ['http','http://127.0.0.1:8080/action','POST','Authorization: Bearer synthetic',1536,2048,1500]);
+ ['http','http://127.0.0.1:8080/action','POST','Authorization: Bearer synthetic',1534,2045,1500]);
 assert.doesNotMatch(await evaluate(`document.querySelector('#action-rows').textContent`),/Bearer synthetic|127\.0\.0\.1/);
 assert.equal(await evaluate(`actionLabel(httpAction())`),'HTTP Request · POST');
 assert.equal(await evaluate(`(()=>{openAction(httpAction());const f=document.querySelector('#action-form').elements;const ok=f.output.selectedIndex===0&&f.output.value===accessSnapshot.outputs[0].name;closeAction();return ok})()`),true);
@@ -221,27 +221,70 @@ await fetch(base+'/test/control',{method:'POST',body:JSON.stringify({http_status
 await evaluate(`refreshVisible()`);
 await until(`document.querySelector('#http-delivery').textContent.includes('HTTP 503')`);
 assert.doesNotMatch(await evaluate(`document.querySelector('#action-rows').textContent+' '+document.querySelector('#http-delivery').textContent+' '+document.querySelector('[data-action-feedback="'+httpAction().id+'"]').textContent`),/Bearer synthetic|127\.0\.0\.1/);
-await fetch(base+'/test/control',{method:'POST',body:JSON.stringify({http_status:{queued:1,submitted:1,responses:1,failed:0,dropped:0,last_action_id:3,last_event_sequence:8,last_status:204,last_outcome:'response'}})});
+await fetch(base+'/test/control',{method:'POST',body:JSON.stringify({http_action_body:String.fromCharCode(9,34,233).repeat(511)+'\r\n',http_status:{queued:1,submitted:1,responses:1,failed:0,dropped:0,last_action_id:3,last_event_sequence:8,last_status:204,last_outcome:'response'}})});
 await evaluate(`refreshVisible()`);
-await evaluate(`openAction(httpAction())`);
-assert.deepEqual(await evaluate(`(()=>{const f=document.querySelector('#action-form').elements;return [f.url.value,f.url.placeholder,f.headers.value,f.headers.placeholder,f.body.value]})()`),['','Leave request fields blank to keep saved details','','Content-Type: application/json','']);
+await evaluate(`(async()=>{await openAction(httpAction())})()`);
+assert.deepEqual(await evaluate(`(()=>{const f=document.querySelector('#action-form').elements;return [f.url.value,f.method.value,f.auth_mode.value,f.bearer_token.value,document.querySelector('#action-bearer-configured').hidden,f.headers.value,f.body.value]})()`),['http://127.0.0.1:8080/action','POST','bearer','',false,'',String.fromCharCode(9,34,233).repeat(511)+'\n']);
 await evaluate(`const formFields=document.querySelector('#action-form').elements;formFields.name.value='Renamed webhook';document.querySelector('#action-form').requestSubmit()`);
 await until(`httpAction().name==='Renamed webhook'`);
 httpPost=(await posts()).findLast(post=>post.path==='/api/access'&&post.data.op==='action');
-assert.equal('url' in httpPost.data,false);
+assert.equal(httpPost.data.url,'http://127.0.0.1:8080/action');assert.equal('bearer_token' in httpPost.data,false);assert.equal(httpPost.data.auth_mode,'bearer');assert.equal(httpPost.data.body,String.fromCharCode(9,34,233).repeat(511)+'\r\n');
 assert.equal(await evaluate(`httpAction().secrets_configured`),true);
-await evaluate(`openAction(httpAction());const replacementFields=document.querySelector('#action-form').elements;replacementFields.url.value='http://127.0.0.1:8080/replacement';replacementFields.method.value='PUT';replacementFields.headers.value='Content-Type: text/plain';replacementFields.body.value='test';document.querySelector('#action-form').requestSubmit()`);
+await evaluate(`(async()=>{await openAction(httpAction());const replacementFields=document.querySelector('#action-form').elements;replacementFields.url.value='http://127.0.0.1:8080/replacement';replacementFields.method.value='PUT';replacementFields.headers.value='Content-Type: text/plain';replacementFields.body.value='test';document.querySelector('#action-form').requestSubmit()})()`);
 await until(`httpAction().method==='PUT'`);
 httpPost=(await posts()).findLast(post=>post.path==='/api/access'&&post.data.op==='action');
 assert.equal(httpPost.data.url,'http://127.0.0.1:8080/replacement');
-await evaluate(`openAction(httpAction());const disabledFields=document.querySelector('#action-form').elements;disabledFields.enabled.checked=false;document.querySelector('#action-form').requestSubmit()`);
+// Dedicated Bearer editing recognizes the legacy header, rejects custom Authorization conflicts,
+// never returns the token, preserves it on unrelated edits, and removes it by selecting None.
+await evaluate(`(async()=>{await openAction(httpAction());const f=document.querySelector('#action-form').elements;f.headers.value='Authorization: Basic conflict';document.querySelector('#action-form').requestSubmit();await new Promise(r=>setTimeout(r,0));})()`);
+assert.match(await evaluate(`document.querySelector('#action-save').textContent`),/Remove the custom Authorization header/);
+const beforeBearerPosts=(await posts()).filter(p=>p.path==='/api/access'&&p.data.op==='action').length;
+await evaluate(`(async()=>{const f=document.querySelector('#action-form').elements;f.headers.value='Content-Type: text/plain';f.bearer_token.value='replacement-secret';document.querySelector('#action-form').requestSubmit()})()`);
+await until(`document.querySelector('#action-editor').hidden`);
+assert.deepEqual(await evaluate(`(async()=>{await openAction(httpAction());const f=document.querySelector('#action-form').elements;return [f.auth_mode.value,document.querySelector('#action-bearer-configured').hidden,f.bearer_token.value]})()`),['bearer',false,'']);
+httpPost=(await posts()).filter(p=>p.path==='/api/access'&&p.data.op==='action').at(-1);
+assert.equal(httpPost.data.bearer_token,'replacement-secret');
+assert.deepEqual(await evaluate(`(async()=>{const r=await fetch('/api/actions/details',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:httpAction().id,revision:accessSnapshot.revision})});const d=await r.json();return [d.token_configured,'token' in d,JSON.stringify(d).includes('replacement-secret')]})()`),[true,false,false]);
+// The dedicated token is never present in the details response, even though its configured flag is true.
+await evaluate(`(async()=>{await openAction(httpAction());const f=document.querySelector('#action-form').elements;f.name.value='Token preserved';document.querySelector('#action-form').requestSubmit()})()`);
+await until(`httpAction().name==='Token preserved'`);
+httpPost=(await posts()).filter(p=>p.path==='/api/access'&&p.data.op==='action').at(-1);
+assert.equal('bearer_token' in httpPost.data,false);assert.equal(httpPost.data.auth_mode,'bearer');
+// Canceling an unsaved replacement leaves the stored token and request untouched.
+let actionWriteCount=(await posts()).filter(p=>p.path==='/api/access'&&p.data.op==='action').length;
+await evaluate(`(async()=>{await openAction(httpAction());const f=document.querySelector('#action-form').elements;f.bearer_token.value='cancelled-secret';document.querySelector('#action-cancel').click()})()`);
+assert.equal((await posts()).filter(p=>p.path==='/api/access'&&p.data.op==='action').length,actionWriteCount);
+assert.deepEqual(await evaluate(`(async()=>{await openAction(httpAction());const f=document.querySelector('#action-form').elements;return [f.bearer_token.value,document.querySelector('#action-bearer-configured').hidden]})()`),['',false]);
+actionWriteCount=(await posts()).filter(p=>p.path==='/api/access'&&p.data.op==='action').length;
+await evaluate(`(async()=>{await openAction(httpAction());const f=document.querySelector('#action-form').elements;f.auth_mode.value='none';f.auth_mode.dispatchEvent(new Event('change'));document.querySelector('#action-form').requestSubmit()})()`);
+await until(`document.querySelector('#action-editor').hidden`);
+assert.deepEqual(await evaluate(`(async()=>{await openAction(httpAction());const f=document.querySelector('#action-form').elements;return [f.auth_mode.value,document.querySelector('#action-bearer-configured').hidden,f.bearer_token.value]})()`),['none',true,'']);
+httpPost=(await posts()).filter(p=>p.path==='/api/access'&&p.data.op==='action').at(-1);
+assert.equal(httpPost.data.auth_mode,'none');assert.equal('bearer_token' in httpPost.data,false);
+assert(beforeBearerPosts<(await posts()).filter(p=>p.path==='/api/access'&&p.data.op==='action').length);
+await evaluate(`(async()=>{await openAction(httpAction());const disabledFields=document.querySelector('#action-form').elements;disabledFields.enabled.checked=false;document.querySelector('#action-form').requestSubmit()})()`);
 await until(`httpAction().enabled===false`);
 assert.equal(await evaluate(`document.querySelector('[data-action-test="'+httpAction().id+'"]').disabled`),true);
-await evaluate(`openAction(httpAction());const enabledFields=document.querySelector('#action-form').elements;enabledFields.enabled.checked=true;document.querySelector('#action-form').requestSubmit()`);
+await evaluate(`(async()=>{await openAction(httpAction());const enabledFields=document.querySelector('#action-form').elements;enabledFields.enabled.checked=true;document.querySelector('#action-form').requestSubmit()})()`);
 await until(`httpAction().enabled===true`);
 await evaluate(`const id=httpAction().id;closeAction();window.confirm=()=>true;deleteAction(httpAction())`);
 await until(`!accessSnapshot.actions.some(action=>action.kind==='http')`);
-await evaluate(`openAction({id:9,kind:'http',name:'Restored webhook',enabled:false,timeout_ms:3000,secrets_configured:false})`);
+// A single custom non-Bearer Authorization header remains editable with Authentication set to None.
+await evaluate(`(()=>{openAction(null);const f=document.querySelector('#action-form').elements;f.kind.value='http';f.kind.dispatchEvent(new Event('change'));f.name.value='Manual auth header';f.url.value='http://127.0.0.1:8080/manual';f.headers.value='Authorization: Basic custom';document.querySelector('#action-form').requestSubmit()})()`);
+await until(`accessSnapshot.actions.some(a=>a.name==='Manual auth header')`);
+assert.deepEqual(await evaluate(`(async()=>{await openAction(accessSnapshot.actions.find(a=>a.name==='Manual auth header'));const f=document.querySelector('#action-form').elements;return [f.auth_mode.value,f.headers.value,document.querySelector('#action-bearer-configured').hidden]})()`),['none','Authorization: Basic custom',true]);
+await evaluate(`(async()=>{const a=accessSnapshot.actions.find(a=>a.name==='Manual auth header');closeAction();window.confirm=()=>true;await deleteAction(a)})()`);
+await until(`!accessSnapshot.actions.some(a=>a.name==='Manual auth header')`);
+// Creating a dedicated Bearer action sends the secret only in the save request.
+await evaluate(`(()=>{openAction(null);const f=document.querySelector('#action-form').elements;f.kind.value='http';f.kind.dispatchEvent(new Event('change'));f.name.value='Dedicated Bearer';f.url.value='http://127.0.0.1:8080/bearer';f.auth_mode.value='bearer';f.auth_mode.dispatchEvent(new Event('change'));f.bearer_token.value='created-secret';document.querySelector('#action-form').requestSubmit()})()`);
+await until(`accessSnapshot.actions.some(a=>a.name==='Dedicated Bearer')`);
+httpPost=(await posts()).filter(p=>p.path==='/api/access'&&p.data.op==='action').at(-1);
+assert.equal(httpPost.data.auth_mode,'bearer');assert.equal(httpPost.data.bearer_token,'created-secret');
+assert.doesNotMatch(JSON.stringify(await evaluate(`accessSnapshot.actions.find(a=>a.name==='Dedicated Bearer')`)),/created-secret/);
+assert.deepEqual(await evaluate(`(async()=>{await openAction(accessSnapshot.actions.find(a=>a.name==='Dedicated Bearer'));const f=document.querySelector('#action-form').elements;return [f.auth_mode.value,f.bearer_token.value,document.querySelector('#action-bearer-configured').hidden]})()`),['bearer','',false]);
+await evaluate(`(async()=>{const a=accessSnapshot.actions.find(a=>a.name==='Dedicated Bearer');closeAction();window.confirm=()=>true;await deleteAction(a)})()`);
+await until(`!accessSnapshot.actions.some(a=>a.name==='Dedicated Bearer')`);
+await evaluate(`(async()=>{await openAction({id:9,kind:'http',name:'Restored webhook',enabled:false,timeout_ms:3000,secrets_configured:false})})()`);
 assert.deepEqual(await evaluate(`(()=>{const f=document.querySelector('#action-form').elements;return [f.url.required,f.url.placeholder,f.headers.placeholder,document.querySelector('#action-http-private-note').textContent]})()`),[true,'Re-enter saved URL','Re-enter saved headers','Saved request details were redacted. Enter URL, headers and body again to enable this restored action.']);
 await evaluate(`closeAction()`);
 // MQTT event references are opt-in and preserve literal payload behavior by default.

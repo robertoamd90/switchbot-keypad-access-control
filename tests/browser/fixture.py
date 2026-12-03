@@ -14,9 +14,9 @@ def public_access():
  config={k:v for k,v in access.items() if k not in ['available_gpio','gpio_unavailable','boot_id','uptime_ms','mqtt_status','fault','storage_error']}
  config['actions']=[]
  for action in access['actions']:
-  row={k:v for k,v in action.items() if k not in ['url','headers','body']}
+  row={k:v for k,v in action.items() if k not in ['url','headers','body','token','bearer_token']}
   if action.get('kind')=='http':
-   row.update({'url':'','headers':'','body':'','secrets_configured':bool(action.get('url') or action.get('headers') or action.get('body'))})
+   row.update({'url':'','headers':'','body':'','secrets_configured':bool(action.get('url') or action.get('headers') or action.get('body') or action.get('token'))})
   config['actions'].append(row)
  return config
 def output_status():
@@ -80,6 +80,9 @@ class Handler(BaseHTTPRequestHandler):
   if self.path=='/test/control':
    if 'event' in data:access['credentials'][0]['last_event']=data['event'];access['credentials'][0]['last_seen_ms']=access['uptime_ms']
    if data.get('bump_revision'):access['revision']+=1
+   if 'http_action_body' in data:
+    target=next((a for a in access['actions'] if a.get('kind')=='http'),None)
+    if target:target['body']=data['http_action_body']
    if data.get('mqtt_external_host'):mqtt_config['host']=data['mqtt_external_host'];mqtt_config['username']='current-user'
    state.update(data)
   if self.path=='/test/scenario':
@@ -107,6 +110,22 @@ class Handler(BaseHTTPRequestHandler):
    state['login_at']=time.monotonic()
   if self.path=='/api/keypad/pair':state.update(pair=True,step=2,pair_failed=False,pair_status='Discovering keypad services')
   if self.path=='/api/keypad/logout':state['account']=False;state['login_at']=0
+  if self.path=='/api/actions/details':
+   action=next((a for a in access['actions'] if a['id']==data.get('id')),None)
+   if action is None and data.get('id')==9:action={'id':9,'name':'Restored webhook','kind':'http','enabled':False,'url':'','headers':'','body':'','method':'POST','timeout_ms':3000,'token':''}
+   if action is None or data.get('revision')!=access['revision']:
+    self.send_response(409);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Configuration changed. Refresh and try again."}');return
+   headers=action.get('headers','');auth_mode=action.get('auth_mode','none');token=action.get('token','');lines=headers.splitlines();auth_lines=[i for i,line in enumerate(lines) if line.lstrip().lower().startswith('authorization:')]
+   if auth_mode=='none' and auth_lines:
+    bearer=[i for i in auth_lines if lines[i].strip().lower().startswith('authorization: bearer ')]
+    if len(auth_lines)>1 or (bearer and len(bearer)!=1):
+     self.send_response(409);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Saved Authorization headers are ambiguous. Resolve them before editing."}');return
+    if bearer:
+     token=lines[bearer[0]].split(':',1)[1].strip()[7:];headers='\n'.join(line for i,line in enumerate(lines) if i!=bearer[0]);auth_mode='bearer'
+   elif auth_mode=='bearer' and auth_lines:
+    self.send_response(409);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Saved Bearer authentication conflicts with a custom Authorization header."}');return
+   result={'id':action['id'],'revision':access['revision'],'name':action['name'],'enabled':action.get('enabled',True),'method':action.get('method','GET'),'timeout_ms':action.get('timeout_ms',3000),'url':action.get('url',''),'headers':headers,'body':action.get('body',''),'auth_mode':auth_mode,'token_configured':bool(token)}
+   body=json.dumps(result).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(body);return
   if self.path=='/api/access':
    if data['revision']!=access['revision']:
     self.send_response(400);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Configuration changed. Refresh and try again."}');return
@@ -132,13 +151,18 @@ class Handler(BaseHTTPRequestHandler):
    if data['op']=='delete_output':access['outputs']=[o for o in access['outputs'] if o['name']!=data['name']]
    if data['op']=='delete_action':access['actions']=[a for a in access['actions'] if a['id']!=data['id']]
    if data['op']=='action':
-    row={k:v for k,v in data.items() if k not in ['revision','op']}
-    if not row['id']:row['id']=max(a['id'] for a in access['actions'])+1;access['actions'].append(row)
-    else:
-     previous=next((a for a in access['actions'] if a['id']==row['id']),{})
-     if row.get('kind')=='http' and not any(k in row for k in ['url','headers','body']):
-      for key in ('url','headers','body'):row[key]=previous.get(key,'')
-     access['actions']=[row if a['id']==row['id'] else a for a in access['actions']]
+    row={k:v for k,v in data.items() if k not in ['revision','op','bearer_token']}
+    if not row['id']:row['id']=max(a['id'] for a in access['actions'])+1;previous={};access['actions'].append(row)
+    else:previous=next((a for a in access['actions'] if a['id']==row['id']),{})
+    if row.get('kind')=='http':
+     row['token']='' if row.get('auth_mode')=='none' else data.get('bearer_token',previous.get('token',''))
+     if row.get('auth_mode')=='bearer' and not row['token']:
+      lines=previous.get('headers','').splitlines();legacy=[line for line in lines if line.lstrip().lower().startswith('authorization: bearer ')]
+      if len(legacy)==1:row['token']=legacy[0].split(':',1)[1].strip()[7:]
+     row.pop('headers',None)
+     row['headers']=data.get('headers','')
+    if not row['id']:pass
+    else:access['actions']=[row if a['id']==row['id'] else a for a in access['actions']]
   if self.path=='/api/actions/test':
    action=next(a for a in access['actions'] if a['id']==data['id']);kind=action['kind'];state['event']+=1
    if kind=='pulse':state['output_on']=True;state['pulse_until']=time.monotonic()+action['pulse_ms']/1000
