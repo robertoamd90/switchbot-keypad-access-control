@@ -208,7 +208,11 @@ let httpPost=(await posts()).findLast(post=>post.path==='/api/access'&&post.data
 assert.deepEqual([httpPost.data.kind,httpPost.data.url,httpPost.data.method,httpPost.data.headers,httpPost.data.body,httpPost.data.timeout_ms],
  ['http','http://127.0.0.1:8080/action','POST','Authorization: Bearer synthetic','{"event":"\${event_id}"}',1500]);
 assert.doesNotMatch(await evaluate(`document.querySelector('#action-rows').textContent`),/Bearer synthetic|127\.0\.0\.1/);
-await evaluate(`const button=document.querySelector('[data-action-test="'+httpAction().id+'"]');button.click();button.click()`);
+assert.equal(await evaluate(`actionLabel(httpAction())`),'HTTP Request · POST');
+assert.equal(await evaluate(`(()=>{openAction(httpAction());const f=document.querySelector('#action-form').elements;const ok=f.output.selectedIndex===0&&f.output.value===accessSnapshot.outputs[0].name;closeAction();return ok})()`),true);
+await evaluate(`document.querySelector('[data-action-test="'+httpAction().id+'"]').click()`);
+assert.equal(await evaluate(`document.querySelector('[data-action-feedback="'+httpAction().id+'"]').textContent`),'Send POST request “Synthetic webhook”?');
+await evaluate(`document.querySelector('[data-action-test="'+httpAction().id+'"]').click()`);
 await until(`document.querySelector('[data-action-feedback="'+httpAction().id+'"]').textContent.includes('HTTP request queued')`);
 await until(`document.querySelector('#http-delivery').textContent.includes('HTTP 204')`);
 assert.match(await evaluate(`document.querySelector('#http-delivery').textContent`),/Synthetic webhook: HTTP response received · HTTP 204 · device action not confirmed · event \d+/);

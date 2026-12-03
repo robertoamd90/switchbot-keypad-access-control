@@ -202,7 +202,7 @@ target_compile_options(test_http_transport PRIVATE -Wall -Wextra -Werror -UNDEBU
 if(SKAC_SANITIZERS)
  target_link_options(test_http_transport PRIVATE -fsanitize=address,undefined)
 endif()
-add_test(NAME http_worker COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_http_worker.py "${SKAC_JSON_SOURCE}")
+add_test(NAME http_worker COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_http_worker.py "${SKAC_JSON_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME http_endpoint COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_http_endpoint.py $<TARGET_FILE:test_http_transport>)
 add_test(NAME ota_lifecycle COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_update_order.py)
 

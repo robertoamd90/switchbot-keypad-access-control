@@ -1012,9 +1012,11 @@ static void http_worker(void *arg)
         bool submitted=false;
         access_action_info_t info={0};
         skac_action_t action={0};
+        // Snapshot under app.mutex only: every commit replaces settings and
+        // revision under this mutex, so revision equality identifies the
+        // committed action. The MQTT edit gate is not needed here.
         if(access_mqtt_publication_is_valid(request.received_ms,current,request.revision,
-             __atomic_load_n(&app.ingress_revision,__ATOMIC_ACQUIRE),true) &&
-           app.edits && xSemaphoreTake(app.edits,0)==pdTRUE){
+             __atomic_load_n(&app.ingress_revision,__ATOMIC_ACQUIRE),true)){
             xSemaphoreTake(app.mutex,portMAX_DELAY);
             if(request.revision==app.settings.revision &&
                request.action_id){
@@ -1027,7 +1029,6 @@ static void http_worker(void *arg)
                 }
             }
             xSemaphoreGive(app.mutex);
-            xSemaphoreGive(app.edits);
         }
         int status=-1;
         bool request_started=false;
@@ -1646,6 +1647,10 @@ static esp_err_t prepare_restored_profile(access_settings_t *candidate, uint32_t
     candidate->core.policy.hardware_generation = candidate->hardware.generation;
     if (access_settings_validate(candidate) != SKAC_OK) {
         *error = "Backup configuration failed validation.";
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (access_settings_invalid_template(candidate) < SKAC_MAX_ACTIONS) {
+        *error = "Backup contains an enabled action whose HTTP body or MQTT payload template is invalid or too long when expanded.";
         return ESP_ERR_INVALID_ARG;
     }
     return ESP_OK;

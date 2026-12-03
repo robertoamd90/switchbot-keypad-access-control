@@ -37,6 +37,9 @@ bool access_http_pack(access_action_info_t *, access_http_method_t, uint16_t,
                       const char *, const char *, const char *);
 void access_http_unpack(const access_action_info_t *, const char **, const char **, const char **);
 const char *access_http_method(const access_action_info_t *);
+// Enabled HTTP bodies and expanded MQTT payloads must expand with worst-case
+// event identifiers into the runtime buffers; disabled actions are not checked.
+bool access_action_template_valid(const skac_action_t *, const access_action_info_t *);
 typedef struct {
     uint64_t id;
     uint32_t generation;
@@ -60,6 +63,8 @@ void access_settings_init(access_settings_t *, skac_target_t);
 bool access_device_id(const char *, uint64_t *);
 void access_device_text(uint64_t, char out[18]);
 skac_result_t access_settings_validate(const access_settings_t *);
+// Returns the first enabled action whose template is invalid, or SKAC_MAX_ACTIONS.
+size_t access_settings_invalid_template(const access_settings_t *);
 // Disable only grants that use outputs whose pin, polarity or enabled state changed.
 void access_settings_revalidate_wiring(access_settings_t *candidate,
                                        const skac_config_t *previous);

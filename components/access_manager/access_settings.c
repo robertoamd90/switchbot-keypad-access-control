@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "access_settings.h"
+#include "access_expand.h"
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
@@ -114,6 +115,29 @@ const char *access_http_method(const access_action_info_t *info)
     static const char *const methods[]={"","GET","POST","PUT","PATCH","DELETE"};
     return info && info->http.method>=ACCESS_HTTP_GET &&
         info->http.method<=ACCESS_HTTP_DELETE?methods[info->http.method]:NULL;
+}
+bool access_action_template_valid(const skac_action_t *action, const access_action_info_t *info)
+{
+    if (!action || !info || action->disabled)
+        return true;
+    // Largest identifiers the runtime can substitute; buffers match the workers.
+    const skac_event_id_t worst = {.boot = UINT64_MAX, .sequence = UINT64_MAX};
+    char scratch[ACCESS_HTTP_STRING_MAX];
+    if (action->kind == SKAC_ACTION_HTTP) {
+        const char *body = NULL;
+        access_http_unpack(info, NULL, NULL, &body);
+        return access_expand_body(body, scratch, ACCESS_HTTP_STRING_MAX, worst, action->id);
+    }
+    if (action->kind == SKAC_ACTION_MQTT && action->expand)
+        return access_expand_body(info->payload, scratch, ACCESS_PAYLOAD_SIZE, worst, action->id);
+    return true;
+}
+size_t access_settings_invalid_template(const access_settings_t *s)
+{
+    for (size_t i = 0; s && i < s->core.policy.action_count; i++)
+        if (!access_action_template_valid(&s->core.policy.actions[i], &s->actions[i]))
+            return i;
+    return SKAC_MAX_ACTIONS;
 }
 bool access_device_id(const char *s, uint64_t *out)
 {
@@ -928,6 +952,12 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
                 if(!number(o,"pulse_ms",SKAC_PULSE_MAX_MS,&pulse_ms) || !pulse_ms)return SKAC_INVALID;
                 action.pulse_ms=pulse_ms;
             } else if(duration)return SKAC_INVALID;
+        }
+        if (!access_action_template_valid(&action, &info)) {
+            *error = action.kind == SKAC_ACTION_HTTP
+                ? "HTTP body uses an unknown ${...} variable or can exceed 152 bytes when expanded. Use ${event_id}, ${sequence}, ${action_id}, ${boot_id} or $$ for a literal $."
+                : "MQTT payload uses an unknown ${...} variable or can exceed 95 bytes when expanded. Use ${event_id}, ${sequence}, ${action_id}, ${boot_id} or $$ for a literal $.";
+            return SKAC_INVALID;
         }
         s->core.policy.actions[index] = action;
         s->actions[index] = info;

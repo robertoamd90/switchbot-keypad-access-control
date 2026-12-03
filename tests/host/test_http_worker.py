@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Compile the production HTTP worker against bounded scheduling fakes."""
+"""Compile the production HTTP worker, its lifecycle and restore hooks against
+bounded scheduling fakes, the real executor/access planner and real request
+packing/expansion. No network: the transport is a synthetic status source."""
 from __future__ import annotations
 
 import subprocess
@@ -11,8 +13,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = (ROOT / "components/access_manager/access_manager.c").read_text()
 
 
-def extract(signature: str) -> str:
-    start = SOURCE.index(signature)
+def extract(signature: str, definition: bool = False) -> str:
+    # Forward declarations share the signature; definitions are the last match.
+    start = SOURCE.rindex(signature) if definition else SOURCE.index(signature)
     opening = SOURCE.index("{", start)
     depth = 0
     for pos in range(opening, len(SOURCE)):
@@ -35,21 +38,30 @@ PRELUDE = r"""
 #include "access_settings.h"
 #include "access_expand.h"
 #include "access_runtime_policy.h"
+#include "skac_executor.h"
+#include "skac_event_internal.h"
 #define portMAX_DELAY UINT32_MAX
 #define pdTRUE 1
 #define pdFALSE 0
+#define pdPASS 1
 #define pdMS_TO_TICKS(ms) (ms)
+#define HTTP_QUEUE_MAX 8
+#define HTTP_WORKER_STACK_BYTES 6144
+#define ESP_LOGW(tag, ...) ((void)(tag), ++worker_warnings)
+typedef int esp_err_t;
+#define ESP_OK 0
+#define ESP_ERR_INVALID_ARG 0x102
+#define ESP_ERR_INVALID_STATE 0x103
 typedef void *SemaphoreHandle_t;
 typedef struct queue *QueueHandle_t;
 typedef int BaseType_t;
-typedef struct { bool fault, armed; } executor_state_t;
 typedef struct {
  access_settings_t settings;
- executor_state_t executor;
+ skac_executor_t executor;
  bool updating, storage_error;
  bool http_enabled;
  uint32_t ingress_revision;
- uint32_t dispatch_seen_ms;
+ uint64_t dispatch_seen_ms;
  uint32_t http_queued;
  uint32_t http_submitted, http_responses, http_failed, http_dropped;
  skac_event_id_t http_last_event;
@@ -66,12 +78,13 @@ typedef struct {
  uint64_t received_ms;
  uint32_t revision, station_session;
 } publication_t;
-typedef struct queue { publication_t items[4]; size_t count, index; bool full; } queue_t;
+typedef struct queue { publication_t items[8]; size_t count, index; bool full; } queue_t;
 static app_state_t app;
 static int mutex_token, edits_token;
-static queue_t requests, full_queue;
-static unsigned held_locks, send_count;
-static bool edits_busy, online;
+static queue_t requests, full_queue, created_queue;
+static unsigned held_locks, send_count, edit_attempts, worker_warnings;
+static unsigned queue_creates, task_creates;
+static bool edits_busy, online, fail_queue_create, fail_task_create;
 static uint64_t clock_ms;
 static uint32_t station_session;
 static int send_result = 204;
@@ -83,7 +96,7 @@ static uint64_t now_ms(void) { return clock_ms; }
 static uint32_t wifi_station_session(void) { return online ? station_session : 0; }
 static int xSemaphoreTake(SemaphoreHandle_t sem, uint32_t wait) {
  (void)wait;
- if (sem == &edits_token && edits_busy) return pdFALSE;
+ if (sem == &edits_token) { ++edit_attempts; if (edits_busy) return pdFALSE; }
  ++held_locks; return pdTRUE;
 }
 static void xSemaphoreGive(SemaphoreHandle_t sem) { (void)sem; assert(held_locks); --held_locks; }
@@ -97,29 +110,28 @@ static BaseType_t xQueueReceive(QueueHandle_t handle, publication_t *out, uint32
 }
 static BaseType_t xQueueSend(QueueHandle_t handle, const publication_t *item, uint32_t wait) {
  (void)wait; queue_t *queue=handle;
- if (queue->full || queue->count==4) return pdFALSE;
+ if (queue->full || queue->count==8) return pdFALSE;
  queue->items[queue->count++]=*item; return pdTRUE;
 }
-bool access_expand_body(const char *in, char *out, size_t cap,
-                               skac_event_id_t event, uint32_t action) {
- (void)event; (void)action; size_t len=strlen(in);
- if (len>=cap) return false;
- memcpy(out,in,len+1);
- return true;
+static QueueHandle_t xQueueCreate(unsigned length, size_t size) {
+ assert(length==HTTP_QUEUE_MAX && size==sizeof(publication_t)); ++queue_creates;
+ if (fail_queue_create) return NULL;
+ memset(&created_queue,0,sizeof(created_queue)); return &created_queue;
 }
-void access_http_unpack(const access_action_info_t *info,
-                               const char **url,const char **headers,const char **body) {
- (void)info; *url="http://127.0.0.1/test"; *headers="Content-Type: text/plain"; *body="event";
+static void http_worker(void *arg);
+static BaseType_t xTaskCreate(void (*fn)(void *), const char *name, unsigned stack,
+                              void *arg, unsigned priority, void *handle) {
+ assert(fn==http_worker && !strcmp(name,"http-actions") && stack==HTTP_WORKER_STACK_BYTES &&
+        arg==&created_queue && priority==3 && !handle);
+ ++task_creates; return fail_task_create ? pdFALSE : pdPASS;
 }
-const char *access_http_method(const access_action_info_t *info) { (void)info; return "POST"; }
 static int access_http_send(const char *url,const char *method,const char *headers,
                             const char *body,unsigned timeout) {
  assert(held_locks==0); assert(!strcmp(url,"http://127.0.0.1/test"));
  assert(!strcmp(method,"POST") && !strcmp(headers,"Content-Type: text/plain"));
  assert(timeout==1000); snprintf(sent_body,sizeof(sent_body),"%s",body); ++send_count;
- /* A configuration edit can acquire both gates during network I/O. */
- assert(xSemaphoreTake(&edits_token,0)==pdTRUE); ++app.ingress_revision;
- xSemaphoreGive(&edits_token); return send_result;
+ /* No lock is held during I/O, so a configuration commit can land here. */
+ ++app.ingress_revision; return send_result;
 }
 """
 
@@ -130,13 +142,24 @@ static void run_worker(publication_t *items,size_t count) {
  requests.count=count; app.http_requests=&requests;
  if (!setjmp(worker_end)) http_worker(&requests);
 }
-int main(void) {
- app.mutex=&mutex_token; app.edits=&edits_token; app.executor.armed=true; app.http_enabled=true;
- app.ingress_revision=7; station_session=3; online=true;
- skac_action_t *action=&app.settings.core.policy.actions[0];
- action->id=42; action->kind=SKAC_ACTION_HTTP; action->http_reference=1;
- app.settings.core.policy.action_count=1; app.settings.revision=7;
- app.settings.actions[0].http.method=2; app.settings.actions[0].http.timeout_ms=1000;
+static void run_queue(queue_t *queue) {
+ if (!setjmp(worker_end)) http_worker(queue);
+}
+static void pack(size_t index, const char *body) {
+ assert(access_http_pack(&app.settings.actions[index],ACCESS_HTTP_POST,1000,
+        "http://127.0.0.1/test","Content-Type: text/plain",body));
+}
+static publication_t fresh(uint64_t sequence) {
+ app.ingress_revision=app.settings.revision=7; online=true; station_session=3;
+ return (publication_t){.reference=1,.action_id=42,.event={.boot=9,.sequence=sequence},
+  .received_ms=clock_ms,.revision=7,.station_session=3};
+}
+static bool no_output(void *context,uint8_t index,bool active){(void)context;(void)index;(void)active;return true;}
+static unsigned mqtt_enqueued;
+static bool fake_mqtt(void *context,uint16_t reference,skac_event_id_t event,uint64_t revision)
+{(void)context;(void)event;assert(reference==2&&revision==7);++mqtt_enqueued;return true;}
+
+static void check_queue_admission_and_expiry(void) {
  publication_t batch[4]={
   {.reference=1,.action_id=42,.event={.boot=9,.sequence=1},.received_ms=1000,.revision=6,.station_session=3},
   {.reference=1,.action_id=42,.event={.boot=9,.sequence=2},.received_ms=1000,.revision=7,.station_session=2},
@@ -144,7 +167,8 @@ int main(void) {
   {.reference=1,.action_id=42,.event={.boot=9,.sequence=4},.received_ms=1000,.revision=7,.station_session=3}};
  clock_ms=1100; run_worker(batch,4);
  assert(send_count==1 && app.http_submitted==1 && app.http_responses==1 && app.http_dropped==3);
- assert(!strcmp(sent_body,"event") && held_locks==0);
+ /* Entry 3 is sent; the commit simulated during its I/O makes entry 4 stale. */
+ assert(!strcmp(sent_body,"event 3") && held_locks==0);
  /* Expired and offline work is dropped without replay. */
  publication_t aged={.reference=1,.action_id=42,.event={.boot=9,.sequence=5},
   .received_ms=2000,.revision=7,.station_session=3};
@@ -152,31 +176,175 @@ int main(void) {
  assert(send_count==1 && app.http_dropped==4);
  /* Queue saturation drops admission before any HTTP call. */
  memset(&full_queue,0,sizeof(full_queue)); full_queue.full=true;
- app.http_requests=&full_queue; app.dispatch_seen_ms=(uint32_t)clock_ms; online=true;
+ app.http_requests=&full_queue; app.dispatch_seen_ms=clock_ms; online=true;
  station_session=3; app.ingress_revision=7;
  assert(!enqueue_http(NULL,1,(skac_event_id_t){.boot=9,.sequence=6},7));
  assert(app.http_dropped==5 && send_count==1 && held_locks==0);
  /* A deleted or disabled action cannot reuse an old queue entry, even
     if the table position now refers to another configured action. */
+ skac_action_t *action=&app.settings.core.policy.actions[0];
  online=true; app.ingress_revision=app.settings.revision=7; clock_ms=2001;
  action->id=43; run_worker(&aged,1);
  action->id=42; action->disabled=true; run_worker(&aged,1);
+ action->disabled=false;
  assert(send_count==1 && app.http_dropped==7);
+}
+static void check_mqtt_edit_gate_does_not_drop_http(void) {
+ /* The MQTT worker holds app.edits across a synchronous publish. A fresh,
+    committed HTTP request must still be delivered meanwhile. */
+ clock_ms=10000; publication_t request=fresh(10);
+ const unsigned sends=send_count, attempts=edit_attempts; const uint32_t dropped=app.http_dropped;
+ edits_busy=true; run_worker(&request,1); edits_busy=false;
+ assert(send_count==sends+1 && app.http_dropped==dropped && !strcmp(sent_body,"event 10"));
+ assert(edit_attempts==attempts && held_locks==0 && app.http_last_outcome==3);
+}
+static void check_response_accounting(void) {
+ /* Non-2xx responses and transport failures are failed, never retried. */
+ clock_ms=11000; publication_t request=fresh(11);
+ const uint32_t failed=app.http_failed, responses=app.http_responses, submitted=app.http_submitted;
+ send_result=503; run_worker(&request,1);
+ assert(app.http_failed==failed+1 && app.http_responses==responses && app.http_submitted==submitted+1);
+ assert(app.http_last_status==503 && app.http_last_outcome==4 && app.http_last_event.sequence==11);
+ request=fresh(12); send_result=-1; run_worker(&request,1);
+ assert(app.http_failed==failed+2 && app.http_responses==responses && app.http_submitted==submitted+2);
+ assert(app.http_last_status==-1 && app.http_last_outcome==4 && app.http_last_event.sequence==12);
+ request=fresh(13); send_result=302; run_worker(&request,1);
+ assert(app.http_failed==failed+3 && app.http_last_status==302 && app.http_last_outcome==4);
+ send_result=204;
+}
+static void check_expand_failure_drops_without_send(void) {
+ /* Profiles saved before save-time validation can still hold a bad body. */
+ clock_ms=12000; pack(0,"pin=${pin}");
+ publication_t request=fresh(14);
+ const unsigned sends=send_count; const uint32_t dropped=app.http_dropped, submitted=app.http_submitted;
+ run_worker(&request,1);
+ assert(send_count==sends && app.http_dropped==dropped+1 && app.http_submitted==submitted);
+ assert(app.http_last_outcome==5 && held_locks==0);
+ assert(!access_action_template_valid(&app.settings.core.policy.actions[0],&app.settings.actions[0]));
+ pack(0,"event ${sequence}");
+}
+static void check_credential_triggered_http(void) {
+ /* Real planner and executor: one credential grants MQTT then HTTP. */
+ access_settings_t *s=&app.settings;
+ assert(skac_access_init(&s->core,9,UINT64_C(0xc00000000001),1)==SKAC_OK);
+ skac_access_policy_t policy={0};
+ policy.hardware_generation=5; policy.credential_count=1;
+ policy.credentials[0]=(skac_credential_t){.id=11,.key={.keypad=UINT64_C(0xc00000000001),
+  .pairing_generation=1,.method=SKAC_METHOD_FINGERPRINT,.device_reference=3},.enabled=true,.label="Owner"};
+ policy.action_count=2;
+ policy.actions[0]=(skac_action_t){.id=42,.kind=SKAC_ACTION_HTTP,.http_reference=1};
+ policy.actions[1]=(skac_action_t){.id=50,.kind=SKAC_ACTION_MQTT,.mqtt_reference=2};
+ policy.rule_count=1;
+ policy.rules[0]=(skac_rule_t){.id=1,.enabled=true,.event_kind=SKAC_EVENT_CREDENTIAL,
+  .credential_id=11,.action_count=2,.action_ids={50,42}};
+ assert(skac_access_apply(&s->core,&policy,0)==SKAC_OK);
+ s->core.revision=7;
+ skac_config_t config; skac_config_defaults(SKAC_TARGET_ESP32,&config); config.generation=5;
+ const skac_hardware_policy_t hardware={.target=SKAC_TARGET_ESP32,.valid_gpio_mask=UINT64_MAX,
+  .output_gpio_mask=UINT64_MAX,.module_confirmed=true};
+ skac_action_providers_t providers={.write_output=no_output,.enqueue_http=enqueue_http};
+ providers.enqueue_mqtt=fake_mqtt;
+ assert(skac_executor_init(&app.executor,9)==SKAC_OK);
+ assert(skac_executor_configure(&app.executor,&config,&hardware,7,&providers)==SKAC_OK);
+ assert(skac_executor_arm(&app.executor)==SKAC_OK);
+ clock_ms=20000; (void)fresh(0);
+ queue_t queue={0}; app.http_requests=&queue;
+ const skac_verified_event_t event={.data={.id={9,30},.credential={UINT64_C(0xc00000000001),1,
+  SKAC_METHOD_FINGERPRINT,3},.kind=SKAC_EVENT_CREDENTIAL,.session_generation=1,.monotonic_ms=clock_ms},
+  .assurance=SKAC_INTERNAL_LIMITED_NATIVE};
+ skac_action_plan_t plan; skac_execution_report_t report;
+ assert(skac_access_evaluate_native(&s->core,&event,&plan)==SKAC_DECISION_ALLOW && plan.count==2);
+ app.dispatch_seen_ms=clock_ms;
+ assert(skac_executor_submit(&app.executor,&plan,clock_ms,&report)==SKAC_OK);
+ assert(report.outcomes[0]==SKAC_ACTION_MQTT_QUEUED && report.outcomes[1]==SKAC_ACTION_HTTP_QUEUED);
+ assert(mqtt_enqueued==1 && queue.count==1 && queue.items[0].action_id==42 &&
+        queue.items[0].event.sequence==30 && queue.items[0].revision==7);
+ /* MQTT is publishing under app.edits while the HTTP worker runs. */
+ const unsigned sends=send_count; edits_busy=true; clock_ms+=100; run_queue(&queue); edits_busy=false;
+ assert(send_count==sends+1 && !strcmp(sent_body,"event 30") && app.http_last_outcome==3);
+ assert(app.http_last_action==42 && app.http_last_event.sequence==30);
+}
+static void check_worker_lifecycle(void) {
+ skac_action_t *action=&app.settings.core.policy.actions[0];
+ app.http_requests=NULL; app.http_enabled=false; queue_creates=task_creates=worker_warnings=0;
+ /* No enabled HTTP action: no queue, no stack. */
+ action->disabled=true; start_http_if_configured_locked();
+ assert(!app.http_enabled && !app.http_requests && !queue_creates && !task_creates);
+ action->disabled=false;
+ /* Queue allocation failure leaves HTTP unavailable and drops admission only. */
+ fail_queue_create=true; start_http_if_configured_locked(); fail_queue_create=false;
+ assert(app.http_enabled && !app.http_requests && queue_creates==1 && !task_creates && worker_warnings==1);
+ const uint32_t dropped=app.http_dropped; (void)fresh(40); app.dispatch_seen_ms=clock_ms;
+ assert(!enqueue_http(NULL,1,(skac_event_id_t){.boot=9,.sequence=40},7) && app.http_dropped==dropped+1);
+ /* Task creation failure releases its queue. */
+ queue_deleted=false; fail_task_create=true; start_http_if_configured_locked(); fail_task_create=false;
+ assert(!app.http_requests && queue_deleted && task_creates==1 && worker_warnings==2);
+ /* The next commit retries and succeeds. */
+ queue_deleted=false; start_http_if_configured_locked();
+ assert(app.http_requests==&created_queue && task_creates==2 && !queue_deleted);
+ /* A second commit with a live worker does not create another one. */
+ start_http_if_configured_locked(); assert(queue_creates==3 && task_creates==2);
+ assert(enqueue_http(NULL,1,(skac_event_id_t){.boot=9,.sequence=41},7) && created_queue.count==1);
+ /* Disabling wakes the worker, which drains queued work (now disabled) and exits. */
+ action->disabled=true; start_http_if_configured_locked();
+ assert(!app.http_enabled && created_queue.count==2 && created_queue.items[1].reference==0);
+ const unsigned sends=send_count; worker_deleted=false;
+ run_queue(&created_queue);
+ assert(worker_deleted && queue_deleted && !app.http_requests && send_count==sends && held_locks==0);
+ /* Re-enabling after exit recreates the worker. */
+ action->disabled=false; start_http_if_configured_locked();
+ assert(app.http_requests==&created_queue && task_creates==3);
+}
+static void check_binary_restore_templates(void) {
+ access_settings_t candidate; access_settings_init(&candidate,SKAC_TARGET_ESP32);
+ candidate.core.policy.action_count=1;
+ candidate.core.policy.actions[0]=(skac_action_t){.id=2,.kind=SKAC_ACTION_MQTT,.mqtt_reference=1,.expand=1};
+ strcpy(candidate.actions[0].name,"notify");strcpy(candidate.actions[0].topic,"skac/event");
+ strcpy(candidate.actions[0].payload,"${keypad}");
+ const skac_config_t previous=candidate.hardware; const char *error=NULL;
+ access_settings_t copy=candidate;
+ assert(prepare_restored_profile(&copy,1,&previous,NULL,0,&error)==ESP_ERR_INVALID_ARG);
+ assert(error && strstr(error,"template"));
+ strcpy(candidate.actions[0].payload,"${event_id}"); copy=candidate; error=NULL;
+ assert(prepare_restored_profile(&copy,1,&previous,NULL,0,&error)==ESP_OK && copy.revision==2);
+}
+int main(void) {
+ app.mutex=&mutex_token; app.edits=&edits_token; app.executor.armed=true; app.http_enabled=true;
+ app.ingress_revision=7; station_session=3; online=true;
+ skac_action_t *action=&app.settings.core.policy.actions[0];
+ action->id=42; action->kind=SKAC_ACTION_HTTP; action->http_reference=1;
+ app.settings.core.policy.action_count=1; app.settings.revision=7;
+ pack(0,"event ${sequence}");
+ check_queue_admission_and_expiry();
+ check_mqtt_edit_gate_does_not_drop_http();
+ check_response_accounting();
+ check_expand_failure_drops_without_send();
+ check_credential_triggered_http();
+ check_worker_lifecycle();
+ check_binary_restore_templates();
  /* Disabling the last HTTP action lets the idle worker release its queue and exit. */
- app.http_enabled=false; memset(&requests,0,sizeof(requests)); app.http_requests=&requests;
+ app.http_enabled=false; worker_deleted=queue_deleted=false;
+ memset(&requests,0,sizeof(requests)); app.http_requests=&requests;
  run_worker(NULL,0);
  assert(worker_deleted&&queue_deleted&&app.http_requests==NULL&&held_locks==0);
- puts("PASS HTTP worker valid/revoked/expired/offline/session-change/full-queue and unlocked-I/O cases");
+ /* The HTTP worker, admission and lifecycle never take the MQTT edit gate. */
+ assert(edit_attempts==0);
+ puts("PASS HTTP worker: revoked/expired/offline/full-queue, MQTT gate coexistence, credential path, "
+      "non-2xx/transport accounting, expansion drop, worker lifecycle and restore templates");
  return 0;
 }
 """
 
 
 def main() -> None:
+    build = Path(sys.argv[2])
     c_source = "\n".join((
         PRELUDE,
         extract("static bool enqueue_http(void *context, uint16_t reference, skac_event_id_t event,"),
         extract("static void http_worker(void *arg)"),
+        extract("static void start_http_if_configured_locked(void)", definition=True),
+        extract("static esp_err_t prepare_restored_profile(access_settings_t *candidate, uint32_t revision,",
+                definition=True),
         TEST,
     ))
     with tempfile.TemporaryDirectory(prefix="skac-http-worker-") as temp:
@@ -186,16 +354,22 @@ def main() -> None:
         includes = [
             ROOT / "components/access_manager/include",
             ROOT / "components/skac_access/include",
+            ROOT / "components/skac_access/private_include",
             ROOT / "components/skac_config/include",
+            ROOT / "components/skac_hardware/include",
             ROOT / "components/skac_executor/include",
         ]
         json_include = Path(sys.argv[1]) / "cJSON"
-        command = ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion",
-                   "-Wshadow", "-Wpedantic"]
+        command = ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion", "-Wshadow", "-Wpedantic",
+                   "-fsanitize=address,undefined", "-UNDEBUG"]
         command.extend(("-I", str(json_include)))
         for include in includes:
             command.extend(("-I", str(include)))
-        command.extend((str(source), "-o", str(binary)))
+        command.append(str(source))
+        for library in ("access_settings", "skac_executor", "skac_access", "skac_hardware",
+                        "skac_config", "skac_json"):
+            command.append(str(build / f"lib{library}.a"))
+        command.extend(("-lm", "-o", str(binary)))
         subprocess.run(command, check=True)
         subprocess.run((str(binary),), check=True)
 

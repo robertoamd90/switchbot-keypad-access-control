@@ -148,5 +148,62 @@ int main(void)
     assert(!access_http_pack(&malformed,ACCESS_HTTP_GET,3000,"http://user:pass@host/","",""));
     assert(!access_http_pack(&malformed,ACCESS_HTTP_GET,3000,"http://?q=no-host","",""));
     assert(access_http_pack(&malformed,ACCESS_HTTP_GET,3000,"https://localhost/@endpoint?to=user@example.org","",""));
+
+    /* Enabled templates are rejected at save time instead of being dropped at
+       every run: unknown references and worst-case expansion overflow. */
+    access_settings_t templates;access_settings_init(&templates,SKAC_TARGET_ESP32);
+    const uint32_t before_revision=templates.revision;
+    static const char *const rejected[]={
+        "{\"op\":\"action\",\"id\":0,\"name\":\"bad http\",\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://h\",\"body\":\"pin=${pin}\"}",
+        /* 4 x 37 + 5 = 153 bytes: one over the 152-byte runtime body. */
+        "{\"op\":\"action\",\"id\":0,\"name\":\"long http\",\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://h\",\"body\":\"${event_id}${event_id}${event_id}${event_id}$$pins\"}",
+        "{\"op\":\"action\",\"id\":0,\"name\":\"bad mqtt\",\"kind\":\"mqtt\",\"topic\":\"t\",\"payload\":\"${keypad}\",\"expand\":true}",
+        "{\"op\":\"action\",\"id\":0,\"name\":\"long mqtt\",\"kind\":\"mqtt\",\"topic\":\"t\",\"payload\":\"${event_id}${event_id}${event_id}\",\"expand\":true}",
+    };
+    for(size_t i=0;i<sizeof(rejected)/sizeof(rejected[0]);i++){
+        edit=cJSON_Parse(rejected[i]);error=NULL;
+        assert(edit && access_settings_edit(&templates,edit,&error)==SKAC_INVALID);
+        assert(error && strstr(error,"unknown ${...} variable") && strstr(error,"when expanded"));
+        assert(!templates.core.policy.action_count && templates.revision==before_revision);
+        cJSON_Delete(edit);
+    }
+    static const char *const accepted[]={
+        /* Exactly 152 bytes at the worst case. */
+        "{\"op\":\"action\",\"id\":0,\"name\":\"ok http\",\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://h\",\"body\":\"${event_id}${event_id}${event_id}${event_id}$$pin\"}",
+        "{\"op\":\"action\",\"id\":0,\"name\":\"ok mqtt\",\"kind\":\"mqtt\",\"topic\":\"t\",\"payload\":\"${event_id}${event_id}\",\"expand\":true}",
+        /* Literal MQTT payloads are never expanded and keep their exact text. */
+        "{\"op\":\"action\",\"id\":0,\"name\":\"literal\",\"kind\":\"mqtt\",\"topic\":\"t\",\"payload\":\"${keypad}\"}",
+        /* Disabled actions are not delivered, so they are checked when enabled. */
+        "{\"op\":\"action\",\"id\":0,\"name\":\"draft\",\"enabled\":false,\"kind\":\"http\",\"method\":\"POST\",\"url\":\"http://h\",\"body\":\"${pin}\"}",
+    };
+    for(size_t i=0;i<sizeof(accepted)/sizeof(accepted[0]);i++){
+        edit=cJSON_Parse(accepted[i]);
+        assert(edit && access_settings_edit(&templates,edit,&error)==SKAC_OK);
+        cJSON_Delete(edit);
+    }
+    assert(templates.core.policy.action_count==4 && templates.core.policy.actions[3].disabled);
+    assert(access_settings_invalid_template(&templates)==SKAC_MAX_ACTIONS);
+    edit=cJSON_Parse("{\"op\":\"action\",\"id\":4,\"name\":\"draft\",\"enabled\":true,\"kind\":\"http\"}");
+    assert(edit && access_settings_edit(&templates,edit,&error)==SKAC_INVALID && templates.core.policy.actions[3].disabled);
+    cJSON_Delete(edit);
+    /* JSON restore replays each action through the same edit validation. */
+    templates.core.policy.actions[1].expand=1;strcpy(templates.actions[1].payload,"${keypad}");
+    assert(access_settings_invalid_template(&templates)==1);
+    exported=access_settings_export(&templates);
+    cJSON *restore=cJSON_CreateObject();
+    assert(exported && restore && cJSON_AddStringToObject(restore,"op","restore"));
+    cJSON_AddItemToObject(restore,"snapshot",exported);
+    access_settings_t target;access_settings_init(&target,SKAC_TARGET_ESP32);error=NULL;
+    const uint32_t before=target.revision;
+    assert(access_settings_edit(&target,restore,&error)==SKAC_INVALID &&
+           !target.core.policy.action_count && target.revision==before);
+    cJSON_Delete(restore);
+    /* Control: the same snapshot restores once the template is valid. */
+    templates.core.policy.actions[1].expand=0;
+    exported=access_settings_export(&templates);restore=cJSON_CreateObject();
+    assert(exported && restore && cJSON_AddStringToObject(restore,"op","restore"));
+    cJSON_AddItemToObject(restore,"snapshot",exported);
+    assert(access_settings_edit(&target,restore,&error)==SKAC_OK && target.core.policy.action_count==4);
+    cJSON_Delete(restore);
     return 0;
 }

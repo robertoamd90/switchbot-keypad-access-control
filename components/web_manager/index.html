@@ -739,7 +739,7 @@ $('#template-delete').onclick=async()=>{const outputs=boardOutputs();if(outputs.
 function boardOutputs(){return accessSnapshot?.outputs||[];}
 function outputUsers(name){return (accessSnapshot?.actions||[]).filter(a=>a.kind!=='mqtt'&&a.output===name);}
 const actionKinds={pulse:'Pulse',on:'ON',off:'OFF',toggle:'Toggle',mqtt:'MQTT publish',http:'HTTP Request'};
-function actionLabel(action){return (action.enabled===false?'Disabled · ':'')+(action.kind==='mqtt'?'MQTT publish':action.kind==='pulse'?'GPIO Pulse · '+action.pulse_ms+' ms':action.kind==='on'?'GPIO ON':action.kind==='off'?'GPIO OFF':'GPIO Toggle');}
+function actionLabel(action){return (action.enabled===false?'Disabled · ':'')+(action.kind==='mqtt'?'MQTT publish':action.kind==='http'?'HTTP Request · '+action.method:action.kind==='pulse'?'GPIO Pulse · '+action.pulse_ms+' ms':action.kind==='on'?'GPIO ON':action.kind==='off'?'GPIO OFF':'GPIO Toggle');}
 function cell(text,label,className){const td=node('td',text,className);if(label)td.dataset.label=label;return td;}
 function smallButton(text,className,handler){const button=node('button',text,'btn btn-sm '+className);button.type='button';button.onclick=handler;return button;}
 function renderHardware(){
@@ -905,7 +905,7 @@ async function testAction(id,button){
  const action=accessSnapshot?.actions.find(a=>a.id===id);if(!action||testUnavailable(action)||actionRunning.has(id))return;
  if(!actionArmed.has(id)){
   actionArmed.set(id,setTimeout(()=>cancelTestConfirmation(id,button),4000));
-  button.textContent='Run now';button.classList.replace('btn-secondary','btn-primary');setActionFeedback(id,null,action.kind==='mqtt'?'Publish to '+action.topic+'?':'Run '+actionKinds[action.kind]+' on '+action.output+'?');return;
+  button.textContent='Run now';button.classList.replace('btn-secondary','btn-primary');setActionFeedback(id,null,action.kind==='mqtt'?'Publish to '+action.topic+'?':action.kind==='http'?'Send '+action.method+' request “'+action.name+'”?':'Run '+actionKinds[action.kind]+' on '+action.output+'?');return;
  }
  clearTimeout(actionArmed.get(id));actionArmed.delete(id);actionRunning.add(id);button.disabled=true;button.textContent='Running…';button.classList.replace('btn-primary','btn-secondary');setActionFeedback(id,null,'Running “'+action.name+'”…');
  try{const report=await api('/api/actions/test',{id,revision:accessSnapshot.revision,confirm:true});setActionFeedback(id,!!report.success,(executionLabels[report.outcome]||'Outcome unavailable')+(report.history_recorded?' · Saved as a manual test.':' · History unavailable.'));await refreshVisible();}
@@ -931,7 +931,7 @@ function openAction(action){
  $('#action-http-fields small').textContent=reenter?'Saved request details were redacted. Enter URL, headers and body again to enable this restored action.':'URL, headers and body share a 153-byte UTF-8 limit. Entering any request field replaces the saved request. Private details are omitted from ordinary backups.';
  f.output.replaceChildren();for(const output of outputs){const option=node('option',output.name+' · GPIO '+output.gpio+(output.enabled===false?' (disabled)':''));option.value=output.name;f.output.append(option);}
  if(!outputs.length){const none=node('option','No outputs yet. Add one on the Outputs page.');none.value='';f.output.append(none);}
- if(action&&action.kind!=='mqtt')f.output.value=action.output;
+ if(action&&action.kind!=='mqtt'&&action.kind!=='http')f.output.value=action.output;
  actionNameAuto=!action;suggestActionName();
  $('#action-title').textContent=action?'Edit '+action.name:'New action';$('#action-save').textContent='';actionDirty=false;$('#action-editor').hidden=false;actionFields();
  $('#action-editor').scrollIntoView({behavior:'smooth',block:'start'});
