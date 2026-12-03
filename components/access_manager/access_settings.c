@@ -54,7 +54,8 @@ bool access_http_pack(access_action_info_t *info, access_http_method_t method, u
         return false;
     if (strncmp(url,"http://",7) && strncmp(url,"https://",8)) return false;
     const char *host=url+(url[4]=='s'?8:7);
-    if (!*host || *host=='/' || strchr(host,' ') || strchr(host,'#') || strchr(host,'@')) return false;
+    const size_t authority_size=strcspn(host,"/?#");
+    if (!authority_size || *host==':' || memchr(host,'@',authority_size) || strchr(host,'#')) return false;
     for (const unsigned char *p=(const unsigned char *)url;*p;p++)
         if (*p<=32 || *p==127) return false;
     const char *line=headers;
@@ -885,17 +886,11 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
             } else if(id && !url && !headers && !body) {
                 info=s->actions[index];
                 snprintf(info.name,sizeof(info.name),"%s",field(o,"name")->valuestring);
-                if(method) {
-                    if(!cJSON_IsString(method) || !access_http_method(&info))return SKAC_INVALID;
-                    const access_http_method_t retained_method=!strcmp(method->valuestring,"GET")?ACCESS_HTTP_GET:
-                        !strcmp(method->valuestring,"POST")?ACCESS_HTTP_POST:
-                        !strcmp(method->valuestring,"PUT")?ACCESS_HTTP_PUT:
-                        !strcmp(method->valuestring,"PATCH")?ACCESS_HTTP_PATCH:
-                        !strcmp(method->valuestring,"DELETE")?ACCESS_HTTP_DELETE:0;
-                    if(!retained_method)return SKAC_INVALID;
-                    info.http.method=(uint8_t)retained_method;
+                if (method) {
+                    if (!http_method) return SKAC_INVALID;
+                    info.http.method=(uint8_t)http_method;
                 }
-                info.http.timeout_ms=(uint16_t)timeout;
+                if (field(o,"timeout_ms")) info.http.timeout_ms=(uint16_t)timeout;
             } else if(!cJSON_IsString(url) ||
                 !access_http_pack(&info,http_method,(uint16_t)timeout,url->valuestring,
                     headers?headers->valuestring:"",body?body->valuestring:"")) {

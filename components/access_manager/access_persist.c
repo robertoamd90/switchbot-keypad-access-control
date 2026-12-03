@@ -197,7 +197,16 @@ static bool encode_stream(const access_settings_t *settings, access_persist_writ
                   .crc_state = UINT32_MAX, .ok = true};
     const uint8_t magic[] = {'S', 'K', 'A', 'P'};
     (void)write_bytes(&w, magic, sizeof(magic));
-    write_u8(&w, ACCESS_PERSIST_VERSION);
+    // Keep an unchanged GPIO/literal-MQTT profile readable by the previous firmware.
+    uint8_t version = 2;
+    for (size_t i = 0; i < settings->core.policy.action_count; i++) {
+        const skac_action_t *action = &settings->core.policy.actions[i];
+        if (action->kind == SKAC_ACTION_HTTP || (action->kind == SKAC_ACTION_MQTT && action->expand)) {
+            version = ACCESS_PERSIST_VERSION;
+            break;
+        }
+    }
+    write_u8(&w, version);
     write_u8(&w, (uint8_t)settings->hardware.target);
 
     write_u32(&w, settings->revision);
@@ -385,7 +394,8 @@ bool access_persist_decode_stream(size_t size, skac_target_t target, access_pers
         action->id = read_u32(&r);
         action->kind = (skac_action_kind_t)read_u8(&r);
         action->output_index = read_u8(&r);
-        if(version<3u && action->kind==SKAC_ACTION_MQTT && action->output_index)
+        if(version<3u && (action->kind==SKAC_ACTION_HTTP ||
+                           (action->kind==SKAC_ACTION_MQTT && action->output_index)))
             return false;
         if(version>=2u)action->pulse_ms=read_u32(&r);
         if (!read_bool(&r, &action->disabled))

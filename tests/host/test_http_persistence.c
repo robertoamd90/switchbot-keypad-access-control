@@ -129,19 +129,14 @@ int main(void)
     strcpy(mqtt.actions[0].name,"template");
     strcpy(mqtt.actions[0].topic,"test/topic");strcpy(mqtt.actions[0].payload,"template");
     buffer_t mqtt_image={0};assert(access_persist_encode_stream(&mqtt,write_bytes,&mqtt_image,&written));
+    assert(mqtt_image.bytes[4]==3);
     access_settings_t mqtt_restored;
     assert(access_persist_decode(mqtt_image.bytes,mqtt_image.size,SKAC_TARGET_ESP32,&mqtt_restored));
     assert(mqtt_restored.core.policy.actions[0].expand==1);
     mqtt.core.policy.actions[0].expand=0;
     memset(&mqtt_image,0,sizeof(mqtt_image));
     assert(access_persist_encode_stream(&mqtt,write_bytes,&mqtt_image,&written));
-    mqtt_image.bytes[4]=2;
-    uint32_t crc=UINT32_MAX;
-    for(size_t i=0;i<mqtt_image.size-4;i++){
-        crc^=mqtt_image.bytes[i];
-        for(unsigned bit=0;bit<8;bit++)crc=(crc>>1)^(UINT32_C(0xedb88320)&(0u-(crc&1u)));
-    }
-    crc=~crc;for(unsigned i=0;i<4;i++)mqtt_image.bytes[mqtt_image.size-4+i]=(uint8_t)(crc>>(i*8));
+    assert(mqtt_image.bytes[4]==2);
     assert(access_persist_decode(mqtt_image.bytes,mqtt_image.size,SKAC_TARGET_ESP32,&mqtt_restored));
     assert(mqtt_restored.core.policy.actions[0].expand==0);
 
@@ -151,5 +146,7 @@ int main(void)
     assert(!*url&&! *headers&&! *body);
     assert(!access_http_pack(&malformed,ACCESS_HTTP_GET,3000,"http://host","Host: attacker",""));
     assert(!access_http_pack(&malformed,ACCESS_HTTP_GET,3000,"http://user:pass@host/","",""));
+    assert(!access_http_pack(&malformed,ACCESS_HTTP_GET,3000,"http://?q=no-host","",""));
+    assert(access_http_pack(&malformed,ACCESS_HTTP_GET,3000,"https://localhost/@endpoint?to=user@example.org","",""));
     return 0;
 }

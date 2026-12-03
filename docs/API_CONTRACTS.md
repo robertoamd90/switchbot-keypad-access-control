@@ -34,7 +34,7 @@ HTTP bodies support these substitutions. MQTT payloads enable the same syntax on
 | `${action_id}` | Decimal saved action ID |
 | `$$` | One literal dollar sign |
 
-For example, `{"event":"${event_id}","action":${action_id}}` produces a JSON string and a number. Only generated numeric, hexadecimal and hyphen characters enter substitutions. Write `$$` before a literal brace expression to preserve it. Unknown expressions and size overflow drop the request before network submission. Expanded HTTP bodies allow 152 bytes and MQTT payloads 95. URL, header and topic fields are literal. The compact settings codec reads versions 1 and 2, and writes version 3. Older firmware cannot read a v3 profile. The shared mbedTLS configuration checks certificate validity dates for outbound TLS, including MQTT over TLS. Ensure the configured NTP server is reachable for those integrations.
+For example, `{"event":"${event_id}","action":${action_id}}` produces a JSON string and a number. Only generated numeric, hexadecimal and hyphen characters enter substitutions. Write `$$` before a literal brace expression to preserve it. Unknown expressions and size overflow drop the request before network submission. Expanded HTTP bodies allow 152 bytes and MQTT payloads 95. URL, header and topic fields are literal. The compact settings codec reads versions 1–3. Profiles containing only GPIO and literal MQTT actions still write version 2. HTTP requests and templated MQTT payloads require version 3. Older firmware cannot read a v3 profile. The shared mbedTLS configuration checks certificate validity dates for outbound TLS, including MQTT over TLS. Ensure the configured NTP server is reachable for those integrations.
 
 ## Resource limits
 
