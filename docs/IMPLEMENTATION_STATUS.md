@@ -28,12 +28,23 @@ Synthetic `S0 synthetic` items are present while measuring. `python3 scripts/s0-
 
 Against the acceptance criteria, 3 (heap minimum) and 5 (`console_sse` stack) fail. Criteria 1, 2 (local path) and 4 (idle recovery) pass.
 
+**ESP32 Relay S0 baseline at full capacity (128/128 credentials, 32/32 actions, MQTT up, real TLS).** Result of 100 iterations:
+
+- No reset. No allocation failure on the local path.
+- `GET /api/access` failed cleanly ("Not enough memory to read access configuration") 98 times out of 100.
+- All 10 saves failed cleanly ("Not enough memory to prepare configuration"). The largest failed allocation was the 26,608 B full candidate.
+- The minimum free heap was 200 B and the lowest sampled largest block 7,424 B, with 286 allocation failures.
+- The `console_sse` stack had 648 B unused, `http-actions` 1,796 B and `access-history` 1,560 B.
+- After the run, the idle largest block was 28,672 B.
+
+Criteria 3, 5 and 6 (retry under load) fail. Evidence: `docs/evidence/resource-s0/esp32-tls-load.json`.
+
 **Findings**
 
 1. `example.com`, which chains to SSL.com TLS ECC Root CA 2022, and Google `generate_204` never completed HTTPS from the C3, even at idle. The cause is not isolated: certificate bundle or bench network filtering. The synthetic target is now the SwitchBot account host.
 2. On the C3, a save tries a 17,392 B full candidate, which fails under load, and then falls back to small blocks. The saves succeed, so this is expected behavior.
 
-**Next:** Run the ESP32 full-capacity scenario. Clean up the synthetic items on both boards. Record the S0 baseline in the resource plan. Then start S1a: event refresh without configuration re-read.
+**Next:** S1a is implemented locally: `GET /api/access/live`, and the UI re-reads configuration only when `revision` changes. On the host, the live view needs 728 B against 34,480 B. Then: build, OTA, re-run the scenario with `/api/access/live` in place of the per-event `/api/access`, commit, and clean up the synthetic items.
 
 **Needs the maintainer, not blocking S1:** keypad presses, a SwitchBot login and an MQTT reconnect for the complete acceptance scenario.
 
