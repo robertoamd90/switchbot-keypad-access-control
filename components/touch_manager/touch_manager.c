@@ -416,7 +416,8 @@ static esp_err_t save_devices(const touch_devices_t *records)
     }
     skac_crypto_zero(wire,sizeof(wire));return result;
 }
-static esp_err_t save_candidate(const pair_request_t *request,const uint8_t key[16],uint32_t generation)
+// noinline: keep these record/wire buffers off pair_worker's frame during TLS.
+static __attribute__((noinline)) esp_err_t save_candidate(const pair_request_t *request,const uint8_t key[16],uint32_t generation)
 {
     touch_devices_t candidate={.count=1};touch_device_record_t *record=&candidate.records[0];
     record->address_type=request->target.type;memcpy(record->mac,request->target.val,6);memcpy(record->key,key,16);
@@ -497,33 +498,11 @@ static void pair_progress(unsigned step, const char *message)
     xSemaphoreTake(state.mutex,portMAX_DELAY); state.pair_step=step; xSemaphoreGive(state.mutex);
     pairing_status(message);
 }
-static void pair_worker(void *argument)
+static __attribute__((noinline)) esp_err_t commit_association(const pair_request_t *request,const uint8_t shared[16],
+                                                                uint32_t generation,const char **error_out)
 {
-    pair_request_t *request=argument;
-    uint8_t communication[16]={0}, shared[16]={0}, slot=0, lock_mac[6];
-    const char *error="Association could not start";
-    pairing_status("Preparing the selected keypad");
-    touch_cloud_session_t account;
-    xSemaphoreTake(state.mutex,portMAX_DELAY); account=state.account; xSemaphoreGive(state.mutex);
-    esp_err_t result=touch_cloud_fetch_key(&account,request->target.val,communication,&slot,&error);
-    skac_crypto_zero(&account,sizeof(account));
-    if (result!=ESP_OK) goto done;
-    esp_fill_random(shared,sizeof(shared));
-    xSemaphoreTake(state.mutex,portMAX_DELAY);
-    const uint32_t generation=state.generation==UINT32_MAX ? 0 : state.generation+1;
-    xSemaphoreGive(state.mutex);
-    // Preflight persistent candidate BEFORE touching the physical keypad. A
-    // candidate is never activated on boot. Interrupted pairing requires retry.
-    error="Storage unavailable; keypad has not been modified";
-    if (!generation || save_candidate(request,shared,generation)!=ESP_OK ||
-        esp_read_mac(lock_mac,ESP_MAC_BT)!=ESP_OK) { result=ESP_FAIL; goto done; }
-    xSemaphoreTake(state.mutex,portMAX_DELAY);state.generation=generation;xSemaphoreGive(state.mutex);
-    pairing_status("Configuring selected Touch over BLE; keep it awake and nearby");
-    // Keep existing keypad advertising/links available while provisioning another.
-    advertise();
-    result=touch_pair_run(state.address_type,&request->target,communication,slot,shared,lock_mac,&error,pair_progress);
-    if (result!=ESP_OK) goto done;
-    error="Keypad writes completed but local save failed; retry association before use";
+    const char *error="Keypad writes completed but local save failed; retry association before use";
+    esp_err_t result;
     touch_devices_t updated={0};
     xSemaphoreTake(state.mutex,portMAX_DELAY);
     updated.count=state.keypad_count;
@@ -547,7 +526,40 @@ static void pair_worker(void *argument)
         state.keypad_count=updated.count;state.storage_error=result!=ESP_OK;skac_console_emit(SKAC_DIAG_KEYPAD_ASSOCIATED,now_ms());
         xSemaphoreGive(state.mutex);
     }
-    skac_crypto_zero(&updated,sizeof(updated));if(result!=ESP_OK)goto done;
+    skac_crypto_zero(&updated,sizeof(updated));
+    *error_out=error;
+    return result;
+}
+#define PAIR_STACK_BYTES 6144u
+static void pair_worker(void *argument)
+{
+    pair_request_t *request=argument;
+    uint8_t communication[16]={0}, shared[16]={0}, slot=0, lock_mac[6];
+    const char *error="Association could not start";
+    pairing_status("Preparing the selected keypad");
+    // state.pairing excludes every state.account writer (login, logout,
+    // expiry), so read it in place: a 1.5 KiB copy would sit on this stack
+    // throughout the key-fetch TLS session.
+    esp_err_t result=touch_cloud_fetch_key(&state.account,request->target.val,communication,&slot,&error);
+    ESP_LOGI("touch","pair worker stack after key fetch: %u B unused of %u",(unsigned)uxTaskGetStackHighWaterMark(NULL),(unsigned)PAIR_STACK_BYTES);
+    if (result!=ESP_OK) goto done;
+    esp_fill_random(shared,sizeof(shared));
+    xSemaphoreTake(state.mutex,portMAX_DELAY);
+    const uint32_t generation=state.generation==UINT32_MAX ? 0 : state.generation+1;
+    xSemaphoreGive(state.mutex);
+    // Preflight persistent candidate BEFORE touching the physical keypad. A
+    // candidate is never activated on boot. Interrupted pairing requires retry.
+    error="Storage unavailable; keypad has not been modified";
+    if (!generation || save_candidate(request,shared,generation)!=ESP_OK ||
+        esp_read_mac(lock_mac,ESP_MAC_BT)!=ESP_OK) { result=ESP_FAIL; goto done; }
+    xSemaphoreTake(state.mutex,portMAX_DELAY);state.generation=generation;xSemaphoreGive(state.mutex);
+    pairing_status("Configuring selected Touch over BLE; keep it awake and nearby");
+    // Keep existing keypad advertising/links available while provisioning another.
+    advertise();
+    result=touch_pair_run(state.address_type,&request->target,communication,slot,shared,lock_mac,&error,pair_progress);
+    if (result!=ESP_OK) goto done;
+    result=commit_association(request,shared,generation,&error);
+    if (result!=ESP_OK) goto done;
     error=NULL;
 done:
     skac_crypto_zero(communication,sizeof(communication)); skac_crypto_zero(shared,sizeof(shared));
@@ -555,6 +567,7 @@ done:
     pairing_status(error ? error : "Configuration sent. Present an existing credential to verify real events.");
     xSemaphoreTake(state.mutex,portMAX_DELAY); state.pairing=false; state.pair_failed=error!=NULL; xSemaphoreGive(state.mutex);
     advertise();
+    ESP_LOGI("touch","pair worker stack high-water: %u B unused of %u",(unsigned)uxTaskGetStackHighWaterMark(NULL),(unsigned)PAIR_STACK_BYTES);
     vTaskDelete(NULL);
 }
 esp_err_t touch_manager_pair(const char *address)
@@ -584,7 +597,7 @@ esp_err_t touch_manager_pair(const char *address)
     }
     state.pairing=true;state.pair_slot=request->slot;memcpy(state.pair_mac,request->target.val,6); state.pair_step=0; state.event_seen=false; state.pair_failed=false; state.pair_status[0]=0;
     xSemaphoreGive(state.mutex);
-    if (xTaskCreate(pair_worker,"touch-pair",10240,request,4,NULL)!=pdPASS) {
+    if (xTaskCreate(pair_worker,"touch-pair",PAIR_STACK_BYTES,request,4,NULL)!=pdPASS) {
         xSemaphoreTake(state.mutex,portMAX_DELAY); state.pairing=false; xSemaphoreGive(state.mutex);
         skac_crypto_zero(request,sizeof(*request)); free(request); return ESP_ERR_NO_MEM;
     }

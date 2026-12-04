@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Exercise the native history JSON export and its cJSON ownership rules."""
+"""Exercise the native streamed history JSON page writer."""
 from pathlib import Path
 import subprocess
 import sys
@@ -11,11 +11,10 @@ from test_gpio_lifecycle import extract_function
 root = Path(__file__).resolve().parents[2]
 history = root / "components/access_history"
 native = (history / "access_history_native.c").read_text()
-if "static cJSON *history_json_add(" not in native:
-    raise SystemExit("native history JSON helper is not ready")
+writer = native[native.index("typedef struct {access_history_write_fn"):native.index("bool access_history_write_page(")]
 adapter = "\n".join(extract_function(native, signature) for signature in (
-    "static cJSON *history_json_add(", "cJSON *access_history_export_for(",
-))
+    "static void slot_key(", "static bool read_slot(",
+)) + "\n" + writer + extract_function(native, "bool access_history_write_page(")
 
 shim = r'''
 #define ESP_PLATFORM 1
@@ -23,40 +22,62 @@ shim = r'''
 #include "cJSON.h"
 #include <assert.h>
 #include <inttypes.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { portMAX_DELAY=99, MALLOC_CAP_8BIT=1 };
+enum { portMAX_DELAY=99, NVS_READONLY=0 };
 enum { HISTORY_EXPORT=8 };
+typedef int nvs_handle_t;
 typedef int QueueHandle_t;
 typedef bool *SemaphoreHandle_t;
-static bool mutex, io, mutate_on_unlock;
-static unsigned mutations;
-static size_t fail_json_at, json_allocations;
+static bool lock, mutate_on_unlock;
+static unsigned mutations, reads;
+static size_t fail_write_at, writes, queued;
+static char page_json[8192];
+static size_t page_used;
 static access_history_record_t fixture[16];
 static size_t fixture_count;
-static access_history_ring_t *mutable_ring;
+static uint8_t store[ACCESS_HISTORY_MAX][ACCESS_HISTORY_RECORD_WIRE_SIZE];
 
-static void xSemaphoreTake(SemaphoreHandle_t lock, int timeout)
-{ assert(timeout==portMAX_DELAY && !*lock); *lock=true; }
-static void xSemaphoreGive(SemaphoreHandle_t lock)
+static void xSemaphoreTake(SemaphoreHandle_t held, int timeout)
+{ assert(timeout==portMAX_DELAY && !*held); *held=true; }
+static void xSemaphoreGive(SemaphoreHandle_t held)
 {
-    assert(*lock); *lock=false;
-    if(lock==&mutex && mutate_on_unlock){
+    assert(*held); *held=false;
+    if(mutate_on_unlock){
+        // Flash changes after unlock must not alter the exported snapshot.
         mutate_on_unlock=false; ++mutations;
-        mutable_ring->records[mutable_ring->count-1].label[0]='X';
-        mutable_ring->records[mutable_ring->count-1].history_id=9999;
+        memset(store[11],0xff,sizeof(store[11]));
     }
 }
-static bool memory_budget(unsigned retention) { return retention>=32 && retention<=128; }
-static bool storage_budget(unsigned retention) { return memory_budget(retention); }
-static void *json_malloc(size_t size)
+static unsigned uxQueueMessagesWaiting(QueueHandle_t queue) { assert(queue==1); return (unsigned)queued; }
+static esp_err_t nvs_open_from_partition(const char *partition,const char *ns,int mode,nvs_handle_t *out)
+{ assert(lock && !strcmp(partition,"config") && !strcmp(ns,"history") && mode==NVS_READONLY); *out=1; return ESP_OK; }
+static void nvs_close(nvs_handle_t nvs) { assert(nvs==1 && lock); }
+static esp_err_t nvs_get_blob(nvs_handle_t nvs,const char *key,void *out,size_t *size)
 {
-    if(++json_allocations==fail_json_at)return NULL;
-    return malloc(size);
+    unsigned slot;
+    assert(nvs==1 && lock && sscanf(key,"r%u",&slot)==1 && slot<ACCESS_HISTORY_MAX && *size==ACCESS_HISTORY_RECORD_WIRE_SIZE);
+    ++reads;
+    memcpy(out,store[slot],ACCESS_HISTORY_RECORD_WIRE_SIZE);
+    return ESP_OK;
 }
-static void json_free(void *ptr) { free(ptr); }
+static bool storage_budget(unsigned retention) { return retention>=32 && retention<=64; }
+static bool collect(const char *data,size_t size,void *ctx)
+{
+    assert(ctx==page_json && !lock && size);
+    if(++writes==fail_write_at)return false;
+    assert(page_used+size<sizeof(page_json));
+    memcpy(page_json+page_used,data,size);page_used+=size;page_json[page_used]=0;return true;
+}
+static cJSON *export_page(uint64_t keypad,unsigned offset)
+{
+    page_used=0;writes=0;page_json[0]=0;
+    if(!access_history_write_page(keypad,offset,collect,page_json))return NULL;
+    cJSON *root=cJSON_Parse(page_json);assert(root);return root;
+}
 '''
 
 state = native[native.index("static struct {"):native.index("} history;")+len("} history;")]
@@ -76,30 +97,21 @@ static void add_event(uint64_t id,uint64_t keypad,bool manual)
         v->failed=false;v->action_ids[1]=0;v->action_outcomes[1]=0;
     }
 }
-static void assert_const_keys(const cJSON *node)
-{
-    for(const cJSON *child=node?node->child:NULL;child;child=child->next){
-        assert(!(child->type & cJSON_IsReference));
-        if(cJSON_IsObject(node))assert(child->string && (child->type & cJSON_StringIsConst));
-        else assert(cJSON_IsArray(node) && !child->string);
-        if(cJSON_IsObject(child) || cJSON_IsArray(child))assert_const_keys(child);
-    }
-}
 static void setup(void)
 {
     memset(&history,0,sizeof(history));fixture_count=0;mutations=0;
-    history.mutex=&mutex;history.io=&io;history.ready=true;history.storage_error=true;
-    history.dirty=true;history.dropped=5;
-    history.ring=malloc(access_history_ring_bytes(64));assert(history.ring);
-    mutable_ring=history.ring;
-    access_history_ring_init(history.ring,64);
+    history.lock=&lock;history.queue=1;history.ready=true;history.storage_error=true;
+    history.retention=64;history.dropped=5;queued=1;
     add_event(1,0x010203040506,false);add_event(2,0,true);
     add_event(3,0x010203040506,false);add_event(4,0x212223242526,false);
     for(uint64_t id=5;id<=11;id++)add_event(id,0x010203040506,false);
-    for(size_t i=0;i<fixture_count;i++)assert(access_history_ring_append(history.ring,&fixture[i]));
+    for(size_t i=0;i<fixture_count;i++){
+        assert(access_history_record_encode(&fixture[i],store[fixture[i].history_id],ACCESS_HISTORY_RECORD_WIRE_SIZE));
+        history.slots[fixture[i].history_id]=fixture[i].history_id;history.serial=fixture[i].history_id;
+    }
 }
 static void teardown(void)
-{ assert(!mutex && !io);free(history.ring);history.ring=NULL; }
+{ assert(!lock); }
 static const cJSON *field(const cJSON *o,const char *name)
 { const cJSON *v=cJSON_GetObjectItemCaseSensitive(o,name);assert(v);return v; }
 static void check_event(const cJSON *event,const char *id,const char *keypad,const char *source)
@@ -125,7 +137,9 @@ static void check_event(const cJSON *event,const char *id,const char *keypad,con
 }
 static void test_wire_and_pagination(void)
 {
-    cJSON *root=access_history_export_for(0,0);assert(root);assert_const_keys(root);
+    reads=0;
+    cJSON *root=export_page(0,0);assert(root);
+    assert(reads==8);
     assert(cJSON_IsArray(field(root,"events")) && cJSON_GetArraySize(field(root,"events"))==8);
     assert(cJSON_GetNumberValue(field(root,"retention"))==64);
     assert(cJSON_GetNumberValue(field(root,"count"))==11);
@@ -134,12 +148,15 @@ static void test_wire_and_pagination(void)
     assert(cJSON_GetNumberValue(field(root,"next_offset"))==8);
     assert(cJSON_IsTrue(field(root,"storage_error"))&&cJSON_IsTrue(field(root,"pending_save")));
     assert(cJSON_GetNumberValue(field(root,"dropped"))==5);
+    assert(cJSON_GetArraySize(field(root,"available_retention"))==2);
     const cJSON *events=field(root,"events");
     check_event(cJSON_GetArrayItem(events,0),"11","01:02:03:04:05:06","credential");
     check_event(cJSON_GetArrayItem(events,7),"4","21:22:23:24:25:26","credential");
     cJSON_Delete(root);
 
-    root=access_history_export_for(0x010203040506,8);assert(root);assert_const_keys(root);
+    reads=0;
+    root=export_page(0x010203040506,8);assert(root);
+    assert(reads==11);
     assert(cJSON_GetNumberValue(field(root,"total"))==9);
     assert(cJSON_GetNumberValue(field(root,"offset"))==8);
     assert(cJSON_GetNumberValue(field(root,"next_offset"))==0);
@@ -147,11 +164,11 @@ static void test_wire_and_pagination(void)
     check_event(cJSON_GetArrayItem(events,0),"1","01:02:03:04:05:06","credential");
     cJSON_Delete(root);
 
-    root=access_history_export_for(0x010203040506,0);assert(root);
+    root=export_page(0x010203040506,0);assert(root);
     assert(cJSON_GetNumberValue(field(root,"next_offset"))==8);
     assert(cJSON_GetArraySize(field(root,"events"))==8);
     cJSON_Delete(root);
-    root=access_history_export_for(0,8);assert(root);
+    root=export_page(0,8);assert(root);
     assert(cJSON_GetNumberValue(field(root,"next_offset"))==0);
     events=field(root,"events");assert(cJSON_GetArraySize(events)==3);
     check_event(cJSON_GetArrayItem(events,1),"2",NULL,"manual_test");
@@ -160,8 +177,7 @@ static void test_wire_and_pagination(void)
 static void test_snapshot_after_unlock(void)
 {
     mutate_on_unlock=true;
-    cJSON *root=access_history_export_for(0,0);assert(root&&mutations==1);
-    assert_const_keys(root);
+    cJSON *root=export_page(0,0);assert(root&&mutations==1);
     const cJSON *last=cJSON_GetArrayItem(field(root,"events"),0);
     assert(!strcmp(cJSON_GetStringValue(field(last,"id")),"11"));
     assert(!strcmp(cJSON_GetStringValue(field(last,"name")),"Door 🗝"));
@@ -170,25 +186,40 @@ static void test_snapshot_after_unlock(void)
     cJSON *parsed=cJSON_Parse(wire);assert(parsed);
     check_event(cJSON_GetArrayItem(field(parsed,"events"),0),"11","01:02:03:04:05:06","credential");
     cJSON_Delete(parsed);cJSON_free(wire);
+    // The corrupted slot is now reported instead of being exported.
+    history.storage_error=false;
+    root=export_page(0,0);assert(root);
+    assert(cJSON_IsTrue(field(root,"storage_error")));
+    check_event(cJSON_GetArrayItem(field(root,"events"),0),"10","01:02:03:04:05:06","credential");
+    cJSON_Delete(root);
+    assert(access_history_record_encode(&fixture[10],store[11],ACCESS_HISTORY_RECORD_WIRE_SIZE));
 }
-static void test_oom_cleanup(void)
+static void test_escaping_and_write_failure(void)
 {
-    json_allocations=0;fail_json_at=0;
-    cJSON *root=access_history_export_for(0,0);assert(root);
-    const size_t count=json_allocations;cJSON_Delete(root);assert(count>0);
-    for(fail_json_at=1;fail_json_at<=count;fail_json_at++){
-        json_allocations=0;assert(!access_history_export_for(0,0));
-        assert(!mutex&&!io);
+    access_history_record_t odd=fixture[10];
+    strcpy(odd.label,"Q\"\\ end");strcpy(odd.actions,"a\\\\b \"c\"");
+    assert(access_history_record_encode(&odd,store[11],ACCESS_HISTORY_RECORD_WIRE_SIZE));
+    cJSON *root=export_page(0,0);assert(root);
+    const cJSON *last=cJSON_GetArrayItem(field(root,"events"),0);
+    assert(!strcmp(cJSON_GetStringValue(field(last,"name")),"Q\"\\ end"));
+    assert(!strcmp(cJSON_GetStringValue(field(last,"actions")),"a\\\\b \"c\""));
+    cJSON_Delete(root);
+    const size_t count=writes;assert(count>8);
+    for(fail_write_at=1;fail_write_at<=count;fail_write_at++){
+        page_used=0;writes=0;
+        assert(!access_history_write_page(0,0,collect,page_json));assert(!lock);
     }
-    fail_json_at=0;json_allocations=0;
-    root=access_history_export_for(0,0);assert(root);cJSON_Delete(root);
+    fail_write_at=0;
+    history.ready=false;page_used=0;writes=0;
+    assert(!access_history_write_page(0,0,collect,page_json)&&writes==0);
+    history.ready=true;
+    assert(access_history_record_encode(&fixture[10],store[11],ACCESS_HISTORY_RECORD_WIRE_SIZE));
 }
 int main(void)
 {
-    cJSON_Hooks hooks={json_malloc,json_free};cJSON_InitHooks(&hooks);
-    setup();test_wire_and_pagination();test_snapshot_after_unlock();test_oom_cleanup();
-    teardown();cJSON_InitHooks(NULL);
-    puts("PASS history JSON: constant keys, owned text, wire compatibility, filters/pages, snapshot isolation, OOM cleanup");
+    setup();test_wire_and_pagination();test_snapshot_after_unlock();test_escaping_and_write_failure();
+    teardown();
+    puts("PASS history JSON: streamed page, escaping, wire compatibility, filters/pages, snapshot isolation, write failure");
     return 0;
 }
 '''

@@ -23,21 +23,11 @@ typedef struct {
     bool manual_test;
     char label[ACCESS_HISTORY_LABEL_SIZE], actions[ACCESS_HISTORY_ACTION_SIZE];
 } access_history_record_t;
-typedef struct {
-    uint16_t retention, count;
-    uint64_t serial;
-    access_history_record_t records[];
-} access_history_ring_t;
-// Pure bounded ring/codec; the native adapter owns persistence and locking.
-size_t access_history_ring_bytes(unsigned retention);
-void access_history_ring_init(access_history_ring_t *, unsigned retention);
-bool access_history_ring_append(access_history_ring_t *, const access_history_record_t *);
-bool access_history_ring_retention(access_history_ring_t *, unsigned retention);
-void access_history_ring_clear(access_history_ring_t *, uint64_t keypad);
-#define ACCESS_HISTORY_WIRE_MAX (24u + ACCESS_HISTORY_MAX * 224u)
-bool access_history_encode(const access_history_ring_t *, uint8_t *, size_t, size_t *);
-// Output must have ring_bytes(retention) capacity. Failure clears that output.
-bool access_history_decode(const uint8_t *, size_t, access_history_ring_t *, unsigned retention);
+bool access_history_retention_valid(unsigned retention);
+// Records live only in flash slot r<ID % MAX>. Fill newest-first slots of the
+// retained window from the RAM slot-ID index; returns at most retention.
+size_t access_history_retained(const uint64_t ids[ACCESS_HISTORY_MAX], uint64_t serial, unsigned retention,
+                               uint8_t order[ACCESS_HISTORY_MAX]);
 // One circular NVS slot, with the same versioned explicit wire fields and CRC.
 #define ACCESS_HISTORY_RECORD_WIRE_SIZE 248u
 #define ACCESS_HISTORY_RECORD_WIRE_V1_SIZE 232u
@@ -45,15 +35,16 @@ bool access_history_record_encode(const access_history_record_t *, uint8_t *, si
 bool access_history_record_decode(const uint8_t *, size_t, access_history_record_t *);
 #ifdef ESP_PLATFORM
 #include "esp_err.h"
-#include "cJSON.h"
 esp_err_t access_history_start(void);
 // Zero-wait queue copy. A full queue loses history, never delays local actions.
 bool access_history_record(const access_history_record_t *);
-cJSON *access_history_export(void);
-cJSON *access_history_export_for(uint64_t keypad, unsigned offset);
+typedef bool (*access_history_write_fn)(const char *data, size_t size, void *ctx);
+// Streams one JSON page (optionally one keypad) without building a JSON tree.
+// Returns false before any write when history is unavailable or memory is short.
+bool access_history_write_page(uint64_t keypad, unsigned offset, access_history_write_fn write, void *ctx);
 esp_err_t access_history_configure(unsigned retention);
 // Administration only. Persists the removal before returning; never local path.
 esp_err_t access_history_clear(uint64_t keypad);
-// Administration/update only. Ordinary background persistence batches at 10 s.
+// Administration/update only. The worker persists queued records as they arrive.
 esp_err_t access_history_flush(void);
 #endif

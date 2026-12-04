@@ -1258,6 +1258,7 @@ static void http_worker(void *arg)
 }
 esp_err_t access_manager_start(skac_target_t target)
 {
+    access_tls_gate_init();
     app.mutex = xSemaphoreCreateMutex();
     app.edits = xSemaphoreCreateMutex();
     app.events = xQueueCreate(EVENT_QUEUE_MAX, sizeof(input_t));

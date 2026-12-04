@@ -17,6 +17,10 @@ struct mock_client {const char *response; size_t offset; char request[512]; size
 static struct mock_client client;
 static char device_list[8192];
 static bool tls_live;
+static int tls_gate;
+bool access_tls_acquire(unsigned wait_ms){(void)wait_ms;assert(tls_gate==0&&!tls_live);++tls_gate;return true;}
+void access_tls_release(void){assert(tls_gate==1&&!tls_live);--tls_gate;}
+static void gate_balanced(void){assert(tls_gate==0);}
 static void *json_malloc(size_t size){if(tls_live && !strcmp(scenario,"devices-memory") && size>4096)return NULL;void *memory=malloc(size);if(memory)++json_live_allocations;return memory;}
 static void json_free(void *memory){if(memory){assert(json_live_allocations);--json_live_allocations;}free(memory);}
 int esp_crt_bundle_attach(void *configuration){(void)configuration;return 0;}
@@ -102,7 +106,7 @@ esp_err_t esp_http_client_close(esp_http_client_handle_t handle){(void)handle;re
 esp_err_t esp_http_client_cleanup(esp_http_client_handle_t handle){(void)handle;tls_live=false;return ESP_OK;}
 int main(int argc,char **argv)
 {
-    assert(argc==2);scenario=argv[1];cJSON_Hooks hooks={json_malloc,json_free};cJSON_InitHooks(&hooks);
+    assert(argc==2);scenario=argv[1];atexit(gate_balanced);cJSON_Hooks hooks={json_malloc,json_free};cJSON_InitHooks(&hooks);
     if(!strncmp(scenario,"clock-",6)){
         clock_now=0;
         touch_cloud_session_t session;

@@ -105,7 +105,6 @@ static size_t output_count;
 static bool mqtt_accepted, provider_accepts=true;
 static size_t mqtt_calls, history_calls;
 static access_history_record_t stored_records[32];
-static access_history_ring_t *history_ring;
 static bool fail_plan_calloc;
 static void *manual_plan_calloc(size_t n,size_t size){if(fail_plan_calloc)return NULL;return calloc(n,size);}
 #define calloc manual_plan_calloc
@@ -141,7 +140,7 @@ static const skac_action_providers_t providers={.write_output=output_provider,
 static bool action_name_alloc_fail;
 static void *json_malloc(size_t n){if(action_name_alloc_fail)return NULL;return malloc(n);}
 static void json_free(void *p){free(p);}
-bool access_history_record(const access_history_record_t *record){if(history_calls<32)stored_records[history_calls]=*record;++history_calls;return history_ring&&access_history_ring_append(history_ring,record);}
+bool access_history_record(const access_history_record_t *record){if(history_calls<32)stored_records[history_calls]=*record;++history_calls;access_history_record_t persisted=*record;persisted.history_id=history_calls;uint8_t wire[ACCESS_HISTORY_RECORD_WIRE_SIZE];return access_history_record_encode(&persisted,wire,sizeof(wire));}
 skac_hardware_policy_t skac_hardware_native_policy(uint64_t declared,uint64_t reserved,bool confirmed){return (skac_hardware_policy_t){.target=SKAC_TARGET_ESP32C3,.valid_gpio_mask=UINT64_MAX,.output_gpio_mask=UINT64_MAX,.module_declared_mask=declared,.extra_reserved_mask=reserved,.module_confirmed=confirmed};}
 skac_result_t skac_hardware_validate(const skac_config_t *config,const skac_hardware_policy_t *policy,skac_pin_error_t *error){if(error)*error=(skac_pin_error_t){.reason=SKAC_PIN_OK,.gpio=-1};if(!config||!policy||config->target!=policy->target)return SKAC_INVALID;return skac_config_validate(config);}
 static void history_action_append(char *out,size_t capacity,size_t *used,const skac_action_t *action);
@@ -173,8 +172,6 @@ static void fixture(skac_action_t action,bool has_output,bool active_low){
  assert(skac_executor_configure(&app.executor,&app.settings.hardware,&hp,app.settings.revision,&providers)==SKAC_OK);
  assert(skac_executor_arm(&app.executor)==SKAC_OK);
  output_count=0;
- if(!history_ring){history_ring=malloc(access_history_ring_bytes(32));}
- assert(history_ring);access_history_ring_init(history_ring,32);
 }
 static void check_rejected_request(void){
  fixture((skac_action_t){.id=42,.kind=SKAC_ACTION_SET_ACTIVE,.output_index=0},true,false);
@@ -205,7 +202,7 @@ static void check_blocked_audit(void){
  fixture((skac_action_t){.id=42,.kind=SKAC_ACTION_SET_ACTIVE,.output_index=0,.disabled=true},true,false);
  assert(run_test(42,7,true,&fb,&err)==ESP_ERR_INVALID_STATE&&!fb&&history_calls==1&&output_count==0);
  assert(stored_records[0].manual_test&&stored_records[0].decision==0&&stored_records[0].failed&&stored_records[0].action_count==1&&stored_records[0].action_ids_known&&stored_records[0].action_ids[0]==42&&stored_records[0].action_outcomes[0]==0&&!stored_records[0].keypad&&!stored_records[0].generation&&!stored_records[0].method&&!stored_records[0].reference);
- uint8_t wire[ACCESS_HISTORY_RECORD_WIRE_SIZE];access_history_record_t decoded={0};assert(access_history_record_encode(&history_ring->records[0],wire,sizeof(wire)));assert(access_history_record_decode(wire,sizeof(wire),&decoded)&&decoded.manual_test&&decoded.action_outcomes[0]==0);
+ uint8_t wire[ACCESS_HISTORY_RECORD_WIRE_SIZE];access_history_record_t decoded={0},persisted=stored_records[0];persisted.history_id=1;assert(access_history_record_encode(&persisted,wire,sizeof(wire)));assert(access_history_record_decode(wire,sizeof(wire),&decoded)&&decoded.manual_test&&decoded.action_outcomes[0]==0);
  const uint32_t old_revision=app.settings.revision;strcpy(app.settings.actions[0].name,"Renamed later");assert(strcmp(stored_records[0].actions,"Front Door [ON]")==0&&app.settings.revision==old_revision);
 
  fixture((skac_action_t){.id=42,.kind=SKAC_ACTION_SET_ACTIVE,.output_index=0},true,false);app.settings.hardware.outputs[0].disabled=true;

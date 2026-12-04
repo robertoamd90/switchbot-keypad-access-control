@@ -3,11 +3,17 @@
 #include "skac_config.h"
 #include <string.h>
 #include <limits.h>
-static bool retention_valid(unsigned n) { return n==32 || n==64 || n==128; }
-size_t access_history_ring_bytes(unsigned n)
-{ return retention_valid(n)?sizeof(access_history_ring_t)+n*sizeof(access_history_record_t):0; }
-void access_history_ring_init(access_history_ring_t *r,unsigned n)
-{ if(r && retention_valid(n)){memset(r,0,access_history_ring_bytes(n));r->retention=(uint16_t)n;} }
+bool access_history_retention_valid(unsigned n) { return n==32 || n==64 || n==128; }
+size_t access_history_retained(const uint64_t ids[ACCESS_HISTORY_MAX],uint64_t serial,unsigned retention,
+                               uint8_t order[ACCESS_HISTORY_MAX])
+{
+    size_t n=0;
+    if(!ids || !order || !access_history_retention_valid(retention))return 0;
+    // Slot is ID modulo capacity, so only the newest capacity IDs can be present.
+    for(uint64_t id=serial;id && n<retention && serial-id<ACCESS_HISTORY_MAX;id--)
+        if(ids[id%ACCESS_HISTORY_MAX]==id)order[n++]=(uint8_t)(id%ACCESS_HISTORY_MAX);
+    return n;
+}
 static bool label_valid(const char *s,size_t n)
 { return memchr(s,0,n) && (!s[0] || skac_label_valid(s,n)); }
 static bool record_valid(const access_history_record_t *v)
@@ -28,30 +34,6 @@ static bool record_valid(const access_history_record_t *v)
         if(v->action_outcomes[i]>8 || (i>=v->action_count && v->action_outcomes[i]))return false;
     }
     return true;
-}
-bool access_history_ring_append(access_history_ring_t *r,const access_history_record_t *v)
-{
-    if(!r || !retention_valid(r->retention) || r->count>r->retention ||
-       r->serial==UINT64_MAX || !record_valid(v))return false;
-    if(r->count==r->retention){memmove(r->records,r->records+1,(r->count-1u)*sizeof(*v));--r->count;}
-    r->records[r->count]=*v;
-    r->records[r->count].history_id=++r->serial;
-    if(!v->time_valid)r->records[r->count].wall_time_ms=0;
-    ++r->count;return true;
-}
-bool access_history_ring_retention(access_history_ring_t *r,unsigned n)
-{
-    // In-place shrinking only; growing requires a correctly sized allocation.
-    if(!r || !retention_valid(n) || n>r->retention || r->count>r->retention)return false;
-    if(r->count>n){memmove(r->records,r->records+r->count-n,n*sizeof(r->records[0]));r->count=(uint16_t)n;}
-    r->retention=(uint16_t)n;return true;
-}
-void access_history_ring_clear(access_history_ring_t *r,uint64_t keypad)
-{
-    if(!r)return;
-    size_t kept=0;
-    for(size_t i=0;i<r->count;i++)if(keypad && r->records[i].keypad!=keypad)r->records[kept++]=r->records[i];
-    memset(r->records+kept,0,(r->count-kept)*sizeof(r->records[0]));r->count=(uint16_t)kept;
 }
 static void put(uint8_t *p,uint64_t n,unsigned bytes)
 { for(unsigned i=0;i<bytes;i++)p[i]=(uint8_t)(n>>(i*8u)); }
@@ -94,38 +76,5 @@ bool access_history_record_decode(const uint8_t *p,size_t n,access_history_recor
        (p[4]<1 || p[4]>3) || n!=(p[4]==1?ACCESS_HISTORY_RECORD_WIRE_V1_SIZE:ACCESS_HISTORY_RECORD_WIRE_SIZE) || p[5] ||
        p[10] || p[11] || get(p+6,2)!=32 || get(p+8,2)!=1 || get(p+n-4,4)!=skac_crc32(p,n-4) ||
        !decode_record(p+20,p[4],v) || v->history_id!=get(p+12,8)){memset(v,0,sizeof(*v));return false;}
-    return true;
-}
-bool access_history_encode(const access_history_ring_t *r,uint8_t *out,size_t cap,size_t *written)
-{
-    if(!r || !out || !written || !retention_valid(r->retention) || r->count>r->retention)return false;
-    const size_t n=24u+(size_t)r->count*224u;
-    if(cap<n)return false;
-    memset(out,0,n);memcpy(out,"SKAH",4);out[4]=3;put(out+6,r->retention,2);put(out+8,r->count,2);put(out+12,r->serial,8);
-    uint64_t previous=0;
-    for(size_t i=0;i<r->count;i++){
-        const access_history_record_t *v=&r->records[i];uint8_t *p=out+20u+i*224u;
-        if(!record_valid(v) || !v->history_id || v->history_id<=previous || v->history_id>r->serial)return false;
-        previous=v->history_id;
-        encode_record(v,p);
-    }
-    put(out+n-4u,skac_crc32(out,n-4u),4);*written=n;return true;
-}
-bool access_history_decode(const uint8_t *data,size_t n,access_history_ring_t *out,unsigned cap)
-{
-    if(!out || !retention_valid(cap))return false;
-    access_history_ring_init(out,cap);
-    if(!data || n<24 || memcmp(data,"SKAH",4) || data[4]<1 || data[4]>3 || data[5] || data[10] || data[11] ||
-       get(data+6,2)!=cap || get(data+8,2)>cap || n!=24u+get(data+8,2)*(data[4]==1?208u:224u) ||
-       get(data+n-4u,4)!=skac_crc32(data,n-4u))return false;
-    out->serial=get(data+12,8);out->count=(uint16_t)get(data+8,2);
-    uint64_t previous=0;
-    for(size_t i=0;i<out->count;i++){
-        const uint8_t *p=data+20u+i*(data[4]==1?208u:224u);access_history_record_t *v=&out->records[i];
-        if(!decode_record(p,data[4],v) || v->history_id<=previous || v->history_id>out->serial){
-            access_history_ring_init(out,cap);return false;
-        }
-        previous=v->history_id;
-    }
     return true;
 }

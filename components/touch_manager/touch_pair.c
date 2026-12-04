@@ -133,11 +133,20 @@ esp_err_t touch_pair_run(uint8_t own_address_type, const ble_addr_t *target,
     if (skac_crypto_init()!=SKAC_OK || psa_import_key(&attributes,communication_key,16,&key)!=PSA_SUCCESS) goto done;
     if (progress) progress(1,"Connecting to your keypad");
     *error="Cannot connect to selected Touch; wake it and keep it nearby";
-    link.result = BLE_HS_ETIMEOUT;
-    const int started = ble_gap_connect(own_address_type,target,8000,NULL,gap,job());
-    if (!wait_for(started)) {
-        ESP_LOGW("touch", "central connect failed: start=%d completion=%d", started, link.result);
-        goto done;
+    // Connection establishment failure (HCI 0x3E) hit 12 of 40 attempts on
+    // the Relay under Wi-Fi coexistence; it is transient, so retry it bounded.
+    for (unsigned attempt=1;;attempt++) {
+        link.result = BLE_HS_ETIMEOUT; drain();
+        while (xSemaphoreTake(link.notification,0)==pdTRUE) {}
+        const int started = ble_gap_connect(own_address_type,target,8000,NULL,gap,job());
+        if (wait_for(started)) break;
+        ESP_LOGW("touch", "central connect attempt %u failed: start=%d completion=%d",
+                 attempt, started, link.result);
+        const bool retry = !started && !link.connected && attempt<5 &&
+            (link.result==BLE_HS_ENOTCONN || link.result==BLE_HS_HCI_ERR(BLE_ERR_CONN_ESTABLISHMENT));
+        if (!retry) goto done;
+        atomic_fetch_add(&generation,1);
+        vTaskDelay(pdMS_TO_TICKS(150));
     }
     if (progress) progress(2,"Discovering keypad services");
     *error="Touch GATT service not available"; drain();

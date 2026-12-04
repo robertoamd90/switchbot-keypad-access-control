@@ -25,3 +25,7 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 # Verified outbound HTTPS includes the server certificate validity period.
 CONFIG_MBEDTLS_HAVE_TIME_DATE=y
 CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+
+# Unacknowledged outbound data per socket stays in heap. 2*MSS (lwIP minimum)
+# bounds concurrent web responses beside a TLS handshake; inbound is unchanged.
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=2880

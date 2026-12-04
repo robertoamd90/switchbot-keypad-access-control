@@ -12,6 +12,11 @@
 #include "esp_ota_ops.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_crypto_lock.h"
+#include "soc/soc_caps.h"
+#if SOC_SHA_SUPPORT_PARALLEL_ENG
+#include "sha/sha_parallel_engine.h"
+#endif
 
 #ifdef SKAC_DEVICE_HTTP_TEST
 void skac_lab_http_test_start(void);
@@ -40,8 +45,29 @@ static void confirm_boot(void *argument)
     vTaskDelete(NULL);
 }
 
+// The SDK allocates these crypto locks on first use and never frees them.
+// Created inside the first TLS session, they land between transient TLS
+// buffers and permanently split the largest free block (34.8 KB -> 13.3 KB
+// measured on ESP32). Creating them at boot keeps that region contiguous.
+static void reserve_crypto_locks(void)
+{
+#if SOC_MPI_SUPPORTED
+    esp_crypto_mpi_lock_acquire(); esp_crypto_mpi_lock_release();
+#endif
+#if SOC_AES_GDMA || SOC_SHA_GDMA
+    esp_crypto_sha_aes_lock_acquire(); esp_crypto_sha_aes_lock_release();
+#endif
+#if SOC_SHA_SUPPORT_PARALLEL_ENG
+    // One engine each for SHA-1, SHA-256 and SHA-384/512.
+    const esp_sha_type engines[]={SHA1,SHA2_256,SHA2_384};
+    for(size_t i=0;i<sizeof(engines)/sizeof(engines[0]);i++)
+        if(esp_sha_try_lock_engine(engines[i]))esp_sha_unlock_engine(engines[i]);
+#endif
+}
+
 void app_main(void)
 {
+    reserve_crypto_locks();
     // Ordinary NVS is allowed for local V1 settings. Never erase on init errors.
     // Explicit partition init avoids implicit key-generation/eFuse provisioning.
     esp_err_t err=nvs_flash_init_partition("nvs");

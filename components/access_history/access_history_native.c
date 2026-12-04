@@ -4,46 +4,41 @@
 #include "freertos/task.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
-#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "nvs.h"
 #include "skac_config.h"
+#include <stdarg.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <inttypes.h>
 #define HISTORY_QUEUE 8u
 #define HISTORY_EXPORT 8u
-#define HISTORY_HEAP_RESERVE 40000u
+#define HISTORY_RETRY_MS 10000u
+// Flash (one NVS blob per slot) is the archive. RAM holds the slot-ID index,
+// the queue of records awaiting persistence and transient page buffers only.
 static struct {
-    SemaphoreHandle_t mutex, io;
+    SemaphoreHandle_t lock;
     QueueHandle_t queue;
-    access_history_ring_t *ring;
-    uint64_t slots[ACCESS_HISTORY_MAX], persisted, clear_all;
+    uint64_t slots[ACCESS_HISTORY_MAX], serial, clear_all;
     struct {uint64_t keypad, cutoff;} clears[4];
+    unsigned retention;
     uint32_t dropped;
-    bool ready, dirty, storage_error;
+    bool ready, storage_error;
 } history;
 static uint64_t now_ms(void){return (uint64_t)esp_timer_get_time()/1000;}
 static void slot_key(unsigned slot,char key[8]){snprintf(key,8,"r%03u",slot);}
-// Caller holds history.mutex. Receive only while holding it, so an explicit
-// flush/clear cannot miss a worker-dequeued record waiting outside the lock.
-static void drain_locked(void)
+static bool read_slot(nvs_handle_t nvs,unsigned slot,uint8_t wire[ACCESS_HISTORY_RECORD_WIRE_SIZE],access_history_record_t *record)
 {
-    access_history_record_t record;
-    for(unsigned n=0;n<HISTORY_QUEUE && xQueueReceive(history.queue,&record,0)==pdTRUE;n++){
-        bool cleared=record.uptime_ms<=history.clear_all;
-        for(size_t i=0;i<4;i++)if(history.clears[i].keypad==record.keypad && record.uptime_ms<=history.clears[i].cutoff)cleared=true;
-        if(!cleared && access_history_ring_append(history.ring,&record))history.dirty=true;
-        else if(!cleared)__atomic_fetch_add(&history.dropped,1,__ATOMIC_RELAXED);
-    }
+    char key[8];size_t size=ACCESS_HISTORY_RECORD_WIRE_SIZE;slot_key(slot,key);
+    return nvs_get_blob(nvs,key,wire,&size)==ESP_OK && access_history_record_decode(wire,size,record) &&
+        record->history_id==history.slots[slot];
 }
-static bool memory_budget(unsigned retention)
+static bool cleared(const access_history_record_t *record)
 {
-    if(retention==history.ring->retention)return true;
-    const size_t bytes=access_history_ring_bytes(retention);
-    return bytes && heap_caps_get_free_size(MALLOC_CAP_8BIT)+access_history_ring_bytes(history.ring->retention)
-        >= bytes+HISTORY_HEAP_RESERVE && heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)>=bytes;
+    if(record->uptime_ms<=history.clear_all)return true;
+    for(size_t i=0;i<4;i++)if(history.clears[i].keypad==record->keypad && record->uptime_ms<=history.clears[i].cutoff)return true;
+    return false;
 }
 static bool storage_budget(unsigned retention)
 {
@@ -93,96 +88,88 @@ static bool storage_budget(unsigned retention)
     const size_t extra=slots>occupied?(slots-occupied)*10u:0;
     return stats.free_entries>=extra+2u*profile_entries+128u;
 }
-static bool keep_record(const access_history_record_t *record, const uint64_t *clear)
+// Caller holds history.lock. Erase every slot outside the retained window.
+static esp_err_t prune_locked(nvs_handle_t nvs)
 {
-    return !clear || (*clear && record->keypad!=*clear);
+    uint8_t order[ACCESS_HISTORY_MAX];bool keep[ACCESS_HISTORY_MAX]={0};
+    const size_t kept=access_history_retained(history.slots,history.serial,history.retention,order);
+    for(size_t i=0;i<kept;i++)keep[order[i]]=true;
+    for(unsigned slot=0;slot<ACCESS_HISTORY_MAX;slot++){
+        if(!history.slots[slot] || keep[slot])continue;
+        char key[8];slot_key(slot,key);esp_err_t result=nvs_erase_key(nvs,key);
+        if(result!=ESP_OK && result!=ESP_ERR_NVS_NOT_FOUND)return result;
+        history.slots[slot]=0;
+    }
+    return ESP_OK;
 }
-// Both locks are held. Persist a proposed view before publishing it in RAM.
-// Producers still use only the zero-wait queue.
-static esp_err_t persist_locked(const access_history_ring_t *ring, const uint64_t *clear)
+// Caller holds history.lock, the only queue consumer. A record leaves the
+// queue only after its slot is written, so the queue is also the retry buffer.
+static esp_err_t persist_locked(void)
 {
+    access_history_record_t record;
+    if(xQueuePeek(history.queue,&record,0)!=pdTRUE)return ESP_OK;
     nvs_handle_t nvs;
     esp_err_t result=nvs_open_from_partition("config","history",NVS_READWRITE,&nvs);
-    if(result!=ESP_OK)goto finished;
-    uint64_t updated_slots[ACCESS_HISTORY_MAX];memcpy(updated_slots,history.slots,sizeof(updated_slots));
-    // Write replacement records before pruning old ones. An interrupted batch
-    // recovers individually validated slots; it never needs a second full blob.
-    for(size_t i=0;i<ring->count && result==ESP_OK;i++){
-        const access_history_record_t *record=&ring->records[i];
-        if(record->history_id<=history.persisted || !keep_record(record,clear))continue;
-        uint8_t wire[ACCESS_HISTORY_RECORD_WIRE_SIZE];char key[8];
-        if(!access_history_record_encode(record,wire,sizeof(wire))){result=ESP_FAIL;break;}
-        const unsigned slot=(unsigned)(record->history_id%ACCESS_HISTORY_MAX);slot_key(slot,key);
-        result=nvs_set_blob(nvs,key,wire,sizeof(wire));
-        if(result==ESP_OK)updated_slots[slot]=record->history_id;
+    if(result==ESP_OK){
+        for(unsigned n=0;n<HISTORY_QUEUE && xQueuePeek(history.queue,&record,0)==pdTRUE;n++){
+            if(!cleared(&record)){
+                uint8_t wire[ACCESS_HISTORY_RECORD_WIRE_SIZE];char key[8];
+                record.history_id=history.serial+1;
+                if(access_history_record_encode(&record,wire,sizeof(wire))){
+                    const unsigned slot=(unsigned)(record.history_id%ACCESS_HISTORY_MAX);slot_key(slot,key);
+                    result=nvs_set_blob(nvs,key,wire,sizeof(wire));
+                    if(result!=ESP_OK)break;
+                    history.slots[slot]=history.serial=record.history_id;
+                }else __atomic_fetch_add(&history.dropped,1,__ATOMIC_RELAXED);
+            }
+            (void)xQueueReceive(history.queue,&record,0);
+        }
+        if(result==ESP_OK)result=prune_locked(nvs);
+        if(result==ESP_OK)result=nvs_set_u64(nvs,"serial",history.serial);
+        if(result==ESP_OK)result=nvs_commit(nvs);
+        nvs_close(nvs);
     }
-    for(unsigned slot=0;slot<ACCESS_HISTORY_MAX && result==ESP_OK;slot++){
-        if(!updated_slots[slot])continue;
-        bool keep=false;
-        for(size_t i=0;i<ring->count;i++)
-            if(ring->records[i].history_id==updated_slots[slot] && keep_record(&ring->records[i],clear)){keep=true;break;}
-        if(!keep){char key[8];slot_key(slot,key);result=nvs_erase_key(nvs,key);if(result==ESP_ERR_NVS_NOT_FOUND)result=ESP_OK;
-            if(result==ESP_OK)updated_slots[slot]=0;}
-    }
-    if(result==ESP_OK)result=nvs_set_u32(nvs,"retention",ring->retention);
-    if(result==ESP_OK)result=nvs_set_u64(nvs,"serial",ring->serial);
-    if(result==ESP_OK)result=nvs_commit(nvs);
-    if(result==ESP_OK)memcpy(history.slots,updated_slots,sizeof(history.slots));
-    nvs_close(nvs);
-finished:
     history.storage_error=result!=ESP_OK;
-    if(result==ESP_OK){history.persisted=ring->serial;history.dirty=false;}
     return result;
 }
 esp_err_t access_history_flush(void)
 {
     if(!history.ready)return ESP_ERR_INVALID_STATE;
-    xSemaphoreTake(history.io,portMAX_DELAY);xSemaphoreTake(history.mutex,portMAX_DELAY);
-    drain_locked();
-    const esp_err_t result=history.dirty?persist_locked(history.ring,NULL):ESP_OK;
-    xSemaphoreGive(history.mutex);xSemaphoreGive(history.io);return result;
+    xSemaphoreTake(history.lock,portMAX_DELAY);
+    const esp_err_t result=persist_locked();
+    xSemaphoreGive(history.lock);return result;
 }
 static void worker(void *argument)
 {
-    (void)argument;uint64_t next=now_ms()+10000;
+    (void)argument;access_history_record_t record;
     for(;;){
-        xSemaphoreTake(history.mutex,portMAX_DELAY);drain_locked();xSemaphoreGive(history.mutex);
-        if(now_ms()>=next){(void)access_history_flush();next=now_ms()+10000;}
-        vTaskDelay(pdMS_TO_TICKS(100));
+        (void)xQueuePeek(history.queue,&record,portMAX_DELAY);
+        vTaskDelay(pdMS_TO_TICKS(100)); // Let a short burst share one NVS transaction.
+        if(access_history_flush()!=ESP_OK)vTaskDelay(pdMS_TO_TICKS(HISTORY_RETRY_MS));
     }
 }
 esp_err_t access_history_start(void)
 {
     if(history.ready)return ESP_OK;
-    history.mutex=xSemaphoreCreateMutex();history.io=xSemaphoreCreateMutex();
+    history.lock=xSemaphoreCreateMutex();
     history.queue=xQueueCreate(HISTORY_QUEUE,sizeof(access_history_record_t));
-    if(!history.mutex || !history.io || !history.queue)return ESP_ERR_NO_MEM;
-    unsigned retention=ACCESS_HISTORY_DEFAULT;uint32_t saved=retention;nvs_handle_t nvs;
-    esp_err_t result=nvs_open_from_partition("config","history",NVS_READONLY,&nvs);
+    if(!history.lock || !history.queue)return ESP_ERR_NO_MEM;
+    history.retention=ACCESS_HISTORY_DEFAULT;nvs_handle_t nvs;
+    const esp_err_t result=nvs_open_from_partition("config","history",NVS_READONLY,&nvs);
     if(result==ESP_OK){
-        if(nvs_get_u32(nvs,"retention",&saved)==ESP_OK && access_history_ring_bytes(saved))retention=saved;
-    }else if(result!=ESP_ERR_NVS_NOT_FOUND)history.storage_error=true;
-    history.ring=malloc(access_history_ring_bytes(retention));
-    if(!history.ring){if(result==ESP_OK)nvs_close(nvs);return ESP_ERR_NO_MEM;}
-    access_history_ring_init(history.ring,retention);
-    if(result==ESP_OK){
-        (void)nvs_get_u64(nvs,"serial",&history.ring->serial);
+        uint32_t saved=0;
+        if(nvs_get_u32(nvs,"retention",&saved)==ESP_OK && access_history_retention_valid(saved))history.retention=saved;
+        (void)nvs_get_u64(nvs,"serial",&history.serial);
         for(unsigned slot=0;slot<ACCESS_HISTORY_MAX;slot++){
             uint8_t wire[ACCESS_HISTORY_RECORD_WIRE_SIZE];size_t size=sizeof(wire);char key[8];slot_key(slot,key);
             const esp_err_t read=nvs_get_blob(nvs,key,wire,&size);access_history_record_t record;
             if(read==ESP_ERR_NVS_NOT_FOUND)continue;
             if(read!=ESP_OK || !access_history_record_decode(wire,size,&record) || record.history_id%ACCESS_HISTORY_MAX!=slot){history.storage_error=true;continue;}
             history.slots[slot]=record.history_id;
-            if(record.history_id>history.ring->serial)history.ring->serial=record.history_id;
-            size_t place=0;
-            while(place<history.ring->count && history.ring->records[place].history_id<record.history_id)++place;
-            if(history.ring->count==retention){if(!place)continue;memmove(history.ring->records,history.ring->records+1,(retention-1u)*sizeof(record));--history.ring->count;--place;}
-            memmove(history.ring->records+place+1,history.ring->records+place,(history.ring->count-place)*sizeof(record));
-            history.ring->records[place]=record;++history.ring->count;
+            if(record.history_id>history.serial)history.serial=record.history_id;
         }
         nvs_close(nvs);
-    }
-    history.persisted=history.ring->serial;
+    }else if(result!=ESP_ERR_NVS_NOT_FOUND)history.storage_error=true;
     history.ready=true;
     if(xTaskCreate(worker,"access-history",4096,NULL,2,NULL)!=pdPASS){history.ready=false;return ESP_ERR_NO_MEM;}
     return ESP_OK;
@@ -196,113 +183,124 @@ bool access_history_record(const access_history_record_t *record)
 esp_err_t access_history_clear(uint64_t keypad)
 {
     if(!history.ready)return ESP_ERR_INVALID_STATE;
-    xSemaphoreTake(history.io,portMAX_DELAY);xSemaphoreTake(history.mutex,portMAX_DELAY);
-    const uint64_t cutoff=now_ms();
-    // Keep queued records for normal draining. A successful clear installs its
-    // cutoff before the worker can drain again. Failure leaves the queue alone.
-    const esp_err_t result=persist_locked(history.ring,&keypad);
+    xSemaphoreTake(history.lock,portMAX_DELAY);
+    const uint64_t cutoff=now_ms();nvs_handle_t nvs;
+    // Queued records stay for normal persistence; the cutoff installed on
+    // success drops older ones for the cleared source.
+    esp_err_t result=nvs_open_from_partition("config","history",NVS_READWRITE,&nvs);
     if(result==ESP_OK){
-        access_history_ring_clear(history.ring,keypad);
+        uint8_t wire[ACCESS_HISTORY_RECORD_WIRE_SIZE];access_history_record_t record;
+        for(unsigned slot=0;slot<ACCESS_HISTORY_MAX && result==ESP_OK;slot++){
+            if(!history.slots[slot] || (keypad && (!read_slot(nvs,slot,wire,&record) || record.keypad!=keypad)))continue;
+            char key[8];slot_key(slot,key);result=nvs_erase_key(nvs,key);
+            if(result==ESP_ERR_NVS_NOT_FOUND)result=ESP_OK;
+            if(result==ESP_OK)history.slots[slot]=0;
+        }
+        if(result==ESP_OK)result=nvs_set_u64(nvs,"serial",history.serial);
+        if(result==ESP_OK)result=nvs_commit(nvs);
+        nvs_close(nvs);
+    }
+    history.storage_error=result!=ESP_OK;
+    if(result==ESP_OK){
         if(!keypad)history.clear_all=cutoff;
         else {size_t slot=0;for(size_t i=0;i<4;i++)if(!history.clears[i].keypad || history.clears[i].keypad==keypad){slot=i;break;}
             history.clears[slot].keypad=keypad;history.clears[slot].cutoff=cutoff;}
     }
-    xSemaphoreGive(history.mutex);xSemaphoreGive(history.io);return result;
+    xSemaphoreGive(history.lock);return result;
 }
 esp_err_t access_history_configure(unsigned retention)
 {
-    if(!history.ready || !access_history_ring_bytes(retention))return ESP_ERR_INVALID_ARG;
-    xSemaphoreTake(history.io,portMAX_DELAY);
-    if(!memory_budget(retention) || !storage_budget(retention)){xSemaphoreGive(history.io);return ESP_ERR_NO_MEM;}
-    access_history_ring_t *next=malloc(access_history_ring_bytes(retention));
-    if(!next){xSemaphoreGive(history.io);return ESP_ERR_NO_MEM;}
-    access_history_ring_init(next,retention);xSemaphoreTake(history.mutex,portMAX_DELAY);
-    next->serial=history.ring->serial;next->count=history.ring->count<retention?history.ring->count:(uint16_t)retention;
-    memcpy(next->records,history.ring->records+history.ring->count-next->count,next->count*sizeof(next->records[0]));
-    const esp_err_t result=persist_locked(next,NULL);
+    if(!history.ready || !access_history_retention_valid(retention))return ESP_ERR_INVALID_ARG;
+    xSemaphoreTake(history.lock,portMAX_DELAY);
+    if(!storage_budget(retention)){xSemaphoreGive(history.lock);return ESP_ERR_NO_MEM;}
+    nvs_handle_t nvs;
+    esp_err_t result=nvs_open_from_partition("config","history",NVS_READWRITE,&nvs);
     if(result==ESP_OK){
-        access_history_ring_t *previous=history.ring;history.ring=next;next=previous;
+        result=nvs_set_u32(nvs,"retention",retention);
+        if(result==ESP_OK){history.retention=retention;result=prune_locked(nvs);}
+        if(result==ESP_OK)result=nvs_commit(nvs);
+        nvs_close(nvs);
     }
-    xSemaphoreGive(history.mutex);free(next);xSemaphoreGive(history.io);return result;
-}
-// Borrow a literal key and transfer ownership of the value to the object.
-static cJSON *history_json_add(cJSON *object, const char *key, cJSON *item)
-{
-    if (cJSON_AddItemToObjectCS(object, key, item))
-        return item;
-    cJSON_Delete(item);
-    return NULL;
+    history.storage_error=result!=ESP_OK;
+    xSemaphoreGive(history.lock);return result;
 }
 
-cJSON *access_history_export_for(uint64_t keypad_filter,unsigned offset)
+// Page JSON is streamed: no cJSON tree beside a concurrent TLS handshake.
+typedef struct {access_history_write_fn write;void *ctx;bool ok;} history_out_t;
+static void out_raw(history_out_t *o,const char *data,size_t size){if(o->ok && size)o->ok=o->write(data,size,o->ctx);}
+#define OUT_LITERAL(o,text) out_raw((o),(text),sizeof(text)-1)
+static void out_fmt(history_out_t *o,const char *format,...)
 {
-    if(!history.ready)return NULL;
-    // HTTP snapshots at most eight immutable records, regardless of retention.
-    access_history_record_t *records=malloc(HISTORY_EXPORT*sizeof(*records));
-    if(!records)return NULL;
-    xSemaphoreTake(history.mutex,portMAX_DELAY);
-    const unsigned retention=history.ring->retention,count=history.ring->count;
-    unsigned matched=0,exported=0;
-    for(size_t i=count;i>0;i--){
-        const access_history_record_t *v=&history.ring->records[i-1];
+    char text[192];va_list args;va_start(args,format);const int n=vsnprintf(text,sizeof(text),format,args);va_end(args);
+    if(n<0 || (size_t)n>=sizeof(text))o->ok=false;else out_raw(o,text,(size_t)n);
+}
+static void out_string(history_out_t *o,const char *text,size_t capacity)
+{
+    out_raw(o,"\"",1);
+    size_t run=0;
+    for(size_t i=0;i<capacity && text[i];i++){
+        const unsigned char c=(unsigned char)text[i];
+        if(c!='"' && c!='\\' && c>=0x20){++run;continue;}
+        out_raw(o,text+i-run,run);run=0;
+        char escaped[7];if(c=='"' || c=='\\'){escaped[0]='\\';escaped[1]=(char)c;out_raw(o,escaped,2);}
+        else{snprintf(escaped,sizeof(escaped),"\\u%04x",c);out_raw(o,escaped,6);}
+    }
+    size_t end=0;while(end<capacity && text[end])++end;
+    out_raw(o,text+end-run,run);out_raw(o,"\"",1);
+}
+bool access_history_write_page(uint64_t keypad_filter,unsigned offset,access_history_write_fn write,void *ctx)
+{
+    if(!history.ready || !write)return false;
+    // One page of decoded records plus read scratch, regardless of retention.
+    struct {access_history_record_t records[HISTORY_EXPORT],scratch;uint8_t wire[ACCESS_HISTORY_RECORD_WIRE_SIZE],order[ACCESS_HISTORY_MAX];} *page=malloc(sizeof(*page));
+    if(!page)return false;
+    access_history_record_t *const records=page->records;
+    xSemaphoreTake(history.lock,portMAX_DELAY);
+    const unsigned retention=history.retention;
+    const unsigned count=(unsigned)access_history_retained(history.slots,history.serial,retention,page->order);
+    unsigned matched=0,exported=0;bool read_error=false;nvs_handle_t nvs;
+    const bool readable=count && nvs_open_from_partition("config","history",NVS_READONLY,&nvs)==ESP_OK;
+    if(count && !readable)read_error=true;
+    for(unsigned i=0;readable && i<count;i++){
+        const bool wanted=matched>=offset && exported<HISTORY_EXPORT;
+        if(!keypad_filter && !wanted){++matched;continue;}
+        access_history_record_t *v=wanted?&records[exported]:&page->scratch;
+        if(!read_slot(nvs,page->order[i],page->wire,v)){read_error=true;continue;}
         if(keypad_filter && v->keypad!=keypad_filter)continue;
-        if(matched>=offset && exported<HISTORY_EXPORT)records[exported++]=*v;
+        if(wanted)++exported;
         ++matched;
     }
-    const bool storage_error=history.storage_error,dirty=history.dirty;
-    xSemaphoreGive(history.mutex);
-    cJSON *root=cJSON_CreateObject();if(!root){free(records);return NULL;}
-    cJSON *events = history_json_add(root, "events", cJSON_CreateArray());
-    cJSON *available = history_json_add(root, "available_retention", cJSON_CreateArray());
-    if(!events || !available)goto failed;
+    if(readable)nvs_close(nvs);
+    const bool storage_error=history.storage_error || read_error;
+    const bool pending=uxQueueMessagesWaiting(history.queue)>0;
+    unsigned available_mask=0;
+    for(unsigned n=32,bit=1;n<=128;n*=2,bit<<=1)if(storage_budget(n))available_mask|=bit;
+    xSemaphoreGive(history.lock);
     const unsigned next_offset = offset < matched && exported < matched - offset ? offset + exported : 0;
-    if (!history_json_add(root, "retention", cJSON_CreateNumber(retention)) ||
-        !history_json_add(root, "count", cJSON_CreateNumber(count)) ||
-        !history_json_add(root, "total", cJSON_CreateNumber(matched)) ||
-        !history_json_add(root, "offset", cJSON_CreateNumber(offset)) ||
-        !history_json_add(root, "next_offset", cJSON_CreateNumber(next_offset)) ||
-        !history_json_add(root, "export_limit", cJSON_CreateNumber(HISTORY_EXPORT)) ||
-        !history_json_add(root, "dropped", cJSON_CreateNumber(__atomic_load_n(&history.dropped, __ATOMIC_RELAXED))) ||
-        !history_json_add(root, "storage_error", cJSON_CreateBool(storage_error)) ||
-        !history_json_add(root, "pending_save", cJSON_CreateBool(dirty)) ||
-        !history_json_add(root, "flush_interval_ms", cJSON_CreateNumber(10000)))
-        goto failed;
-    xSemaphoreTake(history.io,portMAX_DELAY);
-    for(unsigned n=32;n<=128;n*=2)if(memory_budget(n) && storage_budget(n))
-        if(!cJSON_AddItemToArray(available,cJSON_CreateNumber(n))){xSemaphoreGive(history.io);goto failed;}
-    xSemaphoreGive(history.io);
+    history_out_t o={.write=write,.ctx=ctx,.ok=true};
+    OUT_LITERAL(&o,"{\"events\":[");
     for(unsigned i=0;i<exported;i++){
-        const access_history_record_t *v=&records[i];char boot[17],keypad[18],id[21];
-        snprintf(boot,sizeof(boot),"%016" PRIx64,v->boot_id);snprintf(id,sizeof(id),"%" PRIu64,v->history_id);
-        snprintf(keypad,sizeof(keypad),"%02X:%02X:%02X:%02X:%02X:%02X",(unsigned)(v->keypad>>40)&255u,(unsigned)(v->keypad>>32)&255u,(unsigned)(v->keypad>>24)&255u,(unsigned)(v->keypad>>16)&255u,(unsigned)(v->keypad>>8)&255u,(unsigned)v->keypad&255u);
-        cJSON *o=cJSON_CreateObject();if(!o || !cJSON_AddItemToArray(events,o)){cJSON_Delete(o);goto failed;}
-        if (!history_json_add(o, "id", cJSON_CreateString(id)) ||
-            !history_json_add(o, "boot_id", cJSON_CreateString(boot)) ||
-            !history_json_add(o, "keypad", v->manual_test ? cJSON_CreateNull() : cJSON_CreateString(keypad)) ||
-            !history_json_add(o, "source", cJSON_CreateString(v->manual_test ? "manual_test" : "credential")) ||
-            !history_json_add(o, "generation", cJSON_CreateNumber(v->generation)) ||
-            !history_json_add(o, "sequence", cJSON_CreateNumber((double)v->sequence)) ||
-            !history_json_add(o, "uptime_ms", cJSON_CreateNumber((double)v->uptime_ms)) ||
-            !history_json_add(o, "time_valid", cJSON_CreateBool(v->time_valid)) ||
-            !history_json_add(o, "wall_time_ms", cJSON_CreateNumber((double)v->wall_time_ms)) ||
-            !history_json_add(o, "method", cJSON_CreateNumber(v->method)) ||
-            !history_json_add(o, "reference", cJSON_CreateNumber(v->reference)) ||
-            !history_json_add(o, "decision", cJSON_CreateNumber(v->decision)) ||
-            !history_json_add(o, "action_count", cJSON_CreateNumber(v->action_count)) ||
-            !history_json_add(o, "action_failed", cJSON_CreateBool(v->failed)) ||
-            !history_json_add(o, "name", cJSON_CreateString(v->label)) ||
-            !history_json_add(o, "actions", cJSON_CreateString(v->actions)))
-            goto failed;
-        cJSON *ids = history_json_add(o, "action_ids", cJSON_CreateArray());
-        cJSON *outcomes = history_json_add(o, "action_outcomes", cJSON_CreateArray());
-        if (!ids || !outcomes || !history_json_add(o, "action_ids_known", cJSON_CreateBool(v->action_ids_known)))
-            goto failed;
-        if(v->action_ids_known)for(size_t a=0;a<4 && a<v->action_count;a++)
-            if(!cJSON_AddItemToArray(ids,cJSON_CreateNumber(v->action_ids[a])) ||
-               !cJSON_AddItemToArray(outcomes,cJSON_CreateNumber(v->action_outcomes[a])))goto failed;
+        const access_history_record_t *v=&records[i];
+        out_fmt(&o,"%s{\"id\":\"%" PRIu64 "\",\"boot_id\":\"%016" PRIx64 "\",",i?",":"",v->history_id,v->boot_id);
+        if(v->manual_test)OUT_LITERAL(&o,"\"keypad\":null,\"source\":\"manual_test\",");
+        else out_fmt(&o,"\"keypad\":\"%02X:%02X:%02X:%02X:%02X:%02X\",\"source\":\"credential\",",(unsigned)(v->keypad>>40)&255u,(unsigned)(v->keypad>>32)&255u,(unsigned)(v->keypad>>24)&255u,(unsigned)(v->keypad>>16)&255u,(unsigned)(v->keypad>>8)&255u,(unsigned)v->keypad&255u);
+        out_fmt(&o,"\"generation\":%" PRIu32 ",\"sequence\":%" PRIu64 ",\"uptime_ms\":%" PRIu64 ",\"time_valid\":%s,\"wall_time_ms\":%" PRId64 ","
+                "\"method\":%u,\"reference\":%" PRIu32 ",\"decision\":%u,\"action_count\":%u,\"action_failed\":%s,\"name\":",
+                v->generation,v->sequence,v->uptime_ms,v->time_valid?"true":"false",v->wall_time_ms,
+                (unsigned)v->method,v->reference,(unsigned)v->decision,(unsigned)v->action_count,v->failed?"true":"false");
+        out_string(&o,v->label,sizeof(v->label));OUT_LITERAL(&o,",\"actions\":");out_string(&o,v->actions,sizeof(v->actions));
+        char ids[64]="",outcomes[24]="";size_t a_ids=0,a_out=0;
+        if(v->action_ids_known)for(size_t a=0;a<4 && a<v->action_count;a++){
+            a_ids+=(size_t)snprintf(ids+a_ids,sizeof(ids)-a_ids,"%s%" PRIu32,a?",":"",v->action_ids[a]);
+            a_out+=(size_t)snprintf(outcomes+a_out,sizeof(outcomes)-a_out,"%s%u",a?",":"",(unsigned)v->action_outcomes[a]);
+        }
+        out_fmt(&o,",\"action_ids\":[%s],\"action_outcomes\":[%s],\"action_ids_known\":%s}",ids,outcomes,v->action_ids_known?"true":"false");
     }
-    free(records);return root;
-failed:
-    free(records);cJSON_Delete(root);return NULL;
+    free(page);
+    OUT_LITERAL(&o,"],\"available_retention\":[");
+    for(unsigned n=32,bit=1,first=1;n<=128;n*=2,bit<<=1)if(available_mask&bit){out_fmt(&o,"%s%u",first?"":",",n);first=0;}
+    out_fmt(&o,"],\"retention\":%u,\"count\":%u,\"total\":%u,\"offset\":%u,\"next_offset\":%u,\"export_limit\":%u,\"dropped\":%" PRIu32 ",\"storage_error\":%s,\"pending_save\":%s}",
+            retention,count,matched,offset,next_offset,(unsigned)HISTORY_EXPORT,(uint32_t)__atomic_load_n(&history.dropped,__ATOMIC_RELAXED),
+            storage_error?"true":"false",pending?"true":"false");
+    return o.ok;
 }
-cJSON *access_history_export(void){return access_history_export_for(0,0);}

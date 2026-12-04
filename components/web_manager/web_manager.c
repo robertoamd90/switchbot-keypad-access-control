@@ -636,7 +636,11 @@ static esp_err_t handle(httpd_req_t *req)
             if(httpd_query_key_value(query,"device",value,sizeof(value))==ESP_OK){char *end=NULL;if(strlen(value)!=12)return send_error(req,"Invalid history device filter");keypad=strtoull(value,&end,16);if(!keypad||*end)return send_error(req,"Invalid history device filter");}
             if(httpd_query_key_value(query,"offset",value,sizeof(value))==ESP_OK){char *end=NULL;unsigned long n=strtoul(value,&end,10);if(*end||n>128)return send_error(req,"Invalid history page");offset=(unsigned)n;}
         }
-        cJSON *o=access_history_export_for(keypad,offset);if(!o)return send_error(req,"History unavailable");send_cjson(req,o);return ESP_OK;
+        access_stream_t stream={.req=req,.buffer=malloc(1024)};if(!stream.buffer)return send_error(req,"Not enough memory to read history");
+        httpd_resp_set_type(req,"application/json");
+        const bool ok=access_history_write_page(keypad,offset,stream_access_chunk,&stream)&&flush_access_chunk(&stream);free(stream.buffer);
+        if(!ok)return stream.started?ESP_FAIL:send_error(req,"History unavailable");
+        return httpd_resp_send_chunk(req,NULL,0);
     }
 #endif
     if(req->method==HTTP_GET&&!strcmp(req->uri,"/api/access/status")){cJSON *o=access_manager_status_export();if(!o)return send_error(req,"Access status unavailable");send_cjson(req,o);return ESP_OK;}

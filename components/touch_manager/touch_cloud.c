@@ -3,6 +3,7 @@
 #include "touch_cloud.h"
 #include "skac_crypto.h"
 #include "esp_http_client.h"
+#include "access_http_send.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -37,6 +38,7 @@ static cJSON *post_bounded(const char *url, cJSON *body, const char *token,
     const char *reason="not enough memory for request";
     cJSON *result=NULL, *envelope=NULL;
     esp_http_client_handle_t client=NULL;
+    bool gated=false;
     // The serialized request is the only copy needed by the transport. Release
     // the source tree before allocating HTTP/TLS state; login bodies contain
     // the user's password and would otherwise remain live for the whole call.
@@ -46,6 +48,11 @@ static cJSON *post_bounded(const char *url, cJSON *body, const char *token,
     const esp_http_client_config_t configuration={.url=url,.method=HTTP_METHOD_POST,
         .crt_bundle_attach=esp_crt_bundle_attach,.timeout_ms=8000,.buffer_size=1024,
         .buffer_size_tx=2048,.disable_auto_redirect=true};
+    // HTTPS actions are bounded by their 10 s timeout; never overlap two sessions.
+    reason="another secure connection is in progress; retry";
+    if (!access_tls_acquire(20000)) goto done;
+    gated=true;
+    reason="not enough memory for request";
     client=esp_http_client_init(&configuration);
     if (!client) goto done;
     reason="could not prepare request headers";
@@ -54,17 +61,10 @@ static cJSON *post_bounded(const char *url, cJSON *body, const char *token,
         (token && esp_http_client_set_header(client,"authorization",token)!=ESP_OK)) goto done;
     const size_t length=strlen(request);
     reason="TLS/network connection failed";
-    pre_free=(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    pre_largest=(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
-    ESP_LOGI("cloud","%s before TLS: free=%u internal=%u largest_internal=%u min_internal=%u",operation,
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
-    // Reserve the typical response buffer before TLS buffers fragment the heap.
-    capacity=maximum+1<8192 ? maximum+1 : 8192;
-    response=malloc(capacity);
-    reason="not enough memory for response";
-    if (!response) goto done;
-    reason="TLS/network connection failed";
+    // TLS buffers need byte-addressable RAM; ESP32 INTERNAL also counts IRAM.
+    pre_free=(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    pre_largest=(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    ESP_LOGI("cloud","%s before TLS: free=%u largest=%u",operation,pre_free,pre_largest);
     if (esp_http_client_open(client,(int)length)!=ESP_OK) goto done;
     size_t sent=0;
     reason="request upload interrupted";
@@ -82,15 +82,13 @@ static cJSON *post_bounded(const char *url, cJSON *body, const char *token,
     if (http_status!=200) goto done;
     reason="response exceeds configured size limit";
     if (announced>(int64_t)maximum) goto done;
-    // A known length (already checked against the limit) is allocated once:
-    // doubling reallocs briefly need old+new blocks while TLS buffers are live.
-    // Unknown lengths still grow from 2 KiB as bytes arrive.
-    if (announced>0 && (size_t)announced+1>capacity) {
-        char *larger=realloc(response,(size_t)announced+1);
-        reason="not enough memory for response";
-        if (!larger) goto done;
-        response=larger; capacity=(size_t)announced+1;
-    }
+    // Allocate only after the handshake: a pre-reserved buffer competed with
+    // the ~17 KiB TLS record buffer and caused login failures on hardware.
+    // A known length is allocated once; unknown lengths grow from 2 KiB.
+    capacity=announced>0 ? (size_t)announced+1 : (maximum+1<2048 ? maximum+1 : 2048);
+    response=malloc(capacity);
+    reason="not enough memory for response";
+    if (!response) goto done;
     // IDF parser completion can precede application consumption of its cache.
     // Always drain read(), with one extra byte solely for overflow detection.
     for (;;) {
@@ -116,6 +114,7 @@ static cJSON *post_bounded(const char *url, cJSON *body, const char *token,
     // Release TLS/socket buffers BEFORE allocating the JSON tree. Detach the
     // body below instead of creating a second complete device-list tree.
     esp_http_client_close(client); esp_http_client_cleanup(client); client=NULL;
+    access_tls_release(); gated=false;
     reason="response contains invalid JSON";
     if (memchr(response,0,received)) goto done;
     response[received]=0;
@@ -133,13 +132,16 @@ static cJSON *post_bounded(const char *url, cJSON *body, const char *token,
 done:
     dispose(body);
     if (client) { esp_http_client_close(client); esp_http_client_cleanup(client); }
+    if (gated) access_tls_release();
     dispose(envelope);
     if (request) { skac_crypto_zero(request,strlen(request)); cJSON_free(request); }
     if (response) { skac_crypto_zero(response,capacity); free(response); }
+    ESP_LOGI("cloud","%s done: minimum free=%u",operation,
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
     if (!result) {
         snprintf(cloud_error,sizeof(cloud_error),"%s: %s (HTTP %d, API %d, bytes %u/%lld, heap before TLS %u/%u, minimum %u)",
                  operation,reason,http_status,api_status,(unsigned)received,(long long)announced,
-                 pre_free,pre_largest,(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+                 pre_free,pre_largest,(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
         *error=cloud_error;
     }
     return result;
