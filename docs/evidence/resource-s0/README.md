@@ -1,0 +1,15 @@
+# Resource plan S0 device evidence
+
+Raw outputs of `scripts/s0-scenario.py` (log rows plus summary). The firmware is S0 at `367ba79` on both bench boards, installed by application-only OTA to `ota_1`. The profile is synthetic and at full capacity: the existing items are kept, and marked `S0 synthetic` HTTPS GET actions and nonexistent-reference PIN credentials fill the remaining capacity. Each iteration runs:
+
+- a Manual Test of the first synthetic HTTPS action;
+- 200 ms later, parallel `GET /api/access`, `/api/keypad` and `/api/history`;
+- one SSE viewer, open for the whole run;
+- every tenth iteration, a credential save.
+
+The runs use no keypad presses, no SwitchBot login and no MQTT reconnect.
+
+| File | Board | Notes |
+| --- | --- | --- |
+| `c3-no-tls-target-load.json` | C3 SuperMini, 64/64 credentials, 32/32 actions | The target was `example.com`, whose TLS never completed on the device, even at idle. Valid for web/save load only. |
+| `c3-tls-load.json` | Same | The target was `https://account.api.switchbot.net/`, an unauthenticated GET that answers 404 once the handshake completes. This is the S0 TLS baseline. |
