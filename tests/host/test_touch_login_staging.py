@@ -79,6 +79,7 @@ static void skac_crypto_zero(void *data, size_t length) { volatile uint8_t *p = 
 static uint64_t now_ms(void) { return 1000; }
 static bool wifi_get_sta_ip(char *ip, size_t length) { snprintf(ip, length, "192.0.2.1"); return true; }
 static unsigned uxTaskGetStackHighWaterMark(void *task) { (void)task; return 0; }
+static void skac_resources_task_exit(void) {}
 static void vTaskDelete(void *task) { (void)task; }
 static esp_err_t touch_manager_scan(void) { ++scans; return ESP_OK; }
 static int xTaskCreate(void (*function)(void *), const char *name, uint32_t stack, void *argument,

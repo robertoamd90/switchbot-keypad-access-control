@@ -4,6 +4,7 @@
 #include "skac_event_internal.h"
 #include "skac_executor.h"
 #include "skac_console.h"
+#include "skac_resources.h"
 #include "mqtt_manager.h"
 #include "access_history.h"
 #include "access_persist.h"
@@ -1146,6 +1147,7 @@ static void http_worker(void *arg)
             app.http_requests=NULL;
             xSemaphoreGive(app.mutex);
             vQueueDelete(queue);
+            skac_resources_task_exit();
             vTaskDelete(NULL);
             return;
         }

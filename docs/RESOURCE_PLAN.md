@@ -26,9 +26,13 @@ No functional change.
 
 | Item | Content |
 | --- | --- |
-| Diagnostics | Expose nonsecret application task stack high-water marks and an allocation-failure counter in Diagnostics and `/api/system`. |
-| Host full-capacity fixture | Build the maximum profile for each target: every credential and rule slot, maximum-length labels, 32 actions including MQTT and maximum-budget HTTP requests. Measure requested heap for each serializer whose output grows with configuration or devices: access view, compact backup, keypad snapshot, access status and SSE outputs. Commit these as regression bounds. |
+| Diagnostics | **Implemented.** `/api/system.resources` reports the heap allocation-failure count (total, `local-access` and largest failed size), the last failing task, and the minimum unused stack of every named application and SDK task. Transient workers record their stack high-water mark on exit. |
+| Host full-capacity fixture | Build the maximum profile for each target: every credential and rule slot, maximum-length labels, 32 actions including MQTT and maximum-budget HTTP requests. Measure requested heap for each serializer whose output grows with configuration or devices: access view, compact backup, keypad snapshot, access status and SSE outputs. Commit these as regression bounds. **Implemented for the access view, compact backup and outputs JSON** (`test_access_view`). The keypad snapshot and access status get bounds when S2b replaces them. |
 | Device baseline | Run the [acceptance scenario](#acceptance-scenario-and-criteria) on the Relay (ESP32) and SuperMini (C3) with the current firmware. Record the result in [implementation status](IMPLEMENTATION_STATUS.md). |
+
+**S0 results so far (host, maximum ESP32 profile, requested bytes excluding allocator overhead).** The configuration view needs 34,480 B of 504 B blocks for a 33,177 B response, and the full view needs the same capture for 51,283 B. The compact backup needs 23,552 B for 22,573 B. Eight outputs as cJSON need 10,299 B for 1,769 B. At full capacity, one configuration read therefore needs most of the measured ESP32 idle heap (about 47 KB). This confirms S2a as the main structural peak.
+
+**Device diagnostics after application-only OTA to `ota_1` (2026-12-05).** Shortly after boot, with no keypad event, both boards report zero allocation failures. The ESP32 Relay (ELF `0c0c37e98309`) reports `local-access` 5,504 B, `httpd` 5,276 B, `tcpip` 2,076 B, `mqtt-output` 2,436 B and `nimble_host` 2,412 B unused. The SDK `ipc0`/`ipc1` tasks report 372/452 B, the IDLE tasks 972/964 B and `Tmr Svc` 1,592 B. The C3 SuperMini (ELF `774cf20e0874`) reports at least 1,196 B (IDLE) on every listed task. These values precede the acceptance scenario. Criterion 5 covers application tasks. SDK tasks with fixed SDK stacks are recorded as observations. Both boards kept their revision, counts, MQTT state and keypad association.
 
 **Benefit:** S1 and S2 become measurable, and Phase B gets a budget. This is also the evidence required by the roadmap's MQTT and resources acceptance row.
 **Regression risk:** Negligible. The change is diagnostic only.

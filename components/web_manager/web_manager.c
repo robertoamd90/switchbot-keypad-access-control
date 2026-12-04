@@ -26,6 +26,7 @@
 #ifndef SKAC_HTTP_HOST_TEST
 #include "ota_manager.h"
 #include "skac_console.h"
+#include "skac_resources.h"
 #include "esp_ota_ops.h"
 #include "esp_app_format.h"
 #include "esp_app_desc.h"
@@ -435,6 +436,7 @@ done:
     portENTER_CRITICAL(&s_console_stream_lock);
     --s_console_stream_active;
     portEXIT_CRITICAL(&s_console_stream_lock);
+    skac_resources_task_exit();
     vTaskDelete(NULL);
 }
 
@@ -582,7 +584,10 @@ static esp_err_t handle(httpd_req_t *req)
         elf_id[sizeof(elf_id) - 1] = 0;
         cJSON_AddStringToObject(o, "app_elf_sha256", elf_id);
         cJSON_AddStringToObject(o, "target", CONFIG_IDF_TARGET);
-        cJSON_AddStringToObject(o,"version",esp_app_get_description()->version);cJSON_AddStringToObject(o,"layout","4m-dev-v2");cJSON_AddNumberToObject(o,"running_offset",running?running->address:0);cJSON_AddNumberToObject(o,"ota_capacity",next?next->size:0);send_cjson(req,o);return ESP_OK;
+        cJSON_AddStringToObject(o,"version",esp_app_get_description()->version);cJSON_AddStringToObject(o,"layout","4m-dev-v2");cJSON_AddNumberToObject(o,"running_offset",running?running->address:0);cJSON_AddNumberToObject(o,"ota_capacity",next?next->size:0);
+        // Diagnostic only: omitted rather than failing the firmware view when memory is short.
+        char *resources=malloc(1536);if(resources&&skac_resources_write_json(resources,1536))cJSON_AddRawToObject(o,"resources",resources);free(resources);
+        send_cjson(req,o);return ESP_OK;
     }
 #endif
     if (req->method==HTTP_GET && !strcmp(req->uri,"/api/status")) {

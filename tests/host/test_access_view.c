@@ -17,17 +17,40 @@ void *malloc(size_t);
 void *calloc(size_t,size_t);
 void free(void *);
 static size_t alloc_calls,alloc_fail_at,alloc_live;
+// Requested-byte accounting for the resource plan's full-capacity bounds.
+// Pointers allocated elsewhere are not in the table and are ignored.
+#define TRACK_MAX 4096u
+static struct {void *p;size_t size;} tracked[TRACK_MAX];
+static bool tracking;static size_t track_live,track_peak;
+static void track_add(void *p,size_t size)
+{
+    if(!tracking||!p)return;
+    for(size_t i=0;i<TRACK_MAX;i++)if(!tracked[i].p){tracked[i].p=p;tracked[i].size=size;
+        track_live+=size;if(track_live>track_peak)track_peak=track_live;return;}
+    assert(!"allocation tracking table full");
+}
+static void track_remove(void *p)
+{
+    if(!tracking||!p)return;
+    for(size_t i=0;i<TRACK_MAX;i++)if(tracked[i].p==p){track_live-=tracked[i].size;tracked[i].p=NULL;return;}
+}
 void *skac_view_test_malloc(size_t size)
 {
     if(alloc_fail_at && ++alloc_calls==alloc_fail_at)return NULL;
-    void *p=malloc(size);if(p && alloc_fail_at)++alloc_live;return p;
+    void *p=malloc(size);if(p && alloc_fail_at)++alloc_live;track_add(p,size);return p;
 }
 void *skac_view_test_calloc(size_t count,size_t size)
 {
     if(alloc_fail_at && ++alloc_calls==alloc_fail_at)return NULL;
-    void *p=calloc(count,size);if(p && alloc_fail_at)++alloc_live;return p;
+    void *p=calloc(count,size);if(p && alloc_fail_at)++alloc_live;track_add(p,count*size);return p;
 }
-void skac_view_test_free(void *p){if(p && alloc_fail_at)--alloc_live;free(p);}
+void skac_view_test_free(void *p){if(p && alloc_fail_at)--alloc_live;track_remove(p);free(p);}
+static void track_begin(void)
+{
+    memset(tracked,0,sizeof(tracked));track_live=track_peak=0;tracking=true;
+    cJSON_Hooks hooks={.malloc_fn=skac_view_test_malloc,.free_fn=skac_view_test_free};cJSON_InitHooks(&hooks);
+}
+static size_t track_end(void){tracking=false;cJSON_InitHooks(NULL);assert(!track_live);return track_peak;}
 
 static access_settings_t live;
 static access_observed_t observations[SKAC_MAX_CREDENTIALS];
@@ -196,6 +219,38 @@ static void test_backup_capture(void)
     snapshot_ready=true;live.device_count=SKAC_MAX_KEYPADS+1;
     assert(!access_view_backup_write(collect_bytes,&out,&written) && !out.calls && written==0);
 }
+// Resource plan S0: requested heap of size-proportional serializers with the
+// maximum host profile (ESP32 capacities). The bounds are regression ceilings
+// recorded at 97e4715; S2 lowers them. Response bytes go to the caller's sink.
+#define VIEW_CONFIG_PEAK_MAX 34480u
+#define VIEW_FULL_PEAK_MAX 34480u
+#define BACKUP_PEAK_MAX 23552u
+#define OUTPUTS_PEAK_MAX 10299u
+static void test_full_capacity_bounds(void)
+{
+    snapshot_ready=status_ready=true;observation_count=0;maximum_profile(&live,SKAC_TARGET_ESP32);
+    assert(access_settings_validate(&live)==SKAC_OK);
+    sink_t sink=sink_new();track_begin();assert(access_view_write(collect,&sink,true));
+    const size_t config_peak=track_end(),config_bytes=sink.used;free(sink.body);
+    observation_count=SKAC_MAX_CREDENTIALS;
+    for(size_t i=0;i<observation_count;i++)observations[i]=(access_observed_t){.keypad=live.devices[0].id,
+        .generation=live.devices[0].generation,.method=(unsigned)(i%4+1),.reference=(uint32_t)i,.sequence=i+1,.seen=10000};
+    sink=sink_new();track_begin();assert(access_view_write(collect,&sink,false));
+    const size_t full_peak=track_end(),full_bytes=sink.used;free(sink.body);
+    static bytes_t out;memset(&out,0,sizeof(out));size_t written=0;
+    track_begin();assert(access_view_backup_write(collect_bytes,&out,&written));const size_t backup_peak=track_end();
+    access_output_snapshot_t state={.boot_id=1,.revision=1,.count=SKAC_MAX_OUTPUTS,.armed=true};
+    for(size_t i=0;i<SKAC_MAX_OUTPUTS;i++){memset(state.outputs[i].name,'O',sizeof(state.outputs[i].name)-1);
+        state.outputs[i].gpio=(int8_t)i;state.outputs[i].driven=true;}
+    track_begin();cJSON *json=access_output_snapshot_json(&state,0);assert(json);
+    char *printed=cJSON_PrintUnformatted(json);assert(printed);const size_t outputs_bytes=strlen(printed);
+    cJSON_free(printed);cJSON_Delete(json);const size_t outputs_peak=track_end();
+    printf("S0 full-capacity requested heap: config view %zu B (%zu B wire), full view %zu B (%zu B wire), "
+           "compact backup %zu B (%zu B wire), outputs %zu B (%zu B wire)\n",config_peak,config_bytes,
+           full_peak,full_bytes,backup_peak,written,outputs_peak,outputs_bytes);
+    assert(config_peak<=VIEW_CONFIG_PEAK_MAX && full_peak<=VIEW_FULL_PEAK_MAX);
+    assert(backup_peak<=BACKUP_PEAK_MAX && outputs_peak<=OUTPUTS_PEAK_MAX);
+}
 int main(void)
 {
     test_commanded_outputs();
@@ -297,5 +352,6 @@ int main(void)
     setup();status_ready=false;sink=sink_new();assert(!access_view_write(collect,&sink,false));free(sink.body);
     setup();snapshot_ready=false;sink=sink_new();assert(!access_view_write(collect,&sink,false) && !sink.calls);free(sink.body);
     test_backup_capture();
+    test_full_capacity_bounds();
     puts("PASS access view: stable configuration revision, generation-filtered observations, bounded rows, compact backup capture and callback/allocation failures");return 0;
 }

@@ -141,6 +141,7 @@ static int xSemaphoreTake(SemaphoreHandle_t sem, uint32_t wait) {
 static void xSemaphoreGive(SemaphoreHandle_t sem) { (void)sem; assert(held_locks); --held_locks; }
 static unsigned uxQueueMessagesWaiting(QueueHandle_t queue) { return (unsigned)(queue->count-queue->index); }
 static void vQueueDelete(QueueHandle_t queue) { (void)queue; queue_deleted=true; }
+static void skac_resources_task_exit(void) {}
 static void vTaskDelete(void *task) { (void)task; worker_deleted=true; longjmp(worker_end,2); }
 static BaseType_t xQueueReceive(QueueHandle_t handle, publication_t *out, uint32_t wait) {
  (void)wait; queue_t *queue=handle;

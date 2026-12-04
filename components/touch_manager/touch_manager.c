@@ -7,6 +7,7 @@
 #include "touch_store.h"
 #include "access_manager.h"
 #include "skac_console.h"
+#include "skac_resources.h"
 #include "wifi_manager.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -463,6 +464,7 @@ static void login_worker(void *argument)
     ESP_LOGI("touch","login worker stack high-water: %u B unused of 6144",(unsigned)uxTaskGetStackHighWaterMark(NULL));
     pairing_status(error ? error : "Account connected. Looking for your nearby keypad…");
     if (result==ESP_OK) touch_manager_scan();
+    skac_resources_task_exit();
     vTaskDelete(NULL);
 }
 esp_err_t touch_manager_login(const char *email, const char *password)
@@ -568,6 +570,7 @@ done:
     xSemaphoreTake(state.mutex,portMAX_DELAY); state.pairing=false; state.pair_failed=error!=NULL; xSemaphoreGive(state.mutex);
     advertise();
     ESP_LOGI("touch","pair worker stack high-water: %u B unused of %u",(unsigned)uxTaskGetStackHighWaterMark(NULL),(unsigned)PAIR_STACK_BYTES);
+    skac_resources_task_exit();
     vTaskDelete(NULL);
 }
 esp_err_t touch_manager_pair(const char *address)

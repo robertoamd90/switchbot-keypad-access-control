@@ -8,6 +8,7 @@
 #include "touch_manager.h"
 #include "access_manager.h"
 #include "access_history.h"
+#include "skac_resources.h"
 #include "sdkconfig.h"
 #include "esp_ota_ops.h"
 #include "freertos/FreeRTOS.h"
@@ -67,6 +68,7 @@ static void reserve_crypto_locks(void)
 
 void app_main(void)
 {
+    skac_resources_init();
     reserve_crypto_locks();
     // Ordinary NVS is allowed for local V1 settings. Never erase on init errors.
     // Explicit partition init avoids implicit key-generation/eFuse provisioning.
