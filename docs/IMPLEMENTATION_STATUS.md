@@ -1,5 +1,42 @@
 # Implementation status and evidence
 
+## Current work — resource stabilization (ADR-040)
+
+**Plan:** [RESOURCE_PLAN.md](RESOURCE_PLAN.md). **Stage:** S0 (measurement baseline). **Branch:** `feat/touch-beta`. Update this section at every checkpoint.
+
+**Done**
+
+- `04df2fa`: ADR-040, resource plan and single roadmap.
+- `367ba79`: S0 diagnostics in `/api/system.resources`, and full-capacity host bounds in `test_access_view`. The configuration view needs 34,480 B and the backup 23,552 B. The host suite passed 77/77 and both target builds succeeded.
+- `e0a339f`: Scenario script `scripts/s0-scenario.py` and C3 evidence in `docs/evidence/resource-s0/`.
+
+**Bench state.** Both boards run S0 firmware from `ota_1` (`running_offset` 2162688):
+
+| Board | Address | ELF | Revision before the synthetic profile |
+| --- | --- | --- | --- |
+| Relay ESP32 | 192.168.10.115 | `0c0c37e98309` | 22 |
+| C3 SuperMini | 192.168.10.106 | `774cf20e0874` | 289 |
+
+Synthetic `S0 synthetic` items are present while measuring. `python3 scripts/s0-scenario.py <ip> cleanup` removes them and leaves the original items untouched. Local copies of the pre-test history were taken. Manual Tests append history records.
+
+**C3 S0 baseline at full capacity (64/64 credentials, 32/32 actions, real TLS).** Result of 100 iterations:
+
+- No reset. All web reads and saves succeeded. No allocation failure on the local path.
+- The minimum free heap was 248 B and the lowest sampled largest block 10,240 B. There were 515 allocation failures, mainly in `http-actions`, and every HTTPS request under load failed.
+- After the run, the idle largest block was 21,504 B.
+- The `console_sse` stack had 864 B unused.
+
+Against the acceptance criteria, 3 (heap minimum) and 5 (`console_sse` stack) fail. Criteria 1, 2 (local path) and 4 (idle recovery) pass.
+
+**Findings**
+
+1. `example.com`, which chains to SSL.com TLS ECC Root CA 2022, and Google `generate_204` never completed HTTPS from the C3, even at idle. The cause is not isolated: certificate bundle or bench network filtering. The synthetic target is now the SwitchBot account host.
+2. On the C3, a save tries a 17,392 B full candidate, which fails under load, and then falls back to small blocks. The saves succeed, so this is expected behavior.
+
+**Next:** Run the ESP32 full-capacity scenario. Clean up the synthetic items on both boards. Record the S0 baseline in the resource plan. Then start S1a: event refresh without configuration re-read.
+
+**Needs the maintainer, not blocking S1:** keypad presses, a SwitchBot login and an MQTT reconnect for the complete acceptance scenario.
+
 ## Current baseline
 
 The distribution baseline is the [private candidate `7bc077c`](BETA_CANDIDATE_7BC077C.md). Both native builds and the installer passed private CI. The physical evidence below predates that packaged candidate.
