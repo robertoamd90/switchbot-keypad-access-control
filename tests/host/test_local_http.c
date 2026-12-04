@@ -184,7 +184,7 @@ static httpd_req_t request_marked(const char *uri,httpd_method_t method,const ch
 static httpd_req_t request(const char *uri,httpd_method_t method,const char *body,bool auth,const char *origin,const char *type){return request_marked(uri,method,body,auth,origin,type,NULL);}
 int main(void)
 {
-    assert(web_manager_start()==ESP_OK&&count==40);
+    assert(web_manager_start()==ESP_OK&&count==41);
     assert(ACCESS_HTTP_JSON_MAX==8u*1024u);
     httpd_req_t portal={.uri="/generate_204",.method=HTTP_GET};assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==302);
     portal.uri="/api/missing";assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==404);

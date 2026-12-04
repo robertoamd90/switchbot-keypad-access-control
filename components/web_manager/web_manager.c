@@ -506,6 +506,8 @@ typedef struct {httpd_req_t *req;bool started;char *buffer;size_t used;} access_
 static bool flush_access_chunk(access_stream_t *s){if(!s->used)return true;s->started=true;if(httpd_resp_send_chunk(s->req,s->buffer,s->used)!=ESP_OK)return false;s->used=0;return true;}
 static bool stream_access_chunk(const char *data,size_t size,void *ctx){access_stream_t *s=ctx;while(size){size_t n=1024-s->used;if(n>size)n=size;memcpy(s->buffer+s->used,data,n);s->used+=n;data+=n;size-=n;if(s->used==1024&&!flush_access_chunk(s))return false;}return true;}
 static esp_err_t stream_access(httpd_req_t *req,bool config_only){access_stream_t stream={.req=req,.buffer=malloc(1024)};if(!stream.buffer)return send_error(req,"Not enough memory to read settings");httpd_resp_set_type(req,"application/json");const bool ok=access_view_write(stream_access_chunk,&stream,config_only)&&flush_access_chunk(&stream);free(stream.buffer);if(!ok){ESP_LOGW("web","access view failed: free_heap=%u largest_block=%u",(unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));return stream.started?ESP_FAIL:send_error(req,"Not enough memory to read access configuration; close other clients and retry");}return httpd_resp_send_chunk(req,NULL,0);}
+// Event refresh without the configuration capture (resource plan S1a).
+static esp_err_t stream_live(httpd_req_t *req){access_stream_t stream={.req=req,.buffer=malloc(1024)};if(!stream.buffer)return send_error(req,"Not enough memory to read access status");httpd_resp_set_type(req,"application/json");const bool ok=access_view_live_write(stream_access_chunk,&stream)&&flush_access_chunk(&stream);free(stream.buffer);if(!ok)return stream.started?ESP_FAIL:send_error(req,"Access status unavailable; retry");return httpd_resp_send_chunk(req,NULL,0);}
 static bool stream_backup_chunk(void *ctx,const uint8_t *data,size_t size){return stream_access_chunk((const char *)data,size,ctx);}
 static esp_err_t export_compact_backup(httpd_req_t *req){access_stream_t stream={.req=req,.buffer=malloc(1024)};if(!stream.buffer)return send_error(req,"Not enough memory to export settings");httpd_resp_set_type(req,"application/octet-stream");httpd_resp_set_hdr(req,"Content-Disposition","attachment; filename=access-configuration.skac");size_t written=0;const bool ok=access_view_backup_write(stream_backup_chunk,&stream,&written)&&flush_access_chunk(&stream);free(stream.buffer);if(!ok)return stream.started?ESP_FAIL:send_error(req,"Not enough memory to export settings; close other clients and retry");return httpd_resp_send_chunk(req,NULL,0);}
 typedef struct {httpd_req_t *req;int64_t deadline;} restore_stream_t;
@@ -621,6 +623,9 @@ static esp_err_t handle(httpd_req_t *req)
         return stream_access(req,true);
 #endif
         cJSON *o=access_manager_config_export();if(!o)return send_error(req,"Access configuration unavailable");send_cjson(req,o);return ESP_OK;}
+#ifndef SKAC_HTTP_HOST_TEST
+    if(req->method==HTTP_GET&&!strcmp(req->uri,"/api/access/live"))return stream_live(req);
+#endif
     if (req->method==HTTP_GET && !strcmp(req->uri,"/api/access")) {
 #ifndef SKAC_HTTP_HOST_TEST
         return stream_access(req,false);
@@ -843,7 +848,7 @@ esp_err_t web_manager_start(void)
     config.max_open_sockets=4; config.lru_purge_enable=true; config.recv_wait_timeout=5; config.send_wait_timeout=5;
     config.max_uri_handlers=44;
     esp_err_t err=httpd_start(&server,&config); if (err!=ESP_OK) return err;
-    static const char *get[]={"/","/wifi-handoff","/api/status","/api/wifi/config","/api/wifi/scan","/api/ap/config","/api/auth/config","/api/keypad","/api/keypad/progress","/api/access","/api/access/status","/api/history","/api/settings/export","/api/mqtt/config","/api/system","/api/console/stream","/api/access/config","/api/access/backup"};
+    static const char *get[]={"/","/wifi-handoff","/api/status","/api/wifi/config","/api/wifi/scan","/api/ap/config","/api/auth/config","/api/keypad","/api/keypad/progress","/api/access","/api/access/status","/api/history","/api/settings/export","/api/mqtt/config","/api/system","/api/console/stream","/api/access/config","/api/access/backup","/api/access/live"};
     static const char *post[]={"/api/access/backup","/api/access/backup/validate","/api/settings/restore","/api/history","/api/system/update","/api/access","/api/actions/test","/api/actions/details","/api/mqtt/config","/api/auth/config","/api/wifi/connect","/api/wifi/config","/api/wifi/clear","/api/keypad/scan","/api/keypad/pair","/api/keypad/account","/api/keypad/logout","/api/keypad/remove","/api/ap/handoff/complete","/api/ap/config","/api/ap/start","/api/ap/stop"};
     for (size_t i=0;i<sizeof(get)/sizeof(get[0]);++i) {
         httpd_uri_t route={.uri=get[i],.method=HTTP_GET,.handler=handle};

@@ -93,11 +93,12 @@ static void blocks_free(view_blocks_t *b)
     for(view_block_t *block=b->head,*next;block;block=next){next=block->next;free(block);}
     b->head=b->tail=NULL;
 }
+typedef struct {uint64_t id;uint32_t generation;} view_device_t;
 typedef struct {
     view_blocks_t blocks;
     access_board_t board;int8_t led_gpio,button_gpio;size_t device_count;
     bool config_only;
-    struct {uint64_t id;uint32_t generation;} devices[SKAC_MAX_KEYPADS];
+    view_device_t devices[SKAC_MAX_KEYPADS];
 } view_capture_t;
 static bool capture_chunk(const char *data,size_t size,void *context)
 { return blocks_append(&((view_capture_t *)context)->blocks,data,size); }
@@ -202,6 +203,44 @@ skac_result_t access_view_action_details(uint32_t id,uint32_t revision,cJSON **d
     if(!ok){cJSON_Delete(root);*error="Not enough memory to build HTTP action details";return SKAC_CAPACITY;}
     *details=root;return SKAC_OK;
 }
+// Emits "observations":[...],"status":{...}. Observations are filtered to the
+// associations and generations captured with the caller's snapshot.
+static bool write_live(access_json_callback_t write,void *ctx,const view_device_t *devices,size_t device_count)
+{
+    bool ok=emit(write,ctx,"\"observations\":[");
+    access_observed_t observed;bool comma=false;
+    for(size_t i=0;ok&&i<SKAC_MAX_CREDENTIALS&&access_manager_observed_at(i,&observed);i++){
+        bool bound=false;for(size_t d=0;d<device_count;d++)if(devices[d].id==observed.keypad&&devices[d].generation==observed.generation)bound=true;
+        if(!bound)continue;
+        char mac[18],row[384];access_device_text(observed.keypad,mac);
+        const char *method=observed.method==1?"PIN":observed.method==2?"NFC":observed.method==3?"Fingerprint":"Lock";
+        const int size=snprintf(row,sizeof(row),"%s{\"keypad\":\"%s\",\"generation\":%lu,\"method\":\"%s\",\"reference\":%lu,\"last_event\":%.0f,\"last_seen_ms\":%.0f,\"action_failed\":%s}",comma?",":"",mac,(unsigned long)observed.generation,method,(unsigned long)observed.reference,(double)observed.sequence,(double)observed.seen,observed.failed?"true":"false");
+        ok=size>0&&(size_t)size<sizeof(row)&&write(row,(size_t)size,ctx);comma=true;
+    }
+    if(ok)ok=emit(write,ctx,"],\"status\":");
+    cJSON *status=ok?access_manager_status_export():NULL;
+    if(status && ((!cJSON_HasObjectItem(status,"uptime_ms") && !cJSON_AddNumberToObject(status,"uptime_ms",(double)(esp_timer_get_time()/1000))) ||
+                  (!cJSON_HasObjectItem(status,"mqtt_status") && !cJSON_AddStringToObject(status,"mqtt_status",mqtt_status_str(mqtt_get_status()))))){cJSON_Delete(status);status=NULL;}
+    char *body=status?cJSON_PrintUnformatted(status):NULL;
+    if(ok)ok=body&&emit(write,ctx,body);
+    cJSON_Delete(status);cJSON_free(body);
+    return ok;
+}
+typedef struct {size_t count;view_device_t devices[SKAC_MAX_KEYPADS];} live_capture_t;
+static bool capture_devices(const access_settings_t *s,void *context)
+{
+    live_capture_t *c=context;
+    if(s->device_count>SKAC_MAX_KEYPADS)return false;
+    c->count=s->device_count;
+    for(size_t i=0;i<s->device_count;i++){c->devices[i].id=s->devices[i].id;c->devices[i].generation=s->devices[i].generation;}
+    return true;
+}
+bool access_view_live_write(access_json_callback_t write,void *ctx)
+{
+    live_capture_t devices={0};
+    return access_manager_read(capture_devices,&devices)&&emit(write,ctx,"{")&&
+           write_live(write,ctx,devices.devices,devices.count)&&emit(write,ctx,"}");
+}
 bool access_view_write(access_json_callback_t write,void *ctx,bool config_only)
 {
     view_capture_t *snapshot=calloc(1,sizeof(*snapshot));
@@ -211,23 +250,8 @@ bool access_view_write(access_json_callback_t write,void *ctx,bool config_only)
     for(view_block_t *block=snapshot->blocks.head;ok&&block;block=block->next)ok=write(block->data,block->used,ctx);
     blocks_free(&snapshot->blocks);
     if(ok&&!config_only){
-        ok=emit(write,ctx,",\"observations\":[");
-        access_observed_t observed;bool comma=false;
-        for(size_t i=0;ok&&i<SKAC_MAX_CREDENTIALS&&access_manager_observed_at(i,&observed);i++){
-            bool bound=false;for(size_t d=0;d<snapshot->device_count;d++)if(snapshot->devices[d].id==observed.keypad&&snapshot->devices[d].generation==observed.generation)bound=true;
-            if(!bound)continue;
-            char mac[18],row[384];access_device_text(observed.keypad,mac);
-            const char *method=observed.method==1?"PIN":observed.method==2?"NFC":observed.method==3?"Fingerprint":"Lock";
-            const int size=snprintf(row,sizeof(row),"%s{\"keypad\":\"%s\",\"generation\":%lu,\"method\":\"%s\",\"reference\":%lu,\"last_event\":%.0f,\"last_seen_ms\":%.0f,\"action_failed\":%s}",comma?",":"",mac,(unsigned long)observed.generation,method,(unsigned long)observed.reference,(double)observed.sequence,(double)observed.seen,observed.failed?"true":"false");
-            ok=size>0&&(size_t)size<sizeof(row)&&write(row,(size_t)size,ctx);comma=true;
-        }
-        if(ok)ok=emit(write,ctx,"],\"status\":");
-        cJSON *status=ok?access_manager_status_export():NULL;
-        if(status && ((!cJSON_HasObjectItem(status,"uptime_ms") && !cJSON_AddNumberToObject(status,"uptime_ms",(double)(esp_timer_get_time()/1000))) ||
-                      (!cJSON_HasObjectItem(status,"mqtt_status") && !cJSON_AddStringToObject(status,"mqtt_status",mqtt_status_str(mqtt_get_status()))))){cJSON_Delete(status);status=NULL;}
-        char *body=status?cJSON_PrintUnformatted(status):NULL;
-        if(ok)ok=body&&emit(write,ctx,body);
-        cJSON_Delete(status);cJSON_free(body);
+        ok=emit(write,ctx,",")&&write_live(write,ctx,snapshot->devices,snapshot->device_count);
+        bool comma=false;
         if(ok)ok=emit(write,ctx,",\"available_gpio\":[");
         skac_hardware_policy_t policy=skac_hardware_native_policy(snapshot->board.gpio,snapshot->board.reserved_gpio,snapshot->board.configured);
         comma=false;

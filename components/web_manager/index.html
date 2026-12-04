@@ -699,10 +699,15 @@ function showAccessError(error){
  if(target)$(target).textContent=error.message;
 }
 function refreshAccess(){if(!accessRefreshPromise)accessRefreshPromise=loadAccess().finally(()=>{accessRefreshPromise=null;});return accessRefreshPromise;}
-async function loadAccess(){
+// Keypad events change observations and status only: reuse the cached configuration (resource plan S1a).
+function refreshAccessLive(){if(!accessRefreshPromise)accessRefreshPromise=loadAccess(true).finally(()=>{accessRefreshPromise=null;});return accessRefreshPromise;}
+async function loadAccess(live=false){
  try{
   if(wizardOpen&&(accountBusy||keypadSnapshot?.pairing))return;
-  let data=await api('/api/access');const runtime=data.status||data;if(data.config){const envelope=data;data={...envelope.status,...envelope.config,available_gpio:envelope.available_gpio,gpio_unavailable:envelope.gpio_unavailable};for(const observation of envelope.observations){const saved=data.credentials.find(c=>credentialKey(c)===credentialKey(observation));if(saved)Object.assign(saved,observation);else data.credentials.push({name:'',enabled:false,actions:[],...observation,observationOnly:true});}}if(data.boot_id!==accessBoot){accessBoot=data.boot_id;outputStatusSnapshot=null;accessLoaded=false;seenEvents.clear();highlights.clear();}
+  let data;
+  if(live&&accessEnvelope){const update=await api('/api/access/live');if(update.status?.revision!==accessEnvelope.config.revision||update.status?.boot_id!==accessBoot)return loadAccess();data={...structuredClone(accessEnvelope),observations:update.observations,status:update.status};}
+  else{data=await api('/api/access');accessEnvelope=data.config?{config:data.config,available_gpio:data.available_gpio,gpio_unavailable:data.gpio_unavailable}:null;if(accessEnvelope)data=structuredClone(data);}
+  const runtime=data.status||data;if(data.config){const envelope=data;data={...envelope.status,...envelope.config,available_gpio:envelope.available_gpio,gpio_unavailable:envelope.gpio_unavailable};for(const observation of envelope.observations){const saved=data.credentials.find(c=>credentialKey(c)===credentialKey(observation));if(saved)Object.assign(saved,observation);else data.credentials.push({name:'',enabled:false,actions:[],...observation,observationOnly:true});}}if(data.boot_id!==accessBoot){accessBoot=data.boot_id;outputStatusSnapshot=null;accessLoaded=false;seenEvents.clear();highlights.clear();}
   for(const item of data.credentials||[]){const key=credentialKey(item),previous=seenEvents.get(key)||0;
    if(accessLoaded&&item.last_event>previous){const remaining=Math.max(0,8000-(data.uptime_ms-item.last_seen_ms));if(remaining)highlights.set(key,Date.now()+remaining);}
    seenEvents.set(key,item.last_event||0);
@@ -1093,7 +1098,7 @@ $('#access-reset').onclick=async()=>{if(!confirm('Remove all local credential na
 let firmwareInfo=null;
 async function loadFirmware(){try{firmwareInfo=await api('/api/system');$('#firmware-info').textContent='Version '+firmwareInfo.version+' · '+firmwareInfo.layout;}catch(error){$('#firmware-info').textContent=error.message;}}
 $('#firmware-form').onsubmit=event=>{event.preventDefault();const file=$('#firmware-file').files[0];if(!file||!firmwareInfo)return;if(file.size>firmwareInfo.ota_capacity){$('#firmware-status').textContent='Image is too large for this device.';return;}if(!confirm('Update firmware and restart this controller? Outputs stop during the update and restart.'))return;const button=event.target.querySelector('button'),progress=$('#firmware-progress');button.disabled=true;progress.hidden=false;progress.value=0;$('#firmware-status').textContent='Uploading firmware…';const request=new XMLHttpRequest();request.open('POST','/api/system/update');request.setRequestHeader('Content-Type','application/octet-stream');request.timeout=120000;request.upload.onprogress=event=>{if(event.lengthComputable)progress.value=100*event.loaded/event.total;};request.onload=()=>{let result;try{result=JSON.parse(request.responseText);}catch{}if(request.status===200&&result?.ok){$('#firmware-status').textContent=result.restarting?'Update accepted. Restarting…':'Update staged. Restart the controller to activate it.';if(result.restarting)setTimeout(()=>location.reload(),8000);}else{$('#firmware-status').textContent=result?.error||'Update failed. Current firmware remains selected.';button.disabled=false;}};request.onerror=request.ontimeout=()=>{$('#firmware-status').textContent='Connection interrupted. Check the controller before retrying.';button.disabled=false;};request.send(file);};
-let liveTimer=null,liveBusy=false,lastLiveState='';
+let liveTimer=null,liveBusy=false,lastLiveState='',lastLiveSequence=null,accessEnvelope=null;
 const initialRoute=location.hash.slice(1);showTab(initialRoute);
 (async()=>{
  let settingsLoaded=false;
@@ -1116,12 +1121,13 @@ async function refreshVisible(){
   if(['ble','keypad','associate','history'].includes(tab)||(tab==='system'&&systemSection==='diagnostics'))await refreshKeypad();
   if(['keypad','history'].includes(tab))await refreshHistory();
   if(['keypad','outputs','actions','system'].includes(tab)){
-   const status=await api('/api/access/status');renderOutputStatus(status);const signature=JSON.stringify([status.revision,status.sequence,status.boot_id,status.fault,status.updating]);
+   const status=await api('/api/access/status');renderOutputStatus(status);const signature=JSON.stringify([status.revision,status.boot_id,status.fault,status.updating]);
    if(status.peripheral_fault)$('#template-message').textContent='LED/button service fault. Check the template wiring and restart.';
    if(status.mqtt){$('#mqtt-status').textContent=status.mqtt_status||'not configured';$('#mqtt-delivery').textContent='This boot: '+status.mqtt.queued+' queued · '+status.mqtt.submitted+' submitted (unconfirmed) · '+status.mqtt.dropped+' dropped';}
    if(status.http)renderHttpDelivery(status.http);
    if(status.capacity&&status.usage)$('#access-capacity').textContent='Controller: '+status.usage.credentials+'/'+status.capacity.credentials+' saved credentials · '+status.usage.rules+'/'+status.capacity.rules+' rules · '+status.usage.actions+'/'+status.capacity.actions+' shared actions';
-   if((signature!==lastLiveState||!accessLoaded)&&await refreshAccess())lastLiveState=signature;
+   if(signature!==lastLiveState||!accessLoaded){if(await refreshAccess()){lastLiveState=signature;lastLiveSequence=status.sequence;}}
+   else if(status.sequence!==lastLiveSequence&&await refreshAccessLive())lastLiveSequence=status.sequence;
   }
  }catch(error){if(!outputStreamFresh())invalidateOutputReport();showAccessError(error);}finally{liveBusy=false;}
 }

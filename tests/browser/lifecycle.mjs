@@ -74,6 +74,22 @@ assert.equal(await evaluate(`document.querySelector('#credential-form').elements
 await evaluate(`document.querySelector('#credential-cancel').click()`);
 const detected={keypad:'C0:00:00:00:00:01',generation:1,method:'Fingerprint',reference:12,last_event:2,last_seen_ms:9999};
 await evaluate(`api('/test/control',{observations:[${JSON.stringify(detected)}]}).then(refreshAccess)`);
+// Resource plan S1a: a keypad event (new sequence, same revision) refreshes observations
+// through /api/access/live without re-reading the configuration.
+{
+ const state=async()=>(await fetch(base+'/test/state')).json();
+ await evaluate(`(async()=>{while(liveBusy||accessRefreshPromise)await new Promise(requestAnimationFrame);await refreshVisible();})()`);
+ const before=await state();
+ const second={...detected,reference:13,last_event:3,last_seen_ms:9999};
+ await fetch(base+'/test/control',{method:'POST',body:JSON.stringify({sequence:before.event+1,observations:[detected,second]})});
+ await evaluate(`refreshVisible()`);
+ await until(`!!document.querySelector('[data-credential="C0:00:00:00:00:01|1|Fingerprint|13"]')`);
+ const after=await state();
+ assert.equal(after.access_reads,before.access_reads);
+ assert.equal(after.live_reads,(before.live_reads||0)+1);
+ await fetch(base+'/test/control',{method:'POST',body:JSON.stringify({observations:[detected]})});
+ await evaluate(`refreshAccess()`);
+}
 const credentialPosts=async()=>(await posts()).filter(p=>p.path==='/api/access'&&p.data.op==='credential');
 const initialCredentialWrites=(await credentialPosts()).length;
 const detectedRow=`document.querySelector('[data-credential="C0:00:00:00:00:01|1|Fingerprint|12"]')`;

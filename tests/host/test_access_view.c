@@ -226,6 +226,22 @@ static void test_backup_capture(void)
 #define VIEW_FULL_PEAK_MAX 34480u
 #define BACKUP_PEAK_MAX 23552u
 #define OUTPUTS_PEAK_MAX 10299u
+// S1a: the live view carries generation-filtered observations and status only.
+static void test_live_view(void)
+{
+    maximum_profile(&live,SKAC_TARGET_ESP32);snapshot_ready=status_ready=true;observation_count=2;
+    observations[0]=(access_observed_t){.keypad=live.devices[0].id,.generation=live.devices[0].generation,.method=1,.reference=7,.sequence=3,.seen=100};
+    observations[1]=observations[0];observations[1].generation++;
+    sink_t sink=sink_new();track_begin();assert(access_view_live_write(collect,&sink));const size_t peak=track_end();
+    cJSON *json=parse(&sink);
+    assert(!cJSON_GetObjectItemCaseSensitive(json,"config")&&!cJSON_GetObjectItemCaseSensitive(json,"available_gpio"));
+    assert(cJSON_GetArraySize(field(json,"observations"))==1&&field(cJSON_GetArrayItem(field(json,"observations"),0),"reference")->valuedouble==7);
+    assert(field(field(json,"status"),"revision")->valuedouble==live.revision);
+    printf("S1a live view requested heap at full capacity: %zu B (%zu B wire)\n",peak,sink.used);
+    assert(peak<1024);cJSON_Delete(json);free(sink.body);
+    snapshot_ready=false;sink=sink_new();assert(!access_view_live_write(collect,&sink)&&!sink.calls);free(sink.body);
+    snapshot_ready=true;status_ready=false;sink=sink_new();assert(!access_view_live_write(collect,&sink));free(sink.body);status_ready=true;
+}
 static void test_full_capacity_bounds(void)
 {
     snapshot_ready=status_ready=true;observation_count=0;maximum_profile(&live,SKAC_TARGET_ESP32);
@@ -353,5 +369,6 @@ int main(void)
     setup();snapshot_ready=false;sink=sink_new();assert(!access_view_write(collect,&sink,false) && !sink.calls);free(sink.body);
     test_backup_capture();
     test_full_capacity_bounds();
+    test_live_view();
     puts("PASS access view: stable configuration revision, generation-filtered observations, bounded rows, compact backup capture and callback/allocation failures");return 0;
 }

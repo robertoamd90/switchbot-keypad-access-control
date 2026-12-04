@@ -44,7 +44,8 @@ class Handler(BaseHTTPRequestHandler):
   else:
    if state.get('scenario_error') and (self.path in ['/api/access','/api/keypad','/api/mqtt/config'] or self.path.startswith('/api/history')):
     self.send_response(503);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Synthetic fixture error: service unavailable."}');return
-   if self.path=='/api/access':data={'config':public_access(),'observations':state.get('observations',[]),'status':{**{k:access[k] for k in ['revision','boot_id','uptime_ms','mqtt_status','fault','storage_error']},**output_status()},'available_gpio':access['available_gpio'],'gpio_unavailable':access['gpio_unavailable']}
+   if self.path=='/api/access':state['access_reads']=state.get('access_reads',0)+1;data={'config':public_access(),'observations':state.get('observations',[]),'status':{**{k:access[k] for k in ['revision','boot_id','uptime_ms','mqtt_status','fault','storage_error']},**output_status()},'available_gpio':access['available_gpio'],'gpio_unavailable':access['gpio_unavailable']}
+   elif self.path=='/api/access/live':state['live_reads']=state.get('live_reads',0)+1;data={'observations':state.get('observations',[]),'status':{**{k:access[k] for k in ['revision','boot_id','uptime_ms','mqtt_status','fault','storage_error']},**output_status()}}
    elif self.path=='/api/access/status':data={'revision':access['revision'],'sequence':state['event'],'boot_id':'public-fixture','capacity':{'credentials':64,'rules':68,'actions':32},'usage':{'credentials':2,'rules':2,'actions':2},'mqtt_status':'up','mqtt':{'queued':3,'submitted':1,'dropped':1},'http':state.get('http_status',{'queued':0,'submitted':0,'responses':0,'failed':0,'dropped':0,'last_action_id':0,'last_event_sequence':0,'last_status':0,'last_outcome':''}),**output_status()}
    elif self.path.startswith('/api/history'):
     from urllib.parse import urlparse,parse_qs
@@ -79,6 +80,7 @@ class Handler(BaseHTTPRequestHandler):
   if self.path=='/api/wifi/config':state['ntp_server']=data['ntp_server']
   if self.path=='/test/control':
    if 'event' in data:access['credentials'][0]['last_event']=data['event'];access['credentials'][0]['last_seen_ms']=access['uptime_ms']
+   if 'sequence' in data:state['event']=data['sequence']
    if data.get('bump_revision'):access['revision']+=1
    if 'http_action_body' in data:
     target=next((a for a in access['actions'] if a.get('kind')=='http'),None)
