@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. ADR-033 is the current configuration-domain authority, superseding ADR-032 output ownership while retaining ADR-032 action/reconfiguration semantics and ADR-031 GPIO capability and active-ownership checks. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control applicability. Existing tests do not prove product completion.
+Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. ADR-033 is the current configuration-domain authority, superseding ADR-032 output ownership while retaining ADR-032 action/reconfiguration semantics and ADR-031 GPIO capability and active-ownership checks. ADR-040 governs the resource model and the Phase B entry gate. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control applicability. Existing tests do not prove product completion.
 
 ## ADR-001 — Native local appliance
 
@@ -405,9 +405,27 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 
 ## ADR-039 — Flash is the access history archive
 
-- **Status:** Implemented on `feat/touch-beta` (uncommitted investigation change). Supersedes the RAM ring, memory gating of retention and ten-second batching in ADR-029. The SKAH slot format, retention choices, record contents and the zero-wait producer path are unchanged.
+- **Status:** Implemented in `97e4715` on `feat/touch-beta`. Supersedes the RAM ring, memory gating of retention and ten-second batching in ADR-029. The SKAH slot format, retention choices, record contents and the zero-wait producer path are unchanged.
 - **Context:** Every record was already persisted as its own `config`/`history` NVS slot (`r000`…`r127`), but the selected retention was also held in RAM (7,440/14,864/29,712 B for 32/64/128) only to serve eight-record pages. That ring was the largest retention-dependent heap consumer and blocked 64/128 on the ESP32 Relay.
 - **Decision:** NVS is the only archive. RAM keeps the eight-entry queue (which is also the retry buffer: peek, write, then dequeue), a 1,024 B slot→ID index, the serial, clear cutoffs and counters. A page request allocates one temporary page buffer (about 2.5 KB) and reads only its own slots under the history mutex; a keypad-filtered page reads at most the retained slots. The worker persists within about 100 ms of the first queued record; failed writes stay queued and retry after ten seconds. Retention is only limited by NVS headroom.
 - **Integrity and wear:** Each slot keeps its CRC and records are decoded and ID-checked on every read. Corrupt slots are reported as storage errors and not indexed. Writes remain one blob per record plus one serial per batch, the same per-record flash cost as before; retention is no longer rewritten per batch. NVS remains ordinary storage with its own wear leveling; no power-cut guarantee follows.
 - **Capacity:** 128 records is the practical ceiling inside the shared 64 KB `config` NVS partition (each 248 B record uses about ten 32 B entries; the access profile banks need up to 24 KB). More records need a dedicated circular raw-flash partition with O(1) RAM (about 512 records per 128 KB); that is a partition-layout decision for the maintainer and is not implemented.
 - **Consequences:** A record appears in the UI after it is persisted, not when queued. `pending_save` means the queue is not empty. `flush_interval_ms` is no longer reported. A failed clear can now be partial at record level and is reported as a storage error. Measured on the ESP32 Relay: idle free heap increased from about 40.4 KB to about 48.2 KB at retention 32, and retention 128 costs no additional heap.
+
+## ADR-040 — Deterministic resource model and stabilization before Phase B
+
+- **Status:** Accepted by the maintainer on 2026-12-05. It governs all resource work and the Phase B entry gate. The [resource stabilization plan](RESOURCE_PLAN.md) is the single execution plan.
+- **Context:** An independent review of `97e4715` (2026-12-04) measured static and peak RAM on both targets. The fixed access profile accounts for 26,608 B (ESP32) and 17,392 B (C3). The lowest measured Relay minimum heap was 6,384 B, with an HTTPS action and three parallel API requests. The main avoidable cost is overlapping transient peaks, mostly web serialization during TLS. The review proposed dynamic profile sizing, lazy service lifecycles, incremental parsing and block-wise restore.
+- **Alternatives:** Size the profile to its present elements. Create optional services on demand. Restructure configuration as a shared immutable revision. Keep fixed static capacities and remove avoidable peaks.
+- **Decision:**
+  1. The declared capacities remain unchanged: 128/64 credentials and 132/68 rules (ESP32/C3), 32 actions, 4 associations and 3 links. They use fixed static storage. Full capacity is the design and acceptance point. Credentials, rules and actions are not sized dynamically.
+  2. The local authorization and output path never allocates heap. It never waits for network, flash or web clients.
+  3. Services required by enabled features reserve their memory at boot. State needed during TLS stays static.
+  4. Transient heavy operations are serialized where they conflict, as with the existing TLS gate. Each one is admitted only after an explicit memory check, and fails with a retryable error rather than exhausting the heap.
+  5. Responses that grow with configuration, devices or history stream through bounded buffers. The UI re-reads configuration only when `revision` changes.
+  6. Resource work does not change SKAP, SKAH, NVS keys, the partition layout or the wire protocol. Application-only OTA rollback stays valid.
+  7. An optimization beyond the plan requires a measured failure against its acceptance criteria. Reserve measures follow the plan's fixed order. A capacity or feature limit on a target is a maintainer product decision.
+  8. Each new feature, starting with Phase B, declares its static RAM, its peak per operation and its task or stack changes. It must pass the acceptance scenario again.
+- **Rationale:** Fixed storage is predictable, does not fragment and cannot fail at runtime. A system that must work when full gains no guaranteed margin from dynamic sizing. Removing overlapping peaks and refusing heavy work cleanly improve the worst case at low complexity.
+- **Evidence:** [Resource plan](RESOURCE_PLAN.md) · [Touch stability investigation](TOUCH_STABILITY_INVESTIGATION.md) · [RAM audit](RAM_EFFICIENCY_AUDIT.md) · [Firmware stability](FIRMWARE_STABILITY.md).
+- **Consequences:** Lightly configured devices keep less idle heap than dynamic sizing would give them. This is accepted in exchange for predictability. Under load, heavy interface or setup operations may be refused and must be retried. Local access is never affected. Phase B starts only after the plan's entry conditions are met.

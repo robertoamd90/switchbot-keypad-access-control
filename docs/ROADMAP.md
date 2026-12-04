@@ -1,6 +1,8 @@
-# Roadmap to the first distributable beta
+# SKAC roadmap
 
-The release candidate starts with ESP32 and ESP32-C3 on the existing `4m-dev-v2` layout. [Implementation status](IMPLEMENTATION_STATUS.md) records the current feature and evidence baseline. The [open points](OPEN_QUESTIONS.md) track dependencies and unresolved results. The historical [M0–M9 roadmap](history/PRE_V1_ROADMAP.md) and [V1 recovery plan](V1_RECOVERY_PLAN.md) retain the earlier development order. ADR-019 governs V1 scope. ADR-033 governs configuration.
+This is the single official roadmap. Work proceeds in the numbered order below unless a stage says it can run in parallel.
+
+The release candidate starts with ESP32 and ESP32-C3 on the existing `4m-dev-v2` layout. [Implementation status](IMPLEMENTATION_STATUS.md) records the current feature and evidence baseline. The [open points](OPEN_QUESTIONS.md) track dependencies and unresolved results. The historical [M0–M9 roadmap](history/PRE_V1_ROADMAP.md) and [V1 recovery plan](V1_RECOVERY_PLAN.md) retain the earlier development order. ADR-019 governs V1 scope. ADR-033 governs configuration. ADR-040 governs resources and the Phase B entry gate.
 
 Current builds run on two bench boards. The validated firmware branch and the generated local installer are starting points for packaging. Distribution still requires evidence for the build being offered, clear support boundaries and maintainer authorization.
 
@@ -12,7 +14,20 @@ Keep two explicit installation paths. A fresh Web Serial install uses the chip m
 
 **Exit evidence.** The private validation workflow verifies the two-chip installer and uploads a candidate for the tested commit. Regression tests cover corruption, mixed revisions and stale inputs. Browser checks cover manifest downloads and error states. The candidate artifact is the input to isolated hardware acceptance.
 
-## 2. Accept that same candidate on isolated hardware
+## 2. Stabilize firmware resources
+
+**Current stage.** Execute the [resource stabilization plan](RESOURCE_PLAN.md) under [ADR-040](DECISIONS.md#adr-040--deterministic-resource-model-and-stabilization-before-phase-b). The declared capacities stay fixed and full capacity is the design point.
+
+1. **S0.** Establish the measurement baseline.
+2. **S1.** Make targeted low-risk changes: refresh events without re-reading configuration, admit heavy operations explicitly, and remove the unused MQTT subscription registry.
+3. **S2.** Stream size-proportional responses in bounded sections.
+4. **S3.** Apply the reserve measures, only if their trigger applies.
+
+Each increment is installed with application-only OTA, preserves settings and can be rolled back.
+
+**Exit evidence.** The plan's acceptance scenario passes on ESP32 and C3 at the same commit. The candidate for stage 3 is built from that commit with the stage 1 tooling.
+
+## 3. Accept that same candidate on isolated hardware
 
 **Hardware work.** Start preparing a spare compatible board for each chip and an isolated relay test load alongside packaging. Capture target, flash size, PCB revision, wiring, keypad model/firmware and running ELF digest. Record successes, failures and limitations against the following checks.
 
@@ -21,12 +36,12 @@ Keep two explicit installation paths. A fresh Web Serial install uses the chip m
 | Fresh install and recovery | Browser Web Serial selects the right chip and boots a spare board. Walk first-use AP, Wi-Fi save/reboot and recovery with a failed STA configuration. Exercise optional auth where used. Record separate evidence for initial flash and application OTA. |
 | Update and configuration | On both targets, verify application-only OTA, validated alternate slot and retention of supported settings and associations. Exercise invalid/interrupted upload and rollback on a spare. Review compact backup/restore, incompatible restores and practical power interruption of settings/history. |
 | Local access | On an isolated load, verify an enabled saved mapping executes only the assigned output and disabled/unknown/invalid events leave it inactive. Measure inactive startup/reset levels, polarity and ON/OFF/TOGGLE/PULSE behavior for the board and wiring being claimed. Verify local operation with broker, Wi-Fi/router and internet unavailable. |
-| MQTT and resources | On the Relay AC X2, repeat saved MQTT Manual Test and keypad-triggered MQTT after the race fix. Correlate history, submitted/dropped counters and the isolated consumer result. Recheck disconnect/reconnect, local GPIO independence, association and settings edits with an ordinary browser/SSE workload and populated settings. Record free heap, largest block, boot minimum and uptime. |
+| MQTT and resources | On the Relay AC X2, repeat saved MQTT Manual Test and keypad-triggered MQTT after the race fix. Correlate history, submitted/dropped counters and the isolated consumer result. Recheck disconnect/reconnect, local GPIO independence, association and settings edits with an ordinary browser/SSE workload and populated settings. Record free heap, largest block, boot minimum and uptime using the [resource acceptance scenario](RESOURCE_PLAN.md#acceptance-scenario-and-criteria). |
 | Supported methods and device count | Record observed fingerprint, PIN, NFC and Lock behavior for each method advertised. Verify revoke/revalidation after authorized keypad changes. Use a second compatible Touch for concurrent sessions, reconnect and source isolation before advertising physical multi-keypad support. |
 
 Treat supported limits as software bounds until their populated hardware workload has been run. Explicitly document any unvalidated scenario and limit the beta claims to the evidence approved for that package. Existing successful bench tests remain useful evidence. The first beta acceptance record identifies the exact candidate and tested combinations.
 
-## 3. Complete distribution review and obtain authorization
+## 4. Complete distribution review and obtain authorization
 
 **Software review recorded.** The [distribution review](DISTRIBUTION.md) links the linked-image and browser dependency inventories, notices, source requirements and delimited release gates. The [candidate notes](BETA_CANDIDATE_7BC077C.md) and [quickstart](BETA_QUICKSTART.md) cover verification, installation, recovery and known limits for `7bc077c`. The [private reporting procedure](SECURITY.md#private-vulnerability-reporting) uses the direct contact supplied at onboarding.
 
@@ -34,8 +49,12 @@ Treat supported limits as software bounds until their populated hardware workloa
 
 **Exit evidence.** Before distribution, review the deferred items for the proposed artifacts, verify the matching source and notice download, record exact-candidate hardware acceptance and confirm private reporting. The maintainer records authorization for the audience, channel and artifacts.
 
-## 4. Qualify additional SoCs separately
+## 5. Start Phase B after the resource gate
 
-ESP32-S3, ESP32-C6 and ESP32-C5 have build and image checks with the pinned SDK and shared `4m-dev-v2` layout. The [private qualification installer](DEVELOPMENT.md#private-qualification-installer) includes all five targets for bench acceptance. Isolated board and keypad acceptance is still required before adding S3, C6 or C5 to the two-target beta installer. Board pin maps remain runtime templates. [ESP32-S3](ESP32_S3_QUALIFICATION.md) · [ESP32-C6](ESP32_C6_QUALIFICATION.md) · [ESP32-C5](ESP32_C5_QUALIFICATION.md)
+Phase B (Access Schedules & Conditional Actions, including the `${decision}` and `${reason}` notification variables) starts when the [entry conditions](RESOURCE_PLAN.md#phase-b-entry-conditions) are met. It does not wait for stage 4. Its design must state a RAM budget for each feature and keep evaluation in the local path allocation-free.
+
+## 6. Qualify additional SoCs separately
+
+ESP32-S3, ESP32-C6 and ESP32-C5 have build and image checks with the pinned SDK and shared `4m-dev-v2` layout. The [private qualification installer](DEVELOPMENT.md#private-qualification-installer) includes all five targets for bench acceptance. Isolated board and keypad acceptance, including the resource acceptance scenario, is still required before adding S3, C6 or C5 to the two-target beta installer. Board pin maps remain runtime templates. [ESP32-S3](ESP32_S3_QUALIFICATION.md) · [ESP32-C6](ESP32_C6_QUALIFICATION.md) · [ESP32-C5](ESP32_C5_QUALIFICATION.md)
 
 Home Assistant is deferred. Physical keypad credential management stays in the SwitchBot app under [ADR-034](DECISIONS.md#adr-034--physical-credential-management-stays-in-the-switchbot-app).

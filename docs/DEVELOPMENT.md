@@ -45,7 +45,7 @@ Open `http://localhost:8080` in a desktop browser with Web Serial. The installer
 
 The private validation run keeps `installer-candidate-<commit>` under **Artifacts** for seven days. Extract it and, from the matching Git revision, run `python3 scripts/package-installer.py --verify <extracted-directory>`. The verifier checks the file inventory, hashes, chip/flash headers, partition layout, offsets and OTA identity. Compare the full source commit in the metadata with the CI run and the expected ELF digest with the running firmware identity during hardware acceptance.
 
-Run `python3 -m unittest discover -s tests/packaging` for the package regression suite. With Node.js 22+ and Chrome available, `node tests/browser/test_installer.mjs build/installer --offline` checks asset URLs and fallback behavior with the CDN blocked. Omit `--offline` to check the pinned component with network access. Set `CHROME_BIN` if Chrome is installed at a custom path. Browser tests leave physical USB installation for [hardware acceptance](ROADMAP.md#2-accept-that-same-candidate-on-isolated-hardware).
+Run `python3 -m unittest discover -s tests/packaging` for the package regression suite. With Node.js 22+ and Chrome available, `node tests/browser/test_installer.mjs build/installer --offline` checks asset URLs and fallback behavior with the CDN blocked. Omit `--offline` to check the pinned component with network access. Set `CHROME_BIN` if Chrome is installed at a custom path. Browser tests leave physical USB installation for [hardware acceptance](ROADMAP.md#3-accept-that-same-candidate-on-isolated-hardware).
 
 ## Private qualification installer
 

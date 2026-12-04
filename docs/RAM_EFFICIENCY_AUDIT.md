@@ -1,5 +1,7 @@
 # RAM efficiency audit
 
+Follow-up resource work is governed by [ADR-040](DECISIONS.md#adr-040--deterministic-resource-model-and-stabilization-before-phase-b) and the [resource stabilization plan](RESOURCE_PLAN.md).
+
 Source baseline `79e2ef7` on `feat/touch-beta`, layout `4m-dev-v2`. Byte counts below are requested storage, excluding allocator metadata. Native type sizes come from the DWARF `DW_AT_byte_size` in the matching ESP32 and ESP32-C3 `skac.elf` files. This is a source and binary audit. It supplies no new device heap, fragmentation or timing measurements. See [earlier stability measurements](FIRMWARE_STABILITY.md) and [association progress measurements](TOUCH_STABILITY_INVESTIGATION.md) for the conditions of previous tests.
 
 ## 1. Store each diagnostic message once

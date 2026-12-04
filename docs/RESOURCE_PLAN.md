@@ -1,0 +1,114 @@
+# Resource stabilization plan
+
+**Status:** Official plan under [ADR-040](DECISIONS.md#adr-040--deterministic-resource-model-and-stabilization-before-phase-b). It is the only resource-work track before Phase B. Baseline `97e4715` on `feat/touch-beta`, layout `4m-dev-v2`, ESP-IDF v6.0.3.
+
+**Goal.** Efficient, deterministic and reliable firmware at the full declared capacity, with measured headroom for Phase B. The goal is not to remove every avoidable byte. Each increment preserves features, capacities, security behavior and persistent configuration compatibility.
+
+## Baseline facts
+
+| Fact | Source |
+| --- | --- |
+| `access_settings_t` is 26,608 B on ESP32 and 17,392 B on C3. Its size comes from the declared capacities: 128/64 credentials, 132/68 rules, 32 actions and 4 associations. ADR-040 keeps them. | ELF/DWARF, independent review of `97e4715` |
+| The lowest measured minimum heap on the Relay was 6,384 B. It occurred with an HTTPS action and three parallel API requests. | [Touch stability investigation](TOUCH_STABILITY_INVESTIGATION.md#concurrent-heap-exhaustion-tls--web-ui) |
+| The UI re-reads the full `/api/access` view on every keypad event. Its refresh signature includes `sequence` because the view carries per-event observations. Each read captures the whole configuration into 504 B heap blocks. | `index.html` `refreshVisible`, `access_view.c` |
+| Local authorization keeps its action plan on the `local-access` stack and uses no heap. | `access_manager.c` `process()` |
+| SKAP and SKAH are wire formats independent of in-memory layout. Resource work therefore needs no NVS migration, and application-only OTA rollback remains possible. | `access_persist.c`, ADR-039 |
+| Login session and account list staging are static by design. This avoids heap allocations during TLS. | [Firmware stability](FIRMWARE_STABILITY.md#switchbot-login-account-staging) |
+| `/api/system` already reports free heap, largest free block and boot minimum. Task stack high-water marks are not exposed. | `access_manager.c` status export |
+
+## Rules for every increment
+
+Each increment is one reviewable change with focused host tests and builds for both targets. Install it on bench hardware by application-only OTA after reading `/api/system.running_offset`. Saved settings must be preserved. Rollback means reinstalling the previous application image by OTA. No increment changes SKAP, SKAH, NVS keys, partition layout, API field meanings or the wire protocol. Testing never activates real access actions without explicit authorization. It uses diagnostic sinks, an isolated load or a harmless synthetic HTTPS endpoint.
+
+## S0 — Measurement baseline
+
+No functional change.
+
+| Item | Content |
+| --- | --- |
+| Diagnostics | Expose nonsecret application task stack high-water marks and an allocation-failure counter in Diagnostics and `/api/system`. |
+| Host full-capacity fixture | Build the maximum profile for each target: every credential and rule slot, maximum-length labels, 32 actions including MQTT and maximum-budget HTTP requests. Measure requested heap for each serializer whose output grows with configuration or devices: access view, compact backup, keypad snapshot, access status and SSE outputs. Commit these as regression bounds. |
+| Device baseline | Run the [acceptance scenario](#acceptance-scenario-and-criteria) on the Relay (ESP32) and SuperMini (C3) with the current firmware. Record the result in [implementation status](IMPLEMENTATION_STATUS.md). |
+
+**Benefit:** S1 and S2 become measurable, and Phase B gets a budget. This is also the evidence required by the roadmap's MQTT and resources acceptance row.
+**Regression risk:** Negligible. The change is diagnostic only.
+**Dependencies:** None.
+**Complexity:** Low.
+**Validation:** Two device runs of the same firmware give consistent values.
+**Rollback:** Application-only OTA.
+
+## S1 — Targeted low-risk changes
+
+| Increment | Benefit | Risk | Dependencies | Validation | Rollback |
+| --- | --- | --- | --- | --- | --- |
+| **S1a. Refresh events without re-reading configuration.** Serve per-event data (observations and access status) without capturing configuration. The UI requests the existing configuration-only stream when `revision` changes or after its own save. | Removes the whole-configuration capture from every keypad event. This is the main avoidable overlap with an HTTPS action. | Low. The eight-second live highlighting, the observed-credential list and output status must stay current. | S0 | Browser tests with synthetic APIs check refresh triggers. Run the device scenario. | OTA |
+| **S1b. Admit heavy operations explicitly.** Check the largest free internal block against the documented need before configuration capture, restore candidate, large JSON body, SwitchBot cloud request and HTTP action TLS. If memory is short, return a retryable error (HTTP 503 with a clear message, or a failed history outcome for an action). Never apply this to the local path. | Turns exhaustion into bounded, visible and retryable failures. Phase B features inherit the same rule. | Low. A threshold that is too high causes needless refusals. Set thresholds from S0 peaks. | S0 | Fault-injection host tests. In the device scenario, refusals must be clean and a retry must succeed after the load. | OTA |
+| **S1c. Remove the unused MQTT subscription registry.** `97e4715` has no `mqtt_subscribe()` callers outside the MQTT manager. Inbound MQTT returns with its first real consumer. | 1,056 B of static RAM. | Very low. | None | Host MQTT suites and both builds. Record the change to this BBB-derived file in provenance. | OTA |
+
+## S2 — Size-proportional responses without full captures
+
+S2 is planned work. S0 numbers set its acceptance bounds.
+
+| Increment | Benefit | Risk | Dependencies | Validation | Rollback |
+| --- | --- | --- | --- | --- | --- |
+| **S2a. Stream configuration in bounded sections.** The access view and compact backup emit bounded sections. Each section is captured under the mutex and checked against `revision`. If `revision` changes during a response, the response is aborted and the client retries. | Heap becomes constant instead of `504 × ceil(N/496)` B, which matters most at full capacity. The mutex is still held only for bounded work. | Medium: consistency, escaping and redaction. | S1a | Output is byte-identical to the current output on the full fixture. A concurrent edit aborts the response instead of mixing revisions. The `pulse_latency` host test must still pass. | OTA |
+| **S2b. Replace cJSON trees in responses that grow with devices.** Covers the keypad snapshot, access status and the SSE outputs frame. Reuse the streamed history-page writer pattern. | Several KiB per populated response, with no contiguous print buffer. | Medium: escaping and redaction. | S0 | Output is byte-identical on host fixtures. Run the device scenario. | OTA |
+
+## S3 — Reserve measures
+
+Reserve measures are implemented only if a target still fails the acceptance criteria after S2, or if a Phase B design needs more than the measured margin. They are applied in this order.
+
+1. **Compact action plan and right-sized `local-access` stack.** Replace the 2,608 B plan with indices bound to the evaluated revision, about 2.3 KB less. The stack is reduced only from measured high-water marks with the largest plan. The whole plan is still validated before any effect.
+2. **C3 only: Wi-Fi IRAM options.** Disable `ESP_WIFI_IRAM_OPT` and `ESP_WIFI_RX_IRAM_OPT` and measure the shared SRAM gained. Keep the change only if Wi-Fi throughput, event latency and BLE coexistence still pass the scenario.
+
+If a target still fails after both measures, the remaining choice is a capacity or concurrent-feature limit on that target. That is a maintainer product decision.
+
+## Disposition of the independent review
+
+The independent review of `97e4715` (Astra, 2026-12-04) is an inventory of opportunities, not a work list.
+
+| Review proposal | Disposition |
+| --- | --- |
+| Profile sized to present elements | **Rejected** (ADR-040). Full capacity remains the design point. |
+| Partial profile compaction: separate network action details | **Rejected.** All 32 actions may legitimately be MQTT or HTTP, so a static saving requires a capacity limit. Large HTTP requests already use exact-size immutable storage. |
+| Partial profile compaction: move credential labels to flash | **Rejected.** History snapshots and `${credential}` resolve labels when the event occurs. Moving labels would add flash reads to the event path. |
+| Separate live updates from configuration | **Accepted** as S1a and S2. |
+| Create MQTT worker and queue only when needed | **Rejected.** Reserving at boot is deterministic, the worst case includes MQTT, and late creation could fail under load. The unused subscription registry is removed in S1c. |
+| Allocate cloud session and list only during association | **Rejected.** Static staging deliberately avoids heap during TLS. |
+| Incremental parser for the cloud device list | **Rejected.** It would be a new parser for untrusted input, used by a rare attended operation. S1b and the TLS gate cover the peak. |
+| Shared immutable revision, block-wise restore | **Rejected.** Restore is rare and attended. S1b makes memory failure clean. Flash staging would add wear and complexity. |
+| Compact plan before stack reduction | Reserve measure S3.1. |
+| Wi-Fi IRAM placement on C3 | Reserve measure S3.2. |
+| Certificate bundle, UI image and NVS page descriptors | Not pursued. The first two only affect flash. NVS descriptors are SDK-owned and small. |
+
+## Acceptance scenario and criteria
+
+**Scenario.** Run on ESP32 and C3 from the same commit.
+
+- Load a full-capacity profile: all credential and rule slots, maximum-length labels, and 32 actions including a GPIO pulse to a diagnostic sink or isolated load, MQTT, and maximum-budget HTTPS to a harmless synthetic endpoint.
+- Connect MQTT over TLS. Keep a browser open with a keypad page and the Diagnostics SSE viewer.
+- Trigger repeated keypad events that run all three action kinds. During them, run three parallel API reads, one configuration save, one SwitchBot login without pairing, and one broker disconnect/reconnect.
+- Run at least 100 events over at least 30 minutes, then leave the device idle for 10 minutes.
+
+Use a spare board, or a bench board whose configuration was backed up with maintainer authorization. Ordinary backups omit private HTTP fields, so they must be re-entered afterwards.
+
+**Criteria.**
+
+1. No reset, watchdog or crash. The boot ID stays unchanged.
+2. Every authorized event is recorded and executes its GPIO action. No local event is dropped. The local path has zero allocation failures.
+3. Minimum free internal heap since boot is at least 8 KiB. This target comes from the Touch stability investigation.
+4. After the run, the idle largest free block is at least 20 KiB, enough for one measured login TLS peak. Idle free heap returns to within 1 KiB of the pre-run value.
+5. Every application task keeps at least 1 KiB of unused stack.
+6. Every refused heavy operation returns its documented retryable error and succeeds on retry after the load.
+7. The full-capacity host serializer bounds pass in CI.
+
+## Phase B entry conditions
+
+Phase B (Access Schedules & Conditional Actions, including `${decision}` and `${reason}`) starts when:
+
+1. S0, S1 and S2, plus any triggered reserve measures, are merged with evidence.
+2. The acceptance scenario has passed on ESP32 and C3 on the same commit and is recorded in [implementation status](IMPLEMENTATION_STATUS.md).
+3. The Phase B design states the following for each feature: static RAM as an ELF delta, peak per operation, and task or stack changes. Evaluation must use fixed-capacity tables in the local path, with no heap and no waiting on network or flash. Behavior without a valid clock must be defined, and this is a Phase B product decision.
+4. After implementation, the scenario passes again with Phase B features populated.
+
+The candidate for the roadmap's hardware acceptance is built from the commit that completes S2.

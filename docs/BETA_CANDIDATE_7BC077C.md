@@ -18,7 +18,7 @@ The [private validation run](https://github.com/robertoamd90/switchbot-keypad-ac
 | ESP32, at least 4 MB | 1,342,144 B | Relay AC X2, ESP32-D0WD-V3 rev. 3. Boot, LAN, retained pairing and compatible OTA. |
 | ESP32-C3, at least 4 MB | 1,427,552 B | SuperMini, ESP32-C3 rev. 0.4. AP/LAN, Touch fingerprint and battery, retained pairing and compatible OTA. |
 
-The exact candidate still needs the spare-board browser USB, isolated electrical, offline relay, credential methods, multi-keypad, populated resource and recovery acceptance recorded in the [roadmap](ROADMAP.md#2-accept-that-same-candidate-on-isolated-hardware). Supported software limits are in [API contracts](API_CONTRACTS.md#resource-limits). The chip build targets and named bench devices define the current evidence boundary.
+The exact candidate still needs the spare-board browser USB, isolated electrical, offline relay, credential methods, multi-keypad, populated resource and recovery acceptance recorded in the [roadmap](ROADMAP.md#3-accept-that-same-candidate-on-isolated-hardware). Supported software limits are in [API contracts](API_CONTRACTS.md#resource-limits). The chip build targets and named bench devices define the current evidence boundary.
 
 ## Install and recover
 

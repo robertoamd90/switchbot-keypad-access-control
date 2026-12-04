@@ -35,7 +35,7 @@ The exact Xtensa flash archive terms, the applicable net80211 BSD notice and the
 | --- | --- |
 | Deferred vendor licensing review | Retain the verified radio object-form grants and existing notices. Carry the remaining Xtensa, net80211 and Corresponding Source questions into any proposed binary distribution decision. [Review status](#licensing-review-status) |
 | Verify the final notice and source payload | Retain application and bootloader link evidence for the next exact distribution build and check shipped notices against it. Assemble the companion payload with the exact source inputs and confirm recipients can fetch and build from it. The existing CI bundle has source IDs and a scoped notices file. Keep the companion review with it. |
-| Hardware acceptance | Complete and record the [isolated acceptance matrix](ROADMAP.md#2-accept-that-same-candidate-on-isolated-hardware) for the exact artifact offered. Use only claims supported by the resulting evidence. |
+| Hardware acceptance | Complete and record the [isolated acceptance matrix](ROADMAP.md#3-accept-that-same-candidate-on-isolated-hardware) for the exact artifact offered. Use only claims supported by the resulting evidence. |
 | Private reporting and approval | Confirm a direct private reporting route with the maintainer during recipient onboarding. Verify download/source access and record approval of the artifact, audience, channel and support limits. [Reporting procedure](SECURITY.md#private-vulnerability-reporting) |
 
 Conveyance or deployment requires resolution of the applicable gates and maintainer authorization.

@@ -28,6 +28,8 @@ The priority-6 local worker receives verified events via a bounded queue and tic
 
 The executor and live settings share a mutex. Reads capture a stable profile into small serialization blocks while holding it, then send after unlocking. Edits use bounded compact snapshots and staged persistence. Dense edits can use a full candidate when it fits, with a fragmented fallback. Binary restore still needs one full private candidate. Network sends and NVS writes run outside the local mutex. See the [stability record](FIRMWARE_STABILITY.md) and [RAM audit](RAM_EFFICIENCY_AUDIT.md).
 
+Resource model (ADR-040): capacities are fixed and statically stored, and full capacity is the design point. The local path never allocates heap. Services required by enabled features reserve their memory at boot. Heavy transient operations are serialized where they conflict, admitted with a memory check, and fail with a retryable error. The [resource plan](RESOURCE_PLAN.md) lists the stabilization increments and the acceptance criteria.
+
 MQTT entries hold action reference, event identity, original receipt time and revision. The worker checks age and connectivity, then resolves the reference under its zero-wait edit gate and keeps the gate through synchronous client submission. It acquires the local mutex later to report the outcome. Validated MQTT-only Manual Test releases its own edit lease before executor submission. The worker remains responsible for revision and string lifetime checks. GPIO-only tests retain both locks while submitting. Publishing is online-only, QoS 0 and non-retained. History records queue admission, and submission to the client is unconfirmed. [MQTT investigation and regression](MQTT_RUNTIME_INVESTIGATION.md)
 
 ## Configuration authority and recovery
