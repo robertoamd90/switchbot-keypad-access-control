@@ -151,3 +151,5 @@ Authorized by the maintainer after the series above; no firmware change (probe `
 - C3 keypad events (R5).
 
 **Bench state:** both boards run B2a from `ota_1` (`running_offset` 2162688), with original configurations restored and verified. Rollback to B1 is an application-only OTA of `/private/tmp/skac-b1/...` or a build of tag `phase-b-b1`.
+
+**Maintainer decision (2026-12-05):** B2a accepted on this evidence. Checkpoint tag `phase-b-b2a`. Both boards stay on the B2a images with preserved configurations. The open residuals (R1 including the C3 TLS-window drops, R2, R3, R5, the fragmented snapshot path on hardware) remain open and are not declared resolved. No stack is resized and B2b is not authorized.

@@ -4,12 +4,17 @@
 
 **Design:** [PHASE_B_DESIGN.md](PHASE_B_DESIGN.md). **Branch:** `feat/touch-beta`. Update this section at every checkpoint.
 
-- **Stage:** increment **B1 accepted by the maintainer on 2026-12-05** on the measured evidence; checkpoint tag `phase-b-b1` ([evidence](evidence/phase-b-b1/README.md)). **B2a (48 B rule record) done, stopped for maintainer review** ([evidence](evidence/phase-b-b2a/README.md)): SKAP bytes unchanged, −1,056 B (ESP32) / −544 B (C3) static as predicted, no realistic-profile regression, 440/440 saves under load. The lower C3 minimum of the first save series did not reproduce in the targeted 1 Hz check (p = 0.89). Every fall of the minimum was in a TLS window with both images (B1 down to 8.9 KB), never after a save. It is recorded under R1. B2b and later increments are not authorized.
+- **Stage:** increment **B1 accepted by the maintainer on 2026-12-05** on the measured evidence; checkpoint tag `phase-b-b1` ([evidence](evidence/phase-b-b1/README.md)). **B2a (48 B rule record) accepted by the maintainer on 2026-12-05**; checkpoint tag `phase-b-b2a` ([evidence](evidence/phase-b-b2a/README.md)): SKAP bytes unchanged, −1,056 B (ESP32) / −544 B (C3) static as predicted, no realistic-profile regression, 440/440 saves under load. The lower C3 minimum of the first save series did not reproduce in the targeted 1 Hz check (p = 0.89). Every fall of the minimum was in a TLS window with both images (B1 down to 8.9 KB), never after a save. It is recorded under R1. B2b and later increments are not authorized.
 - **B1 commits:**
   - `6fe573f`: caller-sized plan buffers, no Manual Test heap.
   - `7b0a1c0`: observation cache.
   - `d706f04`: HTTP 10 s start deadline after the TLS gate.
   - `4aab96e`: probe.
+- **B2a commits:**
+  - `3afef51`: golden SKAP digests from the B1 encoder.
+  - `47d0be5`: consolidated design.
+  - `5da9d20`: 48 B rule record.
+  - `7431ad8`, `c1bc037`: save probe and its 1 Hz timeline.
 - **Baseline tag:** `phase-b-baseline-pre-b1`.
 - **Verified:**
   - −768 B static RAM per target.
@@ -19,12 +24,14 @@
   - Realistic profile without functional regression.
   - Host 77/77, CI 9/9.
   - Targeted verification (balanced A/B and bisection, 28 runs with identical work): no reproducible heap regression; baseline and B1 overlap on both boards. `local-access` with real keypad events: 1,888 → 4,968 B unused (ESP32).
-- **Residual memory limits (unchanged by B1, still open):**
+- **Residual memory limits (unchanged by B1 and B2a, still open):**
   - R1: C3 minimum heap under realistic MQTT load stays below 8 KiB (3,200 B baseline, 632 B B1 in single 46 min runs; 5,316–10,560 B in the 8 balanced runs). Single-run minima vary widely on both images.
+  - C3 save series (B2a evidence): single TLS-window drops of 10–12 KB with both images, minimum since boot down to 8,668 B (B2a) and 8,912 B (B1). Part of R1, not resolved.
   - ESP32: one B1 run reached 3,732 B minimum (largest block 9,216 B) in 7 B1 runs; not reproduced, not attributed.
   - R2 (extreme-stress allocation failures) and R3 (MQTT over TLS unverifiable) as in the [resource plan](RESOURCE_PLAN.md#closure-and-residual-issues).
 - **Verifications still missing:**
   - C3 `local-access` stack with real keypad events (R5: no keypad associated with the C3).
+  - Fragmented snapshot save path with a full profile on hardware (never reached on the bench; host-tested only).
   - Long-duration and mixed-load acceptance of the complete Phase B (B6).
 - **Stacks are not resized.** The measured `local-access` headroom (4,968 B unused on the ESP32) is not reclaimed until the C3 is measured and the maintainer authorizes it.
 - **CI policy (2026-12-05):** about 168 GitHub Actions minutes remain until 1 January. Development pushes no longer trigger CI. Verify locally with `scripts/local-ci.sh core|full` and dispatch the workflow only at significant checkpoints (AGENTS.md "CI resource policy").
