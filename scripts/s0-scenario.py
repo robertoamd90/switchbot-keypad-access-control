@@ -294,5 +294,39 @@ def pairs(n):
     print(json.dumps(summary, indent=1))
     json.dump(summary, open(f's0-pairs-{IP}-{int(time.time())}.json', 'w'))
 
-{'populate': populate, 'cleanup': cleanup, 'pairs': lambda: pairs(int(sys.argv[3]) if len(sys.argv) > 3 else 10), 'prepare': prepare, 'restore': restore, 'verify': verify,
+def saves(n):
+    # Save paths under load (B2a). Each save is attempted as soon as an HTTPS
+    # Manual Test starts and retried every 0.5 s, so it lands right after the TLS
+    # session releases the gate, on the most fragmented heap a save can see. The
+    # firmware takes the dense candidate path only if the largest free block is
+    # >= sizeof(access_settings_t); the path is inferred from the block sampled
+    # just before the accepted attempt (httpd serializes requests).
+    c = config(); test_id = min(a['id'] for a in c['actions'] if a['name'].startswith(MARK))
+    creds = [x for x in c['credentials'] if x.get('name', '').startswith(MARK)]
+    size = status()['sizeof_access_settings']; r0 = resources(); rows = []
+    for i in range(n):
+        cr = creds[i % len(creds)]
+        req('POST', '/api/actions/test', {'id': test_id, 'revision': status()['revision'], 'confirm': True})
+        for attempt in range(60):
+            s = status()
+            op = {'op': 'credential', 'revision': s['revision'], **{k: cr[k] for k in ('keypad', 'generation', 'method', 'reference')},
+                  'name': label('credential', cr['reference'] - REF0)[:-1] + str(i % 10), 'enabled': True, 'actions': cr['actions']}
+            code, out = req('POST', '/api/access', op, 30)
+            if code != 503: break
+            time.sleep(0.5)
+        rows.append({'i': i, 'refused': attempt, 'code': code, 'largest': s['largest_free_block'], 'free': s['free_heap'],
+                     'path': 'dense' if s['largest_free_block'] >= size else 'snapshot', 'error': None if code == 200 else out,
+                     'revision_advanced': status()['revision'] > s['revision']})
+        time.sleep(3)
+    end = status(); r1 = resources()
+    summary = {'saves': n, 'sizeof_access_settings': size, 'ok': sum(r['code'] == 200 and r['revision_advanced'] for r in rows),
+               'by_path': {p: sum(r['path'] == p for r in rows) for p in ('dense', 'snapshot')},
+               'failed': [r for r in rows if r['code'] != 200], 'refusals_retried': sum(r['refused'] for r in rows),
+               'lowest_largest_at_save': min(r['largest'] for r in rows), 'minimum_free_heap': end['minimum_free_heap'],
+               'storage_error': end.get('storage_error'), 'alloc_failures': r1.get('alloc_failures'),
+               'alloc_failures_delta': (r1.get('alloc_failures') or 0) - (r0.get('alloc_failures') or 0)}
+    print(json.dumps(summary, indent=1))
+    json.dump({'rows': rows, 'summary': summary}, open(f's0-saves-{IP}-{int(time.time())}.json', 'w'))
+
+{'populate': populate, 'cleanup': cleanup, 'saves': lambda: saves(int(sys.argv[3]) if len(sys.argv) > 3 else 20), 'pairs': lambda: pairs(int(sys.argv[3]) if len(sys.argv) > 3 else 10), 'prepare': prepare, 'restore': restore, 'verify': verify,
  'ui': lambda: ui(int(sys.argv[3]) if len(sys.argv) > 3 else 300)}.get(CMD, lambda: run(int(sys.argv[3]) if len(sys.argv) > 3 else 100))()
