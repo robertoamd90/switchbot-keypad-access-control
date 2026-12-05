@@ -1,6 +1,6 @@
 # Phase B design — Access Schedules & Conditional Actions
 
-**Status:** Design accepted as the official direction by the maintainer on 2026-12-05 ([ADR-041](DECISIONS.md#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract)). The functional decisions in section 9 are pending; increments that depend on them wait for the answers.
+**Status:** Official direction, accepted by the maintainer on 2026-12-05 ([ADR-041](DECISIONS.md#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract)). All functional decisions are resolved (section 9).
 
 **Inputs:**
 - [ROADMAP](ROADMAP.md) stage 5.
@@ -12,109 +12,112 @@
 - Deterministic static memory and declared capacities.
 - KISS.
 - No heap and no waiting in the local path.
-- Unknown, invalid or ambiguous events never drive outputs.
+- Unknown, unverified, invalid or ambiguous events never run any action.
 
 ## 1. Scope
 
-Phase B consists of the roadmap items and the engine decisions taken by the maintainer:
+Phase B scope as defined by the maintainer: access schedules, timezone-based authorization, decision/reason substitutions and denied-access actions.
 
-1. **Access schedules.** A credential or a keypad's Lock button can be restricted to weekly time windows.
-2. **Conditional actions.** Network actions are triggered by the decision outcome of an event, including denials, per keypad.
+1. **Access schedules.** A credential or a keypad's Lock button can be restricted to weekly time windows in a configured timezone.
+2. **Conditional actions (denied-access actions).** Each action already assigned to a credential or Lock gets a condition: **always**, **OK only** or **KO only**.
 3. **Notification variables** `${decision}` and `${reason}`.
-4. **Engine contract.**
-   - Fixed plan and report buffers sized by each caller's contract.
-   - No heap in Manual Test.
-   - Compact rule records that carry the new fields.
-   - Compact observation cache.
-   - Stack resizing only from measurement.
+4. **Engine contract** (maintainer decisions from the two reviews):
+   - fixed plan and report buffers sized by each caller's contract;
+   - no heap in Manual Test;
+   - compact rule records that carry the new fields;
+   - compact observation cache;
+   - stack resizing only from measurement.
 5. **Network action time validity.** The deadline is checked after the TLS gate is acquired (section 6).
 
 Out of scope:
-- holidays, dates and calendars;
-- generic expressions and scripting;
-- cloud credential metadata;
-- MQTT TLS custom CA (open point R3);
-- any Wi-Fi, BLE or IRAM tuning.
+- **Negative LED/beep feedback on the keypad.** The earlier experiment was never completed, so feasibility is unknown. It needs a separate experiment with physical observation before any design.
+- Holidays, dates and calendars.
+- Generic expressions and scripting.
+- Cloud credential metadata.
+- MQTT TLS custom CA (residual R3).
+- Any Wi-Fi, BLE or IRAM tuning.
 
-## 2. Rule model
+## 2. Rule model and conditions
 
-Three selectors, all using fixed tables:
+The rule tables and their capacities are unchanged: one rule per credential (`rule.id == credential_id`) and one Lock rule per keypad slot, each with up to 4 action IDs. Phase B adds two fields to each rule:
 
-| Rule kind | Selector | Fields | Effects |
-| --- | --- | --- | --- |
-| Credential (existing) | `rule.id == credential_id`, one per credential | enabled, up to 4 action IDs, **schedule** (0 = always) | Any action kind, only on `ALLOW` |
-| Lock (existing) | one per keypad slot, ID derived from the slot | Same as credential | Same |
-| **Keypad event (new)** | one per keypad slot | enabled, **decision mask**, up to 4 action IDs | **MQTT/HTTP only**, for the decisions in the mask |
+- **`schedule`:** 0 means always valid; 1–4 references a schedule.
+- **`conditions`:** 2 bits per assigned action, packed into one byte. The values are `OK` (default, today's behavior), `KO` and `ALWAYS`.
 
-- **Rule capacity.** Capacity becomes credentials + 2 × keypads: 136 on ESP32, 72 on C3. Credential, action and keypad capacities are unchanged.
-- **Priority.** The generic core keeps several rules per selector for its own callers and tests, now ordered by rule ID. The `priority` field is always zero in every native profile and is removed from memory. The wire field is written as 0 and ignored on read; profiles with a nonzero value are rejected as today by native validation.
-- **Compact in-memory rule record:** `id u32, credential_id u32, keypad u64, generation u32, kind/enabled u8, schedule u8, decision_mask u8, action_count u8, action_ids[4] u32`. That is 40 B, against 56 B today. The record keeps the keypad ID rather than a slot index, so the existing slot-remapping rules need no new invariant.
+**Decisions** for a verified event from a bound keypad:
 
-**Decision mask and reasons.** A keypad event rule fires only for **verified events attributed to a bound keypad**:
+| Situation | Decision | `${decision}` | `${reason}` | Actions run |
+| --- | --- | --- | --- | --- |
+| Known, enabled, within schedule (or unscheduled) | allowed | `allowed` | empty | `OK` and `ALWAYS` |
+| Known, disabled | denied | `denied` | `disabled` | `KO` and `ALWAYS` |
+| Known, outside its schedule | denied | `denied` | `outside_schedule` | `KO` and `ALWAYS` |
+| Known, scheduled, no valid clock (fail-closed, D2) | denied | `denied` | `no_clock` | `KO` and `ALWAYS` |
+| Unknown credential, no Lock rule | denied | — | — | none (history only, as today) |
+| Unverified, invalid, unbound, stale, wrong generation | denied | — | — | none (history only) |
 
-| Decision | Trigger bit | `${decision}` | `${reason}` |
-| --- | --- | --- | --- |
-| Allowed | allowed | `allowed` | empty |
-| Unknown credential | unknown | `denied` | `unknown_credential` |
-| Disabled credential | disabled | `denied` | `disabled_credential` |
-| No rule / no action | no_rule | `denied` | `no_rule` |
-| Outside schedule (new) | schedule | `denied` | `outside_schedule` |
-| No valid clock (new, if fail-closed) | schedule | `denied` | `no_clock` |
+- **Disabled credentials.** Today a disabled credential runs nothing. With the defaults (all existing assignments are `OK`) it still runs nothing. It runs actions only if the administrator assigns `KO` or `ALWAYS`.
+- **Lock events** follow the same table, using the Lock rule.
 
-The following never trigger any action, notifications included: unverified events, invalid frames, events from an unbound device, stale events, and events with a wrong generation. They are not attributable, and acting on them would let a radio attacker trigger traffic.
+**Per-event limit: 4.**
+- The limit follows from the functional model: exactly one rule can match an event, with at most 4 assignments, each run or skipped by its condition.
+- It equals the UI limit and the history record (SKAH keeps four ID/outcome pairs). Every executed action is therefore fully recorded.
 
-**Per-event action limit.**
-- An event can match its credential or Lock rule (up to 4, allow only) and its keypad's event rule (up to 4). The functional maximum is therefore **8**, which is the native plan capacity.
-- No arbitrary lower bound is introduced.
-- The history record (SKAH, unchanged) keeps the first four ID/outcome pairs, the total count and the text summary. This is the existing behavior beyond four. The UI shows "+N more" from the count.
-- Credential actions are placed first, so GPIO outcomes are always among the recorded pairs.
+**Conditions apply to every action kind (D5).**
+- `KO` and `ALWAYS` are allowed for GPIO, MQTT and HTTP alike, for example a buzzer or a notification on a denied access.
+- There is no kind-specific restriction. A webhook or an MQTT command can open a door as well as a relay, so singling out GPIO would add no safety.
+- The editor shows one general warning whenever a condition other than `OK` is selected: the action also runs when access is denied, so an opening action set to `ALWAYS` defeats disabling and schedules. The administrator is responsible for the choice.
+- AGENTS.md is updated: denials of known, verified credentials may run actions explicitly conditioned on KO or ALWAYS, while unknown, unverified, invalid or ambiguous events never run actions.
 
-**Executor invariant (structural safety).**
-- `skac_executor_submit` keeps rejecting every plan whose decision is not `ALLOW` if it contains any non-network action. The check happens during prevalidation, before any effect.
-- Network-only non-allow plans are accepted.
-- Settings validation also refuses saving a GPIO action in a keypad event rule. This is defense in depth; the executor is the single choke point.
+**Executor invariant.**
+- `skac_executor_submit` accepts a plan only if its decision is `ALLOW`, or a known-credential denial (`DISABLED`, `OUTSIDE_SCHEDULE`, `NO_CLOCK`) that the evaluator produced from a rule. Every other decision is rejected during prevalidation, before any effect.
+- The evaluator is the only producer of plans, and selects actions by condition.
+
+**Compact in-memory rule record:** `id u32, credential_id u32, keypad u64, generation u32, kind/enabled u8, schedule u8, conditions u8, action_count u8, action_ids[4] u32`.
+- That is 40 B, against 56 B today.
+- `priority` is always zero in native profiles and is dropped from memory. The generic core orders multiple rules by rule ID. The wire field is still written as 0.
+- The keypad ID stays in the record, so no new slot-remapping invariant is needed.
 
 ## 3. Access schedules and time
 
-- **Schedule table:** 8 schedules, each with a name of up to 47 bytes and up to 4 weekly windows `{days mask, start minute, end minute}`.
+- **Schedule table (D4): 4 schedules**, each with a name (up to 47 bytes) and up to 4 weekly windows `{days mask, start minute, end minute}`.
   - A window with `end <= start` crosses midnight and belongs to its start day.
-  - Schedule ID 0 means "always". Deleting a schedule that is referenced is refused, as with actions.
-  - Capacity and shape are pending as **D4**.
+  - Deleting a referenced schedule is refused, as with actions.
+  - No dates or holidays.
 - **Evaluation:** in the pure evaluator, from the ingress wall time and its validity flag, which are captured before queueing as today.
-  - The local time is computed with `localtime_r` using the configured POSIX TZ.
+  - Local time comes from `localtime_r` with the configured POSIX TZ.
   - `tzset()` runs only when the setting is applied.
-  - B3 verifies on both targets, with the heap counters around an event, that `localtime_r` does not allocate. If it does, a fixed-rule converter for the POSIX TZ string replaces it inside the same increment.
-- **Timezone:** a POSIX TZ string of up to 63 bytes, stored with the NTP settings in device settings under a new NVS key. Older firmware ignores it.
-  - The UI offers presets with a free-text field.
+  - B3 verifies on both targets, with heap counters around an event, that `localtime_r` does not allocate. Otherwise a fixed-rule POSIX TZ converter replaces it in the same increment.
+- **Timezone:** a POSIX TZ string of up to 63 bytes, stored with the NTP settings under a new NVS key. Older firmware ignores it.
+  - The UI offers presets plus free text. DST is automatic through the TZ rule.
   - Default: UTC.
-- **No valid clock:** the behavior for scheduled credentials is pending as **D2**. Unscheduled credentials never depend on the clock.
-- **Security note:** LAN NTP is unauthenticated. A schedule is an access-policy convenience against ordinary use, not a boundary against a network attacker who can spoof time. The UI help and the security documentation state this.
+- **No valid clock (D2): fail-closed.** A scheduled credential is denied with `no_clock`. Unscheduled credentials never depend on the clock.
+- **Security note:** LAN NTP is unauthenticated. A schedule is an access-policy convenience against ordinary use, not a boundary against an attacker who can spoof network time. The UI help and the security documentation say so.
 
-## 4. Conditional actions and variables
+## 4. Variables
 
-- **Captured, not recomputed.** `${decision}` and `${reason}` are captured when the plan is dispatched, as one byte each in `dispatch_context_t`, `publication_t` and the HTTP queue entry. They are never re-evaluated in a worker after a clock or configuration change. Values are the stable tokens in the table above.
-- **Same engine as the existing variables.** They are expanded by the existing ADR-038 substitution engine, with the same escaping modes. In Manual Test they are `allowed`/empty.
-- **Bounded flooding.** Deny notifications are bounded by the existing eight-entry MQTT/HTTP queues; drops are counted. No rate limiter is added.
+- `${decision}` (`allowed` or `denied`) and `${reason}` (empty, `disabled`, `outside_schedule` or `no_clock`) are captured when the plan is dispatched. They are stored as one byte each in `dispatch_context_t`, `publication_t` and the HTTP queue entry.
+- They are never re-evaluated in a worker after a clock or configuration change.
+- They are expanded by the existing ADR-038 engine with the same escaping modes.
+- In Manual Test they are `allowed` and empty.
 
 ## 5. Engine contract and memory
 
 **Caller-sized buffers (from the Astra review).**
-- The plan header stays as it is. The entries and outcomes become caller-owned arrays passed with their capacity:
+- The plan header stays as it is. Entries and outcomes become caller-owned arrays passed with their capacity:
 
   | Caller | Capacity | Plan | Report |
   | --- | --- | --- | --- |
   | Generic core API (wrapper, tests) | 128 | as today | as today |
-  | Native event path | 8 | about 208 B | about 70 B |
+  | Native event path | 4 | about 128 B | about 40 B |
   | Manual Test | 1 | a few tens of bytes on the `httpd` stack | — |
 
-- Manual Test therefore needs **no heap** (−2,608 B contiguous allocation per test).
-- A writer that would exceed the capacity zeroes the output and rejects the whole plan before any effect.
-- Host tests cover the three capacities.
+- Manual Test needs **no heap** (−2,608 B contiguous per test).
+- A writer that would exceed its capacity zeroes the output and rejects the whole plan before any effect.
 
 **Other changes:**
 - **Plan path.** Disabled-output filtering moves from `access_manager` into executor prevalidation, so Manual Test and events share one path.
 - **Observation cache.** The cache stores `access_observed_t` (40 B) instead of `input_t` plus decision (64 B): 32 entries, −768 B on each chip.
-- **Stacks.** The `local-access` stack (6,144 B) is resized only after B6 measures the new code with keypad events and full plans on that target, keeping at least 1 KiB unused also on error, rebind, full-queue and pulse-expiry paths. Network worker stacks stay unchanged. Without real keypad events on the C3, its stack stays at 6,144 B.
+- **Stacks.** The `local-access` stack (6,144 B) is resized only after B6 measures the new code with keypad events on that target. At least 1 KiB must stay unused, also on error, rebind, full-queue and pulse-expiry paths. Network worker stacks are unchanged. Without real keypad events on the C3 (residual R5), the C3 stack stays at 6,144 B.
 
 **RAM budget (binding).**
 - **Net static delta ≤ 0 B on both targets** against the stabilization closure (`af36917`), checked by an ELF/map comparison in every increment.
@@ -124,48 +127,50 @@ Calculated contributions:
 
 | Item | ESP32 | C3 |
 | --- | ---: | ---: |
-| Rule compaction (132→136 × 56→40 B) | −1,952 B | −928 B (68→72) |
+| Rule compaction (132/68 rules, 56→40 B) | −2,112 B | −1,088 B |
 | Observation cache | −768 B | −768 B |
-| Schedule table (8 × ~76 B) | +608 B | +608 B |
+| Schedule table (4 × ~76 B) | +304 B | +304 B |
 | Timezone string | +64 B | +64 B |
 | Decision/reason bytes in queue entries | < +100 B | < +100 B |
-| **Expected net static** | **≈ −1.9 KB** | **≈ −0.9 KB** |
+| **Expected net static** | **≈ −2.4 KB** | **≈ −1.4 KB** |
 | Manual Test heap per test | −2,608 B | −2,608 B |
-| `local-access` frame per event | ≈ −2.9 KB (stack size unchanged until measured) | same |
+| `local-access` frame per event | ≈ −3.0 KB (stack size unchanged until measured) | same |
 
-Edit candidates shrink by the same static delta. The stabilization residuals (section 8) must not get worse; Phase B re-runs both acceptance profiles at the end.
+Edit candidates shrink by the same static delta. The stabilization residuals must not worsen; Phase B re-runs both acceptance profiles at the end.
 
-## 6. Network action time validity (finding from both reviews)
+## 6. Network action time validity
 
 - **Defect (current firmware).**
   - The HTTP worker checks freshness (2 s from the event), revision, Wi-Fi session and health *before* `access_http_send()`, which then waits up to 30 s for the TLS gate.
-  - A request can therefore start up to about 30 s after the event, with configuration changes during the wait not rechecked.
-  - Because the worker is sequential, a second HTTPS action of the same event is admitted only after the first finishes (TLS takes 1–3 s). It then usually fails the 2 s check and is dropped.
-  - This affects today's multi-HTTPS credentials. Phase B makes it common, since a credential action and a keypad notification are two requests.
+  - A request can therefore start about 30 s late, and configuration changes during the wait are not rechecked.
+  - Because the worker is sequential, a second HTTPS action of the same event is admitted only after the first completes (TLS takes 1–3 s). It then usually fails the 2 s check and is dropped.
 - **Fix (B1).**
   - The worker acquires the TLS gate itself, with its wait bounded by the remaining deadline.
   - It then performs the final revision, deadline, Wi-Fi and health recheck while holding the gate, and transmits with the gate held.
+  - Configuration edits are refused while the gate is held, so the rechecked revision stays valid through transmission.
   - An expired request is counted as dropped and never sent.
-  - A configuration edit is already refused while the gate is held, so the rechecked revision stays valid through transmission.
+  - Plain HTTP uses the same deadline without the gate.
+- **Deadline (D3): 10 s from the event**, equal to the maximum action timeout.
+  - The maintainer had no preference, so the technical lead chose it.
+  - Several HTTPS actions of one event can all start, and no request starts more than 10 s after the event.
   - MQTT keeps its 2 s rule: it never waits on the gate.
-- **The deadline value** (how late an HTTP action may still start) is a functional decision: **D3**.
 
 ## 7. Persistence, compatibility, migration and rollback
 
 - **SKAP v6.**
-  - Adds the schedule table, the per-rule `schedule` and `decision_mask` bytes, and the keypad-event rule kind.
+  - Adds the schedule table and the per-rule `schedule` and `conditions` bytes.
   - Readers accept v1–v6.
-  - The writer keeps choosing the **lowest version that represents the profile**, as today. Profiles without schedules or keypad event rules are still written as v5, v4 or v2, byte-identical to the current firmware. Golden-byte tests enforce this.
-- **No forced migration.** An existing profile loads unchanged. The first save after upgrade rewrites it in the same version, unless a Phase B feature is added.
+  - The writer keeps choosing the **lowest version that represents the profile**. Profiles with no schedule and only `OK` conditions are still written as v5, v4 or v2, byte-identical to the current firmware. Golden-byte tests enforce this.
+- **No forced migration.** Existing profiles load with every assignment `OK` and no schedule, which is today's behavior. The first save rewrites them in the same version unless a Phase B feature is added.
 - **SKAH stays unchanged.**
   - New decision codes are new values of the existing byte.
   - Older firmware shows them as unknown outcomes.
-  - The record layout, retention and NVS budget are untouched.
+  - Record layout, retention and NVS budget are untouched.
 - **Backups.** The compact backup uses the same codec. A v6 backup is rejected cleanly by older firmware through its version check.
 - **Application rollback** to a pre-Phase B image:
   - **v5 or lower profile:** loads normally.
-  - **v6 profile:** the older image fails decoding at boot. It reports `storage_error`, keeps all outputs inactive, runs with an empty policy and does not touch the stored banks. Re-installing the Phase B image restores everything.
-  - **Warning:** an edit saved on the older image replaces the stored profile. The documented downgrade procedure is to remove schedules and keypad event rules first, so the profile drops to v5, or to export a backup.
+  - **v6 profile:** the older image fails decoding at boot. It reports `storage_error`, keeps outputs inactive, runs with an empty policy and does not touch the stored banks. Re-installing the Phase B image restores everything.
+  - **Warning:** an edit saved on the older image replaces the stored profile. The documented downgrade procedure is to remove schedules and set every condition back to `OK` first, so the profile is written as v5, or to export a backup.
   - B2 adds a host test that runs the current release decoder against a v6 profile and checks the clean rejection without writes.
 - **Timezone NVS key.** New key; older firmware ignores it. No existing NVS key, partition or wire format changes.
 
@@ -173,33 +178,31 @@ Edit candidates shrink by the same static delta. The stabilization residuals (se
 
 Phase B must not worsen these, and re-measures them in B6:
 
-- **R1.** C3 with MQTT enabled at the realistic rate: minimum heap 3,200 B, idle largest block 16 KiB and 7 small Wi-Fi allocation failures, with all functions intact.
+- **R1.** C3 with MQTT enabled at the realistic rate.
 - **R2.** Extreme-stress minima on both targets.
-- **R3.** MQTT over TLS cannot be verified on the bench, because the broker uses a private CA.
-- **R5.** The C3 has no real keypad events.
+- **R5.** No real keypad events on the C3.
 
-The full register is in the [resource plan](RESOURCE_PLAN.md#closure-and-residual-issues).
+R4 (HTTP freshness) is fixed in B1. The full register is in the [resource plan](RESOURCE_PLAN.md#closure-and-residual-issues).
 
-## 9. Functional decisions for the maintainer (pending)
+## 9. Functional decisions (resolved on 2026-12-05)
 
-| ID | Decision | Recommendation |
+| ID | Decision | Resolution |
 | --- | --- | --- |
-| D1 | Meaning of "conditional actions" | Keypad event notifications as in section 2: network-only, per keypad, selected by decision outcome, including allowed events. No time conditions on individual action assignments. |
-| D2 | Scheduled credential when no valid clock | Fail closed: deny with `no_clock`. Unscheduled credentials unaffected. |
-| D3 | Latest start of an HTTP action after its event | 10 s, equal to the maximum action timeout. Later requests are dropped, never sent late. |
-| D4 | Schedule shape and capacity | 8 schedules × 4 weekly windows, overnight allowed, no dates or holidays. Applies to credentials and Lock. |
+| D1 | Meaning of conditional / denied-access actions | Per-assignment condition on existing credential and Lock actions: always, OK only, KO only. Maintainer model |
+| D2 | Scheduled credential without a valid clock | Fail-closed: deny with `no_clock` |
+| D3 | Latest start of an HTTP action | 10 s from the event. The maintainer had no preference; technical-lead choice |
+| D4 | Schedule capacity | 4 schedules × 4 weekly windows, overnight allowed, no dates |
+| D5 | Action kinds allowed on KO/ALWAYS | All kinds alike (a webhook can open a door too), with one general UI warning for any non-OK condition; AGENTS.md updated |
 
 ## 10. Increments
 
 Each increment is small, host-tested, built for both targets, installed on both bench boards by application-only OTA and committed with evidence. Physical tests are concentrated in B6.
 
-| Increment | Content | Depends on | Verification |
-| --- | --- | --- | --- |
-| **B1** Engine contract and network deadline | Caller-sized plan/report buffers (128/8/1), Manual Test without heap, plan-path unification, executor non-allow network-only invariant, observation cache, HTTP gate-then-recheck with deadline | D3 for the deadline value only (default 2 s kept until answered) | Host: plan/executor equivalence at 128/8/1, overflow rejection, last-entry invalid, repeated and ordered actions, pulse on same output, fault, stale revision, deadline expiry and edit during gate wait. ELF delta. Bench: synthetic Manual Test scenario |
-| **B2** Rule record and SKAP v6 | Compact rule record, rule kinds and fields (unused), v6 codec, minimum-version writer, rollback test | — | Golden bytes v1–v5 unchanged, v6 round-trip, old-decoder rejection, lifecycle/restore/generation tests. Bench: `verify` of both real profiles across OTA |
-| **B3** Time and schedules | TZ setting, schedule table and edit ops, evaluator check, new reasons, UI | D2, D4 | Host decision matrix (window edges, overnight, DST both directions, no clock, deleted/referenced schedule). Device: no allocation in `localtime_r` |
-| **B4** Keypad event rules | Rules, edit ops, evaluator emission by mask, keypad-page UI, history labels | D1 | Host: mask × decision matrix, unattributable events never act, GPIO rejected in non-allow plans |
-| **B5** Variables | `${decision}`, `${reason}` captured at dispatch, editor help | B4 | Host expansion and escaping tests |
-| **B6** Acceptance | One physical campaign on both targets: keypad presses (allow, unknown, outside schedule), notification delivery, both resource profiles, stack measurement and any resize, then a short re-check | B1–B5 | Updated acceptance record |
-
-B1 and B2 do not depend on the pending decisions, except the deadline value, and can start immediately.
+| Increment | Content | Verification |
+| --- | --- | --- |
+| **B1** Engine contract and network deadline | Caller-sized plan/report buffers (128/4/1), Manual Test without heap, plan-path unification, observation cache, HTTP gate-then-recheck with the 10 s deadline | Host: plan/executor equivalence at 128/4/1, overflow rejection, last entry invalid, repeated and ordered actions, pulse on the same output, fault, stale revision, deadline expiry, edit during gate wait. ELF delta. Bench: synthetic Manual Test scenario |
+| **B2** Rule record and SKAP v6 | Compact rule record with `schedule`/`conditions` (unused), v6 codec, minimum-version writer, rollback test | Golden bytes v1–v5 unchanged, v6 round-trip, old-decoder rejection, lifecycle/restore/generation tests. Bench: `verify` of both real profiles across OTA |
+| **B3** Time and schedules | TZ setting, schedule table and edit ops, evaluator check, `outside_schedule`/`no_clock`, UI | Host decision matrix: window edges, overnight, DST both directions, no clock, referenced schedule deletion. Device: no allocation in `localtime_r` |
+| **B4** Conditions | Per-assignment condition, evaluator selection, executor decision invariant, UI selector and non-OK warning, history labels | Host: condition × decision matrix; unknown/unverified events never act; existing profiles behave identically |
+| **B5** Variables | `${decision}`, `${reason}` captured at dispatch, editor help | Host expansion and escaping tests |
+| **B6** Acceptance | One physical campaign on both targets: keypad presses for OK, disabled and outside schedule; condition outcomes; both resource profiles; stack measurement and any resize, then a short re-check | Updated acceptance record |

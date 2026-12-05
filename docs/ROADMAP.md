@@ -55,15 +55,15 @@ Treat supported limits as software bounds until their populated hardware workloa
 
 **Current stage.** Follow the [Phase B design](PHASE_B_DESIGN.md) under [ADR-041](DECISIONS.md#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract). It covers:
 - access schedules;
-- per-keypad conditional notification actions;
+- per-action conditions (always / OK / KO) on credential and Lock assignments;
 - the `${decision}` and `${reason}` variables;
 - the action-engine contract: caller-sized plan buffers, Manual Test without heap, compact rules and the network deadline fix.
 
 It does not wait for stage 4. Increments B1–B5 are host-tested and installed by OTA. Physical acceptance is one campaign (B6) on both targets.
 
-**Budget.** Net static RAM delta ≤ 0 B per target, no heap in the local path. Functional decisions D1–D4 gate B3 and B4.
+**Budget.** Net static RAM delta ≤ 0 B per target, no heap in the local path. Functional decisions D1–D5 are resolved.
 
-**Exit evidence.** Both acceptance profiles re-run on both targets with Phase B features populated, plus the keypad, schedule and notification checks in B6.
+**Exit evidence.** Both acceptance profiles re-run on both targets with Phase B features populated, plus the keypad, schedule and condition checks in B6.
 
 ## 6. Qualify additional SoCs separately
 

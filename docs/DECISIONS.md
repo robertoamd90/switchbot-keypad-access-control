@@ -448,41 +448,44 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 
 ## ADR-041 — Phase B: access schedules, conditional actions and action engine contract
 
-- **Status:** Accepted as the official direction by the maintainer on 2026-12-05. Functional decisions D1–D4 are pending; see the [Phase B design](PHASE_B_DESIGN.md#9-functional-decisions-for-the-maintainer-pending).
+- **Status:** Accepted as the official direction by the maintainer on 2026-12-05. Functional decisions D1–D5 are resolved in the [Phase B design](PHASE_B_DESIGN.md#9-functional-decisions-resolved-on-2026-12-05).
 - **Context:**
+  - **Scope.** The maintainer defined Phase B as access schedules, timezone-based authorization, decision/reason substitutions and denied-access actions.
   - **Engine reviews.** Two independent reviews of the action engine ([evolution assessment](ACTION_ENGINE_EVOLUTION.md) and the Astra review) agree on three points:
-    - The architecture is sound: verified event, pure evaluator, bounded plan, prevalidating executor, asynchronous network workers.
+    - The architecture is sound: verified event, pure evaluator, bounded plan, prevalidating executor, asynchronous workers.
     - It must not be rewritten.
-    - Its avoidable cost is that every caller reserves the generic 128-entry plan (2,608 B), plus the 536 B report. Manual Test allocates this plan from the heap for a single action.
+    - Its avoidable cost is that every caller reserves the generic 128-entry plan (2,608 B) and 536 B report. Manual Test allocates the plan from the heap for one action.
   - **Other findings:**
     - Rules are oversized for the native profile.
     - The observation cache stores fields it never reads.
-    - HTTP actions recheck their freshness before waiting up to 30 s for the TLS gate.
+    - HTTP actions recheck freshness before waiting up to 30 s for the TLS gate.
 - **Decision:**
-  1. **Engine and memory.**
+  1. **Conditional actions.** Each action assigned to a credential or Lock rule gets a condition: OK only (default, today's behavior), KO only, or always.
+     - Verified denials of known credentials run their KO/always actions: disabled, outside schedule, or no valid clock.
+     - Unknown, unverified, invalid, unbound and stale events never run actions.
+     - Conditions apply to every action kind alike, with one general UI warning for non-OK conditions. A webhook can open a door as well as a relay.
+     - The per-event maximum stays 4, as derived from the model, and is fully recorded by the unchanged SKAH history.
+  2. **Schedules.** Up to 4 schedules × 4 weekly windows, referenced by credential and Lock rules. They are evaluated in the local path from the ingress wall time with a configured POSIX TZ, without allocation. Without a valid clock, scheduled credentials fail closed (`no_clock`). LAN NTP is unauthenticated, and this is documented.
+  3. **Variables.** `${decision}` and `${reason}` are captured at dispatch and never recomputed by a worker.
+  4. **Engine and memory.**
      - Keep the planner, executor and workers.
-     - Plans and reports use caller-owned fixed buffers sized by contract: generic 128, native event 8, Manual Test 1 (no heap).
-     - Compact the in-memory rule record while adding the Phase B fields.
+     - Plans and reports use caller-owned fixed buffers sized by contract: generic 128, native event 4, Manual Test 1 (no heap).
+     - Compact the in-memory rule record (56 → 40 B) while adding `schedule` and `conditions`.
      - Compact the observation cache.
-     - Resize stacks only from measurement on the new code.
-  2. **Rule model.** Credential and Lock rules gain an optional schedule. Each keypad gains one event rule, with a decision mask and up to four network-only actions.
-     - The per-event maximum is 8 (4 + 4), derived from the functional model.
-     - The history format is unchanged: it keeps four ID/outcome pairs plus count and summary.
-  3. **Safety invariant.**
-     - Only `ALLOW` plans may contain GPIO actions; non-allow plans must be network-only. The executor enforces this before any effect.
-     - Unverified, invalid, unbound and stale events never trigger actions.
-  4. **Variables.** `${decision}` and `${reason}` are captured at dispatch and never recomputed by a worker.
-  5. **Time.**
-     - Schedules evaluate the ingress wall time in the local path using a configured POSIX TZ, without allocation.
-     - LAN NTP is unauthenticated, and this is documented.
-  6. **Network deadline.** The HTTP worker acquires the TLS gate before its final revision, deadline, Wi-Fi and health recheck and transmits while holding it. Expired requests are dropped, never sent late.
-  7. **Persistence.**
-     - SKAP v6 is written only when a profile uses Phase B features; otherwise output stays byte-identical to the current versions.
+     - Resize stacks only from measurement.
+     - The executor accepts only ALLOW plans and known-credential denial plans produced by the evaluator.
+  5. **Network deadline.**
+     - The HTTP worker acquires the TLS gate before its final revision, deadline, Wi-Fi and health recheck, and transmits while holding it.
+     - An HTTP action must start within 10 s of its event; otherwise it is dropped, never sent late.
+     - MQTT keeps 2 s.
+  6. **Persistence.**
+     - SKAP v6 is written only when a profile uses schedules or non-OK conditions; otherwise output stays byte-identical.
      - SKAH, the partition layout and the existing NVS keys are unchanged; the timezone uses a new key.
      - Rollback to an older image with a v6 profile fails safe: `storage_error`, inactive outputs, untouched banks.
-  8. **Budget.** Net static RAM delta ≤ 0 B on both targets, verified by an ELF comparison in each increment. No new heap in the local path and no new task.
-- **Rationale:** Phase B must change the evaluator, the rule record and the persistence format anyway. Batching the engine compaction with it pays the local-path re-validation once, and the result is RAM-negative. A rewrite or a generic rule language would add risk without a roadmap feature that needs it.
+  7. **Budget.** Net static RAM delta ≤ 0 B on both targets, verified by an ELF comparison in each increment. No new heap in the local path and no new task.
+  8. **Out of scope.** Negative LED/beep feedback on the keypad stays out until a dedicated experiment proves it feasible.
+- **Rationale:** Phase B must change the evaluator, the rule record and the persistence format anyway. Batching the engine compaction with it pays the local-path re-validation once, and the result is RAM-negative. The per-assignment condition reuses the existing rule and action model instead of adding a second rule class.
 - **Consequences:**
+  - The executor's ALLOW-only rule is widened to known-credential denials. Responsibility for KO/always assignments lies with the administrator.
   - Downgrading after using Phase B features requires removing them first, or restoring a backup.
-  - A credential action and a keypad notification can now be two HTTP requests for one event, so the deadline fix is a prerequisite.
   - Physical acceptance is concentrated in one campaign at the end (B6).

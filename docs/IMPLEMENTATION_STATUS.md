@@ -4,8 +4,8 @@
 
 **Design:** [PHASE_B_DESIGN.md](PHASE_B_DESIGN.md). **Branch:** `feat/touch-beta`. Update this section at every checkpoint.
 
-- **Stage:** design accepted. Functional decisions D1–D4 have been submitted to the maintainer.
-- **Next increment:** B1 (engine contract and network deadline), which does not depend on D1, D2 or D4.
+- **Stage:** design accepted, and functional decisions D1–D5 are resolved.
+- **Next increment:** B1 (engine contract and network deadline: plan buffers 128/4/1, Manual Test without heap, observation cache, HTTP 10 s deadline after the TLS gate).
 - **Budget:** net static RAM delta ≤ 0 B per target against `af36917`, checked by ELF comparison in every increment.
 
 **Bench state.** Original configurations are restored and verified on both boards (`scripts/s0-scenario.py <ip> verify`). No synthetic items remain. The C3 has MQTT disabled again.
