@@ -1,0 +1,70 @@
+{
+ "commits": {
+  "b1": "f7d916b (tag phase-b-b1)",
+  "b2a": "5da9d20"
+ },
+ "sizeof": {
+  "skac_rule_t": {
+   "b1": 56,
+   "b2a": 48
+  },
+  "access_settings_t": {
+   "esp32": {
+    "b1": 26608,
+    "b2a": 25552
+   },
+   "esp32c3": {
+    "b1": 17392,
+    "b2a": 16848
+   }
+  }
+ },
+ "esp32": {
+  "b1.3": {
+   "Flash Code": 924892,
+   "Flash Data": 306552,
+   "IRAM": 112479,
+   "DRAM": 85615,
+   "image_bytes": 1368128,
+   "elf": "8b946833e12f"
+  },
+  "b2a": {
+   "Flash Code": 924968,
+   "Flash Data": 306552,
+   "IRAM": 112479,
+   "DRAM": 84559,
+   "image_bytes": 1368208,
+   "elf": "0a425c061df1"
+  },
+  "delta": {
+   "Flash Code": 76,
+   "Flash Data": 0,
+   "IRAM": 0,
+   "DRAM": -1056,
+   "image_bytes": 80
+  }
+ },
+ "esp32c3": {
+  "b1.3": {
+   "Flash Code": 1032854,
+   "Flash Data": 317716,
+   "DRAM": 154537,
+   "image_bytes": 1454864,
+   "elf": "6ee8ab5d3c8f"
+  },
+  "b2a": {
+   "Flash Code": 1032834,
+   "Flash Data": 317716,
+   "DRAM": 153993,
+   "image_bytes": 1454832,
+   "elf": "605f7d362408"
+  },
+  "delta": {
+   "Flash Code": -20,
+   "Flash Data": 0,
+   "DRAM": -544,
+   "image_bytes": -32
+  }
+ },
+ "stack_frames": "All function frames identical on both targets except enqueue_http on ESP32: 128 -> 144 B (register allocation)."
+}

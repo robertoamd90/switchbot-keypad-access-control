@@ -4,7 +4,7 @@
 
 **Design:** [PHASE_B_DESIGN.md](PHASE_B_DESIGN.md). **Branch:** `feat/touch-beta`. Update this section at every checkpoint.
 
-- **Stage:** increment **B1 accepted by the maintainer on 2026-12-05** on the measured evidence; checkpoint tag `phase-b-b1` ([evidence](evidence/phase-b-b1/README.md)). B2 and later increments are not authorized.
+- **Stage:** increment **B1 accepted by the maintainer on 2026-12-05** on the measured evidence; checkpoint tag `phase-b-b1` ([evidence](evidence/phase-b-b1/README.md)). **B2a (48 B rule record) done, stopped for maintainer review** ([evidence](evidence/phase-b-b2a/README.md)): SKAP bytes unchanged, −1,056 B (ESP32) / −544 B (C3) static as predicted, no realistic-profile regression, 280/280 saves under load. Open: lower C3 minimum heap in the save series with B2a (median 10.4 KB against 18.5 KB, p = 0.12, not attributed). B2b and later increments are not authorized.
 - **B1 commits:**
   - `6fe573f`: caller-sized plan buffers, no Manual Test heap.
   - `7b0a1c0`: observation cache.
@@ -30,14 +30,14 @@
 - **CI policy (2026-12-05):** about 168 GitHub Actions minutes remain until 1 January. Development pushes no longer trigger CI. Verify locally with `scripts/local-ci.sh core|full` and dispatch the workflow only at significant checkpoints (AGENTS.md "CI resource policy").
 - **Budget:** net static RAM delta ≤ 0 B per target against `af36917`, checked by ELF comparison in every increment. Methodology: AGENTS.md "Resource-aware increments".
 
-**Bench state.** Both boards run B1 from `ota_0`, installed by application-only OTA and verified 2026-12-05. Original configurations are restored and verified (`scripts/s0-scenario.py <ip> verify`). No synthetic items remain. The C3 has MQTT disabled.
+**Bench state.** Both boards run B2a from `ota_1`, installed by application-only OTA and verified 2026-12-05. Original configurations are restored and verified (`scripts/s0-scenario.py <ip> verify`). No synthetic items remain. The C3 has MQTT disabled.
 
 | Board | Address | Slot | `running_offset` | ELF |
 | --- | --- | --- | --- | --- |
-| Relay ESP32 | 192.168.10.115 | `ota_0` | 262144 | `8b946833e12f` (B1) |
-| C3 SuperMini | 192.168.10.106 | `ota_0` | 262144 | `6ee8ab5d3c8f` (B1) |
+| Relay ESP32 | 192.168.10.115 | `ota_1` | 2162688 | `0a425c061df1` (B2a) |
+| C3 SuperMini | 192.168.10.106 | `ota_1` | 2162688 | `605f7d362408` (B2a) |
 
-Baseline builds for rollback (application-only OTA): `/private/tmp/skac-s0/023ece81db4e0861/4m-dev-v2/<target>/build`. B1 builds: `/private/tmp/skac-b1/...`.
+Baseline builds for rollback (application-only OTA): `/private/tmp/skac-s0/023ece81db4e0861/4m-dev-v2/<target>/build`. B1 builds: `/private/tmp/skac-b1/...`. B2a builds: `/private/tmp/skac-b2a/...`.
 
 **HTTPS test endpoint.** The bench network blocks public hosts. Use `S0_URL=https://ntfy.roblab.uk/v1/health` (read-only, 200).
 

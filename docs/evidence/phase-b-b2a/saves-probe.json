@@ -1,0 +1,233 @@
+{
+ "note": "scripts/s0-scenario.py saves 20 after populate/prepare; each save is attempted right after an HTTPS Manual Test starts and retried every 0.5 s until the TLS gate is free. A = B2a, N = B1. Path inferred from the largest free block sampled before the accepted attempt.",
+ "first_esp32": {
+  "run-1-A": {
+   "saves": 20,
+   "sizeof_access_settings": 25552,
+   "ok": 20,
+   "by_path": {
+    "dense": 20,
+    "snapshot": 0
+   },
+   "failed": [],
+   "refusals_retried": 80,
+   "lowest_largest_at_save": 27648,
+   "minimum_free_heap": 16648,
+   "storage_error": false,
+   "alloc_failures": 0,
+   "alloc_failures_delta": 0
+  },
+  "run-2-N": {
+   "saves": 20,
+   "sizeof_access_settings": 26608,
+   "ok": 20,
+   "by_path": {
+    "dense": 20,
+    "snapshot": 0
+   },
+   "failed": [],
+   "refusals_retried": 80,
+   "lowest_largest_at_save": 34816,
+   "minimum_free_heap": 13600,
+   "storage_error": false,
+   "alloc_failures": 0,
+   "alloc_failures_delta": 0
+  },
+  "run-3-N": {
+   "saves": 20,
+   "sizeof_access_settings": 26608,
+   "ok": 20,
+   "by_path": {
+    "dense": 20,
+    "snapshot": 0
+   },
+   "failed": [],
+   "refusals_retried": 80,
+   "lowest_largest_at_save": 34816,
+   "minimum_free_heap": 13760,
+   "storage_error": false,
+   "alloc_failures": 0,
+   "alloc_failures_delta": 0
+  },
+  "run-4-A": {
+   "saves": 20,
+   "sizeof_access_settings": 25552,
+   "ok": 20,
+   "by_path": {
+    "dense": 20,
+    "snapshot": 0
+   },
+   "failed": [],
+   "refusals_retried": 81,
+   "lowest_largest_at_save": 34816,
+   "minimum_free_heap": 15892,
+   "storage_error": false,
+   "alloc_failures": 0,
+   "alloc_failures_delta": 0
+  }
+ },
+ "first_c3": {
+  "run-1-A": {
+   "saves": 20,
+   "sizeof_access_settings": 16848,
+   "ok": 20,
+   "by_path": {
+    "dense": 20,
+    "snapshot": 0
+   },
+   "failed": [],
+   "refusals_retried": 77,
+   "lowest_largest_at_save": 23552,
+   "minimum_free_heap": 11292,
+   "storage_error": false,
+   "alloc_failures": 0,
+   "alloc_failures_delta": 0
+  },
+  "run-2-N": {
+   "saves": 20,
+   "sizeof_access_settings": 17392,
+   "ok": 20,
+   "by_path": {
+    "dense": 20,
+    "snapshot": 0
+   },
+   "failed": [],
+   "refusals_retried": 79,
+   "lowest_largest_at_save": 22528,
+   "minimum_free_heap": 18476,
+   "storage_error": false,
+   "alloc_failures": 0,
+   "alloc_failures_delta": 0
+  },
+  "run-3-N": {
+   "saves": 20,
+   "sizeof_access_settings": 17392,
+   "ok": 20,
+   "by_path": {
+    "dense": 20,
+    "snapshot": 0
+   },
+   "failed": [],
+   "refusals_retried": 80,
+   "lowest_largest_at_save": 28672,
+   "minimum_free_heap": 18640,
+   "storage_error": false,
+   "alloc_failures": 0,
+   "alloc_failures_delta": 0
+  },
+  "run-4-A": {
+   "saves": 20,
+   "sizeof_access_settings": 16848,
+   "ok": 20,
+   "by_path": {
+    "dense": 20,
+    "snapshot": 0
+   },
+   "failed": [],
+   "refusals_retried": 73,
+   "lowest_largest_at_save": 21504,
+   "minimum_free_heap": 8988,
+   "storage_error": false,
+   "alloc_failures": 0,
+   "alloc_failures_delta": 0
+  }
+ },
+ "repeat_c3": {
+  "run-1-N": {
+   "saves": 20,
+   "sizeof_access_settings": 17392,
+   "ok": 20,
+   "by_path": {
+    "dense": 20,
+    "snapshot": 0
+   },
+   "failed": [],
+   "refusals_retried": 79,
+   "lowest_largest_at_save": 22528,
+   "minimum_free_heap": 18524,
+   "storage_error": false,
+   "alloc_failures": 0,
+   "alloc_failures_delta": 0
+  },
+  "run-2-A": {
+   "saves": 20,
+   "sizeof_access_settings": 16848,
+   "ok": 20,
+   "by_path": {
+    "dense": 20,
+    "snapshot": 0
+   },
+   "failed": [],
+   "refusals_retried": 75,
+   "lowest_largest_at_save": 29696,
+   "minimum_free_heap": 8668,
+   "storage_error": false,
+   "alloc_failures": 0,
+   "alloc_failures_delta": 0
+  },
+  "run-3-A": {
+   "saves": 20,
+   "sizeof_access_settings": 16848,
+   "ok": 20,
+   "by_path": {
+    "dense": 20,
+    "snapshot": 0
+   },
+   "failed": [],
+   "refusals_retried": 80,
+   "lowest_largest_at_save": 30720,
+   "minimum_free_heap": 19796,
+   "storage_error": false,
+   "alloc_failures": 0,
+   "alloc_failures_delta": 0
+  },
+  "run-4-N": {
+   "saves": 20,
+   "sizeof_access_settings": 17392,
+   "ok": 20,
+   "by_path": {
+    "dense": 20,
+    "snapshot": 0
+   },
+   "failed": [],
+   "refusals_retried": 76,
+   "lowest_largest_at_save": 23552,
+   "minimum_free_heap": 11628,
+   "storage_error": false,
+   "alloc_failures": 0,
+   "alloc_failures_delta": 0
+  },
+  "run-5-N": {
+   "saves": 20,
+   "sizeof_access_settings": 17392,
+   "ok": 20,
+   "by_path": {
+    "dense": 20,
+    "snapshot": 0
+   },
+   "failed": [],
+   "refusals_retried": 78,
+   "lowest_largest_at_save": 29696,
+   "minimum_free_heap": 18564,
+   "storage_error": false,
+   "alloc_failures": 0,
+   "alloc_failures_delta": 0
+  },
+  "run-6-A": {
+   "saves": 20,
+   "sizeof_access_settings": 16848,
+   "ok": 20,
+   "by_path": {
+    "dense": 20,
+    "snapshot": 0
+   },
+   "failed": [],
+   "refusals_retried": 74,
+   "lowest_largest_at_save": 21504,
+   "minimum_free_heap": 10396,
+   "storage_error": false,
+   "alloc_failures": 0,
+   "alloc_failures_delta": 0
+  }
+ }
+}
