@@ -353,8 +353,9 @@ async function api(path,data){
  // A stalled GET on the small embedded server must not block later loads.
  if(data===undefined&&window.AbortSignal?.timeout)options.signal=AbortSignal.timeout(15000);
  let response=await fetch(path,options);
- // Large reads are refused with 503 while an HTTPS action needs the memory; retry them briefly.
- for(let attempt=0;data===undefined&&response.status===503&&attempt<8;attempt++){
+ // Large reads are refused with 503 while an HTTPS action needs the memory. Retry for up to
+ // 30 s, which covers queued actions with the maximum 10 s timeout.
+ for(let attempt=0;data===undefined&&response.status===503&&attempt<20;attempt++){
   await new Promise(resolve=>setTimeout(resolve,1500));
   if(window.AbortSignal?.timeout)options.signal=AbortSignal.timeout(15000);
   response=await fetch(path,options);
