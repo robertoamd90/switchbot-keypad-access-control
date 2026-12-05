@@ -14,10 +14,12 @@ static SemaphoreHandle_t tls_gate;
 void access_tls_gate_init(void) { if (!tls_gate) tls_gate = xSemaphoreCreateMutexStatic(&tls_gate_storage); }
 bool access_tls_acquire(unsigned wait_ms) { return tls_gate && xSemaphoreTake(tls_gate, pdMS_TO_TICKS(wait_ms)) == pdTRUE; }
 void access_tls_release(void) { xSemaphoreGive(tls_gate); }
+bool access_tls_busy(void) { return tls_gate && xSemaphoreGetMutexHolder(tls_gate) != NULL; }
 #else
 void access_tls_gate_init(void) {}
 bool access_tls_acquire(unsigned wait_ms) { (void)wait_ms; return true; }
 void access_tls_release(void) {}
+bool access_tls_busy(void) { return false; }
 #endif
 
 static bool set_headers(esp_http_client_handle_t client, char *headers)

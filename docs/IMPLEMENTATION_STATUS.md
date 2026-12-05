@@ -63,7 +63,31 @@ On the ESP32, with a worst-case full `/api/access` read on every event, the S0 �
 - The minimum heap went from 200 to 360 B.
 - All 10 saves during TLS still failed cleanly. Each one tries the 26,608 B candidate and then drains the heap in the small-block fallback.
 
-**Next:** S1b, as admission by the existing TLS gate. Configuration writes (edits, restore and validate) return a retryable 503 while an HTTPS action or cloud TLS session holds the gate. This needs no memory thresholds, and actions keep priority over UI writes. Then re-run both boards and decide whether S2b (keypad/status streaming) is still needed.
+**S1b done.** Configuration edits, JSON restore and `.skac` validate/restore return a retryable `503` while an HTTPS action or cloud TLS session holds the TLS gate (`access_tls_busy()`). Actions keep heap priority, and no memory thresholds are needed. Both boards run it from `ota_1`: ESP32 ELF `df0ea48e4372`, C3 `e39780f26cbb`. Settings are identical.
+
+Load scenario, worst case: 100 iterations with a full `/api/access` read on every event, run on both boards in parallel. All 10 saves were refused with `503`, and the scenario retried each one every 2 s.
+
+| Board, stage | Allocation failures (local) | Minimum heap | Idle largest block after | Read failures | Saves | Retry attempts |
+| --- | --- | --- | --- | --- | --- | --- |
+| ESP32, S0 | 286 (0) | 200 B | — | 98/100 | 10/10 failed | — |
+| ESP32, S1b | 10 (0) | 2,632 B | 25,600 B | 0 | 10 × 503 | 1–2, all succeeded |
+| C3, S0 | 515 (0) | 248 B | — | — | — | — |
+| C3, S1b | 1 (0) | 7,632 B | 19,456 B | 0 | 10 × 503 | 1–2, all succeeded |
+
+Criteria 1, 2, 6 and 7 pass on both boards.
+
+The remaining gaps are:
+
+- **Criterion 3, minimum heap ≥ 8 KiB:** it fails on the ESP32 (2,632 B) and barely on the C3 (7,632 B).
+- **Criterion 4, idle largest block ≥ 20 KiB:** it fails barely on the C3 (19,456 B).
+- **Criterion 5, ≥ 1 KiB of unused stack:** `console_sse` has 652 B on the ESP32 and 856 B on the C3.
+- **The 26,608 B candidate:** the edit path still requests it once per save. That attempt fails cleanly and the small-block fallback then succeeds, but every save on the ESP32 counts one allocation failure.
+
+**Next:**
+
+1. Give `console_sse` 1 KiB of stack headroom.
+2. Make edits stage the candidate without the 26,608/17,392 B contiguous request.
+3. Find the ESP32 low-water holder under load (TLS plus concurrent httpd sockets), then decide on S2b.
 
 **Needs the maintainer, not blocking S1:** keypad presses, a SwitchBot login and an MQTT reconnect for the complete acceptance scenario.
 

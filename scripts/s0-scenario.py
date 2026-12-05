@@ -118,15 +118,26 @@ def run(iterations):
             time.sleep(0.2)  # let the TLS handshake start before the web burst
             for p in (ACCESS_PATH, '/api/keypad', '/api/history'):
                 jobs[p] = pool.submit(req, 'GET', p, None, 30)
+            save_op = None; retry_attempts = None
             if it % 10 == 9:
                 cr = creds[it % len(creds)]
-                jobs['save'] = pool.submit(req, 'POST', '/api/access', {'op': 'credential', 'revision': rev,
+                save_op = {'op': 'credential', 'revision': rev,
                     'keypad': cr['keypad'], 'generation': cr['generation'], 'method': cr['method'],
                     'reference': cr['reference'], 'name': label('credential', cr['reference'] - REF0)[:-1] + str(it % 10),
-                    'enabled': True, 'actions': [test_id]}, 30)
+                    'enabled': True, 'actions': [test_id]}
+                jobs['save'] = pool.submit(req, 'POST', '/api/access', dict(save_op), 30)
             res = {k: (f.result()[0], f.result()[1] if f.result()[0] != 200 else None) for k, f in jobs.items()}
+            if save_op and res['save'][0] != 200:
+                # Criterion 6: a refused save must succeed on retry (2 s apart, at most 10).
+                for attempt in range(10):
+                    time.sleep(2)
+                    save_op['revision'] = status()['revision']
+                    code, out = req('POST', '/api/access', dict(save_op), 30)
+                    if code == 200: break
+                res['save_retry'] = (code, None if code == 200 else out)
+                retry_attempts = attempt + 1
             s = status()
-            row = {'it': it, 'free': s.get('free_heap'), 'largest': s.get('largest_free_block'),
+            row = {'it': it, 'retry_attempts': retry_attempts, 'free': s.get('free_heap'), 'largest': s.get('largest_free_block'),
                    'min': s.get('minimum_free_heap'), 'boot': s.get('boot_id'),
                    'codes': {k: v[0] for k, v in res.items()},
                    'errors': {k: v[1] for k, v in res.items() if v[0] != 200}}
@@ -142,7 +153,8 @@ def run(iterations):
                'idle_free_after': end['free_heap'], 'idle_largest_after': end['largest_free_block'],
                'lowest_sampled_largest': min(r['largest'] or 0 for r in log),
                'access_path': ACCESS_PATH,
-               'failures_by_request': {k: sum(1 for r in log if r['codes'].get(k, 200) != 200) for k in ('test', ACCESS_PATH, '/api/keypad', '/api/history', 'save')},
+               'failures_by_request': {k: sum(1 for r in log if r['codes'].get(k, 200) != 200) for k in ('test', ACCESS_PATH, '/api/keypad', '/api/history', 'save', 'save_retry')},
+               'save_retry_attempts': [r['retry_attempts'] for r in log if r.get('retry_attempts')],
                'sse_bytes': sse['bytes'], 'sse_error': sse['error'], 'http': end.get('http'), 'resources': res_end}
     print('SUMMARY', json.dumps(summary, indent=1))
     json.dump({'log': log, 'summary': summary}, open(f's0-run-{IP}-{int(time.time())}.json', 'w'))

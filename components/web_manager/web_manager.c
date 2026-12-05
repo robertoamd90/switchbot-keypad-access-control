@@ -17,6 +17,7 @@
 #include "web_setup_gate.h"
 #include "touch_manager.h"
 #include "access_manager.h"
+#include "access_http_send.h"
 #include "access_view.h"
 #ifndef SKAC_HTTP_HOST_TEST
 #include "access_history.h"
@@ -133,6 +134,7 @@ static esp_err_t send_error(httpd_req_t *req, const char *msg)
 }
 static bool valid_write(httpd_req_t *req);
 static void wipe_json(cJSON *root);
+#define TLS_BUSY_ERROR "An HTTPS action is running; retry the change in a few seconds"
 static esp_err_t send_error_status(httpd_req_t *req,const char *status,const char *msg)
 {
     cJSON *obj=cJSON_CreateObject();
@@ -513,6 +515,7 @@ static esp_err_t export_compact_backup(httpd_req_t *req){access_stream_t stream=
 typedef struct {httpd_req_t *req;int64_t deadline;} restore_stream_t;
 static bool read_backup_chunk(void *ctx,uint8_t *data,size_t size){restore_stream_t *stream=ctx;while(size){if(esp_timer_get_time()>stream->deadline)return false;const int n=httpd_req_recv(stream->req,(char *)data,size);if(n<=0)return false;data+=n;size-=(size_t)n;}return true;}
 static esp_err_t restore_compact_backup(httpd_req_t *req,bool validate_only){
+ if(access_tls_busy())return send_error_status(req,"503 Service Unavailable",TLS_BUSY_ERROR);
  if(!valid_write_type(req,"application/octet-stream")||req->content_len==0||req->content_len>ACCESS_PERSIST_MAX)return send_error(req,"Select a compatible .skac access backup (maximum 24 KiB)");
  char match[16]={0};if(httpd_req_get_hdr_value_str(req,"If-Match",match,sizeof(match))!=ESP_OK)return send_error(req,"Refresh access configuration before restoring");char *number=match;if(match[0]=='\"'){const size_t n=strlen(match);if(n<3||match[n-1]!='\"')return send_error(req,"Invalid configuration revision");match[n-1]=0;number++;}char *end=NULL;const unsigned long long revision=strtoull(number,&end,10);if(!number[0]||*end||revision>UINT32_MAX)return send_error(req,"Invalid configuration revision");
  restore_stream_t stream={.req=req,.deadline=esp_timer_get_time()+15000000};const char *error=NULL;const esp_err_t result=access_manager_restore_stream(read_backup_chunk,&stream,req->content_len,(uint32_t)revision,validate_only,&error);if(result!=ESP_OK)return send_error(req,error?error:"Backup validation failed; settings were not changed");send_json(req,validate_only?"{\"ok\":true,\"validated\":true,\"changed\":false}":"{\"ok\":true,\"restored\":true}");return ESP_OK;
@@ -661,6 +664,8 @@ static esp_err_t handle(httpd_req_t *req)
         send_cjson(req,touch_manager_export_progress()); return ESP_OK;
     }
     if (req->method!=HTTP_POST || !valid_write(req)) return send_error(req,"Invalid request");
+    if((!strcmp(req->uri,"/api/access")||!strcmp(req->uri,"/api/settings/restore"))&&access_tls_busy())
+        return send_error_status(req,"503 Service Unavailable",TLS_BUSY_ERROR);
     char small_body[512]={0};char *body=small_body;size_t capacity=sizeof(small_body);
     bool oversized_http_candidate=false;
     const bool access_edit=!strcmp(req->uri,"/api/access");
