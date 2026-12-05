@@ -18,18 +18,17 @@
   - R4 fixed on both boards (HTTPS pairs 20/20 instead of 10/20).
   - Realistic profile without functional regression.
   - Host 77/77, CI 9/9.
-- **Open:**
-  - Lower minimum heap and largest free block under load in the B1 long runs and C3 short A/B (not attributed).
-  - `local-access` stack with real keypad events (calculated, not measured).
+  - Targeted verification (balanced A/B and bisection, 28 runs with identical work): no reproducible heap regression; baseline and B1 overlap on both boards. `local-access` with real keypad events: 1,888 → 4,968 B unused (ESP32).
+- **Open:** one ESP32 B1 outlier (3,732 B minimum) in 7 B1 runs, unexplained but within the residual R1 variance class.
 - **CI policy (2026-12-05):** about 168 GitHub Actions minutes remain until 1 January. Development pushes no longer trigger CI. Verify locally with `scripts/local-ci.sh core|full` and dispatch the workflow only at significant checkpoints (AGENTS.md "CI resource policy").
 - **Budget:** net static RAM delta ≤ 0 B per target against `af36917`, checked by ELF comparison in every increment. Methodology: AGENTS.md "Resource-aware increments".
 
-**Bench state.** Both boards run the B1 images. Original configurations are restored and verified (`scripts/s0-scenario.py <ip> verify`). No synthetic items remain. The C3 has MQTT disabled.
+**Bench state.** The ESP32 runs B1; the C3 runs the baseline image (last A/B run). Original configurations are restored and verified (`scripts/s0-scenario.py <ip> verify`). No synthetic items remain. The C3 has MQTT disabled.
 
 | Board | Address | Slot | `running_offset` | ELF |
 | --- | --- | --- | --- | --- |
 | Relay ESP32 | 192.168.10.115 | `ota_0` | 262144 | `8b946833e12f` (B1) |
-| C3 SuperMini | 192.168.10.106 | `ota_1` | 2162688 | `6ee8ab5d3c8f` (B1) |
+| C3 SuperMini | 192.168.10.106 | `ota_1` | 2162688 | `22298d58dbe0` (baseline) |
 
 Baseline builds for rollback (application-only OTA): `/private/tmp/skac-s0/023ece81db4e0861/4m-dev-v2/<target>/build`. B1 builds: `/private/tmp/skac-b1/...`.
 
