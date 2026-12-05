@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// B2a guard: the in-memory rule record may change, the SKAP bytes may not.
+// B2a/B2b guard: in-memory records may change, the SKAP bytes of v2/v4/v5 may not.
 // The FNV-1a digests were recorded from the B1 encoder (tag phase-b-b1) before
 // the rule layout changed. Rules use the same wire section in every version.
 #include "maximum_profile.h"
@@ -33,6 +33,16 @@ static void varied_profile(access_settings_t *s)
     }
     for (size_t i = 2; i < SKAC_MAX_ACTIONS; i += 3)
         s->core.policy.actions[i].escape_mode = SKAC_ESCAPE_JSON;
+}
+
+// Text HTTP (v4): the one writer version without a recorded digest before B2b.
+static void http_profile(access_settings_t *s)
+{
+    maximum_profile(s, SKAC_TARGET_ESP32);
+    s->core.policy.actions[3].kind = SKAC_ACTION_HTTP;
+    s->core.policy.actions[3].escape_mode = SKAC_ESCAPE_TEXT;
+    assert(access_http_pack(&s->actions[3], ACCESS_HTTP_POST, 3000,
+                            "https://example.invalid/hook", "", "{\"door\":1}"));
 }
 
 static void same_rules(const skac_access_policy_t *a, const skac_access_policy_t *b)
@@ -72,5 +82,9 @@ int main(void)
     check("maximum", 2, UINT64_C(0x1217a80e3c249493));
     varied_profile(&source);
     check("varied", 5, UINT64_C(0x7ae5e21140008a12));
+    access_settings_release(&source);
+    http_profile(&source);
+    check("http", 4, UINT64_C(0x257f41b5688b5a43));
+    access_settings_release(&source);
     return 0;
 }
