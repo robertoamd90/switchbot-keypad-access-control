@@ -31,7 +31,7 @@ MARK = 'S0 synthetic'
 # An unauthenticated GET to the SwitchBot account host (already required for
 # login) completes a real TLS handshake and returns an HTTP error status.
 URL = os.environ.get('S0_URL', 'https://account.api.switchbot.net/')
-# Every PULSE-th event also runs the synthetic GPIO pulse as a Manual Test (0 = off).
+# Every PULSE-th event also runs the synthetic GPIO pulse and MQTT actions as Manual Tests (0 = off).
 PULSE = int(os.environ.get('S0_PULSE', '0'))
 REF0 = 900000
 
@@ -114,6 +114,7 @@ def run(iterations):
     assert synth and creds, 'populate first'
     test_id = synth[0]['id']
     pulse_id = next((a['id'] for a in synth if a.get('kind') == 'pulse'), None)
+    mqtt_id = next((a['id'] for a in synth if a.get('kind') == 'mqtt'), None)
     assert pulse_id or not PULSE, 'prepare first'
     if not synth[0].get('url', URL).startswith(URL):
         edit({'op': 'action', 'id': test_id, 'name': synth[0]['name'], 'enabled': True, 'kind': 'http',
@@ -141,6 +142,7 @@ def run(iterations):
             jobs = {'test': pool.submit(req, 'POST', '/api/actions/test', {'id': test_id, 'revision': rev, 'confirm': True}, 30)} if TEST else {}
             if PULSE and it % PULSE == 0:
                 jobs['pulse'] = pool.submit(req, 'POST', '/api/actions/test', {'id': pulse_id, 'revision': rev, 'confirm': True}, 30)
+                if mqtt_id: jobs['mqtt'] = pool.submit(req, 'POST', '/api/actions/test', {'id': mqtt_id, 'revision': rev, 'confirm': True}, 30)
             time.sleep(0.2)  # let the TLS handshake start before the web burst
             for p in (ACCESS_PATH, '/api/keypad', '/api/history') if READS else ():
                 jobs[p] = pool.submit(get_retry, p)

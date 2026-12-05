@@ -185,6 +185,21 @@ After this run:
 - **C3 keypad:** the C3 does not receive the keypad's events (stale association). Its GPIO path was exercised with a synthetic pulse Manual Test.
 - **Restore:** original configuration, MQTT settings and the HTTP action details digest are identical on both boards (`verify` passes). The first C3 restore wrote the untouched Lock entry name; this was fixed by a Lock delete and by limiting `restore` to remapped credentials. History records from the session remain.
 
+**C3 duration run with MQTT enabled (2026-12-05, firmware `22298d58dbe0`, now on `ota_1`).** Same parameters as the earlier 46-minute run, which had MQTT disabled: 100 events 18 s apart plus 10 minutes idle. HTTPS went to the working endpoint, and synthetic GPIO pulse and MQTT Manual Tests ran every 5 events. Configuration was restored and `verify` passes. [Evidence](evidence/resource-s0/c3-mqtt-46min.json).
+
+| Measure | MQTT disabled (earlier run) | MQTT enabled |
+| --- | --- | --- |
+| Resets | none | none |
+| HTTPS responses | (endpoint returned errors) | 100/100 |
+| Allocation failures, total (local) | 0 (0) | 7 (0), all in `wifi`, at most 124 B |
+| Minimum heap | 9,600 B | 3,200 B; 6,960 B already at the first event |
+| Idle largest block after | 32,768 B | 16,384 B, unchanged from the first event onwards |
+| Refused reads and saves | all retried successfully | all retried successfully |
+
+With MQTT enabled, the C3 fails criteria 2 (total allocations), 3 and 4 even at the realistic event rate. All functions still worked: no HTTPS loss, no local failure. The first event runs three concurrent Manual Tests, which each allocate a 2,608 B plan, together with the first TLS handshake after boot.
+
+**Action engine assessment for Phase B:** [ACTION_ENGINE_EVOLUTION.md](ACTION_ENGINE_EVOLUTION.md). The engine is an adequate base. The recommendation is to integrate plan-bound and rule compaction into Phase B instead of anticipating S3.1. It is to be merged with the independent review into one architecture decision.
+
 **Next:** decide how to close criteria 2–4 with MQTT and login. Per the plan, S3 reserve measures are now triggered (S3.1 compact plan, S3.2 C3 Wi-Fi IRAM), or a capacity or concurrency limit applies on the C3 (product decision). Phase B does not start yet.
 
 Bench notes: the Mac's `/dev/cu.usbserial-A50285BI` is not wired to either board's console, so reboot a board for measurements with `scripts/ota-update.py <ip> <build> --same`. That re-installs the same image application-only and preserves settings. Both boards now run `ota_0`.

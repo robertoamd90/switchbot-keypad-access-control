@@ -34,3 +34,4 @@ The runs use no keypad presses, no SwitchBot login and no MQTT reconnect.
 | `c3-assisted-acceptance-load.json` | C3 SuperMini, firmware `22298d58dbe0` | Same, with MQTT enabled and a synthetic GPIO pulse every 5 events. Criteria 2, 3 and 4 fail. |
 | `esp32-ordinary-use.json`, `c3-ordinary-use.json` | Same firmware | 5 minutes of ordinary use: UI reads every 5–20 s, one HTTPS action every 30 s. Read latency and HTTPS outcomes. |
 | `assisted-acceptance-notes.txt` | Both boards | Session steps, keypad outcomes, network finding, idle sample and the restore integrity check. |
+| `c3-mqtt-46min.json` | C3 SuperMini, firmware `22298d58dbe0` (`ota_1`) | The 46-minute duration run (100 events 18 s apart plus 10 min idle) with MQTT enabled, HTTPS to a working endpoint, and synthetic GPIO pulse and MQTT Manual Tests every 5 events. Configuration restored and verified afterwards. |
