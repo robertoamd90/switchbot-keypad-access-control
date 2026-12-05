@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
-"""S0 partial acceptance scenario (no keypad presses, no SwitchBot login).
+"""S0 acceptance scenario.
 
 Adds only marked synthetic items: HTTPS GET actions to a harmless endpoint and credentials
 with nonexistent references mapped to the first synthetic action. Never runs
 existing actions. `cleanup` removes every synthetic item by its marker.
 Usage: s0-scenario.py IP populate|run|cleanup [iterations] [per-event access path]
+       s0-scenario.py IP prepare|restore|verify|ui [seconds]
+prepare snapshots the original configuration to build/acceptance/ (never overwritten),
+turns three synthetic actions into HTTPS GET, GPIO pulse and MQTT publish, maps the
+original credentials that have actions to them, and enables configured MQTT. restore
+undoes this, removes every synthetic item and runs verify. ui measures read latency
+under ordinary use (one HTTPS Manual Test every 30 s).
 The default per-event read /api/access models the pre-S1a UI; pass /api/access/live
 to model the S1a UI.
 """
@@ -24,7 +30,9 @@ MARK = 'S0 synthetic'
 # not isolated: bundle or outbound filtering).
 # An unauthenticated GET to the SwitchBot account host (already required for
 # login) completes a real TLS handshake and returns an HTTP error status.
-URL = 'https://account.api.switchbot.net/'
+URL = os.environ.get('S0_URL', 'https://account.api.switchbot.net/')
+# Every PULSE-th event also runs the synthetic GPIO pulse as a Manual Test (0 = off).
+PULSE = int(os.environ.get('S0_PULSE', '0'))
 REF0 = 900000
 
 def req(method, path, body=None, timeout=20):
@@ -105,6 +113,8 @@ def run(iterations):
     creds = [cr for cr in c['credentials'] if cr.get('name', '').startswith(MARK)]
     assert synth and creds, 'populate first'
     test_id = synth[0]['id']
+    pulse_id = next((a['id'] for a in synth if a.get('kind') == 'pulse'), None)
+    assert pulse_id or not PULSE, 'prepare first'
     if not synth[0].get('url', URL).startswith(URL):
         edit({'op': 'action', 'id': test_id, 'name': synth[0]['name'], 'enabled': True, 'kind': 'http',
               'url': URL, 'headers': '', 'body': '', 'method': 'GET', 'timeout_ms': 5000,
@@ -126,8 +136,11 @@ def run(iterations):
     idle = [status() for _ in range(5) if not time.sleep(1)]
     with ThreadPoolExecutor(6) as pool:
         for it in range(iterations):
+            if os.path.exists(os.environ.get('S0_STOP', '/nonexistent')): iterations = it; break
             rev = status()['revision']
             jobs = {'test': pool.submit(req, 'POST', '/api/actions/test', {'id': test_id, 'revision': rev, 'confirm': True}, 30)} if TEST else {}
+            if PULSE and it % PULSE == 0:
+                jobs['pulse'] = pool.submit(req, 'POST', '/api/actions/test', {'id': pulse_id, 'revision': rev, 'confirm': True}, 30)
             time.sleep(0.2)  # let the TLS handshake start before the web burst
             for p in (ACCESS_PATH, '/api/keypad', '/api/history') if READS else ():
                 jobs[p] = pool.submit(get_retry, p)
@@ -168,8 +181,99 @@ def run(iterations):
                'access_path': ACCESS_PATH,
                'failures_by_request': {k: sum(1 for r in log if r['codes'].get(k, 200) != 200) for k in ('test', ACCESS_PATH, '/api/keypad', '/api/history', 'save', 'save_retry')},
                'save_retry_attempts': [r['retry_attempts'] for r in log if r.get('retry_attempts')],
+               'https': {k: end['http'][k] - start['http'][k] for k in ('submitted', 'responses', 'failed', 'dropped')}, 'mqtt': end.get('mqtt_status'),
                'read_refusals_retried': READ_REFUSALS[0], 'sse_bytes': sse['bytes'], 'sse_error': sse['error'], 'http': end.get('http'), 'resources': res_end}
     print('SUMMARY', json.dumps(summary, indent=1))
     json.dump({'log': log, 'summary': summary}, open(f's0-run-{IP}-{int(time.time())}.json', 'w'))
 
-{'populate': populate, 'cleanup': cleanup}.get(CMD, lambda: run(int(sys.argv[3]) if len(sys.argv) > 3 else 100))()
+SNAP = f'build/acceptance/original-{IP}.json'
+KEEP = lambda c: {k: v for k, v in c.items() if k != 'revision'}
+
+def original(c):
+    c = KEEP(c)
+    c['actions'] = [a for a in c['actions'] if not a['name'].startswith(MARK)]
+    c['credentials'] = [x for x in c['credentials'] if not x.get('name', '').startswith(MARK)]
+    return c
+
+def mqtt_view():
+    return {k: v for k, v in req('GET', '/api/mqtt/config')[1].items() if k != 'status'}
+
+def mqtt_set(m, enabled):
+    code, out = req('POST', '/api/mqtt/config', {'enabled': enabled, 'host': m['host'], 'port': m['port'],
+                                                 'username': m['username'], 'tls': m['tls']})
+    assert code == 200, (code, out)
+
+def details_hash(c):
+    # HTTP request details can hold private data: keep only a digest.
+    import hashlib
+    out = {}
+    for a in c['actions']:
+        if a['kind'] == 'http':
+            d = req('POST', '/api/actions/details', {'id': a['id'], 'revision': c['revision']})[1]
+            out[str(a['id'])] = hashlib.sha256(json.dumps({k: v for k, v in d.items() if k != 'revision'}, sort_keys=True).encode()).hexdigest()
+    return out
+
+def prepare():
+    c = config()
+    if not os.path.exists(SNAP):
+        os.makedirs(os.path.dirname(SNAP), exist_ok=True)
+        orig = original(c)
+        json.dump({'config': orig, 'mqtt': mqtt_view(), 'http_details': details_hash({**orig, 'revision': c['revision']})}, open(SNAP, 'w'))
+    snap = json.load(open(SNAP))
+    s = sorted((a for a in c['actions'] if a['name'].startswith(MARK)), key=lambda a: a['id'])
+    out = c['outputs'][0]['name']
+    edit({'op': 'action', 'id': s[0]['id'], 'name': s[0]['name'], 'enabled': True, 'kind': 'http', 'url': URL, 'headers': '',
+          'body': '', 'method': 'GET', 'timeout_ms': 5000, 'escape_mode': 'text', 'auth_mode': 'none'})
+    edit({'op': 'action', 'id': s[1]['id'], 'name': f'{MARK} pulse', 'enabled': True, 'kind': 'pulse', 'output': out, 'pulse_ms': 500})
+    edit({'op': 'action', 'id': s[2]['id'], 'name': f'{MARK} mqtt', 'enabled': True, 'kind': 'mqtt',
+          'topic': 'skac/acceptance/test', 'payload': '${event_id}', 'escape_mode': 'text'})
+    for cr in snap['config']['credentials']:
+        if cr['actions']:
+            edit({'op': 'credential', **{k: cr[k] for k in ('keypad', 'generation', 'method', 'reference', 'name', 'enabled')},
+                  'actions': [s[1]['id'], s[2]['id'], s[0]['id']]})
+    m = mqtt_view()
+    if m['configured'] and not m['enabled']: mqtt_set(m, True)
+    print('prepared', [a['id'] for a in s[:3]], 'mqtt', req('GET', '/api/mqtt/config')[1]['status'])
+
+def restore():
+    snap = json.load(open(SNAP))
+    # Rewrite only what prepare remapped: a credential edit also stores the Lock name.
+    for cr in snap['config']['credentials']:
+        if cr['actions']:
+            edit({'op': 'credential', **{k: cr[k] for k in ('keypad', 'generation', 'method', 'reference', 'name', 'enabled', 'actions')}})
+    if mqtt_view()['enabled'] != snap['mqtt']['enabled']: mqtt_set(snap['mqtt'], snap['mqtt']['enabled'])
+    cleanup(); verify()
+
+def verify():
+    snap = json.load(open(SNAP)); c = config()
+    checks = {'configuration': KEEP(c) == snap['config'], 'no synthetic items': original(c) == KEEP(c),
+              'mqtt settings': mqtt_view() == snap['mqtt'], 'http details': details_hash(c) == snap['http_details']}
+    for k, v in KEEP(c).items():
+        if v != snap['config'].get(k): print('differs:', k)
+    print('verify', checks)
+    if not all(checks.values()): raise SystemExit(1)
+
+def ui(seconds):
+    # Ordinary use: status/live every 5 s, a page navigation every 20 s, an HTTPS action every 30 s.
+    c = config(); test_id = min(a['id'] for a in c['actions'] if a['name'].startswith(MARK))
+    h0 = status()['http']; lat = {}; end = time.time() + seconds; t = 0
+    def timed(p):
+        t0 = time.time(); code, _ = get_retry(p); lat.setdefault(p, []).append((round(time.time() - t0, 3), code))
+    while time.time() < end:
+        if t % 30 == 0: req('POST', '/api/actions/test', {'id': test_id, 'revision': status()['revision'], 'confirm': True}); time.sleep(0.3)
+        for p in ('/api/status', '/api/access/live'): timed(p)
+        if t % 20 == 0:
+            for p in ('/api/access', '/api/keypad', '/api/history'): timed(p)
+        time.sleep(5); t += 5
+    h1 = status()['http']
+    pct = lambda v, q: sorted(v)[min(len(v) - 1, int(q * len(v)))]
+    summary = {'seconds': seconds, 'read_refusals_retried': READ_REFUSALS[0],
+               'https': {k: h1[k] - h0[k] for k in ('submitted', 'responses', 'failed', 'dropped')}, 'last_status': h1['last_status'],
+               'latency_s': {p: {'n': len(v), 'median': pct([x for x, _ in v], .5), 'p95': pct([x for x, _ in v], .95),
+                                 'max': max(x for x, _ in v), 'errors': sum(1 for _, k in v if k != 200)} for p, v in lat.items()},
+               'resources': resources()}
+    print(json.dumps(summary, indent=1))
+    json.dump({'samples': lat, 'summary': summary}, open(f's0-ui-{IP}-{int(time.time())}.json', 'w'))
+
+{'populate': populate, 'cleanup': cleanup, 'prepare': prepare, 'restore': restore, 'verify': verify,
+ 'ui': lambda: ui(int(sys.argv[3]) if len(sys.argv) > 3 else 300)}.get(CMD, lambda: run(int(sys.argv[3]) if len(sys.argv) > 3 else 100))()

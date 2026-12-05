@@ -166,11 +166,28 @@ After this run:
 - The UI retry window for refused reads became 30 s (`c5c1d16`), which covers queued actions with the maximum 10 s timeout.
 - Both boards run HEAD from `ota_1`: ESP32 `c257dd6c6616`, C3 `22298d58dbe0`. The scenario matches the UI retry policy.
 
-**Not yet covered (needs the maintainer):** keypad events (the GPIO path and the `local-access` stack high-water), MQTT over TLS with a broker reconnect, and a SwitchBot login under load. The synthetic full-capacity profile stays on both boards for that run. Afterwards, `scripts/s0-scenario.py <ip> cleanup` removes it.
+**Assisted acceptance with the maintainer (2026-12-05): not passed.** Same firmware on both boards, rebooted by same-image OTA (`ota_0`). Setup and restore are scripted: `scripts/s0-scenario.py <ip> prepare|restore|verify|ui`. The pre-session snapshot is kept untracked in `build/acceptance/`. Evidence: [notes](evidence/resource-s0/assisted-acceptance-notes.txt) and the run files listed in the [evidence README](evidence/resource-s0/README.md).
 
-**Next without the maintainer:** none required by the plan. S3 reserve measures are not triggered, and Phase B waits for the complete acceptance (entry condition 2).
+- **Scenario:** worst-case load (HTTPS Manual Test, three parallel reads and a save every ~5 s) for ~430 events. HTTPS goes to a working endpoint, the maintainer's ntfy health check, which returns 200. MQTT is up on both boards; on the C3 it was enabled for the test. During the load the maintainer pressed the keypad 3 times on the Relay, logged in to SwitchBot on both boards without pairing, and restarted the Mosquitto broker.
+- **Passed:** no reset, and zero allocation failures on the local path. All 3 keypad events applied the GPIO pulse (Relay 1 clicked) and queued MQTT and HTTPS. The `local-access` stack has 1,896 B unused on the ESP32. Login showed the device list on both boards, and both boards reconnected to MQTT by themselves. Every refused read and save succeeded on retry.
+- **HTTPS outcomes under load:** ESP32 434/435 responses (1 dropped); C3 467/470 (3 failed, at the time of its heap exhaustion). Exact causes are not isolated: there is no per-action reason counter.
+- **Failed:**
 
-**Needs the maintainer:** keypad presses, a SwitchBot login and an MQTT broker reconnect complete the acceptance scenario (criterion 2 on the GPIO path). Bench notes: the Mac's `/dev/cu.usbserial-A50285BI` is not wired to either board's console, so reboot a board for measurements with `scripts/ota-update.py <ip> <build> --same`. That re-installs the same image application-only and preserves settings.
+| Criterion | ESP32 | C3 (MQTT enabled) |
+| --- | --- | --- |
+| 2. Zero allocation failures in total | 3 (`httpd`, 524 B) | 45 (`wifi`, up to 4,437 B) |
+| 3. Minimum heap ≥ 8 KiB | 3,160 B | 164 B, already 5,632 B after the first event |
+| 4. Idle largest block ≥ 20 KiB | 29,696 B, pass | 16,384 B |
+
+- **Cause, by measurement:** on the C3, MQTT costs ~10 KB of idle heap (idle free 48.2 KB vs ~58 KB), which removes the margin measured in the earlier runs where MQTT was disabled. On the ESP32, the minimum dropped in three steps (iterations 250, 309 and 409) while the maintainer's steps ran; the run log has no timestamps per step, so the trigger is not attributed. Non-gated work (MQTT, saves, light reads) can still overlap a TLS handshake.
+- **Ordinary use (5 min, one HTTPS action every 30 s):** 18/18 HTTPS responses and no new allocation failures. Median read latency is below 0.2 s, and 0.4–0.6 s for the full configuration. The worst case is 3.7 s, when a page load coincides with an HTTPS action and is retried. The maintainer found the UI responsive.
+- **Not verifiable on this bench:** MQTT over TLS. The broker certificate is issued by the private Home Assistant Local CA, and firmware trusts only the public bundle. A custom CA, or an opt-out of verification, is a product decision. The MQTT TLS handshake is also not serialized by the TLS gate. The bench network blocks public hosts, so a public test broker or endpoint is unusable.
+- **C3 keypad:** the C3 does not receive the keypad's events (stale association). Its GPIO path was exercised with a synthetic pulse Manual Test.
+- **Restore:** original configuration, MQTT settings and the HTTP action details digest are identical on both boards (`verify` passes). The first C3 restore wrote the untouched Lock entry name; this was fixed by a Lock delete and by limiting `restore` to remapped credentials. History records from the session remain.
+
+**Next:** decide how to close criteria 2–4 with MQTT and login. Per the plan, S3 reserve measures are now triggered (S3.1 compact plan, S3.2 C3 Wi-Fi IRAM), or a capacity or concurrency limit applies on the C3 (product decision). Phase B does not start yet.
+
+Bench notes: the Mac's `/dev/cu.usbserial-A50285BI` is not wired to either board's console, so reboot a board for measurements with `scripts/ota-update.py <ip> <build> --same`. That re-installs the same image application-only and preserves settings. Both boards now run `ota_0`.
 
 ## Current baseline
 

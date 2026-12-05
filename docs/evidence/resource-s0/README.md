@@ -30,3 +30,7 @@ The runs use no keypad presses, no SwitchBot login and no MQTT reconnect.
 | `c3-rxcap-load.json` | C3 SuperMini, firmware `452e0e73951e` (dynamic RX buffers 12) | 200 events; all criteria of the partial scenario pass. |
 | `esp32-acceptance-46min.json` | Relay ESP32, firmware `efdd3b617cd6` (commit `ab07682`) | 100 events 18 s apart (36.8 min) plus 10 min idle. All partial-scenario criteria pass. |
 | `c3-acceptance-46min.json` | C3 SuperMini, firmware `452e0e73951e` (same commit) | Same, in parallel. |
+| `esp32-assisted-acceptance-load.json` | Relay ESP32, firmware `c257dd6c6616` | Full scenario with the maintainer: HTTPS to a working endpoint, MQTT up, keypad presses, SwitchBot login, broker restart. Criteria 2 and 3 fail. |
+| `c3-assisted-acceptance-load.json` | C3 SuperMini, firmware `22298d58dbe0` | Same, with MQTT enabled and a synthetic GPIO pulse every 5 events. Criteria 2, 3 and 4 fail. |
+| `esp32-ordinary-use.json`, `c3-ordinary-use.json` | Same firmware | 5 minutes of ordinary use: UI reads every 5–20 s, one HTTPS action every 30 s. Read latency and HTTPS outcomes. |
+| `assisted-acceptance-notes.txt` | Both boards | Session steps, keypad outcomes, network finding, idle sample and the restore integrity check. |

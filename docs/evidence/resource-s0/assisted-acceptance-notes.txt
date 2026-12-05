@@ -1,0 +1,17 @@
+Assisted acceptance session, 2026-12-05, firmware ESP32 c257dd6c6616 / C3 22298d58dbe0 (both on ota_0 after a same-image reboot).
+Synthetic actions: HTTPS GET to the maintainer's ntfy server health endpoint (read-only, 200), 500 ms pulse on Relay 1, MQTT publish to skac/acceptance/test.
+The bench network blocks public hosts: httpbin, postman-echo, Cloudflare, letsencrypt.org, ntfy.sh, 1.1.1.1, dns.google and plain-HTTP neverssl/httpbin all failed from the device (status -1), while the Mac reached them.
+
+Physical steps by the maintainer during the load: 3 keypad presses on the Relay ESP32 (Lock/fingerprint/NFC), SwitchBot login without pairing on both boards (device list shown on both), Mosquitto add-on restart (both boards reconnected).
+Keypad events (ESP32 history, this boot): decision 1, actions [pulse, MQTT, HTTPS], outcomes [1 applied, 3 MQTT queued, 7 HTTPS queued]; MQTT queued=submitted=3. Relay 1 clicked on every press (maintainer).
+The C3 does not receive this keypad's events (its stored association is stale); its GPIO path was exercised by a synthetic pulse Manual Test every 5 iterations.
+
+Idle sample after the ordinary-use run, before restore:
+192.168.10.115 free 45908 largest 29696 min 3160 boot 167087c250a99ff1
+192.168.10.106 free 47360 largest 16384 min 164 boot b907344a967ac4ee (MQTT enabled for the test)
+
+Restore: scripts/s0-scenario.py <ip> restore, then verify against the pre-session snapshot (kept untracked in build/acceptance/).
+192.168.10.115 verify {'configuration': True, 'no synthetic items': True, 'mqtt settings': True, 'http details': True}
+192.168.10.106 first verify: devices differed (restore had rewritten the untouched Lock entry, storing the name "Lock button").
+  Fixed by a Lock delete_credential (clears the stored name; no rule existed) and by limiting restore to remapped credentials.
+192.168.10.106 verify {'configuration': True, 'no synthetic items': True, 'mqtt settings': True, 'http details': True}
