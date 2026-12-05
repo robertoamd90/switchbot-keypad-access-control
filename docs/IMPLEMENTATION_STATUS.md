@@ -4,7 +4,7 @@
 
 **Design:** [PHASE_B_DESIGN.md](PHASE_B_DESIGN.md). **Branch:** `feat/touch-beta`. Update this section at every checkpoint.
 
-- **Stage:** increment **B1 accepted by the maintainer on 2026-12-05** on the measured evidence; checkpoint tag `phase-b-b1` ([evidence](evidence/phase-b-b1/README.md)). **B2a (48 B rule record) accepted by the maintainer on 2026-12-05**; checkpoint tag `phase-b-b2a` ([evidence](evidence/phase-b-b2a/README.md)): SKAP bytes unchanged, −1,056 B (ESP32) / −544 B (C3) static as predicted, no realistic-profile regression, 440/440 saves under load. The lower C3 minimum of the first save series did not reproduce in the targeted 1 Hz check (p = 0.89). Every fall of the minimum was in a TLS window with both images (B1 down to 8.9 KB), never after a save. It is recorded under R1. B2b and later increments are not authorized.
+- **Stage:** increment **B1 accepted by the maintainer on 2026-12-05** on the measured evidence; checkpoint tag `phase-b-b1` ([evidence](evidence/phase-b-b1/README.md)). **B2a (48 B rule record) accepted by the maintainer on 2026-12-05**; checkpoint tag `phase-b-b2a` ([evidence](evidence/phase-b-b2a/README.md)): SKAP bytes unchanged, −1,056 B (ESP32) / −544 B (C3) static as predicted, no realistic-profile regression, 440/440 saves under load. The lower C3 minimum of the first save series did not reproduce in the targeted 1 Hz check (p = 0.89). Every fall of the minimum was in a TLS window with both images (B1 down to 8.9 KB), never after a save. It is recorded under R1. B2b and later increments are not authorized. **B2b technical preparation done 2026-12-06** ([proposal](PHASE_B_B2B_PREPARATION.md)): narrowed B2b costs 0 B static, writes no v6, gates unsupported semantics fail-closed. Four maintainer decisions are open (DEC-1 to DEC-4). Preparatory tests only, no firmware change.
 - **B1 commits:**
   - `6fe573f`: caller-sized plan buffers, no Manual Test heap.
   - `7b0a1c0`: observation cache.
@@ -31,7 +31,7 @@
   - R2 (extreme-stress allocation failures) and R3 (MQTT over TLS unverifiable) as in the [resource plan](RESOURCE_PLAN.md#closure-and-residual-issues).
 - **Verifications still missing:**
   - C3 `local-access` stack with real keypad events (R5: no keypad associated with the C3).
-  - Fragmented snapshot save path with a full profile on hardware (never reached on the bench; host-tested only).
+  - Fragmented snapshot save path with a full profile on hardware (never reached on the bench; host-tested only). Estimated need with a full profile: about 49 KB of free heap on the ESP32, more than its idle free heap, so a full-profile edit on a fragmented ESP32 heap would be refused without loss. About 33.7 KB on the C3 (B2b preparation, F5).
   - Long-duration and mixed-load acceptance of the complete Phase B (B6).
 - **Stacks are not resized.** The measured `local-access` headroom (4,968 B unused on the ESP32) is not reclaimed until the C3 is measured and the maintainer authorizes it.
 - **CI policy (2026-12-05):** about 168 GitHub Actions minutes remain until 1 January. Development pushes no longer trigger CI. Verify locally with `scripts/local-ci.sh core|full` and dispatch the workflow only at significant checkpoints (AGENTS.md "CI resource policy").

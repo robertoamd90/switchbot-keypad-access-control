@@ -187,7 +187,8 @@ Edit candidates shrink by the same static delta. The stabilization residuals mus
   - **v5 or lower profile:** loads normally.
   - **v6 profile:** the older image fails decoding at boot. It reports `storage_error`, keeps outputs inactive, runs with an empty policy and does not touch the stored banks. Re-installing the Phase B image restores everything.
   - **Warning:** an edit saved on the older image replaces the stored profile. The documented downgrade procedure is to remove schedules and set every condition back to `OK` first, so the profile is written as v5, or to export a backup.
-  - B2 adds a host test that runs the current release decoder against a v6 profile and checks the clean rejection without writes.
+  - B2 adds a host test that runs the current release decoder against a v6 profile and checks the clean rejection without writes. Done ahead of B2b (`tests/host/test_skap_compat.c`, digest-locked reference bytes).
+  - The B2b preparation found that an older image does not refuse edits while `storage_error` is set: its first edit overwrites a v6 profile. See [PHASE_B_B2B_PREPARATION.md](PHASE_B_B2B_PREPARATION.md) (F1, DEC-2).
 - **Timezone NVS key.** New key; older firmware ignores it. No existing NVS key, partition or wire format changes.
 
 ## 8. Stabilization residuals carried into Phase B
@@ -218,7 +219,7 @@ Each increment is small, host-tested, built for both targets, installed on both 
 | --- | --- | --- |
 | **B1** Engine contract and network deadline | Caller-sized plan/report buffers (128/4/1), Manual Test without heap, plan-path unification, observation cache, HTTP gate-then-recheck with the 10 s deadline | Host: plan/executor equivalence at 128/4/1, overflow rejection, last entry invalid, repeated and ordered actions, pulse on the same output, fault, stale revision, deadline expiry, edit during gate wait. ELF delta. Bench: synthetic Manual Test scenario |
 | **B2a** Rule record (accepted 2026-12-05, tag `phase-b-b2a`) | 48 B rule record, no new fields, no functional change, no SKAP v6 | Golden SKAP bytes equal to B1, round-trip, full host suite. ELF/map delta both targets. Bench: profile `verify` across OTA, dense and fragmented save paths |
-| **B2b** SKAP v6 (not authorized) | `schedule`/`conditions` in the padding, v6 codec, minimum-version writer, operational rejection of profiles needing unsupported semantics, rollback test | v6 round-trip, old-decoder rejection, cap and +1 B, two-snapshot peak on the C3, B1 → B2 → B1 reboot with banks compared |
+| **B2b** SKAP v6 (not authorized; prepared in [PHASE_B_B2B_PREPARATION.md](PHASE_B_B2B_PREPARATION.md)) | `schedule`/`conditions` in the padding, v6 codec, minimum-version writer, operational rejection of profiles needing unsupported semantics, rollback test | v6 round-trip, old-decoder rejection, cap and +1 B, two-snapshot peak on the C3, B1 → B2 → B1 reboot with banks compared |
 | **B3** Time and schedules | TZ setting, schedule table and edit ops, evaluator check, `outside_schedule`/`no_clock`, UI | Host decision matrix: window edges, overnight, DST both directions, no clock, referenced schedule deletion. Device: no allocation in `localtime_r` |
 | **B4** Conditions | Per-assignment condition, evaluator selection, executor decision invariant, UI selector and non-OK warning, history labels | Host: condition × decision matrix; unknown/unverified events never act; existing profiles behave identically |
 | **B5** Variables | `${decision}`, `${reason}` captured at dispatch, editor help | Host expansion and escaping tests |
