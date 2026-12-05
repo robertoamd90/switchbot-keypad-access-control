@@ -43,10 +43,10 @@ def req(method, path, body=None, timeout=20):
 
 READ_REFUSALS = [0]
 def get_retry(path):
-    # Same policy as the UI: a 503 read (HTTPS action running) is retried 8 times, 1.5 s apart.
-    for attempt in range(9):
+    # Same policy as the UI: a 503 read (HTTPS action running) is retried 20 times, 1.5 s apart.
+    for attempt in range(21):
         code, out = req('GET', path, None, 30)
-        if code != 503 or attempt == 8: return code, out
+        if code != 503 or attempt == 20: return code, out
         READ_REFUSALS[0] += 1; time.sleep(1.5)
 
 def status():

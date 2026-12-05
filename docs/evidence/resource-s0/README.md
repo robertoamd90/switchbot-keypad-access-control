@@ -28,3 +28,5 @@ The runs use no keypad presses, no SwitchBot login and no MQTT reconnect.
 | `esp32-gated-reads-load.json` | Relay ESP32, firmware `efdd3b617cd6` | Heavy reads, including `/api/keypad`, hold the TLS gate. Criterion 3 passes. |
 | `c3-gated-reads-load.json` | C3 SuperMini, firmware `51248e59f292` | Same firmware; one Wi-Fi RX burst still dropped the minimum heap to 1,304 B. |
 | `c3-rxcap-load.json` | C3 SuperMini, firmware `452e0e73951e` (dynamic RX buffers 12) | 200 events; all criteria of the partial scenario pass. |
+| `esp32-acceptance-46min.json` | Relay ESP32, firmware `efdd3b617cd6` (commit `ab07682`) | 100 events 18 s apart (36.8 min) plus 10 min idle. All partial-scenario criteria pass. |
+| `c3-acceptance-46min.json` | C3 SuperMini, firmware `452e0e73951e` (same commit) | Same, in parallel. |

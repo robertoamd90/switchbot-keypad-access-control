@@ -147,18 +147,28 @@ Criterion 3 still fails. The remaining overlap is TLS plus the light reads.
 
 The SDK `ipc0` stack (372 B unused on the ESP32) is an observation only. The C3 evidence is [`c3-rxcap-load.json`](evidence/resource-s0/c3-rxcap-load.json).
 
-**Not yet covered:**
+**Duration run passed (commit `ab07682`; ESP32 `efdd3b617cd6`, C3 `452e0e73951e`).** Both boards ran 100 events 18 s apart (about 37 minutes) and then 10 minutes idle, in parallel ([ESP32](evidence/resource-s0/esp32-acceptance-46min.json), [C3](evidence/resource-s0/c3-acceptance-46min.json)).
 
-- Keypad events, which exercise the GPIO path and `local-access` stack high-water.
-- MQTT over TLS with a broker reconnect.
-- A SwitchBot login during load.
-- The duration requirement: at least 30 minutes, followed by 10 minutes idle.
+| Measure | ESP32 | C3 |
+| --- | --- | --- |
+| Resets | none | none |
+| Allocation failures | 0 | 0 |
+| Dropped HTTPS actions | 0 | 0 |
+| Minimum heap since boot | 11,924 B | 9,600 B |
+| Idle largest block after | 38,912 B | 32,768 B |
+| Refused reads, all retried successfully | 480 | 446 |
+| Refused saves, all retried successfully | 10 | 10 |
 
-**Next:**
+Client-free idle heap is stable between runs (ESP32 46,312 → 46,172 B, C3 57,400 → 57,960 B), so there is no progressive loss.
 
-1. Run a ≥ 30-minute run plus 10 minutes idle on both boards. I can do this unattended.
-2. Run the full acceptance with the maintainer: keypad presses, login and MQTT reconnect. This needs the maintainer.
-3. Clean up the synthetic profile afterwards with `scripts/s0-scenario.py <ip> cleanup`.
+After this run:
+
+- The UI retry window for refused reads became 30 s (`c5c1d16`), which covers queued actions with the maximum 10 s timeout.
+- Both boards run HEAD from `ota_1`: ESP32 `c257dd6c6616`, C3 `22298d58dbe0`. The scenario matches the UI retry policy.
+
+**Not yet covered (needs the maintainer):** keypad events (the GPIO path and the `local-access` stack high-water), MQTT over TLS with a broker reconnect, and a SwitchBot login under load. The synthetic full-capacity profile stays on both boards for that run. Afterwards, `scripts/s0-scenario.py <ip> cleanup` removes it.
+
+**Next without the maintainer:** none required by the plan. S3 reserve measures are not triggered, and Phase B waits for the complete acceptance (entry condition 2).
 
 **Needs the maintainer:** keypad presses, a SwitchBot login and an MQTT broker reconnect complete the acceptance scenario (criterion 2 on the GPIO path). Bench notes: the Mac's `/dev/cu.usbserial-A50285BI` is not wired to either board's console, so reboot a board for measurements with `scripts/ota-update.py <ip> <build> --same`. That re-installs the same image application-only and preserves settings.
 
