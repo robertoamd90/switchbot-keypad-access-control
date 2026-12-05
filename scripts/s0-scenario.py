@@ -16,6 +16,8 @@ ACCESS_PATH = sys.argv[4] if len(sys.argv) > 4 else '/api/access'
 # Isolation switches for low-water investigation: S0_READS=0 skips the three
 # parallel reads, S0_TEST=0 skips the HTTPS Manual Test, S0_SAVES=0 skips saves.
 READS, TEST, SAVES = (os.environ.get(k, '1') != '0' for k in ('S0_READS', 'S0_TEST', 'S0_SAVES'))
+# Acceptance duration: S0_PERIOD seconds between events, S0_IDLE seconds idle before the final sample.
+PERIOD, IDLE = float(os.environ.get('S0_PERIOD', '1.0')), float(os.environ.get('S0_IDLE', '60'))
 MARK = 'S0 synthetic'
 # example.com chains to SSL.com TLS ECC Root CA 2022, which failed on device with
 # the pinned bundle; Google generate_204 also failed on the bench network (cause
@@ -119,7 +121,7 @@ def run(iterations):
         except Exception as e:
             sse['error'] = repr(e)
     threading.Thread(target=sse_reader, daemon=True).start()
-    log = []
+    log = []; start_time = time.time()
     start = status(); print('start', {k: start[k] for k in ('boot_id', 'free_heap', 'largest_free_block', 'minimum_free_heap')})
     idle = [status() for _ in range(5) if not time.sleep(1)]
     with ThreadPoolExecutor(6) as pool:
@@ -154,11 +156,11 @@ def run(iterations):
                    'errors': {k: v[1] for k, v in res.items() if v[0] != 200}}
             log.append(row)
             if it % 10 == 0 or row['errors']: print(json.dumps(row), flush=True)
-            time.sleep(1.0)
+            time.sleep(PERIOD)
     stop.set()
-    time.sleep(60)
+    time.sleep(IDLE)
     end = status(); res_end = resources()
-    summary = {'iterations': iterations, 'switches': {'reads': READS, 'test': TEST, 'saves': SAVES}, 'boot_changed': end['boot_id'] != start['boot_id'],
+    summary = {'iterations': iterations, 'switches': {'reads': READS, 'test': TEST, 'saves': SAVES, 'period_s': PERIOD, 'idle_s': IDLE}, 'started': start_time, 'ended': time.time(), 'boot_changed': end['boot_id'] != start['boot_id'],
                'min_free_heap_since_boot': end['minimum_free_heap'],
                'idle_free_before': round(sum(i['free_heap'] for i in idle) / len(idle)),
                'idle_free_after': end['free_heap'], 'idle_largest_after': end['largest_free_block'],
