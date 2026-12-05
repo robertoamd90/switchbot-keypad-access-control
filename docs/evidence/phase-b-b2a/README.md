@@ -98,7 +98,38 @@ Order A,N,N,A,A,N,N,A on each board (A = B2a, N = B1). Same profile and workload
 - Permutation test p = 0.12, so not significant. Four of the five B2a runs are nonetheless the four lowest values.
 - The ESP32 shows no such pattern: B1 13,600 / 13,760, B2a 16,648 / 15,892.
 - Heap sampled at each save is equal (C3 median free 45.9–46.6 KB on both images).
-- The minimum is a transient elsewhere in the cycle, not attributed.
+
+### Targeted check: where the C3 minimum falls ([saves-timeline.json](saves-timeline.json))
+
+Authorized by the maintainer after the series above; no firmware change (probe `c1bc037`, `S0_SAMPLE=1`).
+
+**Method:**
+- 8 C3 runs, order A,N,N,A,A,N,N,A, each after an application-only OTA reboot and 90 s idle.
+- Same 20-save cycle, plus a status sample every second in the 3 s after each save.
+- Every sample is kept with its phase: start, TLS window (Manual Test running, save refused) or after the save.
+
+**Results:**
+- 160/160 saves accepted on the dense path, no new allocation failure, configuration restored and verified.
+- Minimum since boot at the first sample: 36.5–38.5 KB with both images, so boot is not where the minimum falls.
+- **Every fall of the minimum, in all 8 runs, was in a TLS window.**
+  - None was in the 1 Hz samples after a save, which cover the save's candidate allocation and commit.
+- The two deepest falls were single drops of about 10–12 KB, between the 0.5 s and 1 s samples of one TLS window:
+  - B2a 22,604 → 12,260 B (run 1, save 3);
+  - B1 20,596 → **8,912 B** (run 3, save 8).
+
+| C3 minimum free heap since boot | B1 | B2a |
+| --- | --- | --- |
+| This check, 4 runs each | 16,660 / 8,912 / 18,616 / 19,060 (median 17,638) | 12,260 / 16,136 / 19,240 / 19,324 (median 17,688) |
+| Both series, 9 runs each | median 18,524 | median 12,260 |
+
+- This check: p = 0.89.
+- Both series combined: p = 0.29.
+
+**Reading:**
+- The low tail is a transient of the HTTPS (TLS) session. It reached 8.9 KB with B1, the lowest value of the check.
+- The save path did not set the minimum in any sampled run.
+- The B2a tendency of the first series did not reproduce.
+- This is the C3 TLS residual R1, not a B2a effect.
 
 ## Assessment
 
@@ -107,13 +138,13 @@ Order A,N,N,A,A,N,N,A on each board (A = B2a, N = B1). Same profile and workload
 - Static savings exactly as predicted: −1,056 B (ESP32) and −544 B (C3).
 - Higher idle heap on both boards.
 - No regression of the realistic profile.
-- 280/280 saves accepted under load.
+- 440/440 saves accepted under load (280 in the first series, 160 in the targeted check).
 - Profiles preserved across OTA in both directions.
 
-**Open, not resolved:**
-- In the save series only, the C3 minimum free heap was lower with B2a (median 10.4 KB against 18.5 KB, p = 0.12).
-- No mechanism is known: B2a allocates 544 B less per dense candidate and adds no allocation.
-- It lies inside the R1 range seen in the realistic profile with both images, but it is a recurring tendency, not a single outlier. It should be decided by the maintainer, not explained away.
+**Open point of the first save series, checked:**
+- The lower C3 minimum with B2a (median 10.4 KB against 18.5 KB, p = 0.12) did not reproduce in the targeted check (p = 0.89; combined p = 0.29).
+- Every fall of the minimum lies in a TLS window, with both images (B1 down to 8.9 KB), never after a save.
+- It stays recorded under R1 (C3 TLS transients). It is not attributed to B2a.
 
 **Not verified:**
 - The fragmented snapshot path with a full profile on hardware: the bench never fragmented enough to reach it.

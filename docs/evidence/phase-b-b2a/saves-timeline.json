@@ -1,0 +1,751 @@
+{
+ "note": "C3, S0_SAMPLE=1 scripts/s0-scenario.py saves 20 after populate/prepare, order A,N,N,A,A,N,N,A (A = B2a, N = B1), each run after an application-only OTA reboot and 90 s idle. min_drops lists every status sample at which minimum_free_heap fell; phase retry = HTTPS Manual Test (TLS) window before the save is accepted, after = 1 Hz samples in the 3 s after the save, start = first sample.",
+ "runs": {
+  "run-1-A": {
+   "summary": {
+    "saves": 20,
+    "sizeof_access_settings": 16848,
+    "ok": 20,
+    "by_path": {
+     "dense": 20,
+     "snapshot": 0
+    },
+    "failed": [],
+    "refusals_retried": 78,
+    "lowest_largest_at_save": 29696,
+    "minimum_free_heap": 12260,
+    "storage_error": false,
+    "alloc_failures": 0,
+    "alloc_failures_delta": 0,
+    "min_at_start": 38524,
+    "min_drops": [
+     {
+      "t": 0.4,
+      "i": 0,
+      "phase": "retry",
+      "free": 34112,
+      "largest": 24576,
+      "min": 30996,
+      "prev": 38524
+     },
+     {
+      "t": 1.0,
+      "i": 0,
+      "phase": "retry",
+      "free": 29228,
+      "largest": 19456,
+      "min": 28300,
+      "prev": 30996
+     },
+     {
+      "t": 1.7,
+      "i": 0,
+      "phase": "retry",
+      "free": 28052,
+      "largest": 18432,
+      "min": 22604,
+      "prev": 28300
+     },
+     {
+      "t": 21.1,
+      "i": 3,
+      "phase": "retry",
+      "free": 35356,
+      "largest": 17408,
+      "min": 12260,
+      "prev": 22604
+     }
+    ],
+    "lowest_sampled_free": 25436
+   },
+   "samples": 159,
+   "phases": [
+    "after",
+    "retry",
+    "start"
+   ]
+  },
+  "run-2-N": {
+   "summary": {
+    "saves": 20,
+    "sizeof_access_settings": 17392,
+    "ok": 20,
+    "by_path": {
+     "dense": 20,
+     "snapshot": 0
+    },
+    "failed": [],
+    "refusals_retried": 77,
+    "lowest_largest_at_save": 29696,
+    "minimum_free_heap": 16660,
+    "storage_error": false,
+    "alloc_failures": 0,
+    "alloc_failures_delta": 0,
+    "min_at_start": 38108,
+    "min_drops": [
+     {
+      "t": 0.4,
+      "i": 0,
+      "phase": "retry",
+      "free": 35128,
+      "largest": 25600,
+      "min": 32120,
+      "prev": 38108
+     },
+     {
+      "t": 1.1,
+      "i": 0,
+      "phase": "retry",
+      "free": 28528,
+      "largest": 19456,
+      "min": 25844,
+      "prev": 32120
+     },
+     {
+      "t": 1.8,
+      "i": 0,
+      "phase": "retry",
+      "free": 36664,
+      "largest": 19456,
+      "min": 22056,
+      "prev": 25844
+     },
+     {
+      "t": 20.3,
+      "i": 3,
+      "phase": "retry",
+      "free": 26868,
+      "largest": 17408,
+      "min": 20712,
+      "prev": 22056
+     },
+     {
+      "t": 45.7,
+      "i": 7,
+      "phase": "retry",
+      "free": 26824,
+      "largest": 17408,
+      "min": 20556,
+      "prev": 20712
+     },
+     {
+      "t": 51.9,
+      "i": 8,
+      "phase": "retry",
+      "free": 25796,
+      "largest": 16384,
+      "min": 20488,
+      "prev": 20556
+     },
+     {
+      "t": 58.3,
+      "i": 9,
+      "phase": "retry",
+      "free": 26348,
+      "largest": 16384,
+      "min": 19744,
+      "prev": 20488
+     },
+     {
+      "t": 83.4,
+      "i": 13,
+      "phase": "retry",
+      "free": 34068,
+      "largest": 15872,
+      "min": 18748,
+      "prev": 19744
+     },
+     {
+      "t": 96.3,
+      "i": 15,
+      "phase": "retry",
+      "free": 34548,
+      "largest": 17408,
+      "min": 16660,
+      "prev": 18748
+     }
+    ],
+    "lowest_sampled_free": 24940
+   },
+   "samples": 158,
+   "phases": [
+    "after",
+    "retry",
+    "start"
+   ]
+  },
+  "run-3-N": {
+   "summary": {
+    "saves": 20,
+    "sizeof_access_settings": 17392,
+    "ok": 20,
+    "by_path": {
+     "dense": 20,
+     "snapshot": 0
+    },
+    "failed": [],
+    "refusals_retried": 73,
+    "lowest_largest_at_save": 27648,
+    "minimum_free_heap": 8912,
+    "storage_error": false,
+    "alloc_failures": 0,
+    "alloc_failures_delta": 0,
+    "min_at_start": 37724,
+    "min_drops": [
+     {
+      "t": 1.0,
+      "i": 0,
+      "phase": "retry",
+      "free": 28844,
+      "largest": 19456,
+      "min": 25876,
+      "prev": 37724
+     },
+     {
+      "t": 1.7,
+      "i": 0,
+      "phase": "retry",
+      "free": 27648,
+      "largest": 18432,
+      "min": 23836,
+      "prev": 25876
+     },
+     {
+      "t": 2.3,
+      "i": 0,
+      "phase": "retry",
+      "free": 33548,
+      "largest": 16384,
+      "min": 23660,
+      "prev": 23836
+     },
+     {
+      "t": 7.9,
+      "i": 1,
+      "phase": "retry",
+      "free": 27436,
+      "largest": 18432,
+      "min": 23024,
+      "prev": 23660
+     },
+     {
+      "t": 14.2,
+      "i": 2,
+      "phase": "retry",
+      "free": 27216,
+      "largest": 17408,
+      "min": 22732,
+      "prev": 23024
+     },
+     {
+      "t": 21.2,
+      "i": 3,
+      "phase": "retry",
+      "free": 32948,
+      "largest": 15360,
+      "min": 22656,
+      "prev": 22732
+     },
+     {
+      "t": 26.8,
+      "i": 4,
+      "phase": "retry",
+      "free": 27304,
+      "largest": 15872,
+      "min": 22092,
+      "prev": 22656
+     },
+     {
+      "t": 40.8,
+      "i": 6,
+      "phase": "retry",
+      "free": 46712,
+      "largest": 27648,
+      "min": 21184,
+      "prev": 22092
+     },
+     {
+      "t": 45.8,
+      "i": 7,
+      "phase": "retry",
+      "free": 25996,
+      "largest": 16384,
+      "min": 20596,
+      "prev": 21184
+     },
+     {
+      "t": 52.6,
+      "i": 8,
+      "phase": "retry",
+      "free": 33844,
+      "largest": 13824,
+      "min": 8912,
+      "prev": 20596
+     }
+    ],
+    "lowest_sampled_free": 24504
+   },
+   "samples": 154,
+   "phases": [
+    "after",
+    "retry",
+    "start"
+   ]
+  },
+  "run-4-A": {
+   "summary": {
+    "saves": 20,
+    "sizeof_access_settings": 16848,
+    "ok": 20,
+    "by_path": {
+     "dense": 20,
+     "snapshot": 0
+    },
+    "failed": [],
+    "refusals_retried": 78,
+    "lowest_largest_at_save": 28672,
+    "minimum_free_heap": 16136,
+    "storage_error": false,
+    "alloc_failures": 0,
+    "alloc_failures_delta": 0,
+    "min_at_start": 38480,
+    "min_drops": [
+     {
+      "t": 0.5,
+      "i": 0,
+      "phase": "retry",
+      "free": 34092,
+      "largest": 25600,
+      "min": 31424,
+      "prev": 38480
+     },
+     {
+      "t": 1.1,
+      "i": 0,
+      "phase": "retry",
+      "free": 28500,
+      "largest": 19456,
+      "min": 24116,
+      "prev": 31424
+     },
+     {
+      "t": 1.8,
+      "i": 0,
+      "phase": "retry",
+      "free": 28868,
+      "largest": 19456,
+      "min": 21556,
+      "prev": 24116
+     },
+     {
+      "t": 15.1,
+      "i": 2,
+      "phase": "retry",
+      "free": 34132,
+      "largest": 25600,
+      "min": 16136,
+      "prev": 21556
+     }
+    ],
+    "lowest_sampled_free": 25476
+   },
+   "samples": 159,
+   "phases": [
+    "after",
+    "retry",
+    "start"
+   ]
+  },
+  "run-5-A": {
+   "summary": {
+    "saves": 20,
+    "sizeof_access_settings": 16848,
+    "ok": 20,
+    "by_path": {
+     "dense": 20,
+     "snapshot": 0
+    },
+    "failed": [],
+    "refusals_retried": 82,
+    "lowest_largest_at_save": 24576,
+    "minimum_free_heap": 19240,
+    "storage_error": false,
+    "alloc_failures": 0,
+    "alloc_failures_delta": 0,
+    "min_at_start": 38260,
+    "min_drops": [
+     {
+      "t": 0.4,
+      "i": 0,
+      "phase": "retry",
+      "free": 34092,
+      "largest": 24576,
+      "min": 31352,
+      "prev": 38260
+     },
+     {
+      "t": 1.1,
+      "i": 0,
+      "phase": "retry",
+      "free": 29204,
+      "largest": 20480,
+      "min": 28280,
+      "prev": 31352
+     },
+     {
+      "t": 1.7,
+      "i": 0,
+      "phase": "retry",
+      "free": 37140,
+      "largest": 24576,
+      "min": 23472,
+      "prev": 28280
+     },
+     {
+      "t": 8.6,
+      "i": 1,
+      "phase": "retry",
+      "free": 34272,
+      "largest": 16384,
+      "min": 23112,
+      "prev": 23472
+     },
+     {
+      "t": 14.9,
+      "i": 2,
+      "phase": "retry",
+      "free": 35200,
+      "largest": 24576,
+      "min": 20688,
+      "prev": 23112
+     },
+     {
+      "t": 52.1,
+      "i": 8,
+      "phase": "retry",
+      "free": 26436,
+      "largest": 16384,
+      "min": 20148,
+      "prev": 20688
+     },
+     {
+      "t": 58.4,
+      "i": 9,
+      "phase": "retry",
+      "free": 26248,
+      "largest": 16384,
+      "min": 20056,
+      "prev": 20148
+     },
+     {
+      "t": 102.2,
+      "i": 16,
+      "phase": "retry",
+      "free": 25624,
+      "largest": 15872,
+      "min": 19980,
+      "prev": 20056
+     },
+     {
+      "t": 122.4,
+      "i": 19,
+      "phase": "retry",
+      "free": 26280,
+      "largest": 16384,
+      "min": 19240,
+      "prev": 19980
+     }
+    ],
+    "lowest_sampled_free": 25624
+   },
+   "samples": 163,
+   "phases": [
+    "after",
+    "retry",
+    "start"
+   ]
+  },
+  "run-6-N": {
+   "summary": {
+    "saves": 20,
+    "sizeof_access_settings": 17392,
+    "ok": 20,
+    "by_path": {
+     "dense": 20,
+     "snapshot": 0
+    },
+    "failed": [],
+    "refusals_retried": 79,
+    "lowest_largest_at_save": 28672,
+    "minimum_free_heap": 18616,
+    "storage_error": false,
+    "alloc_failures": 0,
+    "alloc_failures_delta": 0,
+    "min_at_start": 38108,
+    "min_drops": [
+     {
+      "t": 0.4,
+      "i": 0,
+      "phase": "retry",
+      "free": 42676,
+      "largest": 32768,
+      "min": 37536,
+      "prev": 38108
+     },
+     {
+      "t": 1.0,
+      "i": 0,
+      "phase": "retry",
+      "free": 28524,
+      "largest": 16384,
+      "min": 25388,
+      "prev": 37536
+     },
+     {
+      "t": 1.7,
+      "i": 0,
+      "phase": "retry",
+      "free": 27668,
+      "largest": 16384,
+      "min": 23008,
+      "prev": 25388
+     },
+     {
+      "t": 8.0,
+      "i": 1,
+      "phase": "retry",
+      "free": 28032,
+      "largest": 16384,
+      "min": 20604,
+      "prev": 23008
+     },
+     {
+      "t": 33.4,
+      "i": 5,
+      "phase": "retry",
+      "free": 26536,
+      "largest": 15360,
+      "min": 20396,
+      "prev": 20604
+     },
+     {
+      "t": 59.1,
+      "i": 9,
+      "phase": "retry",
+      "free": 34724,
+      "largest": 15360,
+      "min": 19248,
+      "prev": 20396
+     },
+     {
+      "t": 124.5,
+      "i": 19,
+      "phase": "retry",
+      "free": 35152,
+      "largest": 14336,
+      "min": 18616,
+      "prev": 19248
+     }
+    ],
+    "lowest_sampled_free": 25044
+   },
+   "samples": 160,
+   "phases": [
+    "after",
+    "retry",
+    "start"
+   ]
+  },
+  "run-7-N": {
+   "summary": {
+    "saves": 20,
+    "sizeof_access_settings": 17392,
+    "ok": 20,
+    "by_path": {
+     "dense": 20,
+     "snapshot": 0
+    },
+    "failed": [],
+    "refusals_retried": 82,
+    "lowest_largest_at_save": 26624,
+    "minimum_free_heap": 19060,
+    "storage_error": false,
+    "alloc_failures": 0,
+    "alloc_failures_delta": 0,
+    "min_at_start": 36452,
+    "min_drops": [
+     {
+      "t": 0.4,
+      "i": 0,
+      "phase": "retry",
+      "free": 33528,
+      "largest": 24576,
+      "min": 28896,
+      "prev": 36452
+     },
+     {
+      "t": 1.1,
+      "i": 0,
+      "phase": "retry",
+      "free": 28444,
+      "largest": 18432,
+      "min": 26896,
+      "prev": 28896
+     },
+     {
+      "t": 1.7,
+      "i": 0,
+      "phase": "retry",
+      "free": 36596,
+      "largest": 21504,
+      "min": 21684,
+      "prev": 26896
+     },
+     {
+      "t": 14.4,
+      "i": 2,
+      "phase": "retry",
+      "free": 36144,
+      "largest": 26624,
+      "min": 20760,
+      "prev": 21684
+     },
+     {
+      "t": 33.4,
+      "i": 5,
+      "phase": "retry",
+      "free": 35548,
+      "largest": 23552,
+      "min": 20740,
+      "prev": 20760
+     },
+     {
+      "t": 46.2,
+      "i": 7,
+      "phase": "retry",
+      "free": 26832,
+      "largest": 16384,
+      "min": 20568,
+      "prev": 20740
+     },
+     {
+      "t": 53.9,
+      "i": 8,
+      "phase": "retry",
+      "free": 25972,
+      "largest": 15360,
+      "min": 19984,
+      "prev": 20568
+     },
+     {
+      "t": 60.3,
+      "i": 9,
+      "phase": "retry",
+      "free": 25564,
+      "largest": 15872,
+      "min": 19720,
+      "prev": 19984
+     },
+     {
+      "t": 73.0,
+      "i": 11,
+      "phase": "retry",
+      "free": 25948,
+      "largest": 13824,
+      "min": 19060,
+      "prev": 19720
+     }
+    ],
+    "lowest_sampled_free": 24896
+   },
+   "samples": 163,
+   "phases": [
+    "after",
+    "retry",
+    "start"
+   ]
+  },
+  "run-8-A": {
+   "summary": {
+    "saves": 20,
+    "sizeof_access_settings": 16848,
+    "ok": 20,
+    "by_path": {
+     "dense": 20,
+     "snapshot": 0
+    },
+    "failed": [],
+    "refusals_retried": 76,
+    "lowest_largest_at_save": 30720,
+    "minimum_free_heap": 19324,
+    "storage_error": false,
+    "alloc_failures": 0,
+    "alloc_failures_delta": 0,
+    "min_at_start": 38236,
+    "min_drops": [
+     {
+      "t": 1.0,
+      "i": 0,
+      "phase": "retry",
+      "free": 29012,
+      "largest": 19456,
+      "min": 27436,
+      "prev": 38236
+     },
+     {
+      "t": 1.7,
+      "i": 0,
+      "phase": "retry",
+      "free": 28152,
+      "largest": 18432,
+      "min": 21856,
+      "prev": 27436
+     },
+     {
+      "t": 21.0,
+      "i": 3,
+      "phase": "retry",
+      "free": 27472,
+      "largest": 18432,
+      "min": 21160,
+      "prev": 21856
+     },
+     {
+      "t": 33.7,
+      "i": 5,
+      "phase": "retry",
+      "free": 26916,
+      "largest": 17408,
+      "min": 21112,
+      "prev": 21160
+     },
+     {
+      "t": 46.7,
+      "i": 7,
+      "phase": "retry",
+      "free": 32864,
+      "largest": 17408,
+      "min": 20144,
+      "prev": 21112
+     },
+     {
+      "t": 71.2,
+      "i": 11,
+      "phase": "retry",
+      "free": 32888,
+      "largest": 16384,
+      "min": 19324,
+      "prev": 20144
+     }
+    ],
+    "lowest_sampled_free": 25576
+   },
+   "samples": 157,
+   "phases": [
+    "after",
+    "retry",
+    "start"
+   ]
+  }
+ }
+}

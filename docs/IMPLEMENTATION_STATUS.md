@@ -4,7 +4,7 @@
 
 **Design:** [PHASE_B_DESIGN.md](PHASE_B_DESIGN.md). **Branch:** `feat/touch-beta`. Update this section at every checkpoint.
 
-- **Stage:** increment **B1 accepted by the maintainer on 2026-12-05** on the measured evidence; checkpoint tag `phase-b-b1` ([evidence](evidence/phase-b-b1/README.md)). **B2a (48 B rule record) done, stopped for maintainer review** ([evidence](evidence/phase-b-b2a/README.md)): SKAP bytes unchanged, −1,056 B (ESP32) / −544 B (C3) static as predicted, no realistic-profile regression, 280/280 saves under load. Open: lower C3 minimum heap in the save series with B2a (median 10.4 KB against 18.5 KB, p = 0.12, not attributed). B2b and later increments are not authorized.
+- **Stage:** increment **B1 accepted by the maintainer on 2026-12-05** on the measured evidence; checkpoint tag `phase-b-b1` ([evidence](evidence/phase-b-b1/README.md)). **B2a (48 B rule record) done, stopped for maintainer review** ([evidence](evidence/phase-b-b2a/README.md)): SKAP bytes unchanged, −1,056 B (ESP32) / −544 B (C3) static as predicted, no realistic-profile regression, 440/440 saves under load. The lower C3 minimum of the first save series did not reproduce in the targeted 1 Hz check (p = 0.89). Every fall of the minimum was in a TLS window with both images (B1 down to 8.9 KB), never after a save. It is recorded under R1. B2b and later increments are not authorized.
 - **B1 commits:**
   - `6fe573f`: caller-sized plan buffers, no Manual Test heap.
   - `7b0a1c0`: observation cache.
