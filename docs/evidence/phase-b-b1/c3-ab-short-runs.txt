@@ -1,0 +1,37 @@
+Sat Dec  5 11:38:14 CET 2026
+populated {'credentials': 64, 'rules': 64, 'actions': 32, 'outputs': 1, 'keypads': 1} synthetic actions 24 credentials 64
+prepared [9, 10, 11] mqtt up
+=== cycle 1 baseline
+before 2162688 6ee8ab5d3c8f {'revision': 1314, 'usage': {'credentials': 64, 'rules': 64, 'actions': 32, 'outputs': 1, 'keypads': 1}, 'mqtt': 'up', 'storage_error': False, 'keypad': ('D1:DA:40:62:7A:DB', 11)}
+after 262144 2 22298d58dbe0 {'revision': 1314, 'usage': {'credentials': 64, 'rules': 64, 'actions': 32, 'outputs': 1, 'keypads': 1}, 'mqtt': 'up', 'storage_error': False, 'keypad': ('D1:DA:40:62:7A:DB', 11)}
+start {'boot_id': 'fdd952415674b14c', 'free_heap': 46196, 'largest_free_block': 32768, 'minimum_free_heap': 28556}
+"min_free_heap_since_boot": 3540 "lowest_sampled_largest": 21504 "alloc_failures": 0 
+=== cycle 1 b1
+before 262144 22298d58dbe0 {'revision': 1316, 'usage': {'credentials': 64, 'rules': 64, 'actions': 32, 'outputs': 1, 'keypads': 1}, 'mqtt': 'up', 'storage_error': False, 'keypad': ('D1:DA:40:62:7A:DB', 11)}
+after 2162688 2 6ee8ab5d3c8f {'revision': 1316, 'usage': {'credentials': 64, 'rules': 64, 'actions': 32, 'outputs': 1, 'keypads': 1}, 'mqtt': 'up', 'storage_error': False, 'keypad': ('D1:DA:40:62:7A:DB', 11)}
+start {'boot_id': '96934b384fcd94cc', 'free_heap': 38212, 'largest_free_block': 27648, 'minimum_free_heap': 29328}
+"min_free_heap_since_boot": 6352 "lowest_sampled_largest": 11264 "alloc_failures": 0 
+=== cycle 2 baseline
+before 2162688 6ee8ab5d3c8f {'revision': 1318, 'usage': {'credentials': 64, 'rules': 64, 'actions': 32, 'outputs': 1, 'keypads': 1}, 'mqtt': 'up', 'storage_error': False, 'keypad': ('D1:DA:40:62:7A:DB', 11)}
+after 262144 2 22298d58dbe0 {'revision': 1318, 'usage': {'credentials': 64, 'rules': 64, 'actions': 32, 'outputs': 1, 'keypads': 1}, 'mqtt': 'up', 'storage_error': False, 'keypad': ('D1:DA:40:62:7A:DB', 11)}
+start {'boot_id': '0ab56986f63a69d3', 'free_heap': 37056, 'largest_free_block': 27648, 'minimum_free_heap': 28540}
+"min_free_heap_since_boot": 7464 "lowest_sampled_largest": 20480 "alloc_failures": 0 
+=== cycle 2 b1
+before 262144 22298d58dbe0 {'revision': 1320, 'usage': {'credentials': 64, 'rules': 64, 'actions': 32, 'outputs': 1, 'keypads': 1}, 'mqtt': 'up', 'storage_error': False, 'keypad': ('D1:DA:40:62:7A:DB', 11)}
+after 2162688 2 6ee8ab5d3c8f {'revision': 1320, 'usage': {'credentials': 64, 'rules': 64, 'actions': 32, 'outputs': 1, 'keypads': 1}, 'mqtt': 'up', 'storage_error': False, 'keypad': ('D1:DA:40:62:7A:DB', 11)}
+start {'boot_id': '26e8da3447068b2d', 'free_heap': 37960, 'largest_free_block': 27648, 'minimum_free_heap': 27372}
+"min_free_heap_since_boot": 12112 "lowest_sampled_largest": 18432 "alloc_failures": 0 
+=== cycle 3 baseline
+before 2162688 6ee8ab5d3c8f {'revision': 1322, 'usage': {'credentials': 64, 'rules': 64, 'actions': 32, 'outputs': 1, 'keypads': 1}, 'mqtt': 'up', 'storage_error': False, 'keypad': ('D1:DA:40:62:7A:DB', 11)}
+after 262144 2 22298d58dbe0 {'revision': 1322, 'usage': {'credentials': 64, 'rules': 64, 'actions': 32, 'outputs': 1, 'keypads': 1}, 'mqtt': 'up', 'storage_error': False, 'keypad': ('D1:DA:40:62:7A:DB', 11)}
+start {'boot_id': 'e26faa7a7c08e9ec', 'free_heap': 46088, 'largest_free_block': 36864, 'minimum_free_heap': 28436}
+"min_free_heap_since_boot": 7552 "lowest_sampled_largest": 20480 "alloc_failures": 0 
+=== cycle 3 b1
+before 262144 22298d58dbe0 {'revision': 1324, 'usage': {'credentials': 64, 'rules': 64, 'actions': 32, 'outputs': 1, 'keypads': 1}, 'mqtt': 'up', 'storage_error': False, 'keypad': ('D1:DA:40:62:7A:DB', 11)}
+after 2162688 2 6ee8ab5d3c8f {'revision': 1324, 'usage': {'credentials': 64, 'rules': 64, 'actions': 32, 'outputs': 1, 'keypads': 1}, 'mqtt': 'up', 'storage_error': False, 'keypad': ('D1:DA:40:62:7A:DB', 11)}
+start {'boot_id': '261fb7835885f8b5', 'free_heap': 37948, 'largest_free_block': 27648, 'minimum_free_heap': 29148}
+"min_free_heap_since_boot": 5332 "lowest_sampled_largest": 10752 "alloc_failures": 0 
+cleaned {'credentials': 0, 'rules': 0, 'actions': 8, 'outputs': 1, 'keypads': 1}
+verify {'configuration': True, 'no synthetic items': True, 'mqtt settings': True, 'http details': True}
+restore exit 0
+Sat Dec  5 12:13:47 CET 2026

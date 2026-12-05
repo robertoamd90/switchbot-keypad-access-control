@@ -4,16 +4,33 @@
 
 **Design:** [PHASE_B_DESIGN.md](PHASE_B_DESIGN.md). **Branch:** `feat/touch-beta`. Update this section at every checkpoint.
 
-- **Stage:** design accepted, and functional decisions D1–D5 are resolved.
-- **Next increment:** B1 (engine contract and network deadline: plan buffers 128/4/1, Manual Test without heap, observation cache, HTTP 10 s deadline after the TLS gate).
-- **Budget:** net static RAM delta ≤ 0 B per target against `af36917`, checked by ELF comparison in every increment.
+- **Stage:** increment **B1 done, stopped for maintainer review** ([evidence](evidence/phase-b-b1/README.md)). B2 and later increments are not authorized.
+- **B1 commits:**
+  - `6fe573f`: caller-sized plan buffers, no Manual Test heap.
+  - `7b0a1c0`: observation cache.
+  - `d706f04`: HTTP 10 s start deadline after the TLS gate.
+  - `4aab96e`: probe.
+- **Baseline tag:** `phase-b-baseline-pre-b1`.
+- **Verified:**
+  - −768 B static RAM per target.
+  - No Manual Test plan allocation.
+  - +0.8 KB boot-idle heap.
+  - R4 fixed on both boards (HTTPS pairs 20/20 instead of 10/20).
+  - Realistic profile without functional regression.
+  - Host 77/77, CI 9/9.
+- **Open:**
+  - Lower minimum heap and largest free block under load in the B1 long runs and C3 short A/B (not attributed).
+  - `local-access` stack with real keypad events (calculated, not measured).
+- **Budget:** net static RAM delta ≤ 0 B per target against `af36917`, checked by ELF comparison in every increment. Methodology: AGENTS.md "Resource-aware increments".
 
-**Bench state.** Original configurations are restored and verified on both boards (`scripts/s0-scenario.py <ip> verify`). No synthetic items remain. The C3 has MQTT disabled again.
+**Bench state.** Both boards run the B1 images. Original configurations are restored and verified (`scripts/s0-scenario.py <ip> verify`). No synthetic items remain. The C3 has MQTT disabled.
 
 | Board | Address | Slot | `running_offset` | ELF |
 | --- | --- | --- | --- | --- |
-| Relay ESP32 | 192.168.10.115 | `ota_0` | 262144 | `c257dd6c6616` |
-| C3 SuperMini | 192.168.10.106 | `ota_1` | 2162688 | `22298d58dbe0` |
+| Relay ESP32 | 192.168.10.115 | `ota_0` | 262144 | `8b946833e12f` (B1) |
+| C3 SuperMini | 192.168.10.106 | `ota_1` | 2162688 | `6ee8ab5d3c8f` (B1) |
+
+Baseline builds for rollback (application-only OTA): `/private/tmp/skac-s0/023ece81db4e0861/4m-dev-v2/<target>/build`. B1 builds: `/private/tmp/skac-b1/...`.
 
 **HTTPS test endpoint.** The bench network blocks public hosts. Use `S0_URL=https://ntfy.roblab.uk/v1/health` (read-only, 200).
 
