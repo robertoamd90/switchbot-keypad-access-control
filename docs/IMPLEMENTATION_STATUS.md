@@ -55,7 +55,15 @@ S1a removes the configuration capture from events, as intended. The heap minimum
 
 **S1c done.** The unused MQTT subscription registry and inbound dispatch are removed, saving 960 B of `.dram0.bss` per chip net. Both boards run it from `ota_1`: ESP32 ELF `d1eaa5055625`, C3 `f94106b0b0b2`. Settings are identical and MQTT is up on the Relay.
 
-**Next:** S2a, then S1b, following the plan's order change. S2a streams the configuration view and backup in bounded sections and makes the edit path avoid the 26,608/17,392 B full candidate. Clean up the synthetic items with `scripts/s0-scenario.py <ip> cleanup` once the S1/S2 measurements are complete. The cleanup also checks criterion 6: saves succeed after the load.
+**S2a done (`6b3dcda`).** The configuration view and backup stream in fixed 2 KiB windows, with a revision check between windows. At full host capacity, requested heap went from 34,480/23,552 B to 2,240/2,048 B, and the output bytes are unchanged. Both boards run it from `ota_0`: ESP32 ELF `9bd7d32ac4c7`, C3 `a37c736e40b2`. Each board validated its own streamed backup as identical to the live profile.
+
+On the ESP32, with a worst-case full `/api/access` read on every event, the S0 → S2a result was:
+
+- Read failures went from 98/100 to 0/100, and allocation failures from 286 to 25. None were on the local path.
+- The minimum heap went from 200 to 360 B.
+- All 10 saves during TLS still failed cleanly. Each one tries the 26,608 B candidate and then drains the heap in the small-block fallback.
+
+**Next:** S1b, as admission by the existing TLS gate. Configuration writes (edits, restore and validate) return a retryable 503 while an HTTPS action or cloud TLS session holds the gate. This needs no memory thresholds, and actions keep priority over UI writes. Then re-run both boards and decide whether S2b (keypad/status streaming) is still needed.
 
 **Needs the maintainer, not blocking S1:** keypad presses, a SwitchBot login and an MQTT reconnect for the complete acceptance scenario.
 

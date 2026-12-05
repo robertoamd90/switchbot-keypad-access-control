@@ -16,3 +16,4 @@ The runs use no keypad presses, no SwitchBot login and no MQTT reconnect.
 | `esp32-tls-load.json` | Relay ESP32, 128/128 credentials, 32/32 actions, MQTT up | Same TLS target, which answered 403. This is the S0 TLS baseline. |
 | `esp32-s1a-tls-load.json` | Relay ESP32, S1a firmware `63c7bc266686` | Run with the per-event read `/api/access/live`, the S1a UI model. |
 | `c3-s1a-tls-load.json` | C3, S1a firmware `1b38ab72ea4c` | Same as above. |
+| `esp32-s2a-full-read-tls-load.json` | Relay ESP32, S2a firmware `9bd7d32ac4c7` | Worst case: a full `/api/access` read on every event. |
