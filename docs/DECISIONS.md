@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. ADR-033 is the current configuration-domain authority, superseding ADR-032 output ownership while retaining ADR-032 action/reconfiguration semantics and ADR-031 GPIO capability and active-ownership checks. ADR-040 governs the resource model and the Phase B entry gate. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control applicability. Existing tests do not prove product completion.
+Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. ADR-033 is the current configuration-domain authority, superseding ADR-032 output ownership while retaining ADR-032 action/reconfiguration semantics and ADR-031 GPIO capability and active-ownership checks. ADR-040 governs the resource model; its 2026-12-05 closure records the residual issues. ADR-041 governs Phase B and the action engine contract. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control applicability. Existing tests do not prove product completion.
 
 ## ADR-001 — Native local appliance
 
@@ -433,5 +433,56 @@ ADR-029 integration follow-through: the native facade additionally validates rep
   - Configuration writes are refused while the gate is held.
   - HTTPS actions and cloud setup wait on the gate, so they are never refused for a read.
 
-  The C3 also caps dynamic Wi-Fi RX buffers at 12, because a measured RX burst during a handshake drained its heap (decision 7). Evidence is in the [implementation status](IMPLEMENTATION_STATUS.md#current-work--resource-stabilization-adr-040).
+  The C3 also caps dynamic Wi-Fi RX buffers at 12, because a measured RX burst during a handshake drained its heap (decision 7). Evidence is in the [implementation status](IMPLEMENTATION_STATUS.md#closed--resource-stabilization-adr-040).
 - **Consequences:** Lightly configured devices keep less idle heap than dynamic sizing would give them. This is accepted in exchange for predictability. Under load, heavy interface or setup operations may be refused and must be retried. Local access is never affected. Phase B starts only after the plan's entry conditions are met.
+- **Closure (maintainer decision, 2026-12-05):**
+  - **Stabilization is closed with recorded residual issues.** The acceptance results are split into a realistic profile and an extreme-stress profile ([resource plan](RESOURCE_PLAN.md#acceptance-profiles)).
+  - **Results:**
+    - The realistic profile passes all criteria on the ESP32 and on the C3 with MQTT disabled.
+    - The C3 with MQTT enabled fails criteria 3 and 4 (residual R1).
+    - Under extreme stress, both targets keep the required behavior (no reset, zero local-path allocation failures, retries succeed), with heap minima recorded as observations (R2).
+    - No unmet criterion is declared passed.
+  - **Reserve measures.** S3.1 is not executed as a standalone increment; its content moves into Phase B ([ADR-041](#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract)). S3.2 and any further Wi-Fi, BLE or IRAM tuning are excluded.
+  - **Phase B entry gate.** Entry condition 2 is replaced by this closure. Phase B must not increase net static RAM and re-runs both profiles on both targets.
+  - **Persistence.** Decision 6 bound resource work only; Phase B extends SKAP under ADR-041.
+
+## ADR-041 — Phase B: access schedules, conditional actions and action engine contract
+
+- **Status:** Accepted as the official direction by the maintainer on 2026-12-05. Functional decisions D1–D4 are pending; see the [Phase B design](PHASE_B_DESIGN.md#9-functional-decisions-for-the-maintainer-pending).
+- **Context:**
+  - **Engine reviews.** Two independent reviews of the action engine ([evolution assessment](ACTION_ENGINE_EVOLUTION.md) and the Astra review) agree on three points:
+    - The architecture is sound: verified event, pure evaluator, bounded plan, prevalidating executor, asynchronous network workers.
+    - It must not be rewritten.
+    - Its avoidable cost is that every caller reserves the generic 128-entry plan (2,608 B), plus the 536 B report. Manual Test allocates this plan from the heap for a single action.
+  - **Other findings:**
+    - Rules are oversized for the native profile.
+    - The observation cache stores fields it never reads.
+    - HTTP actions recheck their freshness before waiting up to 30 s for the TLS gate.
+- **Decision:**
+  1. **Engine and memory.**
+     - Keep the planner, executor and workers.
+     - Plans and reports use caller-owned fixed buffers sized by contract: generic 128, native event 8, Manual Test 1 (no heap).
+     - Compact the in-memory rule record while adding the Phase B fields.
+     - Compact the observation cache.
+     - Resize stacks only from measurement on the new code.
+  2. **Rule model.** Credential and Lock rules gain an optional schedule. Each keypad gains one event rule, with a decision mask and up to four network-only actions.
+     - The per-event maximum is 8 (4 + 4), derived from the functional model.
+     - The history format is unchanged: it keeps four ID/outcome pairs plus count and summary.
+  3. **Safety invariant.**
+     - Only `ALLOW` plans may contain GPIO actions; non-allow plans must be network-only. The executor enforces this before any effect.
+     - Unverified, invalid, unbound and stale events never trigger actions.
+  4. **Variables.** `${decision}` and `${reason}` are captured at dispatch and never recomputed by a worker.
+  5. **Time.**
+     - Schedules evaluate the ingress wall time in the local path using a configured POSIX TZ, without allocation.
+     - LAN NTP is unauthenticated, and this is documented.
+  6. **Network deadline.** The HTTP worker acquires the TLS gate before its final revision, deadline, Wi-Fi and health recheck and transmits while holding it. Expired requests are dropped, never sent late.
+  7. **Persistence.**
+     - SKAP v6 is written only when a profile uses Phase B features; otherwise output stays byte-identical to the current versions.
+     - SKAH, the partition layout and the existing NVS keys are unchanged; the timezone uses a new key.
+     - Rollback to an older image with a v6 profile fails safe: `storage_error`, inactive outputs, untouched banks.
+  8. **Budget.** Net static RAM delta ≤ 0 B on both targets, verified by an ELF comparison in each increment. No new heap in the local path and no new task.
+- **Rationale:** Phase B must change the evaluator, the rule record and the persistence format anyway. Batching the engine compaction with it pays the local-path re-validation once, and the result is RAM-negative. A rewrite or a generic rule language would add risk without a roadmap feature that needs it.
+- **Consequences:**
+  - Downgrading after using Phase B features requires removing them first, or restoring a backup.
+  - A credential action and a keypad notification can now be two HTTP requests for one event, so the deadline fix is a prerequisite.
+  - Physical acceptance is concentrated in one campaign at the end (B6).

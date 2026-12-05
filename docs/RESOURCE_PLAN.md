@@ -1,6 +1,6 @@
 # Resource stabilization plan
 
-**Status:** Official plan under [ADR-040](DECISIONS.md#adr-040--deterministic-resource-model-and-stabilization-before-phase-b). It is the only resource-work track before Phase B. Baseline `97e4715` on `feat/touch-beta`, layout `4m-dev-v2`, ESP-IDF v6.0.3.
+**Status:** **Closed on 2026-12-05 by maintainer decision, with recorded residual issues** ([closure](#closure-and-residual-issues)). Governed by [ADR-040](DECISIONS.md#adr-040--deterministic-resource-model-and-stabilization-before-phase-b). No further resource workstream is open. Phase B carries the remaining engine work under [ADR-041](DECISIONS.md#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract). Baseline `97e4715` on `feat/touch-beta`, layout `4m-dev-v2`, ESP-IDF v6.0.3.
 
 **Goal.** Efficient, deterministic and reliable firmware at the full declared capacity, with measured headroom for Phase B. The goal is not to remove every avoidable byte. Each increment preserves features, capacities, security behavior and persistent configuration compatibility.
 
@@ -51,7 +51,7 @@ No functional change.
 
 **Order change (2026-12-05, technical lead).** S1b runs after S2a. S0 showed that one configuration read at full capacity needs about 34 KB on the ESP32, more than idle heap minus one TLS reserve. An admission check before S2a would therefore refuse the Actions page even at idle. S2a first bounds each operation's peak, so that S1b's thresholds can be fixed. S1a and S1c are done.
 
-**Status.** S1a: `407dc15`, measured in [implementation status](IMPLEMENTATION_STATUS.md#current-work--resource-stabilization-adr-040). S1c: removed the registry and the dead inbound dispatch, which saves 960 B of `.dram0.bss` on each chip against `97e4715`, net of the S0 diagnostics. MQTT reconnected on the Relay after OTA.
+**Status.** S1a: `407dc15`, measured in [implementation status](IMPLEMENTATION_STATUS.md#closed--resource-stabilization-adr-040). S1c: removed the registry and the dead inbound dispatch, which saves 960 B of `.dram0.bss` on each chip against `97e4715`, net of the S0 diagnostics. MQTT reconnected on the Relay after OTA.
 
 ## S2 — Size-proportional responses without full captures
 
@@ -72,6 +72,8 @@ S2 is planned work. S0 numbers set its acceptance bounds.
 With these changes, the partial acceptance scenario passes criteria 1–7 on both targets. Application tasks have at least 1 KiB of unused stack. S3 reserve measures are not triggered.
 
 ## S3 — Reserve measures
+
+**Disposition (2026-12-05).** S3.1 is not executed as a standalone increment. Its content (plan buffers, Manual Test allocation, rule compaction, stack sizing from measurement) is integrated into Phase B per ADR-041. S3.2 and any other Wi-Fi, BLE or IRAM tuning are excluded. The text below is kept as the original definition.
 
 Reserve measures are implemented only if a target still fails the acceptance criteria after S2, or if a Phase B design needs more than the measured margin. They are applied in this order.
 
@@ -119,7 +121,52 @@ Use a spare board, or a bench board whose configuration was backed up with maint
 6. Every refused heavy operation returns its documented retryable error and succeeds on retry after the load.
 7. The full-capacity host serializer bounds pass in CI.
 
+## Acceptance profiles
+
+The criteria below are evaluated under two formally distinct profiles, by maintainer decision on 2026-12-05.
+
+- **Realistic profile.** This is the S0 duration run:
+  - full-capacity profile, MQTT connected where configured;
+  - one event every 18 s, each with one HTTPS action, three parallel API reads including a full configuration read, an SSE viewer, and a save every 10 events;
+  - 100 events, then 10 minutes idle.
+
+  All criteria 1–7 apply.
+- **Extreme-stress profile.** The same per-event work, plus:
+  - an event every ~5 s for at least 30 minutes;
+  - a SwitchBot login on each board;
+  - a broker restart.
+
+  Required: criteria 1, 2 (local path), 6 and 7, and every network action accounted for as a response, failure or drop. Criteria 3 and 4 are recorded as observations.
+
+Criterion 2 is defined on the local path. Allocation failures elsewhere are recorded separately as residual issues and are not part of criterion 2.
+
+## Closure and residual issues
+
+**Results.** Evidence is in the [implementation status](IMPLEMENTATION_STATUS.md#closed--resource-stabilization-adr-040).
+
+- **Firmware.** The realistic ESP32 and C3-MQTT-off runs used commit `ab07682` (ELF `efdd3b617cd6` / `452e0e73951e`); their HTTPS target answered with an HTTP error after a complete TLS exchange. The other runs used `c257dd6c6616` / `22298d58dbe0`, which differ only by the UI retry window (`c5c1d16`) and use a working HTTPS endpoint.
+
+| Profile | ESP32 (MQTT on) | C3, MQTT off | C3, MQTT on |
+| --- | --- | --- | --- |
+| Realistic | criteria 1–7 pass | criteria 1–7 pass | 1, 2, 5, 6, 7 pass; **3 fails** (3,200 B), **4 fails** (16 KiB) |
+| Extreme stress (required items) | pass | not run | pass |
+| Extreme stress (observations) | minimum heap 3,160 B; idle largest 29.7 KiB | — | minimum heap 164 B; idle largest 16 KiB |
+
+**Residual issues** (open; Phase B must not worsen them and re-measures them):
+
+| ID | Issue | Evidence | Disposition |
+| --- | --- | --- | --- |
+| R1 | C3 with MQTT enabled, realistic rate: minimum heap 3,200 B (< 8 KiB), idle largest block 16 KiB (< 20 KiB), 7 Wi-Fi allocation failures of at most 124 B. HTTPS 100/100, no local failure | `c3-mqtt-46min.json` | Open. Phase B is RAM-negative on the C3 (about −0.9 KB static, −2.6 KB Manual Test heap); re-measured in B6. A C3 limit would be a product decision |
+| R2 | Extreme stress: ESP32 minimum 3,160 B with 3 `httpd` allocation failures; C3 164 B with 45 `wifi` failures. Network actions: 1 dropped of 435 (ESP32), 3 failed of 470 (C3) | `*-assisted-acceptance-load.json` | Recorded observation; required items pass |
+| R3 | MQTT over TLS cannot be verified on the bench: the broker uses a private CA, firmware trusts only the public bundle, and the MQTT TLS handshake is not serialized by the TLS gate | Session notes | Open; custom CA or verification opt-out is a future product decision |
+| R4 | HTTP freshness is checked before a TLS-gate wait of up to 30 s, so the second HTTPS action of one event usually expires | Code review (both reports) | Fixed in Phase B increment B1 |
+| R5 | The C3 receives no keypad events (stale association), so its `local-access` stack high-water is unmeasured | Session notes | Needs a keypad associated to the C3 in B6, otherwise its stack is not resized |
+| R6 | The bench network blocks public hosts, so the HTTPS tests use the maintainer's ntfy health endpoint | Session notes | Environment limitation |
+
 ## Phase B entry conditions
+
+**Amended on 2026-12-05.** Condition 2 is satisfied by the closure above, with the residual issues recorded. Phase B follows the [design](PHASE_B_DESIGN.md). Condition 3 is met by its RAM budget (net static delta ≤ 0 B per target). Condition 4 is executed as increment B6. The original wording follows.
+
 
 Phase B (Access Schedules & Conditional Actions, including `${decision}` and `${reason}`) starts when:
 

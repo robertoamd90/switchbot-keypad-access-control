@@ -16,7 +16,9 @@ Keep two explicit installation paths. A fresh Web Serial install uses the chip m
 
 ## 2. Stabilize firmware resources
 
-**Current stage.** Execute the [resource stabilization plan](RESOURCE_PLAN.md) under [ADR-040](DECISIONS.md#adr-040--deterministic-resource-model-and-stabilization-before-phase-b). The declared capacities stay fixed and full capacity is the design point.
+**Closed on 2026-12-05 by maintainer decision, with recorded residual issues.** See the [closure and residual register](RESOURCE_PLAN.md#closure-and-residual-issues) under [ADR-040](DECISIONS.md#adr-040--deterministic-resource-model-and-stabilization-before-phase-b).
+- **Realistic profile:** passes on the ESP32 and on the C3 with MQTT disabled. The C3 with MQTT enabled keeps every function but misses the heap criteria (R1).
+- **S3:** S3.1 moved into Phase B; S3.2 excluded. The declared capacities stay fixed and full capacity is the design point.
 
 1. **S0.** Establish the measurement baseline.
 2. **S1.** Make targeted low-risk changes: refresh events without re-reading configuration, admit heavy operations explicitly, and remove the unused MQTT subscription registry.
@@ -49,9 +51,19 @@ Treat supported limits as software bounds until their populated hardware workloa
 
 **Exit evidence.** Before distribution, review the deferred items for the proposed artifacts, verify the matching source and notice download, record exact-candidate hardware acceptance and confirm private reporting. The maintainer records authorization for the audience, channel and artifacts.
 
-## 5. Start Phase B after the resource gate
+## 5. Phase B — Access Schedules & Conditional Actions
 
-Phase B (Access Schedules & Conditional Actions, including the `${decision}` and `${reason}` notification variables) starts when the [entry conditions](RESOURCE_PLAN.md#phase-b-entry-conditions) are met. It does not wait for stage 4. Its design must state a RAM budget for each feature and keep evaluation in the local path allocation-free.
+**Current stage.** Follow the [Phase B design](PHASE_B_DESIGN.md) under [ADR-041](DECISIONS.md#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract). It covers:
+- access schedules;
+- per-keypad conditional notification actions;
+- the `${decision}` and `${reason}` variables;
+- the action-engine contract: caller-sized plan buffers, Manual Test without heap, compact rules and the network deadline fix.
+
+It does not wait for stage 4. Increments B1–B5 are host-tested and installed by OTA. Physical acceptance is one campaign (B6) on both targets.
+
+**Budget.** Net static RAM delta ≤ 0 B per target, no heap in the local path. Functional decisions D1–D4 gate B3 and B4.
+
+**Exit evidence.** Both acceptance profiles re-run on both targets with Phase B features populated, plus the keypad, schedule and notification checks in B6.
 
 ## 6. Qualify additional SoCs separately
 

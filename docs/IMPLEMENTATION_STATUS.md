@@ -1,8 +1,25 @@
 # Implementation status and evidence
 
-## Current work — resource stabilization (ADR-040)
+## Current work — Phase B (ADR-041)
 
-**Plan:** [RESOURCE_PLAN.md](RESOURCE_PLAN.md). **Stage:** S0 (measurement baseline). **Branch:** `feat/touch-beta`. Update this section at every checkpoint.
+**Design:** [PHASE_B_DESIGN.md](PHASE_B_DESIGN.md). **Branch:** `feat/touch-beta`. Update this section at every checkpoint.
+
+- **Stage:** design accepted. Functional decisions D1–D4 have been submitted to the maintainer.
+- **Next increment:** B1 (engine contract and network deadline), which does not depend on D1, D2 or D4.
+- **Budget:** net static RAM delta ≤ 0 B per target against `af36917`, checked by ELF comparison in every increment.
+
+**Bench state.** Original configurations are restored and verified on both boards (`scripts/s0-scenario.py <ip> verify`). No synthetic items remain. The C3 has MQTT disabled again.
+
+| Board | Address | Slot | `running_offset` | ELF |
+| --- | --- | --- | --- | --- |
+| Relay ESP32 | 192.168.10.115 | `ota_0` | 262144 | `c257dd6c6616` |
+| C3 SuperMini | 192.168.10.106 | `ota_1` | 2162688 | `22298d58dbe0` |
+
+**HTTPS test endpoint.** The bench network blocks public hosts. Use `S0_URL=https://ntfy.roblab.uk/v1/health` (read-only, 200).
+
+## Closed — resource stabilization (ADR-040)
+
+**Closed on 2026-12-05 by maintainer decision, with residual issues R1–R6** ([register](RESOURCE_PLAN.md#closure-and-residual-issues)). Results are evaluated under the [two acceptance profiles](RESOURCE_PLAN.md#acceptance-profiles). Criterion 2 is defined on the local path; allocation failures elsewhere are recorded separately. The record below is the historical log of the stage.
 
 **Done**
 
@@ -138,7 +155,7 @@ Criterion 3 still fails. The remaining overlap is TLS plus the light reads.
 | Criterion | ESP32 (100 events) | C3 (200 events) |
 | --- | --- | --- |
 | 1. No reset | pass | pass |
-| 2. Zero allocation failures, local and total | pass, 0 | pass, 0 |
+| 2. Zero local-path allocation failures (total also 0) | pass, 0 | pass, 0 |
 | 3. Minimum heap ≥ 8 KiB | pass, 11,924 B | pass, 9,600 B |
 | 4. Idle largest block ≥ 20 KiB after the run | pass, 38,912 B | pass, 32,768 B |
 | 5. Application task stacks ≥ 1 KiB unused | pass | pass |
@@ -166,7 +183,7 @@ After this run:
 - The UI retry window for refused reads became 30 s (`c5c1d16`), which covers queued actions with the maximum 10 s timeout.
 - Both boards run HEAD from `ota_1`: ESP32 `c257dd6c6616`, C3 `22298d58dbe0`. The scenario matches the UI retry policy.
 
-**Assisted acceptance with the maintainer (2026-12-05): not passed.** Same firmware on both boards, rebooted by same-image OTA (`ota_0`). Setup and restore are scripted: `scripts/s0-scenario.py <ip> prepare|restore|verify|ui`. The pre-session snapshot is kept untracked in `build/acceptance/`. Evidence: [notes](evidence/resource-s0/assisted-acceptance-notes.txt) and the run files listed in the [evidence README](evidence/resource-s0/README.md).
+**Assisted acceptance with the maintainer (2026-12-05), extreme-stress profile.** Its required items pass on both boards; criteria 3 and 4 are recorded as observations (residual R2). Originally recorded as "not passed" before the profiles were defined. Same firmware on both boards, rebooted by same-image OTA (`ota_0`). Setup and restore are scripted: `scripts/s0-scenario.py <ip> prepare|restore|verify|ui`. The pre-session snapshot is kept untracked in `build/acceptance/`. Evidence: [notes](evidence/resource-s0/assisted-acceptance-notes.txt) and the run files listed in the [evidence README](evidence/resource-s0/README.md).
 
 - **Scenario:** worst-case load (HTTPS Manual Test, three parallel reads and a save every ~5 s) for ~430 events. HTTPS goes to a working endpoint, the maintainer's ntfy health check, which returns 200. MQTT is up on both boards; on the C3 it was enabled for the test. During the load the maintainer pressed the keypad 3 times on the Relay, logged in to SwitchBot on both boards without pairing, and restarted the Mosquitto broker.
 - **Passed:** no reset, and zero allocation failures on the local path. All 3 keypad events applied the GPIO pulse (Relay 1 clicked) and queued MQTT and HTTPS. The `local-access` stack has 1,896 B unused on the ESP32. Login showed the device list on both boards, and both boards reconnected to MQTT by themselves. Every refused read and save succeeded on retry.
@@ -175,7 +192,8 @@ After this run:
 
 | Criterion | ESP32 | C3 (MQTT enabled) |
 | --- | --- | --- |
-| 2. Zero allocation failures in total | 3 (`httpd`, 524 B) | 45 (`wifi`, up to 4,437 B) |
+| 2. Zero local-path allocation failures | pass, 0 | pass, 0 |
+| Allocation failures elsewhere (residual R2, not criterion 2) | 3 (`httpd`, 524 B) | 45 (`wifi`, up to 4,437 B) |
 | 3. Minimum heap ≥ 8 KiB | 3,160 B | 164 B, already 5,632 B after the first event |
 | 4. Idle largest block ≥ 20 KiB | 29,696 B, pass | 16,384 B |
 
@@ -196,11 +214,11 @@ After this run:
 | Idle largest block after | 32,768 B | 16,384 B, unchanged from the first event onwards |
 | Refused reads and saves | all retried successfully | all retried successfully |
 
-With MQTT enabled, the C3 fails criteria 2 (total allocations), 3 and 4 even at the realistic event rate. All functions still worked: no HTTPS loss, no local failure. The first event runs three concurrent Manual Tests, which each allocate a 2,608 B plan, together with the first TLS handshake after boot.
+With MQTT enabled, the C3 fails criteria 3 and 4 at the realistic event rate (residual R1), and records 7 allocation failures outside the local path; criterion 2 (local path) passes. All functions still worked: no HTTPS loss, no local failure. The first event runs three concurrent Manual Tests, which each allocate a 2,608 B plan, together with the first TLS handshake after boot.
 
 **Action engine assessment for Phase B:** [ACTION_ENGINE_EVOLUTION.md](ACTION_ENGINE_EVOLUTION.md). The engine is an adequate base. The recommendation is to integrate plan-bound and rule compaction into Phase B instead of anticipating S3.1. It is to be merged with the independent review into one architecture decision.
 
-**Next:** decide how to close criteria 2–4 with MQTT and login. Per the plan, S3 reserve measures are now triggered (S3.1 compact plan, S3.2 C3 Wi-Fi IRAM), or a capacity or concurrency limit applies on the C3 (product decision). Phase B does not start yet.
+**Outcome:** stabilization closed by maintainer decision (ADR-040 closure). S3.1 moved into Phase B, S3.2 excluded.
 
 Bench notes: the Mac's `/dev/cu.usbserial-A50285BI` is not wired to either board's console, so reboot a board for measurements with `scripts/ota-update.py <ip> <build> --same`. That re-installs the same image application-only and preserves settings. Both boards now run `ota_0`.
 
