@@ -358,7 +358,7 @@ static bool encode_stream(const access_settings_t *settings, access_persist_writ
         write_u32(&w, rule->id);
         write_u16(&w, rule->priority);
         write_bool(&w, rule->enabled);
-        write_u8(&w, (uint8_t)rule->event_kind);
+        write_u8(&w, rule->event_kind);
         write_u32(&w, rule->credential_id);
         write_u64(&w, rule->keypad);
         write_u32(&w, (uint32_t)rule->pairing_generation);
@@ -595,7 +595,7 @@ static bool decode_stream_internal(size_t size, skac_target_t target, access_per
         rule->priority = read_u16(&r);
         if (!read_bool(&r, &rule->enabled))
             return false;
-        rule->event_kind = (skac_event_kind_t)read_u8(&r);
+        rule->event_kind = read_u8(&r);
         rule->credential_id = read_u32(&r);
         rule->keypad = read_u64(&r);
         rule->pairing_generation = read_u32(&r);

@@ -63,16 +63,19 @@ typedef struct {
     }; // nonzero provider reference for the selected network action
     uint32_t pulse_ms; // required only for PULSE; otherwise zero
 } skac_action_t;
+// Field order avoids padding: 45 B used, 48 B aligned (B2a). Persistence is
+// field by field, so the layout is not a wire format.
 typedef struct {
-    uint32_t id;
-    uint16_t priority; // ascending; then ascending stable rule ID
-    bool enabled;
-    skac_event_kind_t event_kind;
-    uint32_t credential_id; // zero for explicit Lock rules
     uint64_t keypad, pairing_generation; // required for Lock; zero for credential rules
-    uint8_t action_count;
+    uint32_t id;
+    uint32_t credential_id; // zero for explicit Lock rules
     uint32_t action_ids[SKAC_RULE_ACTIONS];
+    uint16_t priority; // ascending; then ascending stable rule ID
+    uint8_t event_kind; // skac_event_kind_t
+    uint8_t action_count;
+    bool enabled;
 } skac_rule_t;
+_Static_assert(sizeof(skac_rule_t) == 48, "rule record layout (B2a)");
 typedef struct {
     uint64_t hardware_generation; // binds logical output indices to one hardware snapshot
     uint16_t credential_count;
