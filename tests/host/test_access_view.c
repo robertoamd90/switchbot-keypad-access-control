@@ -180,6 +180,12 @@ static bool collect_bytes(void *context,const uint8_t *data,size_t size)
     assert(size && out->used+size<=sizeof(out->data));
     memcpy(out->data+out->used,data,size);out->used+=size;return true;
 }
+static bool collect_mutating_bytes(void *context,const uint8_t *data,size_t size)
+{
+    const bool ok=collect_bytes(context,data,size);
+    if(mutate_on_write&&!mutated){mutated=true;live.revision=8;}
+    return ok;
+}
 static void test_backup_capture(void)
 {
     // The largest supported profile is captured without a settings copy and
@@ -204,7 +210,8 @@ static void test_backup_capture(void)
         memset(&out,0,sizeof(out));alloc_calls=alloc_live=0;alloc_fail_at=failed;written=1;
         const bool ok=access_view_backup_write(collect_bytes,&out,&written);
         assert(!alloc_live);alloc_fail_at=0;
-        if(ok){assert(written==expected_size && failed>4);break;}
+        // S2a: the only allocation is the fixed stream window.
+        if(ok){assert(written==expected_size && failed==2);break;}
         assert(!out.calls && written==0);
     }
     for(size_t failed=1;;failed++){
@@ -221,11 +228,23 @@ static void test_backup_capture(void)
 }
 // Resource plan S0: requested heap of size-proportional serializers with the
 // maximum host profile (ESP32 capacities). The bounds are regression ceilings
-// recorded at 97e4715; S2 lowers them. Response bytes go to the caller's sink.
-#define VIEW_CONFIG_PEAK_MAX 34480u
-#define VIEW_FULL_PEAK_MAX 34480u
-#define BACKUP_PEAK_MAX 23552u
+// recorded at 97e4715 (34,480/34,480/23,552 B) and lowered by S2a windowed streaming. Response bytes go to the caller's sink.
+#define VIEW_CONFIG_PEAK_MAX 2240u
+#define VIEW_FULL_PEAK_MAX 2240u
+#define BACKUP_PEAK_MAX 2048u
 #define OUTPUTS_PEAK_MAX 10299u
+// S2a: a revision change between windows stops the response instead of mixing revisions.
+static void test_window_revision_change(void)
+{
+    maximum_profile(&live,SKAC_TARGET_ESP32);snapshot_ready=status_ready=true;observation_count=0;live.revision=7;
+    sink_t sink=sink_new();mutate_on_write=true;mutated=false;
+    assert(!access_view_write(collect,&sink,true));
+    assert(sink.calls==1&&sink.used==2048);free(sink.body);
+    static bytes_t out;memset(&out,0,sizeof(out));size_t written=1;
+    maximum_profile(&live,SKAC_TARGET_ESP32);live.revision=7;mutated=false;
+    assert(!access_view_backup_write(collect_mutating_bytes,&out,&written)&&written==0&&out.calls==1);
+    mutate_on_write=false;
+}
 // S1a: the live view carries generation-filtered observations and status only.
 static void test_live_view(void)
 {
@@ -370,5 +389,6 @@ int main(void)
     test_backup_capture();
     test_full_capacity_bounds();
     test_live_view();
+    test_window_revision_change();
     puts("PASS access view: stable configuration revision, generation-filtered observations, bounded rows, compact backup capture and callback/allocation failures");return 0;
 }

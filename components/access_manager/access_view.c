@@ -66,64 +66,76 @@ failed:
     cJSON_Delete(root);
     return NULL;
 }
-// Views and backups are serialized under the settings lock into small blocks,
-// then sent after unlocking: a full access_settings_t copy needs one ~17 KB
-// contiguous block, which a fragmented ESP32-C3 heap with BLE, Wi-Fi and web
-// clients active often cannot provide.
-typedef struct view_block {struct view_block *next;size_t used;char data[496];} view_block_t;
-typedef struct {view_block_t *head,*tail;} view_blocks_t;
-static bool blocks_append(view_blocks_t *b,const void *data,size_t size)
+// Views and backups stream in fixed windows (resource plan S2a). Each pass
+// takes the settings lock, re-serializes the stable profile, skips the bytes
+// already sent and captures the next window; the lock is released before I/O.
+// Every pass must see the first pass's revision, otherwise the response stops
+// and the client retries. Peak heap is one window instead of the whole profile.
+// ponytail: O(N^2/W) formatting per response; a resumable serializer removes the
+// repetition if read CPU ever matters (reads are rare after S1a).
+#define VIEW_WINDOW 2048u
+typedef struct {
+    char *data;size_t skip,used;uint32_t revision;bool started,full,changed;
+} view_window_t;
+static bool window_append(view_window_t *w,const void *data,size_t size)
 {
     const char *bytes=data;
-    while(size){
-        if(!b->tail || b->tail->used==sizeof(b->tail->data)){
-            view_block_t *block=malloc(sizeof(*block));
-            if(!block)return false;
-            block->next=NULL;block->used=0;
-            if(b->tail)b->tail->next=block;else b->head=block;
-            b->tail=block;
-        }
-        size_t n=sizeof(b->tail->data)-b->tail->used;if(n>size)n=size;
-        memcpy(b->tail->data+b->tail->used,bytes,n);b->tail->used+=n;bytes+=n;size-=n;
-    }
+    const size_t skipped=size<w->skip?size:w->skip;
+    w->skip-=skipped;bytes+=skipped;size-=skipped;
+    const size_t room=VIEW_WINDOW-w->used,n=size<room?size:room;
+    memcpy(w->data+w->used,bytes,n);w->used+=n;
+    if(n<size){w->full=true;return false;}
     return true;
 }
-static void blocks_free(view_blocks_t *b)
+// Returns false only on failure; *more reports that another window follows.
+static bool window_pass(view_window_t *w,size_t sent,bool (*reader)(const access_settings_t *,void *),void *context,bool *more)
 {
-    for(view_block_t *block=b->head,*next;block;block=next){next=block->next;free(block);}
-    b->head=b->tail=NULL;
+    w->skip=sent;w->used=0;w->full=false;
+    const bool completed=access_manager_read(reader,context);
+    if(w->changed || (!completed && !w->full))return false;
+    *more=w->full;return true;
+}
+static bool window_revision(view_window_t *w,const access_settings_t *s)
+{
+    if(!w->started){w->started=true;w->revision=s->revision;}
+    else if(s->revision!=w->revision){w->changed=true;return false;}
+    return true;
 }
 typedef struct {uint64_t id;uint32_t generation;} view_device_t;
 typedef struct {
-    view_blocks_t blocks;
+    view_window_t window;
     access_board_t board;int8_t led_gpio,button_gpio;size_t device_count;
     bool config_only;
     view_device_t devices[SKAC_MAX_KEYPADS];
 } view_capture_t;
 static bool capture_chunk(const char *data,size_t size,void *context)
-{ return blocks_append(&((view_capture_t *)context)->blocks,data,size); }
+{ return window_append(&((view_capture_t *)context)->window,data,size); }
 static bool capture_settings(const access_settings_t *s,void *context)
 {
     view_capture_t *c=context;
-    if(s->device_count>SKAC_MAX_KEYPADS)return false;
+    if(s->device_count>SKAC_MAX_KEYPADS || !window_revision(&c->window,s))return false;
     c->board=s->board;c->led_gpio=s->hardware.led_gpio;c->button_gpio=s->hardware.button_gpio;c->device_count=s->device_count;
     for(size_t i=0;i<s->device_count;i++){c->devices[i].id=s->devices[i].id;c->devices[i].generation=s->devices[i].generation;}
     return access_json_write(s,capture_chunk,c,c->config_only);
 }
-typedef struct {view_blocks_t blocks;size_t size;} backup_capture_t;
 static bool capture_backup_chunk(void *context,const uint8_t *data,size_t size)
-{ return blocks_append(&((backup_capture_t *)context)->blocks,data,size); }
+{ return window_append(context,data,size); }
 static bool capture_backup(const access_settings_t *s,void *context)
-{ backup_capture_t *c=context;return access_persist_export_stream(s,capture_backup_chunk,c,&c->size); }
+{ size_t size=0;return window_revision(context,s)&&access_persist_export_stream(s,capture_backup_chunk,context,&size); }
 bool access_view_backup_write(access_persist_write_fn write,void *ctx,size_t *written)
 {
     if(!write || !written)return false;
     *written=0;
-    backup_capture_t capture={0};
-    bool ok=access_manager_read(capture_backup,&capture);
-    for(view_block_t *block=capture.blocks.head;ok&&block;block=block->next)ok=write(ctx,(const uint8_t *)block->data,block->used);
-    blocks_free(&capture.blocks);
-    if(ok)*written=capture.size;
+    view_window_t window={.data=malloc(VIEW_WINDOW)};
+    if(!window.data)return false;
+    size_t sent=0;bool ok=true,more=true;
+    while(ok&&more){
+        ok=window_pass(&window,sent,capture_backup,&window,&more);
+        if(ok&&window.used)ok=write(ctx,(const uint8_t *)window.data,window.used);
+        sent+=window.used;
+    }
+    free(window.data);
+    if(ok)*written=sent;
     return ok;
 }
 typedef struct {
@@ -246,9 +258,16 @@ bool access_view_write(access_json_callback_t write,void *ctx,bool config_only)
     view_capture_t *snapshot=calloc(1,sizeof(*snapshot));
     if(!snapshot)return false;
     snapshot->config_only=config_only;
-    bool ok=access_manager_read(capture_settings,snapshot)&&(config_only||emit(write,ctx,"{\"config\":"));
-    for(view_block_t *block=snapshot->blocks.head;ok&&block;block=block->next)ok=write(block->data,block->used,ctx);
-    blocks_free(&snapshot->blocks);
+    snapshot->window.data=malloc(VIEW_WINDOW);
+    if(!snapshot->window.data){free(snapshot);return false;}
+    size_t sent=0;bool ok=true,more=true;
+    while(ok&&more){
+        ok=window_pass(&snapshot->window,sent,capture_settings,snapshot,&more);
+        if(ok&&!sent&&!config_only)ok=emit(write,ctx,"{\"config\":");
+        if(ok&&snapshot->window.used)ok=write(snapshot->window.data,snapshot->window.used,ctx);
+        sent+=snapshot->window.used;
+    }
+    free(snapshot->window.data);snapshot->window.data=NULL;
     if(ok&&!config_only){
         ok=emit(write,ctx,",")&&write_live(write,ctx,snapshot->devices,snapshot->device_count);
         bool comma=false;
