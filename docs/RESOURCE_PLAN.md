@@ -62,6 +62,15 @@ S2 is planned work. S0 numbers set its acceptance bounds.
 | **S2a. Stream configuration in bounded sections.** The access view and compact backup emit bounded sections. Each section is captured under the mutex and checked against `revision`. If `revision` changes during a response, the response is aborted and the client retries. | Heap becomes constant instead of `504 × ceil(N/496)` B, which matters most at full capacity. The mutex is still held only for bounded work. | Medium: consistency, escaping and redaction. | S1a | Output is byte-identical to the current output on the full fixture. A concurrent edit aborts the response instead of mixing revisions. The `pulse_latency` host test must still pass. | OTA |
 | **S2b. Replace cJSON trees in responses that grow with devices.** Covers the keypad snapshot, access status and the SSE outputs frame. Reuse the streamed history-page writer pattern. | Several KiB per populated response, with no contiguous print buffer. | Medium: escaping and redaction. | S0 | Output is byte-identical on host fixtures. Run the device scenario. | OTA |
 
+**S2 status (2026-12-05).**
+
+- **S2a** is done (`6b3dcda`).
+- **S2b** streams the access status, which was the largest per-read tree (about 10 KB on the device), on its own and inside the live and full views.
+- **Keypad snapshot and SSE outputs frame:** these keep their cJSON trees. Instead, the keypad snapshot is serialized with TLS through the gate, like the other heavy reads (see the ADR-040 implementation note). The SSE outputs frame is built only when outputs change.
+- **Also added after measurement:** the C3 caps dynamic Wi-Fi RX buffers at 12.
+
+With these changes, the partial acceptance scenario passes criteria 1–7 on both targets. Application tasks have at least 1 KiB of unused stack. S3 reserve measures are not triggered.
+
 ## S3 — Reserve measures
 
 Reserve measures are implemented only if a target still fails the acceptance criteria after S2, or if a Phase B design needs more than the measured margin. They are applied in this order.

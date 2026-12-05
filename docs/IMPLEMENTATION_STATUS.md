@@ -127,9 +127,40 @@ In the worst-case scenario, with refused reads retried as the UI does, both boar
 
 Criterion 3 still fails. The remaining overlap is TLS plus the light reads.
 
-**Next:** stream `/api/keypad` (the last S2b item, about 8 KB) and re-measure. If criterion 3 still fails, record the exact remaining budget per chip.
+**Gate-serialized heavy reads (`2fd087f`).** The full and configuration views, history, backup export and `/api/keypad` now hold the TLS gate while they stream. If the gate is busy they return `503`, and the UI retries. An HTTPS handshake therefore never overlaps them, and an action waits for a read instead of failing.
 
-**Needs the maintainer, not blocking S1:** keypad presses, a SwitchBot login and an MQTT reconnect for the complete acceptance scenario.
+- **ESP32:** criterion 3 passes, with a minimum heap of 11,924 B ([evidence](evidence/resource-s0/esp32-gated-reads-load.json)). The firmware is ELF `efdd3b617cd6` on `ota_0`.
+- **C3, before the RX cap:** one Wi-Fi RX burst during a handshake still dropped the minimum heap to 1,304 B, and the SDK `wifi` task failed one 1.7 KB allocation.
+- **C3 RX cap:** isolation runs show TLS alone at ~25 KB on the C3 and ~30 KB on the ESP32. The single-core C3 cannot drain received packets during a handshake. Dynamic RX buffers are now capped at 12 (`configs/sdkconfig.defaults.esp32c3`; it was 32, about 51 KB). The C3 runs ELF `452e0e73951e` on `ota_0`, and OTA over the capped link takes 28 s including the reboot.
+
+**Partial acceptance result.** Worst-case scenario: a full `/api/access` read, keypad and history on every HTTPS Manual Test, an SSE viewer, and a save every 10 events. Refused reads and saves were retried as the UI does.
+
+| Criterion | ESP32 (100 events) | C3 (200 events) |
+| --- | --- | --- |
+| 1. No reset | pass | pass |
+| 2. Zero allocation failures, local and total | pass, 0 | pass, 0 |
+| 3. Minimum heap ≥ 8 KiB | pass, 11,924 B | pass, 9,600 B |
+| 4. Idle largest block ≥ 20 KiB after the run | pass, 38,912 B | pass, 32,768 B |
+| 5. Application task stacks ≥ 1 KiB unused | pass | pass |
+| 6. Refused operations succeed on retry | pass: 402 reads, 10 saves | pass: 793 reads, 19 saves |
+| 7. Host bounds in CI | pass (77/77) | pass |
+
+The SDK `ipc0` stack (372 B unused on the ESP32) is an observation only. The C3 evidence is [`c3-rxcap-load.json`](evidence/resource-s0/c3-rxcap-load.json).
+
+**Not yet covered:**
+
+- Keypad events, which exercise the GPIO path and `local-access` stack high-water.
+- MQTT over TLS with a broker reconnect.
+- A SwitchBot login during load.
+- The duration requirement: at least 30 minutes, followed by 10 minutes idle.
+
+**Next:**
+
+1. Run a ≥ 30-minute run plus 10 minutes idle on both boards. I can do this unattended.
+2. Run the full acceptance with the maintainer: keypad presses, login and MQTT reconnect. This needs the maintainer.
+3. Clean up the synthetic profile afterwards with `scripts/s0-scenario.py <ip> cleanup`.
+
+**Needs the maintainer:** keypad presses, a SwitchBot login and an MQTT broker reconnect complete the acceptance scenario (criterion 2 on the GPIO path). Bench notes: the Mac's `/dev/cu.usbserial-A50285BI` is not wired to either board's console, so reboot a board for measurements with `scripts/ota-update.py <ip> <build> --same`. That re-installs the same image application-only and preserves settings.
 
 ## Current baseline
 

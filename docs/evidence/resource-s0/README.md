@@ -27,3 +27,4 @@ The runs use no keypad presses, no SwitchBot login and no MQTT reconnect.
 | `esp32-tls-only.json`, `esp32-reads-only.json`, `c3-tls-only.json` | Isolation runs (30 iterations, `S0_READS`/`S0_TEST`/`S0_SAVES` switches) after a same-image reboot | TLS alone: ~30 KB on the ESP32, ~25 KB on the C3. |
 | `esp32-gated-reads-load.json` | Relay ESP32, firmware `efdd3b617cd6` | Heavy reads, including `/api/keypad`, hold the TLS gate. Criterion 3 passes. |
 | `c3-gated-reads-load.json` | C3 SuperMini, firmware `51248e59f292` | Same firmware; one Wi-Fi RX burst still dropped the minimum heap to 1,304 B. |
+| `c3-rxcap-load.json` | C3 SuperMini, firmware `452e0e73951e` (dynamic RX buffers 12) | 200 events; all criteria of the partial scenario pass. |

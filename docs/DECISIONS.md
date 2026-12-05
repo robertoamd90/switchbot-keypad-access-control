@@ -428,4 +428,10 @@ ADR-029 integration follow-through: the native facade additionally validates rep
   8. Each new feature, starting with Phase B, declares its static RAM, its peak per operation and its task or stack changes. It must pass the acceptance scenario again.
 - **Rationale:** Fixed storage is predictable, does not fragment and cannot fail at runtime. A system that must work when full gains no guaranteed margin from dynamic sizing. Removing overlapping peaks and refusing heavy work cleanly improve the worst case at low complexity.
 - **Evidence:** [Resource plan](RESOURCE_PLAN.md) · [Touch stability investigation](TOUCH_STABILITY_INVESTIGATION.md) · [RAM audit](RAM_EFFICIENCY_AUDIT.md) · [Firmware stability](FIRMWARE_STABILITY.md).
+- **Implementation note (2026-12-05, technical lead):** Device measurements put one TLS handshake at about 30 KB on the ESP32 and 25 KB on the C3, against about 39/50 KB of loaded idle heap. Fixed memory thresholds would therefore admit almost nothing during TLS. Decision 4 is implemented as serialization through the TLS gate, without thresholds:
+  - Heavy web reads try-acquire the gate for their duration and get a retryable `503` if it is busy. They are the full and configuration views, history, backup export and the keypad snapshot. The UI retries them.
+  - Configuration writes are refused while the gate is held.
+  - HTTPS actions and cloud setup wait on the gate, so they are never refused for a read.
+
+  The C3 also caps dynamic Wi-Fi RX buffers at 12, because a measured RX burst during a handshake drained its heap (decision 7). Evidence is in the [implementation status](IMPLEMENTATION_STATUS.md#current-work--resource-stabilization-adr-040).
 - **Consequences:** Lightly configured devices keep less idle heap than dynamic sizing would give them. This is accepted in exchange for predictability. Under load, heavy interface or setup operations may be refused and must be retried. Local access is never affected. Phase B starts only after the plan's entry conditions are met.
