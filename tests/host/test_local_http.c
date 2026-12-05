@@ -42,6 +42,8 @@ static char edited_http_url[ACCESS_HTTP_URL_MAX+1];
 static char edited_http_headers[ACCESS_HTTP_HEADERS_MAX+1];
 static bool tls_busy;
 bool access_tls_busy(void){return tls_busy;}
+bool access_tls_acquire(unsigned wait_ms){(void)wait_ms;return !tls_busy;}
+void access_tls_release(void){}
 esp_err_t access_manager_edit(const cJSON *o,const char **error)
 {
     (void)error;
@@ -245,6 +247,8 @@ int main(void)
     tls_busy=true;
     r=request("/api/access",HTTP_POST,"{\"op\":\"output\"}",false,NULL,"application/json");
     assert(r.status==503&&!r.read&&access_edits==edits_before_http+1);
+    r=request("/api/keypad",HTTP_GET,NULL,false,NULL,NULL);
+    assert(r.status==503);
     // Backup restore routes are device-only (SKAC_HTTP_HOST_TEST); checked on the bench.
     tls_busy=false;
     r=request("/api/wifi/connect",HTTP_POST,"{\"ssid\":\"lab\",\"password\":\"fixture\"}",false,NULL,"application/json");

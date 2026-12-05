@@ -7,7 +7,7 @@ summary for before/after comparison. Never erases NVS or uses flash offsets.
 Usage: ota-update.py IP BUILD_DIR [--same]   (BUILD_DIR contains skac.bin and skac.elf)
 --same re-installs the running ELF, used only as a settings-preserving reboot.
 """
-import hashlib, json, sys, time, urllib.request
+import hashlib, json, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
 ip, build = sys.argv[1], Path(sys.argv[2]); same = '--same' in sys.argv[3:]
@@ -15,7 +15,12 @@ image, elf = (build / 'skac.bin').read_bytes(), (build / 'skac.elf').read_bytes(
 want = hashlib.sha256(elf).hexdigest()
 
 def get(path, timeout=5):
-    return json.load(urllib.request.urlopen(f'http://{ip}{path}', timeout=timeout))
+    for attempt in range(10):  # heavy reads return 503 while an HTTPS action runs
+        try:
+            return json.load(urllib.request.urlopen(f'http://{ip}{path}', timeout=timeout))
+        except urllib.error.HTTPError as e:
+            if e.code != 503 or attempt == 9: raise
+            time.sleep(1.5)
 
 def summary():
     s = get('/api/access/status'); k = get('/api/keypad')

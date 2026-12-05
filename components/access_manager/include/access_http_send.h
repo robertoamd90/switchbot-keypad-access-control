@@ -8,8 +8,9 @@
 void access_tls_gate_init(void);
 bool access_tls_acquire(unsigned wait_ms);
 void access_tls_release(void);
-// Resource plan S1b: configuration writes are refused (retryable) while a TLS
-// session holds the gate, so HTTPS actions keep priority for heap.
+// Resource plan S1b/S2b: the gate also serializes heap-heavy web reads with TLS.
+// Configuration writes are refused (retryable) while a TLS session holds it;
+// heavy reads try-acquire it for their duration. HTTPS actions keep priority.
 bool access_tls_busy(void);
 
 // Called only by the optional HTTP worker. Returns the response status or -1.

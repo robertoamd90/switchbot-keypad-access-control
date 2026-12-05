@@ -24,3 +24,6 @@ The runs use no keypad presses, no SwitchBot login and no MQTT reconnect.
 | `esp32-per-read-attribution.txt` | Relay ESP32 | Free heap and since-boot minimum before and after a single read, with the board rebooted by same-image OTA between reads. The last two lines are after S2b on both boards. |
 | `esp32-s2b-read-admission-load.json` | Relay ESP32, firmware `e6e35b6ac29b` | Streamed status, and heavy reads refused while TLS runs; refused reads retried as the UI does. |
 | `c3-s2b-read-admission-load.json` | C3 SuperMini, firmware `335e0253378b` | Same, in parallel. |
+| `esp32-tls-only.json`, `esp32-reads-only.json`, `c3-tls-only.json` | Isolation runs (30 iterations, `S0_READS`/`S0_TEST`/`S0_SAVES` switches) after a same-image reboot | TLS alone: ~30 KB on the ESP32, ~25 KB on the C3. |
+| `esp32-gated-reads-load.json` | Relay ESP32, firmware `efdd3b617cd6` | Heavy reads, including `/api/keypad`, hold the TLS gate. Criterion 3 passes. |
+| `c3-gated-reads-load.json` | C3 SuperMini, firmware `51248e59f292` | Same firmware; one Wi-Fi RX burst still dropped the minimum heap to 1,304 B. |
