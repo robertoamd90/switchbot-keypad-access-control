@@ -48,7 +48,7 @@
 
 ## 2. Findings from the code review
 
-**F1 — Rollback overwrite hazard (images up to `phase-b-b2a`).**
+**F1 — Rollback overwrite hazard (images up to `phase-b-b2a`; from code reading, to be reproduced by the B2b lock test).**
 - An older image refuses a v6 bank at boot: `storage_error`, empty policy, outputs inactive, banks untouched. Nothing persists automatically.
   - `persist_profile` is reached only from `commit_candidate` and `change_settings`, that is from edits, restores and keypad removal.
   - Keypad reconciliation at boot changes RAM only.
