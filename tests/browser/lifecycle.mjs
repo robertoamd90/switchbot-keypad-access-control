@@ -264,7 +264,7 @@ await evaluate(`(async()=>{await openAction(httpAction());const f=document.query
 assert.match(await evaluate(`document.querySelector('#action-save').textContent`),/Remove the custom Authorization header/);
 const beforeBearerPosts=(await posts()).filter(p=>p.path==='/api/access'&&p.data.op==='action').length;
 await evaluate(`(async()=>{const f=document.querySelector('#action-form').elements;f.headers.value='Content-Type: text/plain';f.bearer_token.value='replacement-secret';document.querySelector('#action-form').requestSubmit()})()`);
-await until(`document.querySelector('#action-editor').hidden`);
+await until(`document.querySelector('#action-editor').hidden&&accessSnapshot.revision!==actionRevision`);
 assert.deepEqual(await evaluate(`(async()=>{await openAction(httpAction());const f=document.querySelector('#action-form').elements;return [f.auth_mode.value,document.querySelector('#action-bearer-configured').hidden,f.bearer_token.value]})()`),['bearer',false,'']);
 httpPost=(await posts()).filter(p=>p.path==='/api/access'&&p.data.op==='action').at(-1);
 assert.equal(httpPost.data.bearer_token,'replacement-secret');
@@ -281,7 +281,7 @@ assert.equal((await posts()).filter(p=>p.path==='/api/access'&&p.data.op==='acti
 assert.deepEqual(await evaluate(`(async()=>{await openAction(httpAction());const f=document.querySelector('#action-form').elements;return [f.bearer_token.value,document.querySelector('#action-bearer-configured').hidden]})()`),['',false]);
 actionWriteCount=(await posts()).filter(p=>p.path==='/api/access'&&p.data.op==='action').length;
 await evaluate(`(async()=>{await openAction(httpAction());const f=document.querySelector('#action-form').elements;f.auth_mode.value='none';f.auth_mode.dispatchEvent(new Event('change'));document.querySelector('#action-form').requestSubmit()})()`);
-await until(`document.querySelector('#action-editor').hidden`);
+await until(`document.querySelector('#action-editor').hidden&&accessSnapshot.revision!==actionRevision`);
 assert.deepEqual(await evaluate(`(async()=>{await openAction(httpAction());const f=document.querySelector('#action-form').elements;return [f.auth_mode.value,document.querySelector('#action-bearer-configured').hidden,f.bearer_token.value]})()`),['none',true,'']);
 httpPost=(await posts()).filter(p=>p.path==='/api/access'&&p.data.op==='action').at(-1);
 assert.equal(httpPost.data.auth_mode,'none');assert.equal('bearer_token' in httpPost.data,false);
