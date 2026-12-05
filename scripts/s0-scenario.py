@@ -4,12 +4,15 @@
 Adds only marked synthetic items: HTTPS GET actions to a harmless endpoint and credentials
 with nonexistent references mapped to the first synthetic action. Never runs
 existing actions. `cleanup` removes every synthetic item by its marker.
-Usage: s0_scenario.py IP populate|run|cleanup [iterations]
+Usage: s0-scenario.py IP populate|run|cleanup [iterations] [per-event access path]
+The default per-event read /api/access models the pre-S1a UI; pass /api/access/live
+to model the S1a UI.
 """
 import json, sys, threading, time, http.client
 from concurrent.futures import ThreadPoolExecutor
 
 IP = sys.argv[1]; CMD = sys.argv[2]
+ACCESS_PATH = sys.argv[4] if len(sys.argv) > 4 else '/api/access'
 MARK = 'S0 synthetic'
 # example.com chains to SSL.com TLS ECC Root CA 2022, which failed on device with
 # the pinned bundle; Google generate_204 also failed on the bench network (cause
@@ -113,7 +116,7 @@ def run(iterations):
             rev = status()['revision']
             jobs = {'test': pool.submit(req, 'POST', '/api/actions/test', {'id': test_id, 'revision': rev, 'confirm': True}, 30)}
             time.sleep(0.2)  # let the TLS handshake start before the web burst
-            for p in ('/api/access', '/api/keypad', '/api/history'):
+            for p in (ACCESS_PATH, '/api/keypad', '/api/history'):
                 jobs[p] = pool.submit(req, 'GET', p, None, 30)
             if it % 10 == 9:
                 cr = creds[it % len(creds)]
@@ -138,7 +141,8 @@ def run(iterations):
                'idle_free_before': round(sum(i['free_heap'] for i in idle) / len(idle)),
                'idle_free_after': end['free_heap'], 'idle_largest_after': end['largest_free_block'],
                'lowest_sampled_largest': min(r['largest'] or 0 for r in log),
-               'failures_by_request': {k: sum(1 for r in log if r['codes'].get(k, 200) != 200) for k in ('test', '/api/access', '/api/keypad', '/api/history', 'save')},
+               'access_path': ACCESS_PATH,
+               'failures_by_request': {k: sum(1 for r in log if r['codes'].get(k, 200) != 200) for k in ('test', ACCESS_PATH, '/api/keypad', '/api/history', 'save')},
                'sse_bytes': sse['bytes'], 'sse_error': sse['error'], 'http': end.get('http'), 'resources': res_end}
     print('SUMMARY', json.dumps(summary, indent=1))
     json.dump({'log': log, 'summary': summary}, open(f's0-run-{IP}-{int(time.time())}.json', 'w'))

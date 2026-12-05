@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Application-only OTA for an authorized bench controller, preserving settings.
+
+Reads /api/system.running_offset first (AGENTS.md), uploads skac.bin to the
+inactive slot, waits for the new ELF digest and prints a nonsecret settings
+summary for before/after comparison. Never erases NVS or uses flash offsets.
+Usage: ota-update.py IP BUILD_DIR   (BUILD_DIR contains skac.bin and skac.elf)
+"""
+import hashlib, json, sys, time, urllib.request
+from pathlib import Path
+
+ip, build = sys.argv[1], Path(sys.argv[2])
+image, elf = (build / 'skac.bin').read_bytes(), (build / 'skac.elf').read_bytes()
+want = hashlib.sha256(elf).hexdigest()
+
+def get(path, timeout=5):
+    return json.load(urllib.request.urlopen(f'http://{ip}{path}', timeout=timeout))
+
+def summary():
+    s = get('/api/access/status'); k = get('/api/keypad')
+    return {'revision': s['revision'], 'usage': s['usage'], 'mqtt': s.get('mqtt_status'),
+            'storage_error': s.get('storage_error'), 'keypad': (k.get('paired_address'), k.get('generation'))}
+
+before_sys = get('/api/system'); before = summary()
+print('before', before_sys['running_offset'], before_sys['app_elf_sha256'][:12], before)
+if before_sys['app_elf_sha256'] == want:
+    sys.exit('already running this ELF')
+request = urllib.request.Request(f'http://{ip}/api/system/update', data=image,
+                                 headers={'Content-Type': 'application/octet-stream'})
+print(urllib.request.urlopen(request, timeout=180).read().decode())
+time.sleep(8)
+for _ in range(60):
+    try:
+        now = get('/api/system', 3)
+        if now['app_elf_sha256'] == want:
+            break
+    except Exception:
+        pass
+    time.sleep(3)
+else:
+    sys.exit('controller did not report the new ELF digest')
+after = summary()
+print('after', now['running_offset'], now['ota_state'], want[:12], after)
+if {k: v for k, v in after.items() if k != 'mqtt'} != {k: v for k, v in before.items() if k != 'mqtt'}:
+    sys.exit('settings summary changed across OTA')

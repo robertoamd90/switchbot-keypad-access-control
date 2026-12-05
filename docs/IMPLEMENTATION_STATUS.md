@@ -44,7 +44,16 @@ Criteria 3, 5 and 6 (retry under load) fail. Evidence: `docs/evidence/resource-s
 1. `example.com`, which chains to SSL.com TLS ECC Root CA 2022, and Google `generate_204` never completed HTTPS from the C3, even at idle. The cause is not isolated: certificate bundle or bench network filtering. The synthetic target is now the SwitchBot account host.
 2. On the C3, a save tries a 17,392 B full candidate, which fails under load, and then falls back to small blocks. The saves succeed, so this is expected behavior.
 
-**Next:** S1a is implemented locally: `GET /api/access/live`, and the UI re-reads configuration only when `revision` changes. On the host, the live view needs 728 B against 34,480 B. Then: build, OTA, re-run the scenario with `/api/access/live` in place of the per-event `/api/access`, commit, and clean up the synthetic items.
+**S1a (`407dc15`) measured on device**, after application-only OTA to `ota_0`. ELF `63c7bc266686` on ESP32 and `1b38ab72ea4c` on C3. Settings were identical across OTA. Same scenario, with the per-event read `/api/access/live`:
+
+| Board | Per-event read failures | Allocation failures | Minimum heap | Lowest largest block | Saves failed | Idle largest after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ESP32, S0 → S1a | 98 → 0 | 286 → 42 | 200 → 136 B | 7,424 → 7,680 B | 10 → 10 | 28,672 → 34,816 B |
+| C3, S0 → S1a | 0 → 0 | 515 → 25 | 248 → 1,104 B | 10,240 → 7,680 B | 0 → 1 | 21,504 → 12,288 B |
+
+S1a removes the configuration capture from events, as intended. The heap minimum still fails criterion 3. On the ESP32, every save during TLS still fails: the 26,608 B candidate and then the fallback. The C3 idle largest block after the run was lower. This may be fragmentation from the remaining overlap, and S1b and S2 must re-check it.
+
+**Next:** Implement S1b, explicit admission of heavy operations, using thresholds from these measurements. Then S2a: stream the configuration and edits in bounded sections, which also removes the 26,608/17,392 B candidate. Clean up the synthetic items with `scripts/s0-scenario.py <ip> cleanup` once the S1/S2 measurements are complete. The cleanup also checks criterion 6: saves succeed after the load.
 
 **Needs the maintainer, not blocking S1:** keypad presses, a SwitchBot login and an MQTT reconnect for the complete acceptance scenario.
 

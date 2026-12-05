@@ -14,3 +14,5 @@ The runs use no keypad presses, no SwitchBot login and no MQTT reconnect.
 | `c3-no-tls-target-load.json` | C3 SuperMini, 64/64 credentials, 32/32 actions | The target was `example.com`, whose TLS never completed on the device, even at idle. Valid for web/save load only. |
 | `c3-tls-load.json` | Same | The target was `https://account.api.switchbot.net/`, an unauthenticated GET that answers 404 once the handshake completes. This is the S0 TLS baseline. |
 | `esp32-tls-load.json` | Relay ESP32, 128/128 credentials, 32/32 actions, MQTT up | Same TLS target, which answered 403. This is the S0 TLS baseline. |
+| `esp32-s1a-tls-load.json` | Relay ESP32, S1a firmware `63c7bc266686` | Run with the per-event read `/api/access/live`, the S1a UI model. |
+| `c3-s1a-tls-load.json` | C3, S1a firmware `1b38ab72ea4c` | Same as above. |
