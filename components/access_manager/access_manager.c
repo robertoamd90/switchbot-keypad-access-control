@@ -52,13 +52,6 @@ typedef struct {
     bool wall_time_available;
 } input_t;
 typedef struct {
-    input_t input;
-    uint64_t sequence;
-    skac_decision_t decision;
-    uint16_t actions;
-    bool failed;
-} observation_t;
-typedef struct {
     uint16_t reference;
     uint32_t action_id;
     skac_event_id_t event;
@@ -91,7 +84,8 @@ static struct {
     skac_executor_t executor;
     peripheral_manager_t peripherals;
     bool peripheral_fault;
-    observation_t observed[OBSERVED_MAX];
+    // Only the fields read by the learning view (ADR-041): 40 B instead of 64 B.
+    access_observed_t observed[OBSERVED_MAX];
     size_t observed_count;
     uint64_t boot, sequence, owned_pins;
     dispatch_context_t dispatch;
@@ -976,7 +970,6 @@ static void process(input_t input)
     bool failed = false;
     skac_action_outcome_t outcomes[SKAC_RULE_ACTIONS];
     skac_execution_report_t report = {SKAC_REPORT_BUFFER(outcomes)};
-    uint16_t actions = 0;
     if (decision == SKAC_DECISION_ALLOW) {
         for (size_t i = 0; i < plan.count;) {
             const skac_action_t *action = &plan.actions[i].action;
@@ -1006,7 +999,6 @@ static void process(input_t input)
             .manual_test = false,
         };
         failed = skac_executor_submit(&app.executor, &plan, now_ms(), &report) != SKAC_OK;
-        actions = plan.count;
         if (!failed)
             for (size_t i = 0; i < report.count; i++)
                 if (report.outcomes[i] == SKAC_ACTION_PROVIDER_FAILED ||
@@ -1017,16 +1009,18 @@ static void process(input_t input)
     }
     size_t index = app.observed_count;
     for (size_t i = 0; i < app.observed_count; i++)
-        if (app.observed[i].input.keypad == input.keypad &&
-            app.observed[i].input.generation == input.generation &&
-            app.observed[i].input.method == input.method &&
-            app.observed[i].input.reference == input.reference) {
+        if (app.observed[i].keypad == input.keypad &&
+            app.observed[i].generation == input.generation &&
+            app.observed[i].method == input.method &&
+            app.observed[i].reference == input.reference) {
             index = i;
             break;
         }
-    if(index==OBSERVED_MAX){index=0;for(size_t i=1;i<app.observed_count;i++)if(app.observed[i].input.seen<app.observed[index].input.seen)index=i;}
+    if(index==OBSERVED_MAX){index=0;for(size_t i=1;i<app.observed_count;i++)if(app.observed[i].seen<app.observed[index].seen)index=i;}
     if (index < OBSERVED_MAX) {
-        app.observed[index] = (observation_t){input, app.sequence, decision, actions, failed};
+        app.observed[index] = (access_observed_t){.keypad = input.keypad, .sequence = app.sequence,
+            .seen = input.seen, .generation = input.generation, .reference = input.reference,
+            .method = input.method, .failed = failed};
         if (index == app.observed_count)
             ++app.observed_count;
     } else
@@ -1594,16 +1588,7 @@ bool access_manager_observed_at(size_t index, access_observed_t *out)
         xSemaphoreGive(app.mutex);
         return false;
     }
-    const observation_t *value = &app.observed[index];
-    *out = (access_observed_t){
-        .keypad = value->input.keypad,
-        .sequence = value->sequence,
-        .seen = value->input.seen,
-        .generation = value->input.generation,
-        .reference = value->input.reference,
-        .method = value->input.method,
-        .failed = value->failed,
-    };
+    *out = app.observed[index];
     xSemaphoreGive(app.mutex);
     return true;
 }
@@ -1714,7 +1699,7 @@ static void settings_committed_locked(const cJSON *command, uint64_t forgotten)
     if (forgotten) {
         clear_keypad_name_locked(forgotten);
         for (size_t i = 0; i < app.observed_count;)
-            if (app.observed[i].input.keypad == forgotten) {
+            if (app.observed[i].keypad == forgotten) {
                 memmove(&app.observed[i], &app.observed[i + 1],
                         (--app.observed_count - i) * sizeof(app.observed[0]));
             } else ++i;
@@ -1732,10 +1717,10 @@ static void settings_committed_locked(const cJSON *command, uint64_t forgotten)
             generation = (uint32_t)generation_json->valuedouble;
             reference = (uint32_t)reference_json->valuedouble;
             for (size_t i = 0; i < app.observed_count;)
-                if (app.observed[i].input.keypad == keypad &&
-                    app.observed[i].input.generation == generation &&
-                    app.observed[i].input.reference == reference &&
-                    !strcmp(method_text(app.observed[i].input.method), method_json->valuestring)) {
+                if (app.observed[i].keypad == keypad &&
+                    app.observed[i].generation == generation &&
+                    app.observed[i].reference == reference &&
+                    !strcmp(method_text(app.observed[i].method), method_json->valuestring)) {
                     memmove(&app.observed[i], &app.observed[i + 1],
                             (--app.observed_count - i) * sizeof(app.observed[0]));
                 } else ++i;
