@@ -21,6 +21,7 @@
 - **Open:**
   - Lower minimum heap and largest free block under load in the B1 long runs and C3 short A/B (not attributed).
   - `local-access` stack with real keypad events (calculated, not measured).
+- **CI policy (2026-12-05):** about 168 GitHub Actions minutes remain until 1 January. Development pushes no longer trigger CI. Verify locally with `scripts/local-ci.sh core|full` and dispatch the workflow only at significant checkpoints (AGENTS.md "CI resource policy").
 - **Budget:** net static RAM delta ≤ 0 B per target against `af36917`, checked by ELF comparison in every increment. Methodology: AGENTS.md "Resource-aware increments".
 
 **Bench state.** Both boards run the B1 images. Original configurations are restored and verified (`scripts/s0-scenario.py <ip> verify`). No synthetic items remain. The C3 has MQTT disabled.

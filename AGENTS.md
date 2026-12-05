@@ -63,3 +63,12 @@ Lesson from Phase A: never implement a whole feature and discover at final accep
 - **After:** compare measurements against the predicted budget and the previous baseline: residual margins, failed allocations, fragmentation (largest free block), stack high-water marks and action reliability under the acceptance profiles. Record evidence, commit and push a working checkpoint, and separate what is verified from what still needs physical or long-duration validation.
 - **Stop conditions:** insufficient resources, a regression, excessively reduced margins, or sustainability that cannot be demonstrated. Stop and present alternatives to the maintainer (recover resources, simplify, reduce scope, defer). Never compensate autonomously by architectural compromises, reduced capacities, SDK parameter changes or relaxed acceptance criteria. The roadmap is not an obligation to implement at any cost.
 - Keep full autonomy for ordinary implementation decisions within demonstrated resources and consolidated guarantees. Each increment needs explicit maintainer authorization to start; this directive authorizes none.
+
+## CI resource policy (maintainer directive 2026-12-05, permanent)
+
+GitHub Actions minutes are limited (about 32 billed minutes per full run of `validate.yml`: nine jobs, each rounded up to a minute). Quality of verification is unchanged; only where it runs changes.
+
+- Keep frequent commits and pushes for recoverability. Development pushes do not trigger CI: the workflow runs on `workflow_dispatch`, when a pull request leaves draft (`ready_for_review`), and on pushes to `main`.
+- Run compilation, host, packaging and browser tests locally on the Mac: `scripts/local-ci.sh core` (ESP32/C3, about the same coverage as the core CI jobs) or `scripts/local-ci.sh full` (adds S3/C6/C5 qualification and the qualification installer). Record the local result in the increment evidence.
+- Reserve GitHub Actions for significant checkpoints and final verification: `gh workflow run validate.yml --ref <branch> -f scope=core|full`. Use `core` unless the change can affect the qualification targets or packaging; `full` before a pull request leaves draft or a release candidate.
+- Never dispatch for documentation-only changes. Never start duplicate runs; cancel a superseded run immediately (`gh run cancel`). Do not change these triggers without maintainer approval.

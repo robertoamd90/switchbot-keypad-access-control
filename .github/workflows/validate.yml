@@ -1,9 +1,20 @@
 name: Private validation
+# CI minutes are limited (AGENTS.md "CI resource policy"): development pushes
+# do not trigger CI. Run scripts/local-ci.sh on the Mac; dispatch this workflow
+# manually at significant checkpoints (scope core or full). The full matrix runs
+# automatically only when a pull request leaves draft, and on main.
 on:
   push:
     branches: [main]
   pull_request:
+    types: [ready_for_review]
   workflow_dispatch:
+    inputs:
+      scope:
+        description: "core: host, UI, ESP32/C3 firmware and installer. full: also S3/C6/C5 qualification"
+        type: choice
+        options: [core, full]
+        default: core
 permissions:
   contents: read
 concurrency:
@@ -71,6 +82,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   firmware-qualification:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope == 'full' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -136,7 +148,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   package-qualification:
-    if: ${{ github.event.repository.private == true }}
+    if: ${{ github.event.repository.private == true && (github.event_name != 'workflow_dispatch' || inputs.scope == 'full') }}
     needs: [host, firmware, firmware-qualification]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
