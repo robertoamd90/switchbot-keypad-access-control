@@ -73,13 +73,9 @@ int access_http_send(const char *url, const char *method, char *headers,
         .buffer_size = 512,
         .buffer_size_tx = (int)(tx_needed > 512u ? tx_needed : 512u),
     };
-    // Cloud setup calls are bounded by their own timeouts.
-    if (tls && !access_tls_acquire(30000)) return -1;
+    // The caller holds the TLS gate for HTTPS (see header).
     esp_http_client_handle_t client = esp_http_client_init(&config);
-    if (!client) {
-        if (tls) access_tls_release();
-        return -1;
-    }
+    if (!client) return -1;
     int status = -1;
     const int size = (int)strlen(body);
     if (!set_headers(client, headers) || esp_http_client_open(client, size) != ESP_OK)
@@ -96,6 +92,5 @@ int access_http_send(const char *url, const char *method, char *headers,
     }
 done:
     esp_http_client_cleanup(client);
-    if (tls) access_tls_release();
     return status;
 }

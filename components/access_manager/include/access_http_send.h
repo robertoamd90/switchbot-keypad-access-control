@@ -13,6 +13,7 @@ void access_tls_release(void);
 // heavy reads try-acquire it for their duration. HTTPS actions keep priority.
 bool access_tls_busy(void);
 
-// Called only by the optional HTTP worker. Returns the response status or -1.
+// Called only by the optional HTTP worker, which must hold the TLS gate for an
+// https:// URL (acquired before its final validity recheck). Returns the status or -1.
 int access_http_send(const char *url, const char *method, char *headers,
                      const char *body, unsigned timeout_ms);

@@ -12,6 +12,22 @@ static inline bool access_event_is_fresh(uint64_t received_ms, uint64_t now_ms)
     return now_ms >= received_ms && now_ms - received_ms <= ACCESS_EVENT_MAX_AGE_MS;
 }
 
+// HTTP actions (ADR-041 D3). The worker is sequential and HTTPS requests share
+// one TLS gate with cloud setup calls, so a request can legitimately wait behind
+// another one (a TLS request takes 1-3 s on the bench). The 2 s MQTT rule would
+// drop the second HTTPS action of an event almost always. A request must START
+// within 10 s of its event - the maximum per-request timeout - and is otherwise
+// dropped, never sent late. The deadline is rechecked after the gate is acquired.
+#define ACCESS_HTTP_START_MAX_AGE_MS UINT64_C(10000)
+
+static inline bool access_http_request_is_valid(uint64_t received_ms, uint64_t now_ms,
+                                                uint32_t request_revision,
+                                                uint32_t current_revision, bool online)
+{
+    return online && request_revision == current_revision && now_ms >= received_ms &&
+           now_ms - received_ms <= ACCESS_HTTP_START_MAX_AGE_MS;
+}
+
 static inline bool access_mqtt_publication_is_valid(uint64_t received_ms, uint64_t now_ms,
                                                     uint32_t publication_revision,
                                                     uint32_t current_revision, bool online)

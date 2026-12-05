@@ -165,10 +165,26 @@ static BaseType_t xTaskCreate(void (*fn)(void *), const char *name, unsigned sta
         arg==&created_queue && priority==3 && !handle);
  ++task_creates; return fail_task_create ? pdFALSE : pdPASS;
 }
+/* Synthetic TLS gate: a successful wait advances the clock by tls_wait_ms and
+   may model a configuration commit landing during the wait. */
+static bool tls_held, tls_timeout, tls_commit_during_wait;
+static unsigned tls_acquires, tls_last_wait;
+static uint64_t tls_wait_ms, send_started_ms;
+static bool access_tls_acquire(unsigned wait_ms) {
+ assert(!tls_held && held_locks==0); ++tls_acquires; tls_last_wait=wait_ms;
+ if (tls_timeout) { clock_ms+=wait_ms; return false; }
+ assert(tls_wait_ms<=wait_ms); clock_ms+=tls_wait_ms;
+ if (tls_commit_during_wait) ++app.ingress_revision;
+ tls_held=true; return true;
+}
+static void access_tls_release(void) { assert(tls_held && held_locks==0); tls_held=false; }
 static int access_http_send(const char *url,const char *method,const char *headers,
                             const char *body,unsigned timeout) {
  if(remove_on_submit){remove_on_submit=false;remove_request();}
- assert(held_locks==0); assert(!strcmp(url,"http://127.0.0.1/test"));
+ assert(held_locks==0);
+ /* HTTPS is sent only while the worker holds the TLS gate; plain HTTP never takes it. */
+ if(!strcmp(url,"https://127.0.0.1/test")) assert(tls_held); else { assert(!strcmp(url,"http://127.0.0.1/test")); assert(!tls_held); }
+ send_started_ms=clock_ms;
  assert(!strcmp(method,"POST"));
  if(expected_headers) assert(!strcmp(headers,expected_headers));
  assert(timeout==1000);
@@ -198,6 +214,11 @@ static void pack_long_headers(size_t index, const char *headers) {
  access_http_release(&app.settings.actions[index]);
  assert(access_http_pack(&app.settings.actions[index],ACCESS_HTTP_POST,1000,
         "http://127.0.0.1/test",headers,"payload"));
+}
+static void pack_url(size_t index, const char *url) {
+ access_http_release(&app.settings.actions[index]);
+ assert(access_http_pack(&app.settings.actions[index],ACCESS_HTTP_POST,1000,
+        url,"Content-Type: text/plain","event ${event_id}"));
 }
 static publication_t fresh(uint64_t sequence) {
  app.ingress_revision=app.settings.revision=7; online=true; station_session=3;
@@ -439,6 +460,49 @@ static void check_binary_restore_templates(void) {
  strcpy(candidate.actions[0].payload,"${keypad} ${credential} ${timestamp}"); copy=candidate; error=NULL;
  assert(prepare_restored_profile(&copy,1,&previous,NULL,0,&error)==ESP_OK && copy.revision==2);
 }
+static void check_tls_gate_deadline(void) {
+ /* ADR-041 D3: an HTTP request must start within 10 s of its event; HTTPS
+    waits for the shared TLS gate only within that budget, then rechecks. */
+ pack_url(0,"https://127.0.0.1/test");
+ unsigned sends=send_count; uint32_t dropped=app.http_dropped;
+ /* 1. A 6 s gate wait still starts inside the deadline: sent with the gate held. */
+ clock_ms=30000; publication_t request=fresh(40); tls_wait_ms=6000; tls_acquires=0;
+ run_worker(&request,1);
+ assert(send_count==sends+1 && tls_acquires==1 && tls_last_wait==10000 && !tls_held &&
+        send_started_ms==36000 && !strcmp(sent_body,"event 0000000000000009-40"));
+ /* 2. Second action of the same event, dequeued 3 s later behind the first:
+       the former 2 s rule dropped it; the wait budget is what remains. */
+ clock_ms=40000; request=fresh(41); clock_ms=43000; tls_wait_ms=0;
+ run_worker(&request,1);
+ assert(send_count==sends+2 && tls_last_wait==7000 && send_started_ms==43000 && !tls_held);
+ /* 3. The gate is not obtained before the deadline: dropped, never sent late. */
+ clock_ms=50000; request=fresh(42); clock_ms=54000; tls_timeout=true;
+ run_worker(&request,1); tls_timeout=false;
+ assert(send_count==sends+2 && tls_last_wait==6000 && app.http_dropped==dropped+1 && !tls_held);
+ /* 4. A configuration commit during the wait is caught by the recheck under the gate. */
+ clock_ms=60000; request=fresh(43); tls_wait_ms=500; tls_commit_during_wait=true;
+ run_worker(&request,1); tls_commit_during_wait=false;
+ assert(send_count==sends+2 && app.http_dropped==dropped+2 && !tls_held);
+ /* 5. Wi-Fi session lost during the wait: dropped after the gate. */
+ clock_ms=70000; request=fresh(44); request.station_session=2; tls_wait_ms=0;
+ run_worker(&request,1);
+ assert(send_count==sends+2 && app.http_dropped==dropped+3 && !tls_held);
+ /* 6. Already past the deadline at dequeue: no gate wait at all. */
+ clock_ms=80000; request=fresh(45); clock_ms=90001; tls_acquires=0;
+ run_worker(&request,1);
+ assert(send_count==sends+2 && tls_acquires==0 && app.http_dropped==dropped+4);
+ /* 7. Exactly at 10 s after a wait: still admitted (inclusive bound). */
+ clock_ms=100000; request=fresh(46); clock_ms=105000; tls_wait_ms=5000;
+ run_worker(&request,1);
+ assert(send_count==sends+3 && send_started_ms==110000 && !tls_held);
+ /* 8. Plain HTTP never takes the gate and uses the same 10 s start bound. */
+ pack_url(0,"http://127.0.0.1/test"); tls_acquires=0; tls_wait_ms=0;
+ clock_ms=120000; request=fresh(47); clock_ms=129000; run_worker(&request,1);
+ assert(send_count==sends+4 && tls_acquires==0);
+ clock_ms=130000; request=fresh(48); clock_ms=140001; run_worker(&request,1);
+ assert(send_count==sends+4 && app.http_dropped==dropped+5 && held_locks==0);
+ pack(0,"event ${event_id}");
+}
 int main(void) {
  app.mutex=&mutex_token; app.edits=&edits_token; app.executor.armed=true; app.http_enabled=true;
  app.ingress_revision=7; station_session=3; online=true;
@@ -455,6 +519,7 @@ int main(void) {
  check_credential_triggered_http();
  check_worker_lifecycle();
  check_binary_restore_templates();
+ check_tls_gate_deadline();
  /* Disabling the last HTTP action lets the idle worker release its queue and exit. */
  app.http_enabled=false; worker_deleted=queue_deleted=false;
  memset(&requests,0,sizeof(requests)); app.http_requests=&requests;
@@ -463,7 +528,7 @@ int main(void) {
  /* The HTTP worker, admission and lifecycle never take the MQTT edit gate. */
  assert(edit_attempts==0);
  puts("PASS HTTP worker: revoked/expired/offline/full-queue, MQTT gate coexistence, credential path, "
-      "non-2xx/transport accounting, expansion drop, worker lifecycle and restore templates");
+      "non-2xx/transport accounting, expansion drop, worker lifecycle, restore templates and TLS gate deadline");
  return 0;
 }
 """

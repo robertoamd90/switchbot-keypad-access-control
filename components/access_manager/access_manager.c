@@ -1162,7 +1162,7 @@ static void http_worker(void *arg)
         // Snapshot under app.mutex only: every commit replaces settings and
         // revision under this mutex, so revision equality identifies the
         // committed action. The MQTT edit gate is not needed here.
-        if(access_mqtt_publication_is_valid(request.received_ms,current,request.revision,
+        if(access_http_request_is_valid(request.received_ms,current,request.revision,
              __atomic_load_n(&app.ingress_revision,__ATOMIC_ACQUIRE),true)){
             xSemaphoreTake(app.mutex,portMAX_DELAY);
             if(request.revision==app.settings.revision &&
@@ -1216,12 +1216,20 @@ static void http_worker(void *arg)
                 access_expand_body(body, (skac_escape_mode_t)action.escape_mode,
                                    expanded, expanded_size + 1u, &ctx, NULL) != ACCESS_EXPAND_OK)
                 submitted = false;
+            bool gated=false;
+            if(submitted && !strncmp(stored_url,"https://",8)){
+                // Wait for the shared TLS gate only within the start deadline,
+                // then recheck everything below while holding it (ADR-041).
+                const uint64_t waited_from=now_ms(),deadline=request.received_ms+ACCESS_HTTP_START_MAX_AGE_MS;
+                gated=waited_from<deadline && access_tls_acquire((unsigned)(deadline-waited_from));
+                submitted=gated;
+            }
             if(submitted){
                 const char *method=access_http_method(&info);
-                // Recheck immediately before the network client owns the request.
-                // Configuration and network locks are not held during DNS/TLS/I/O.
+                // Recheck immediately before the network client owns the request,
+                // after any gate wait. app.mutex is not held during DNS/TLS/I/O.
                 xSemaphoreTake(app.mutex,portMAX_DELAY);
-                submitted=access_mqtt_publication_is_valid(request.received_ms,now_ms(),
+                submitted=access_http_request_is_valid(request.received_ms,now_ms(),
                     request.revision,__atomic_load_n(&app.ingress_revision,__ATOMIC_ACQUIRE),
                     wifi_station_session()==request.station_session) && !app.updating && !app.storage_error &&
                     !app.executor.fault && app.executor.armed;
@@ -1238,6 +1246,7 @@ static void http_worker(void *arg)
                         expanded_headers?expanded_headers:empty_headers,expanded,info.http.timeout_ms);
                 }
             }
+            if(gated)access_tls_release();
             free(expanded);
             free(expanded_headers);
         }
