@@ -49,6 +49,10 @@ No functional change.
 | **S1b. Admit heavy operations explicitly.** Check the largest free internal block against the documented need before configuration capture, restore candidate, large JSON body, SwitchBot cloud request and HTTP action TLS. If memory is short, return a retryable error (HTTP 503 with a clear message, or a failed history outcome for an action). Never apply this to the local path. | Turns exhaustion into bounded, visible and retryable failures. Phase B features inherit the same rule. | Low. A threshold that is too high causes needless refusals. Set thresholds from S0 peaks. | S0 | Fault-injection host tests. In the device scenario, refusals must be clean and a retry must succeed after the load. | OTA |
 | **S1c. Remove the unused MQTT subscription registry.** `97e4715` has no `mqtt_subscribe()` callers outside the MQTT manager. Inbound MQTT returns with its first real consumer. | 1,056 B of static RAM. | Very low. | None | Host MQTT suites and both builds. Record the change to this BBB-derived file in provenance. | OTA |
 
+**Order change (2026-12-05, technical lead).** S1b runs after S2a. S0 showed that one configuration read at full capacity needs about 34 KB on the ESP32, more than idle heap minus one TLS reserve. An admission check before S2a would therefore refuse the Actions page even at idle. S2a first bounds each operation's peak, so that S1b's thresholds can be fixed. S1a and S1c are done.
+
+**Status.** S1a: `407dc15`, measured in [implementation status](IMPLEMENTATION_STATUS.md#current-work--resource-stabilization-adr-040). S1c: removed the registry and the dead inbound dispatch, which saves 960 B of `.dram0.bss` on each chip against `97e4715`, net of the S0 diagnostics. MQTT reconnected on the Relay after OTA.
+
 ## S2 — Size-proportional responses without full captures
 
 S2 is planned work. S0 numbers set its acceptance bounds.

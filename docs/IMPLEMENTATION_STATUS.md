@@ -53,7 +53,9 @@ Criteria 3, 5 and 6 (retry under load) fail. Evidence: `docs/evidence/resource-s
 
 S1a removes the configuration capture from events, as intended. The heap minimum still fails criterion 3. On the ESP32, every save during TLS still fails: the 26,608 B candidate and then the fallback. The C3 idle largest block after the run was lower. This may be fragmentation from the remaining overlap, and S1b and S2 must re-check it.
 
-**Next:** Implement S1b, explicit admission of heavy operations, using thresholds from these measurements. Then S2a: stream the configuration and edits in bounded sections, which also removes the 26,608/17,392 B candidate. Clean up the synthetic items with `scripts/s0-scenario.py <ip> cleanup` once the S1/S2 measurements are complete. The cleanup also checks criterion 6: saves succeed after the load.
+**S1c done.** The unused MQTT subscription registry and inbound dispatch are removed, saving 960 B of `.dram0.bss` per chip net. Both boards run it from `ota_1`: ESP32 ELF `d1eaa5055625`, C3 `f94106b0b0b2`. Settings are identical and MQTT is up on the Relay.
+
+**Next:** S2a, then S1b, following the plan's order change. S2a streams the configuration view and backup in bounded sections and makes the edit path avoid the 26,608/17,392 B full candidate. Clean up the synthetic items with `scripts/s0-scenario.py <ip> cleanup` once the S1/S2 measurements are complete. The cleanup also checks criterion 6: saves succeed after the load.
 
 **Needs the maintainer, not blocking S1:** keypad presses, a SwitchBot login and an MQTT reconnect for the complete acceptance scenario.
 

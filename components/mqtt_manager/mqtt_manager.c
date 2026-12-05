@@ -16,44 +16,29 @@
 #include "esp_crt_bundle.h"
 #include "mqtt_manager.h"
 
-#define MQTT_MAX_SUBS 8
-#define MQTT_MAX_TOPIC_LEN 128
-#define MQTT_MAX_PAYLOAD 1024
 
 static const char *TAG = "mqtt_manager";
-
-typedef struct {
-    char topic[MQTT_MAX_TOPIC_LEN];
-    mqtt_message_cb_t cb;
-} mqtt_sub_t;
 
 static esp_mqtt_client_handle_t s_client = NULL;
 static _Atomic mqtt_status_t s_status = MQTT_STATUS_NOT_CONFIG;
 static bool s_stopping = false;
 static bool s_network_available = false;
-static mqtt_sub_t s_subs[MQTT_MAX_SUBS];
-static int s_nsubs = 0;
 static mqtt_status_cb_t s_status_cb = NULL;
 static SemaphoreHandle_t s_op_mutex = NULL;
-static SemaphoreHandle_t s_subs_mutex = NULL;
 static StaticSemaphore_t s_op_mutex_buf;
-static StaticSemaphore_t s_subs_mutex_buf;
 static portMUX_TYPE s_init_lock = portMUX_INITIALIZER_UNLOCKED;
 
 static bool ensure_runtime_state(void)
 {
-    if (s_op_mutex && s_subs_mutex)
+    if (s_op_mutex)
         return true;
 
     portENTER_CRITICAL(&s_init_lock);
     if (!s_op_mutex) {
         s_op_mutex = xSemaphoreCreateMutexStatic(&s_op_mutex_buf);
     }
-    if (!s_subs_mutex) {
-        s_subs_mutex = xSemaphoreCreateMutexStatic(&s_subs_mutex_buf);
-    }
     portEXIT_CRITICAL(&s_init_lock);
-    return s_op_mutex != NULL && s_subs_mutex != NULL;
+    return s_op_mutex != NULL;
 }
 
 static bool load_saved_password(char *pass, size_t pass_len)
@@ -89,7 +74,7 @@ static mqtt_status_t mqtt_error_status(void)
 
 static void mqtt_event_handler(void *arg, esp_event_base_t base, int32_t event_id, void *event_data)
 {
-    esp_mqtt_event_handle_t ev = event_data;
+    (void)event_data;
 
     if (s_stopping)
         return;
@@ -98,13 +83,6 @@ static void mqtt_event_handler(void *arg, esp_event_base_t base, int32_t event_i
     case MQTT_EVENT_CONNECTED:
         set_status(MQTT_STATUS_UP);
         ESP_LOGI(TAG, "connected to broker");
-        // Safe without s_op_mutex: destroy_client() blocks until the MQTT
-        // task exits, so s_client cannot be freed while this callback runs.
-        xSemaphoreTake(s_subs_mutex, portMAX_DELAY);
-        for (int i = 0; i < s_nsubs; i++) {
-            esp_mqtt_client_subscribe(s_client, s_subs[i].topic, 1);
-        }
-        xSemaphoreGive(s_subs_mutex);
         break;
 
     case MQTT_EVENT_DISCONNECTED:
@@ -114,36 +92,6 @@ static void mqtt_event_handler(void *arg, esp_event_base_t base, int32_t event_i
             set_status(MQTT_STATUS_CONNECTING);
         }
         ESP_LOGW(TAG, "disconnected from broker");
-        break;
-
-    case MQTT_EVENT_DATA:
-        if (ev->topic_len > MQTT_MAX_TOPIC_LEN || ev->data_len > MQTT_MAX_PAYLOAD) {
-            ESP_LOGW(TAG, "message too large, skipped");
-            break;
-        }
-        if (ev->topic_len > 0) {
-            char payload[MQTT_MAX_PAYLOAD + 1];
-            if (ev->data_len > 0) {
-                memcpy(payload, ev->data, ev->data_len);
-            }
-            payload[ev->data_len] = '\0';
-
-            char topic[MQTT_MAX_TOPIC_LEN + 1];
-            memcpy(topic, ev->topic, ev->topic_len);
-            topic[ev->topic_len] = '\0';
-
-            mqtt_message_cb_t cb = NULL;
-            xSemaphoreTake(s_subs_mutex, portMAX_DELAY);
-            for (int i = 0; i < s_nsubs; i++) {
-                if (strcmp(s_subs[i].topic, topic) == 0) {
-                    cb = s_subs[i].cb;
-                    break;
-                }
-            }
-            xSemaphoreGive(s_subs_mutex);
-            if (cb)
-                cb(topic, payload, ev->data_len);
-        }
         break;
 
     case MQTT_EVENT_ERROR:
@@ -590,39 +538,6 @@ void mqtt_set_status_callback(mqtt_status_cb_t cb)
     }
 }
 
-void mqtt_subscribe(const char *topic, mqtt_message_cb_t cb)
-{
-    if (!ensure_runtime_state()) {
-        ESP_LOGE(TAG, "runtime init failed");
-        return;
-    }
-
-    xSemaphoreTake(s_subs_mutex, portMAX_DELAY);
-    // Update the callback if the topic is already registered
-    for (int i = 0; i < s_nsubs; i++) {
-        if (strcmp(s_subs[i].topic, topic) == 0) {
-            s_subs[i].cb = cb;
-            xSemaphoreGive(s_subs_mutex);
-            return;
-        }
-    }
-
-    if (s_nsubs >= MQTT_MAX_SUBS) {
-        ESP_LOGE(TAG, "mqtt_subscribe: max subscriptions (%d) reached", MQTT_MAX_SUBS);
-        xSemaphoreGive(s_subs_mutex);
-        return;
-    }
-    strlcpy(s_subs[s_nsubs].topic, topic, sizeof(s_subs[s_nsubs].topic));
-    s_subs[s_nsubs].cb = cb;
-    s_nsubs++;
-
-    xSemaphoreGive(s_subs_mutex);
-    xSemaphoreTake(s_op_mutex, portMAX_DELAY);
-    if (s_status == MQTT_STATUS_UP && s_client) {
-        esp_mqtt_client_subscribe(s_client, topic, 1);
-    }
-    xSemaphoreGive(s_op_mutex);
-}
 
 const char *mqtt_status_str(mqtt_status_t s)
 {

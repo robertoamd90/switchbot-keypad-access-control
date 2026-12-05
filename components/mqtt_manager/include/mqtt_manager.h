@@ -25,9 +25,6 @@ typedef enum {
 
 const char *mqtt_status_str(mqtt_status_t s);
 
-// Callback invoked on every message received on a subscribed topic.
-// topic and payload are valid only during the call — copy them if needed later.
-typedef void (*mqtt_message_cb_t)(const char *topic, const char *payload, int payload_len);
 typedef void (*mqtt_status_cb_t)(mqtt_status_t status);
 
 // Connects to a broker with explicit parameters and continues reconnecting in the background.
@@ -59,9 +56,6 @@ void mqtt_clean_credentials(void);
 int mqtt_publish(const char *topic, const char *payload, mqtt_publish_guard_fn guard,
                  void *guard_context);
 
-// Subscribes to a topic (QoS 1) and registers a message callback.
-// Updates the callback if the topic is already registered. Max 8 subscriptions.
-void mqtt_subscribe(const char *topic, mqtt_message_cb_t cb);
 
 // Returns the current MQTT connection status.
 mqtt_status_t mqtt_get_status(void);
