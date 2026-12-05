@@ -470,7 +470,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
   4. **Engine and memory.**
      - Keep the planner, executor and workers.
      - Plans and reports use caller-owned fixed buffers sized by contract: generic 128, native event 4, Manual Test 1 (no heap).
-     - Compact the in-memory rule record (56 → 40 B) while adding `schedule` and `conditions`.
+     - Compact the in-memory rule record (56 → 48 B, B2a) keeping `priority` and the full generation; `schedule` and `conditions` later fit in its padding (40 B was set aside: it needs a union and bit packing, see the Phase B design).
      - Compact the observation cache.
      - Resize stacks only from measurement.
      - The executor accepts only ALLOW plans and known-credential denial plans produced by the evaluator.

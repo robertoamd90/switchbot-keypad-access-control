@@ -72,9 +72,25 @@ The rule tables and their capacities are unchanged: one rule per credential (`ru
 - `skac_executor_submit` accepts a plan only if its decision is `ALLOW`, or a known-credential denial (`DISABLED`, `OUTSIDE_SCHEDULE`, `NO_CLOCK`) that the evaluator produced from a rule. Every other decision is rejected during prevalidation, before any effect.
 - The evaluator is the only producer of plans, and selects actions by condition.
 
-**Compact in-memory rule record:** `id u32, credential_id u32, keypad u64, generation u32, kind/enabled u8, schedule u8, conditions u8, action_count u8, action_ids[4] u32`.
-- That is 40 B, against 56 B today.
-- `priority` is always zero in native profiles and is dropped from memory. The generic core orders multiple rules by rule ID. The wire field is still written as 0.
+**Compact in-memory rule record (consolidated for B2a, 2026-12-05, after the independent review):**
+
+```c
+uint64_t keypad, pairing_generation;   // Lock selector, full width
+uint32_t id, credential_id;
+uint32_t action_ids[SKAC_RULE_ACTIONS];
+uint16_t priority;                     // kept: ordering is unchanged
+uint8_t event_kind, action_count;      // event_kind holds skac_event_kind_t
+bool enabled;                          // 45 B used, 48 B with alignment
+```
+
+- 48 B against 56 B today: −1,056 B (ESP32, 132 rules) and −544 B (C3, 68 rules), in static RAM and in every dense edit or restore candidate.
+- The three padding bytes can hold `schedule` and `conditions` in a later increment without growing the record.
+- **Why not 40 B.** The earlier 40 B layout dropped `priority` and stored the generation in 32 bits. The review showed both conflict with the compatibility promise:
+  - the decoder reads `priority`, the native validator accepts any value, the writer preserves it and the generic core orders by it before the rule ID (`test_access.c` relies on priorities 10/20);
+  - the wire generation is already 32-bit (writer and native validator reject larger values), but the generic core binds 64-bit generations.
+  With both kept, 40 B needs a credential/Lock union *and* bit-packed kind, enabled and count. That makes invalid wire combinations unrepresentable instead of rejected and touches every rule access. The maintainer accepted 40 B only if it costs neither simplicity nor correctness, so B2a uses the natural 48 B layout.
+- **No functional change.** Evaluation, ordering, validation, executor, revisions and workers are unchanged. The SKAP encoder emits the same bytes (v2/v4/v5), guarded by `tests/host/test_rule_golden.c` with digests recorded from the B1 encoder. No SKAP v6 in B2a.
+- **Save-path side effect.** `sizeof(access_settings_t)` drives the dense-candidate choice (largest free block ≥ size, and stored size ≥ size/2). A smaller type makes the dense path available slightly more often; both paths must be measured under fragmentation.
 - The keypad ID stays in the record, so no new slot-remapping invariant is needed.
 
 ## 3. Access schedules and time
@@ -127,12 +143,12 @@ Calculated contributions:
 
 | Item | ESP32 | C3 |
 | --- | ---: | ---: |
-| Rule compaction (132/68 rules, 56→40 B) | −2,112 B | −1,088 B |
+| Rule compaction (132/68 rules, 56→48 B, B2a) | −1,056 B | −544 B |
 | Observation cache | −768 B | −768 B |
 | Schedule table (4 × ~76 B) | +304 B | +304 B |
 | Timezone string | +64 B | +64 B |
 | Decision/reason bytes in queue entries | < +100 B | < +100 B |
-| **Expected net static** | **≈ −2.4 KB** | **≈ −1.4 KB** |
+| **Expected net static** | **≈ −1.4 KB** | **≈ −0.9 KB** |
 | Manual Test heap per test | −2,608 B | −2,608 B |
 | `local-access` frame per event | ≈ −3.0 KB (stack size unchanged until measured) | same |
 
@@ -201,7 +217,8 @@ Each increment is small, host-tested, built for both targets, installed on both 
 | Increment | Content | Verification |
 | --- | --- | --- |
 | **B1** Engine contract and network deadline | Caller-sized plan/report buffers (128/4/1), Manual Test without heap, plan-path unification, observation cache, HTTP gate-then-recheck with the 10 s deadline | Host: plan/executor equivalence at 128/4/1, overflow rejection, last entry invalid, repeated and ordered actions, pulse on the same output, fault, stale revision, deadline expiry, edit during gate wait. ELF delta. Bench: synthetic Manual Test scenario |
-| **B2** Rule record and SKAP v6 | Compact rule record with `schedule`/`conditions` (unused), v6 codec, minimum-version writer, rollback test | Golden bytes v1–v5 unchanged, v6 round-trip, old-decoder rejection, lifecycle/restore/generation tests. Bench: `verify` of both real profiles across OTA |
+| **B2a** Rule record (authorized 2026-12-05) | 48 B rule record, no new fields, no functional change, no SKAP v6 | Golden SKAP bytes equal to B1, round-trip, full host suite. ELF/map delta both targets. Bench: profile `verify` across OTA, dense and fragmented save paths |
+| **B2b** SKAP v6 (not authorized) | `schedule`/`conditions` in the padding, v6 codec, minimum-version writer, operational rejection of profiles needing unsupported semantics, rollback test | v6 round-trip, old-decoder rejection, cap and +1 B, two-snapshot peak on the C3, B1 → B2 → B1 reboot with banks compared |
 | **B3** Time and schedules | TZ setting, schedule table and edit ops, evaluator check, `outside_schedule`/`no_clock`, UI | Host decision matrix: window edges, overnight, DST both directions, no clock, referenced schedule deletion. Device: no allocation in `localtime_r` |
 | **B4** Conditions | Per-assignment condition, evaluator selection, executor decision invariant, UI selector and non-OK warning, history labels | Host: condition × decision matrix; unknown/unverified events never act; existing profiles behave identically |
 | **B5** Variables | `${decision}`, `${reason}` captured at dispatch, editor help | Host expansion and escaping tests |
