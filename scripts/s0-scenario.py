@@ -277,5 +277,22 @@ def ui(seconds):
     print(json.dumps(summary, indent=1))
     json.dump({'samples': lat, 'summary': summary}, open(f's0-ui-{IP}-{int(time.time())}.json', 'w'))
 
-{'populate': populate, 'cleanup': cleanup, 'prepare': prepare, 'restore': restore, 'verify': verify,
+def pairs(n):
+    # R4 probe (ADR-041 B1): two HTTPS Manual Tests back to back, n times. The
+    # second request waits in the sequential worker behind the first TLS request.
+    c = config(); test_id = min(a['id'] for a in c['actions'] if a['name'].startswith(MARK))
+    h0 = status()['http']; codes = []
+    for _ in range(n):
+        rev = status()['revision']
+        for _ in range(2):
+            codes.append(req('POST', '/api/actions/test', {'id': test_id, 'revision': rev, 'confirm': True})[0])
+        time.sleep(12)
+    h1 = status()['http']
+    summary = {'pairs': n, 'url': URL, 'test_http_codes': {k: codes.count(k) for k in set(codes)},
+               'https': {k: h1[k] - h0[k] for k in ('queued', 'submitted', 'responses', 'failed', 'dropped')},
+               'resources': resources()}
+    print(json.dumps(summary, indent=1))
+    json.dump(summary, open(f's0-pairs-{IP}-{int(time.time())}.json', 'w'))
+
+{'populate': populate, 'cleanup': cleanup, 'pairs': lambda: pairs(int(sys.argv[3]) if len(sys.argv) > 3 else 10), 'prepare': prepare, 'restore': restore, 'verify': verify,
  'ui': lambda: ui(int(sys.argv[3]) if len(sys.argv) > 3 else 300)}.get(CMD, lambda: run(int(sys.argv[3]) if len(sys.argv) > 3 else 100))()
