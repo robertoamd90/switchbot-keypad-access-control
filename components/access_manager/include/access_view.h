@@ -15,4 +15,5 @@ bool access_view_backup_write(access_persist_write_fn, void *, size_t *written);
 skac_result_t access_view_action_details(uint32_t id, uint32_t revision, cJSON **details,
                                          const char **error);
 cJSON *access_output_array_json(const access_output_snapshot_t *, uint64_t now_ms);
+bool access_output_array_write(const access_output_snapshot_t *, uint64_t now_ms, access_json_callback_t, void *);
 cJSON *access_output_snapshot_json(const access_output_snapshot_t *, uint64_t now_ms);

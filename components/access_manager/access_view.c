@@ -45,6 +45,27 @@ cJSON *access_output_array_json(const access_output_snapshot_t *state,uint64_t n
 failed:
     cJSON_Delete(array);return NULL;
 }
+// Same rows as access_output_array_json, written without a JSON tree (resource plan S2b).
+bool access_output_array_write(const access_output_snapshot_t *state,uint64_t now,access_json_callback_t write,void *ctx)
+{
+    if(!state || state->count>SKAC_MAX_OUTPUTS || !emit(write,ctx,"["))return false;
+    for(size_t i=0;i<state->count;i++){
+        const uint64_t deadline=state->outputs[i].pulse_deadline_ms;
+        const bool known=state->outputs[i].driven && !state->outputs[i].uncertain;
+        char row[320];
+        const int n=snprintf(row,sizeof(row),",\"gpio\":%d,\"active_low\":%s,\"enabled\":%s,\"logical_on\":%s,\"command_known\":%s,"
+            "\"commanded_high\":%s,\"fault\":%s,\"pulse_active\":%s,\"pulse_remaining_ms\":%llu}",
+            (int)state->outputs[i].gpio,state->outputs[i].active_low?"true":"false",state->outputs[i].disabled?"false":"true",
+            state->outputs[i].active?"true":"false",known?"true":"false",
+            !known?"null":state->outputs[i].active!=state->outputs[i].active_low?"true":"false",
+            state->fault||state->outputs[i].uncertain?"true":"false",deadline?"true":"false",
+            (unsigned long long)(deadline>now?deadline-now:0));
+        if(!emit(write,ctx,i?",{\"name\":":"{\"name\":") ||
+           !access_json_string(write,ctx,state->outputs[i].name,sizeof(state->outputs[i].name)) ||
+           n<=0 || (size_t)n>=sizeof(row) || !write(row,(size_t)n,ctx))return false;
+    }
+    return emit(write,ctx,"]");
+}
 cJSON *access_output_snapshot_json(const access_output_snapshot_t *state,uint64_t now)
 {
     if(!state)return NULL;
@@ -229,14 +250,7 @@ static bool write_live(access_json_callback_t write,void *ctx,const view_device_
         const int size=snprintf(row,sizeof(row),"%s{\"keypad\":\"%s\",\"generation\":%lu,\"method\":\"%s\",\"reference\":%lu,\"last_event\":%.0f,\"last_seen_ms\":%.0f,\"action_failed\":%s}",comma?",":"",mac,(unsigned long)observed.generation,method,(unsigned long)observed.reference,(double)observed.sequence,(double)observed.seen,observed.failed?"true":"false");
         ok=size>0&&(size_t)size<sizeof(row)&&write(row,(size_t)size,ctx);comma=true;
     }
-    if(ok)ok=emit(write,ctx,"],\"status\":");
-    cJSON *status=ok?access_manager_status_export():NULL;
-    if(status && ((!cJSON_HasObjectItem(status,"uptime_ms") && !cJSON_AddNumberToObject(status,"uptime_ms",(double)(esp_timer_get_time()/1000))) ||
-                  (!cJSON_HasObjectItem(status,"mqtt_status") && !cJSON_AddStringToObject(status,"mqtt_status",mqtt_status_str(mqtt_get_status()))))){cJSON_Delete(status);status=NULL;}
-    char *body=status?cJSON_PrintUnformatted(status):NULL;
-    if(ok)ok=body&&emit(write,ctx,body);
-    cJSON_Delete(status);cJSON_free(body);
-    return ok;
+    return ok&&emit(write,ctx,"],\"status\":")&&access_manager_status_write(write,ctx);
 }
 typedef struct {size_t count;view_device_t devices[SKAC_MAX_KEYPADS];} live_capture_t;
 static bool capture_devices(const access_settings_t *s,void *context)

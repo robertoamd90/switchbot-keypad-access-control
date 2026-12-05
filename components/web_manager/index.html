@@ -352,7 +352,13 @@ async function api(path,data){
  if(data!==undefined){if(accessRefreshPromise)await accessRefreshPromise;options.method='POST';options.headers={'Content-Type':'application/json'};if(path==='/api/access'&&data.op==='action'&&data.kind==='http')options.headers['X-SKAC-HTTP-Action']='1';options.body=JSON.stringify(data);}
  // A stalled GET on the small embedded server must not block later loads.
  if(data===undefined&&window.AbortSignal?.timeout)options.signal=AbortSignal.timeout(15000);
- const response=await fetch(path,options);
+ let response=await fetch(path,options);
+ // Large reads are refused with 503 while an HTTPS action needs the memory; retry them briefly.
+ for(let attempt=0;data===undefined&&response.status===503&&attempt<8;attempt++){
+  await new Promise(resolve=>setTimeout(resolve,1500));
+  if(window.AbortSignal?.timeout)options.signal=AbortSignal.timeout(15000);
+  response=await fetch(path,options);
+ }
  if(response.status===401)throw Error('Authentication required. Reload and enter your configured login.');
  const result=await response.json();
  if(!response.ok||result.ok===false)throw Error(result.error||'Request failed. Try again.');

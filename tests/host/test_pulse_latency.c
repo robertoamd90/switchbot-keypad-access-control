@@ -109,7 +109,7 @@ bool access_manager_read(bool (*reader)(const access_settings_t *, void *), void
     return ok;
 }
 bool access_manager_observed_at(size_t index, access_observed_t *out) { (void)index; (void)out; return false; }
-cJSON *access_manager_status_export(void) { return NULL; }
+bool access_manager_status_write(access_json_callback_t write, void *ctx) { (void)write; (void)ctx; return false; }
 int64_t esp_timer_get_time(void) { return (int64_t)mono_us(); }
 mqtt_status_t mqtt_get_status(void) { return MQTT_STATUS_DISABLED; }
 const char *mqtt_status_str(mqtt_status_t value) { (void)value; return "disabled"; }

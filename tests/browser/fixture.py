@@ -28,6 +28,9 @@ class Handler(BaseHTTPRequestHandler):
  def do_GET(self):
   state.setdefault('get_counts',{})[self.path]=state.setdefault('get_counts',{}).get(self.path,0)+1
   if self.path in ('/api/wifi/config','/api/wifi/scan'):state.setdefault('wifi_requests',[]).append(self.path)
+  if self.path=='/api/access' and state.get('busy_reads',0)>0:
+   state['busy_reads']-=1;body=json.dumps({'ok':False,'error':'An HTTPS action is running; retrying shortly'}).encode()
+   self.send_response(503);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body);return
   if self.path=='/api/console/stream':
    self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
    try:
@@ -81,6 +84,7 @@ class Handler(BaseHTTPRequestHandler):
   if self.path=='/test/control':
    if 'event' in data:access['credentials'][0]['last_event']=data['event'];access['credentials'][0]['last_seen_ms']=access['uptime_ms']
    if 'sequence' in data:state['event']=data['sequence']
+   if 'busy_reads' in data:state['busy_reads']=data['busy_reads']
    if data.get('bump_revision'):access['revision']+=1
    if 'http_action_body' in data:
     target=next((a for a in access['actions'] if a.get('kind')=='http'),None)

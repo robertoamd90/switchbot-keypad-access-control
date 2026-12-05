@@ -44,6 +44,8 @@ static bool string(writer_t *w,const char *text,size_t capacity)
     }
     return emit(w,run,(size_t)(end-run)) && literal(w,"\"");
 }
+bool access_json_string(access_json_callback_t callback,void *context,const char *text,size_t capacity)
+{ writer_t w={callback,context};return string(&w,text,capacity); }
 static bool actions(writer_t *w,const access_settings_t *s,uint32_t rule_id)
 {
     if(!literal(w,"["))return false;

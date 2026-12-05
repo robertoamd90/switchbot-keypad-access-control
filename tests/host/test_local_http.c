@@ -25,7 +25,6 @@ static esp_err_t (*not_found)(httpd_req_t *,httpd_err_code_t);
 esp_err_t httpd_register_err_handler(httpd_handle_t h,httpd_err_code_t e,esp_err_t (*handler)(httpd_req_t *,httpd_err_code_t)){(void)h;assert(e==HTTPD_404_NOT_FOUND);not_found=handler;return ESP_OK;}
 cJSON *access_manager_config_export(void){return cJSON_CreateObject();}
 cJSON *access_manager_export(void){return cJSON_CreateObject();}
-cJSON *access_manager_status_export(void){return cJSON_CreateObject();}
 static unsigned details_reads;static uint32_t details_id,details_revision;static bool details_ok=true;
 skac_result_t access_view_action_details(uint32_t id,uint32_t revision,cJSON **details,const char **error)
 {

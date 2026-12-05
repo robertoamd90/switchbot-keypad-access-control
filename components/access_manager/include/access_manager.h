@@ -3,6 +3,7 @@
 #include "esp_err.h"
 #include "access_settings.h"
 #include "access_persist.h"
+#include "access_json.h"
 typedef struct {
     uint64_t keypad, sequence, seen;
     uint32_t generation, reference;
@@ -19,7 +20,9 @@ void access_manager_event(const uint8_t mac[6], uint32_t generation, unsigned me
 #ifdef SKAC_HTTP_HOST_TEST
 cJSON *access_manager_export(void); // Legacy handler shim only; native API streams.
 #endif
-cJSON *access_manager_status_export(void);
+// Streams the status object without a JSON tree (resource plan S2b). Each call
+// writes at most 320 bytes; false means unavailable or the callback stopped.
+bool access_manager_status_write(access_json_callback_t, void *context);
 // Runs a short CPU-only reader under the settings lock; avoids a full settings copy.
 bool access_manager_read(bool (*reader)(const access_settings_t *settings, void *context), void *context);
 size_t access_manager_observed_count(void);

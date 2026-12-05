@@ -98,7 +98,36 @@ The same load scenario now gives:
 
 Criteria 1, 2, 4, 5 (application tasks), 6 and 7 pass. Criterion 3 does not. The SDK `ipc0`/`ipc1` stacks (372/452 B) remain an observation only.
 
-**Next:** find what holds heap at the low-water point (TLS session, concurrent httpd responses, lwIP) and choose the smallest change that keeps 8 KiB. Then decide on S2b.
+**Low-water attribution (ESP32).** Each single read was measured from a fresh boot; between reads, the board was rebooted by re-installing the same image over OTA. The raw numbers are in [`esp32-per-read-attribution.txt`](evidence/resource-s0/esp32-per-read-attribution.txt). Idle free heap after boot is 47.5 KB, and during a load run it is about 38.8 KB, because of the SSE stream and open sockets.
+
+| Consumer | Approximate cost |
+| --- | --- |
+| HTTPS action TLS | ~30 KB |
+| Full `/api/access` read | ~14.5 KB |
+| `/api/history` | ~12 KB |
+| `/api/access/config` | ~12 KB |
+| `/api/access/live` | ~11 KB |
+| `/api/keypad` | ~8 KB |
+
+The live read cost almost entirely came from the access-status cJSON tree, which was printed on every read. NimBLE already releases the ESP32 Classic-BT memory, so the ESP32's lower idle heap comes from the BLE controller's 56 KB reservation.
+
+**S2b, part 1 done.**
+
+- **Streamed status:** `/api/access/status` and the status inside the live and full views are now written directly. There is no cJSON tree, and output is byte-compatible: same keys, order and stable values on both boards. A host check compares the outputs array with the former tree.
+- **Live read cost:** after the change, it no longer lowers the minimum (less than 6.7 KB).
+- **Heavy reads during TLS:** the full view, configuration, history and backup export return a retryable `503` while an HTTPS action or cloud TLS session runs. The UI retries GET requests up to 8 times, 1.5 s apart, and a browser test covers this.
+- **Firmware:** ESP32 ELF `e6e35b6ac29b`, C3 `335e0253378b`.
+
+In the worst-case scenario, with refused reads retried as the UI does, both boards show:
+
+- 0 allocation failures and 0 dropped HTTPS actions;
+- every read and save succeeded;
+- idle largest block after the run: 23.5 KB on the ESP32 and 34.8 KB on the C3;
+- minimum heap: 4,732 B on the ESP32 and 2,956 B on the C3.
+
+Criterion 3 still fails. The remaining overlap is TLS plus the light reads.
+
+**Next:** stream `/api/keypad` (the last S2b item, about 8 KB) and re-measure. If criterion 3 still fails, record the exact remaining budget per chip.
 
 **Needs the maintainer, not blocking S1:** keypad presses, a SwitchBot login and an MQTT reconnect for the complete acceptance scenario.
 

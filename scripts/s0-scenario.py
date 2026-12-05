@@ -8,11 +8,14 @@ Usage: s0-scenario.py IP populate|run|cleanup [iterations] [per-event access pat
 The default per-event read /api/access models the pre-S1a UI; pass /api/access/live
 to model the S1a UI.
 """
-import json, sys, threading, time, http.client
+import json, os, sys, threading, time, http.client
 from concurrent.futures import ThreadPoolExecutor
 
 IP = sys.argv[1]; CMD = sys.argv[2]
 ACCESS_PATH = sys.argv[4] if len(sys.argv) > 4 else '/api/access'
+# Isolation switches for low-water investigation: S0_READS=0 skips the three
+# parallel reads, S0_TEST=0 skips the HTTPS Manual Test, S0_SAVES=0 skips saves.
+READS, TEST, SAVES = (os.environ.get(k, '1') != '0' for k in ('S0_READS', 'S0_TEST', 'S0_SAVES'))
 MARK = 'S0 synthetic'
 # example.com chains to SSL.com TLS ECC Root CA 2022, which failed on device with
 # the pinned bundle; Google generate_204 also failed on the bench network (cause
@@ -35,6 +38,14 @@ def req(method, path, body=None, timeout=20):
         return 0, repr(e)
     finally:
         c.close()
+
+READ_REFUSALS = [0]
+def get_retry(path):
+    # Same policy as the UI: a 503 read (HTTPS action running) is retried 8 times, 1.5 s apart.
+    for attempt in range(9):
+        code, out = req('GET', path, None, 30)
+        if code != 503 or attempt == 8: return code, out
+        READ_REFUSALS[0] += 1; time.sleep(1.5)
 
 def status():
     return req('GET', '/api/access/status')[1]
@@ -114,12 +125,12 @@ def run(iterations):
     with ThreadPoolExecutor(6) as pool:
         for it in range(iterations):
             rev = status()['revision']
-            jobs = {'test': pool.submit(req, 'POST', '/api/actions/test', {'id': test_id, 'revision': rev, 'confirm': True}, 30)}
+            jobs = {'test': pool.submit(req, 'POST', '/api/actions/test', {'id': test_id, 'revision': rev, 'confirm': True}, 30)} if TEST else {}
             time.sleep(0.2)  # let the TLS handshake start before the web burst
-            for p in (ACCESS_PATH, '/api/keypad', '/api/history'):
-                jobs[p] = pool.submit(req, 'GET', p, None, 30)
+            for p in (ACCESS_PATH, '/api/keypad', '/api/history') if READS else ():
+                jobs[p] = pool.submit(get_retry, p)
             save_op = None; retry_attempts = None
-            if it % 10 == 9:
+            if SAVES and it % 10 == 9:
                 cr = creds[it % len(creds)]
                 save_op = {'op': 'credential', 'revision': rev,
                     'keypad': cr['keypad'], 'generation': cr['generation'], 'method': cr['method'],
@@ -147,7 +158,7 @@ def run(iterations):
     stop.set()
     time.sleep(60)
     end = status(); res_end = resources()
-    summary = {'iterations': iterations, 'boot_changed': end['boot_id'] != start['boot_id'],
+    summary = {'iterations': iterations, 'switches': {'reads': READS, 'test': TEST, 'saves': SAVES}, 'boot_changed': end['boot_id'] != start['boot_id'],
                'min_free_heap_since_boot': end['minimum_free_heap'],
                'idle_free_before': round(sum(i['free_heap'] for i in idle) / len(idle)),
                'idle_free_after': end['free_heap'], 'idle_largest_after': end['largest_free_block'],
@@ -155,7 +166,7 @@ def run(iterations):
                'access_path': ACCESS_PATH,
                'failures_by_request': {k: sum(1 for r in log if r['codes'].get(k, 200) != 200) for k in ('test', ACCESS_PATH, '/api/keypad', '/api/history', 'save', 'save_retry')},
                'save_retry_attempts': [r['retry_attempts'] for r in log if r.get('retry_attempts')],
-               'sse_bytes': sse['bytes'], 'sse_error': sse['error'], 'http': end.get('http'), 'resources': res_end}
+               'read_refusals_retried': READ_REFUSALS[0], 'sse_bytes': sse['bytes'], 'sse_error': sse['error'], 'http': end.get('http'), 'resources': res_end}
     print('SUMMARY', json.dumps(summary, indent=1))
     json.dump({'log': log, 'summary': summary}, open(f's0-run-{IP}-{int(time.time())}.json', 'w'))
 

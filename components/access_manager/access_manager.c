@@ -30,6 +30,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <time.h>
 #include <sys/time.h>
 #define OBSERVED_MAX 32u
@@ -1433,10 +1434,19 @@ bool access_manager_output_snapshot(access_output_snapshot_t *out)
     if(!out || !app.mutex || !app.ready || xSemaphoreTake(app.mutex,pdMS_TO_TICKS(20))!=pdTRUE)return false;
     output_snapshot_locked(out);xSemaphoreGive(app.mutex);return true;
 }
-cJSON *access_manager_status_export(void)
+static bool status_printf(access_json_callback_t write, void *ctx, const char *format, ...)
 {
-    if (!app.ready || !app.mutex)
-        return NULL;
+    char text[320];
+    va_list args;
+    va_start(args, format);
+    const int n = vsnprintf(text, sizeof(text), format, args);
+    va_end(args);
+    return n > 0 && (size_t)n < sizeof(text) && write(text, (size_t)n, ctx);
+}
+bool access_manager_status_write(access_json_callback_t write, void *ctx)
+{
+    if (!app.ready || !app.mutex || !write)
+        return false;
     struct {
         uint32_t revision, storage_bytes;
         bool http_enabled;
@@ -1487,114 +1497,66 @@ cJSON *access_manager_status_export(void)
     xSemaphoreGive(app.mutex);
     nvs_stats_t storage_stats = {0};
     const bool storage_stats_available = nvs_get_stats("config", &storage_stats) == ESP_OK;
-    const double free_heap = (double)heap_caps_get_free_size(MALLOC_CAP_8BIT);
-    const double largest_free = (double)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
-    const double minimum_free = (double)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT);
-
-    cJSON *root = cJSON_CreateObject();
-    if (!root)
-        return NULL;
-    char boot[17];
-    snprintf(boot, sizeof(boot), "%016llx", (unsigned long long)snapshot.boot);
-    if (!cJSON_AddNumberToObject(root, "revision", (double)snapshot.revision) ||
-        !cJSON_AddNumberToObject(root, "sequence", (double)snapshot.sequence) ||
-        !cJSON_AddStringToObject(root, "boot_id", boot) ||
-        !cJSON_AddBoolToObject(root, "fault", snapshot.fault) ||
-        !cJSON_AddBoolToObject(root,"peripheral_fault",snapshot.peripheral_fault) ||
-        !cJSON_AddBoolToObject(root,"recovery_ready",recovery_event_ready) ||
-        !cJSON_AddBoolToObject(root, "storage_error", snapshot.storage_error) ||
-        !cJSON_AddBoolToObject(root, "updating", snapshot.updating) ||
-        !cJSON_AddStringToObject(root, "storage_format",
-                                 snapshot.storage_legacy ? "legacy_json"
-                                 : snapshot.storage_bytes ? "compact" : "none") ||
-        !cJSON_AddNumberToObject(root, "storage_used_bytes", (double)snapshot.storage_bytes) ||
-        !cJSON_AddNumberToObject(root, "compact_reserved_bytes", (double)snapshot.budget.reserved_bytes) ||
-        !cJSON_AddNumberToObject(root, "compact_limit_bytes", (double)ACCESS_PERSIST_MAX) ||
-        !cJSON_AddNumberToObject(root, "http_content_used_bytes", (double)snapshot.budget.http_content_bytes) ||
-        !cJSON_AddNumberToObject(root, "http_content_limit_bytes", (double)ACCESS_HTTP_PROFILE_CONTENT_MAX) ||
-        !cJSON_AddNumberToObject(root, "storage_limit_bytes",
-                                 snapshot.storage_legacy ? (double)ACCESS_JSON_MAX
-                                                         : (double)ACCESS_PERSIST_MAX) ||
-        !cJSON_AddNumberToObject(root, "configuration_body_limit_bytes", (double)ACCESS_HTTP_JSON_MAX) ||
-        !cJSON_AddBoolToObject(root, "storage_stats_available", storage_stats_available) ||
-        !cJSON_AddNumberToObject(root, "storage_free_entries",
-                                 storage_stats_available ? (double)storage_stats.free_entries : 0) ||
-        !cJSON_AddNumberToObject(root, "storage_total_entries",
-                                 storage_stats_available ? (double)storage_stats.total_entries : 0) ||
-        !cJSON_AddNumberToObject(root, "free_heap", free_heap) ||
-        !cJSON_AddNumberToObject(root, "largest_free_block", largest_free) ||
-        !cJSON_AddNumberToObject(root, "minimum_free_heap", minimum_free) ||
-        !cJSON_AddNumberToObject(root, "sizeof_access_settings", (double)sizeof(access_settings_t)) ||
-        !cJSON_AddNumberToObject(root, "sizeof_skac_access", (double)sizeof(skac_access_t)) ||
-        !cJSON_AddNumberToObject(root, "sizeof_action_plan", (double)sizeof(skac_action_plan_t)) ||
-        !cJSON_AddNumberToObject(root, "sizeof_executor", (double)sizeof(skac_executor_t))) {
-        cJSON_Delete(root);
-        return NULL;
-    }
-    cJSON *live_outputs=access_output_array_json(&output_state,output_state.sampled_ms);
-    if(!live_outputs || !cJSON_AddItemToObject(root,"outputs",live_outputs)){
-        cJSON_Delete(live_outputs);cJSON_Delete(root);return NULL;
-    }
-    if(!cJSON_AddNumberToObject(root,"uptime_ms",(double)output_state.sampled_ms) ||
-       !cJSON_AddStringToObject(root,"mqtt_status",mqtt_status_str(mqtt_get_status())) ||
-       !cJSON_AddBoolToObject(root,"armed",output_state.armed)){cJSON_Delete(root);return NULL;}
-    cJSON *capacity = cJSON_AddObjectToObject(root, "capacity");
-    cJSON *usage = cJSON_AddObjectToObject(root, "usage");
-    if (!capacity || !usage ||
-        !cJSON_AddNumberToObject(capacity, "credentials", (double)SKAC_MAX_CREDENTIALS) ||
-        !cJSON_AddNumberToObject(capacity, "rules", (double)SKAC_MAX_RULES) ||
-        !cJSON_AddNumberToObject(capacity, "actions", (double)SKAC_MAX_ACTIONS) ||
-        !cJSON_AddNumberToObject(capacity, "outputs", (double)SKAC_MAX_OUTPUTS) ||
-        !cJSON_AddNumberToObject(capacity, "keypads", (double)SKAC_MAX_KEYPADS) ||
-        !cJSON_AddNumberToObject(usage, "credentials", (double)snapshot.credentials) ||
-        !cJSON_AddNumberToObject(usage, "rules", (double)snapshot.rules) ||
-        !cJSON_AddNumberToObject(usage, "actions", (double)snapshot.actions) ||
-        !cJSON_AddNumberToObject(usage, "outputs", (double)snapshot.outputs) ||
-        !cJSON_AddNumberToObject(usage, "keypads", (double)snapshot.keypads)) {
-        cJSON_Delete(root);
-        return NULL;
-    }
-    cJSON *mqtt = cJSON_AddObjectToObject(root, "mqtt");
-    cJSON *last_event = mqtt ? cJSON_AddObjectToObject(mqtt, "last_event") : NULL;
-    char mqtt_boot[17];
-    snprintf(mqtt_boot, sizeof(mqtt_boot), "%016llx",
-             (unsigned long long)snapshot.mqtt_last_event.boot);
+    const unsigned free_heap = (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    const unsigned largest_free = (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+    const unsigned minimum_free = (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT);
     const char *mqtt_outcome = snapshot.mqtt_last_outcome == 1 ? "queued" :
                                snapshot.mqtt_last_outcome == 2 ? "submitted_unconfirmed" :
                                snapshot.mqtt_last_outcome == 3 ? "dropped" : "none";
-    if (!mqtt || !last_event ||
-        !cJSON_AddNumberToObject(mqtt, "queued", (double)snapshot.mqtt_queued) ||
-        !cJSON_AddNumberToObject(mqtt, "submitted", (double)snapshot.mqtt_submitted) ||
-        !cJSON_AddNumberToObject(mqtt, "dropped", (double)snapshot.mqtt_dropped) ||
-        !cJSON_AddStringToObject(last_event, "boot_id", mqtt_boot) ||
-        !cJSON_AddNumberToObject(last_event, "sequence",
-                                 (double)snapshot.mqtt_last_event.sequence) ||
-        !cJSON_AddStringToObject(last_event, "outcome", mqtt_outcome)) {
-        cJSON_Delete(root);
-        return NULL;
-    }
-    if (!snapshot.http_enabled && !snapshot.http_queued && !snapshot.http_dropped)
-        return root;
-    cJSON *http=cJSON_AddObjectToObject(root,"http");
-    if(!http||!cJSON_AddNumberToObject(http,"queued",snapshot.http_queued)||
-       !cJSON_AddNumberToObject(http,"submitted",snapshot.http_submitted)||
-       !cJSON_AddNumberToObject(http,"responses",snapshot.http_responses)||
-       !cJSON_AddNumberToObject(http,"failed",snapshot.http_failed)||
-       !cJSON_AddNumberToObject(http,"dropped",snapshot.http_dropped)){
-        cJSON_Delete(root);return NULL;
-    }
     const char *http_outcome=snapshot.http_last_outcome==1?"queued":
         snapshot.http_last_outcome==2?"submitted":
         snapshot.http_last_outcome==3?"response":
         snapshot.http_last_outcome==4?"failed":
         snapshot.http_last_outcome==5?"dropped":"none";
-    if(!cJSON_AddNumberToObject(http,"last_action_id",snapshot.http_last_action)||
-       !cJSON_AddNumberToObject(http,"last_event_sequence",(double)snapshot.http_last_event.sequence)||
-       !cJSON_AddNumberToObject(http,"last_status",snapshot.http_last_status)||
-       !cJSON_AddStringToObject(http,"last_outcome",http_outcome)){
-        cJSON_Delete(root);return NULL;
-    }
-    return root;
+#define B(v) ((v) ? "true" : "false")
+    const bool ok =
+        status_printf(write, ctx, "{\"revision\":%lu,\"sequence\":%llu,\"boot_id\":\"%016llx\",\"fault\":%s,"
+            "\"peripheral_fault\":%s,\"recovery_ready\":%s,\"storage_error\":%s,\"updating\":%s,\"storage_format\":\"%s\",",
+            (unsigned long)snapshot.revision, (unsigned long long)snapshot.sequence, (unsigned long long)snapshot.boot,
+            B(snapshot.fault), B(snapshot.peripheral_fault), B(recovery_event_ready), B(snapshot.storage_error),
+            B(snapshot.updating), snapshot.storage_legacy ? "legacy_json" : snapshot.storage_bytes ? "compact" : "none") &&
+        status_printf(write, ctx, "\"storage_used_bytes\":%lu,\"compact_reserved_bytes\":%lu,\"compact_limit_bytes\":%lu,"
+            "\"http_content_used_bytes\":%lu,\"http_content_limit_bytes\":%lu,\"storage_limit_bytes\":%lu,"
+            "\"configuration_body_limit_bytes\":%lu,\"storage_stats_available\":%s,\"storage_free_entries\":%lu,"
+            "\"storage_total_entries\":%lu,",
+            (unsigned long)snapshot.storage_bytes, (unsigned long)snapshot.budget.reserved_bytes,
+            (unsigned long)ACCESS_PERSIST_MAX, (unsigned long)snapshot.budget.http_content_bytes,
+            (unsigned long)ACCESS_HTTP_PROFILE_CONTENT_MAX,
+            (unsigned long)(snapshot.storage_legacy ? ACCESS_JSON_MAX : ACCESS_PERSIST_MAX),
+            (unsigned long)ACCESS_HTTP_JSON_MAX, B(storage_stats_available),
+            (unsigned long)(storage_stats_available ? storage_stats.free_entries : 0),
+            (unsigned long)(storage_stats_available ? storage_stats.total_entries : 0)) &&
+        status_printf(write, ctx, "\"free_heap\":%u,\"largest_free_block\":%u,\"minimum_free_heap\":%u,"
+            "\"sizeof_access_settings\":%lu,\"sizeof_skac_access\":%lu,\"sizeof_action_plan\":%lu,\"sizeof_executor\":%lu,"
+            "\"outputs\":",
+            free_heap, largest_free, minimum_free, (unsigned long)sizeof(access_settings_t),
+            (unsigned long)sizeof(skac_access_t), (unsigned long)sizeof(skac_action_plan_t),
+            (unsigned long)sizeof(skac_executor_t)) &&
+        access_output_array_write(&output_state, output_state.sampled_ms, write, ctx) &&
+        status_printf(write, ctx, ",\"uptime_ms\":%llu,\"mqtt_status\":\"%s\",\"armed\":%s,"
+            "\"capacity\":{\"credentials\":%u,\"rules\":%u,\"actions\":%u,\"outputs\":%u,\"keypads\":%u},"
+            "\"usage\":{\"credentials\":%u,\"rules\":%u,\"actions\":%u,\"outputs\":%u,\"keypads\":%u},",
+            (unsigned long long)output_state.sampled_ms, mqtt_status_str(mqtt_get_status()), B(output_state.armed),
+            (unsigned)SKAC_MAX_CREDENTIALS, (unsigned)SKAC_MAX_RULES, (unsigned)SKAC_MAX_ACTIONS,
+            (unsigned)SKAC_MAX_OUTPUTS, (unsigned)SKAC_MAX_KEYPADS,
+            (unsigned)snapshot.credentials, (unsigned)snapshot.rules, (unsigned)snapshot.actions,
+            (unsigned)snapshot.outputs, (unsigned)snapshot.keypads) &&
+        status_printf(write, ctx, "\"mqtt\":{\"queued\":%lu,\"submitted\":%lu,\"dropped\":%lu,"
+            "\"last_event\":{\"boot_id\":\"%016llx\",\"sequence\":%llu,\"outcome\":\"%s\"}}",
+            (unsigned long)snapshot.mqtt_queued, (unsigned long)snapshot.mqtt_submitted,
+            (unsigned long)snapshot.mqtt_dropped, (unsigned long long)snapshot.mqtt_last_event.boot,
+            (unsigned long long)snapshot.mqtt_last_event.sequence, mqtt_outcome);
+#undef B
+    if (!ok)
+        return false;
+    if (!snapshot.http_enabled && !snapshot.http_queued && !snapshot.http_dropped)
+        return write("}", 1, ctx);
+    return status_printf(write, ctx, ",\"http\":{\"queued\":%lu,\"submitted\":%lu,\"responses\":%lu,\"failed\":%lu,"
+        "\"dropped\":%lu,\"last_action_id\":%lu,\"last_event_sequence\":%llu,\"last_status\":%d,\"last_outcome\":\"%s\"}}",
+        (unsigned long)snapshot.http_queued, (unsigned long)snapshot.http_submitted,
+        (unsigned long)snapshot.http_responses, (unsigned long)snapshot.http_failed,
+        (unsigned long)snapshot.http_dropped, (unsigned long)snapshot.http_last_action,
+        (unsigned long long)snapshot.http_last_event.sequence, snapshot.http_last_status, http_outcome);
 }
 
 bool access_manager_read(bool (*reader)(const access_settings_t *settings, void *context), void *context)

@@ -135,6 +135,8 @@ static esp_err_t send_error(httpd_req_t *req, const char *msg)
 static bool valid_write(httpd_req_t *req);
 static void wipe_json(cJSON *root);
 #define TLS_BUSY_ERROR "An HTTPS action is running; retry the change in a few seconds"
+// Heavy reads also yield heap to an active TLS session (ADR-040); the UI retries them.
+#define TLS_BUSY_READ "An HTTPS action is running; retrying shortly"
 static esp_err_t send_error_status(httpd_req_t *req,const char *status,const char *msg)
 {
     cJSON *obj=cJSON_CreateObject();
@@ -510,11 +512,12 @@ static esp_err_t start_setup_callback(void *context)
 typedef struct {httpd_req_t *req;bool started;char *buffer;size_t used;} access_stream_t;
 static bool flush_access_chunk(access_stream_t *s){if(!s->used)return true;s->started=true;if(httpd_resp_send_chunk(s->req,s->buffer,s->used)!=ESP_OK)return false;s->used=0;return true;}
 static bool stream_access_chunk(const char *data,size_t size,void *ctx){access_stream_t *s=ctx;while(size){size_t n=1024-s->used;if(n>size)n=size;memcpy(s->buffer+s->used,data,n);s->used+=n;data+=n;size-=n;if(s->used==1024&&!flush_access_chunk(s))return false;}return true;}
-static esp_err_t stream_access(httpd_req_t *req,bool config_only){access_stream_t stream={.req=req,.buffer=malloc(1024)};if(!stream.buffer)return send_error(req,"Not enough memory to read settings");httpd_resp_set_type(req,"application/json");const bool ok=access_view_write(stream_access_chunk,&stream,config_only)&&flush_access_chunk(&stream);free(stream.buffer);if(!ok){ESP_LOGW("web","access view failed: free_heap=%u largest_block=%u",(unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));return stream.started?ESP_FAIL:send_error(req,"Not enough memory to read access configuration; close other clients and retry");}return httpd_resp_send_chunk(req,NULL,0);}
+static esp_err_t stream_access(httpd_req_t *req,bool config_only){if(access_tls_busy())return send_error_status(req,"503 Service Unavailable",TLS_BUSY_READ);access_stream_t stream={.req=req,.buffer=malloc(1024)};if(!stream.buffer)return send_error(req,"Not enough memory to read settings");httpd_resp_set_type(req,"application/json");const bool ok=access_view_write(stream_access_chunk,&stream,config_only)&&flush_access_chunk(&stream);free(stream.buffer);if(!ok){ESP_LOGW("web","access view failed: free_heap=%u largest_block=%u",(unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));return stream.started?ESP_FAIL:send_error(req,"Not enough memory to read access configuration; close other clients and retry");}return httpd_resp_send_chunk(req,NULL,0);}
 // Event refresh without the configuration capture (resource plan S1a).
 static esp_err_t stream_live(httpd_req_t *req){access_stream_t stream={.req=req,.buffer=malloc(1024)};if(!stream.buffer)return send_error(req,"Not enough memory to read access status");httpd_resp_set_type(req,"application/json");const bool ok=access_view_live_write(stream_access_chunk,&stream)&&flush_access_chunk(&stream);free(stream.buffer);if(!ok)return stream.started?ESP_FAIL:send_error(req,"Access status unavailable; retry");return httpd_resp_send_chunk(req,NULL,0);}
+static esp_err_t stream_status(httpd_req_t *req){access_stream_t stream={.req=req,.buffer=malloc(1024)};if(!stream.buffer)return send_error(req,"Not enough memory to read access status");httpd_resp_set_type(req,"application/json");const bool ok=access_manager_status_write(stream_access_chunk,&stream)&&flush_access_chunk(&stream);free(stream.buffer);if(!ok)return stream.started?ESP_FAIL:send_error(req,"Access status unavailable");return httpd_resp_send_chunk(req,NULL,0);}
 static bool stream_backup_chunk(void *ctx,const uint8_t *data,size_t size){return stream_access_chunk((const char *)data,size,ctx);}
-static esp_err_t export_compact_backup(httpd_req_t *req){access_stream_t stream={.req=req,.buffer=malloc(1024)};if(!stream.buffer)return send_error(req,"Not enough memory to export settings");httpd_resp_set_type(req,"application/octet-stream");httpd_resp_set_hdr(req,"Content-Disposition","attachment; filename=access-configuration.skac");size_t written=0;const bool ok=access_view_backup_write(stream_backup_chunk,&stream,&written)&&flush_access_chunk(&stream);free(stream.buffer);if(!ok)return stream.started?ESP_FAIL:send_error(req,"Not enough memory to export settings; close other clients and retry");return httpd_resp_send_chunk(req,NULL,0);}
+static esp_err_t export_compact_backup(httpd_req_t *req){if(access_tls_busy())return send_error_status(req,"503 Service Unavailable",TLS_BUSY_READ);access_stream_t stream={.req=req,.buffer=malloc(1024)};if(!stream.buffer)return send_error(req,"Not enough memory to export settings");httpd_resp_set_type(req,"application/octet-stream");httpd_resp_set_hdr(req,"Content-Disposition","attachment; filename=access-configuration.skac");size_t written=0;const bool ok=access_view_backup_write(stream_backup_chunk,&stream,&written)&&flush_access_chunk(&stream);free(stream.buffer);if(!ok)return stream.started?ESP_FAIL:send_error(req,"Not enough memory to export settings; close other clients and retry");return httpd_resp_send_chunk(req,NULL,0);}
 typedef struct {httpd_req_t *req;int64_t deadline;} restore_stream_t;
 static bool read_backup_chunk(void *ctx,uint8_t *data,size_t size){restore_stream_t *stream=ctx;while(size){if(esp_timer_get_time()>stream->deadline)return false;const int n=httpd_req_recv(stream->req,(char *)data,size);if(n<=0)return false;data+=n;size-=(size_t)n;}return true;}
 static esp_err_t restore_compact_backup(httpd_req_t *req,bool validate_only){
@@ -631,6 +634,7 @@ static esp_err_t handle(httpd_req_t *req)
         cJSON *o=access_manager_config_export();if(!o)return send_error(req,"Access configuration unavailable");send_cjson(req,o);return ESP_OK;}
 #ifndef SKAC_HTTP_HOST_TEST
     if(req->method==HTTP_GET&&!strcmp(req->uri,"/api/access/live"))return stream_live(req);
+    if(req->method==HTTP_GET&&!strcmp(req->uri,"/api/access/status"))return stream_status(req);
 #endif
     if (req->method==HTTP_GET && !strcmp(req->uri,"/api/access")) {
 #ifndef SKAC_HTTP_HOST_TEST
@@ -652,6 +656,7 @@ static esp_err_t handle(httpd_req_t *req)
             if(httpd_query_key_value(query,"device",value,sizeof(value))==ESP_OK){char *end=NULL;if(strlen(value)!=12)return send_error(req,"Invalid history device filter");keypad=strtoull(value,&end,16);if(!keypad||*end)return send_error(req,"Invalid history device filter");}
             if(httpd_query_key_value(query,"offset",value,sizeof(value))==ESP_OK){char *end=NULL;unsigned long n=strtoul(value,&end,10);if(*end||n>128)return send_error(req,"Invalid history page");offset=(unsigned)n;}
         }
+        if(access_tls_busy())return send_error_status(req,"503 Service Unavailable",TLS_BUSY_READ);
         access_stream_t stream={.req=req,.buffer=malloc(1024)};if(!stream.buffer)return send_error(req,"Not enough memory to read history");
         httpd_resp_set_type(req,"application/json");
         const bool ok=access_history_write_page(keypad,offset,stream_access_chunk,&stream)&&flush_access_chunk(&stream);free(stream.buffer);
@@ -659,7 +664,6 @@ static esp_err_t handle(httpd_req_t *req)
         return httpd_resp_send_chunk(req,NULL,0);
     }
 #endif
-    if(req->method==HTTP_GET&&!strcmp(req->uri,"/api/access/status")){cJSON *o=access_manager_status_export();if(!o)return send_error(req,"Access status unavailable");send_cjson(req,o);return ESP_OK;}
     if (req->method==HTTP_GET && !strcmp(req->uri,"/api/keypad")) {
         send_cjson(req,touch_manager_export()); return ESP_OK;
     }

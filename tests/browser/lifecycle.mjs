@@ -89,6 +89,12 @@ await evaluate(`api('/test/control',{observations:[${JSON.stringify(detected)}]}
  assert.equal(after.live_reads,(before.live_reads||0)+1);
  await fetch(base+'/test/control',{method:'POST',body:JSON.stringify({observations:[detected]})});
  await evaluate(`refreshAccess()`);
+ // ADR-040: a full read refused with 503 while an HTTPS action runs is retried, not shown as an error.
+ const reads=(await state()).access_reads;
+ await fetch(base+'/test/control',{method:'POST',body:JSON.stringify({busy_reads:2})});
+ await evaluate(`refreshAccess()`);
+ assert.equal((await state()).access_reads,reads+1);
+ assert.equal((await state()).busy_reads,0);
 }
 const credentialPosts=async()=>(await posts()).filter(p=>p.path==='/api/access'&&p.data.op==='credential');
 const initialCredentialWrites=(await credentialPosts()).length;

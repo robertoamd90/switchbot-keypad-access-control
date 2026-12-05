@@ -62,12 +62,11 @@ bool access_manager_observed_at(size_t index,access_observed_t *out)
 {
     ++observed_calls;if(index>=observation_count)return false;*out=observations[index];return true;
 }
-cJSON *access_manager_status_export(void)
+bool access_manager_status_write(access_json_callback_t write,void *ctx)
 {
-    ++status_calls;if(!status_ready)return NULL;
-    cJSON *status=cJSON_CreateObject();assert(status);
-    assert(cJSON_AddNumberToObject(status,"revision",live.revision));
-    assert(cJSON_AddStringToObject(status,"boot_id","0000000000000001"));return status;
+    ++status_calls;if(!status_ready)return false;
+    char text[96];const int n=snprintf(text,sizeof(text),"{\"revision\":%lu,\"boot_id\":\"0000000000000001\",\"uptime_ms\":12345,\"mqtt_status\":\"disabled\"}",(unsigned long)live.revision);
+    return write(text,(size_t)n,ctx);
 }
 int64_t esp_timer_get_time(void){return INT64_C(12345000);}
 mqtt_status_t mqtt_get_status(void){return MQTT_STATUS_DISABLED;}
@@ -122,6 +121,15 @@ static void assert_const_json_keys(const cJSON *node)
         if(cJSON_IsObject(child) || cJSON_IsArray(child))assert_const_json_keys(child);
     }
 }
+// S2b: the streamed outputs array must equal the cJSON tree it replaces in status.
+static void assert_output_writer_matches(const access_output_snapshot_t *state,uint64_t now)
+{
+    cJSON *tree=access_output_array_json(state,now);assert(tree);
+    sink_t sink=sink_new();assert(access_output_array_write(state,now,collect,&sink));
+    cJSON *parsed=cJSON_ParseWithLength(sink.body,sink.used);assert(parsed);
+    assert(cJSON_Compare(tree,parsed,true));
+    cJSON_Delete(parsed);cJSON_Delete(tree);free(sink.body);
+}
 static void test_commanded_outputs(void)
 {
     access_output_snapshot_t state={.boot_id=UINT64_C(0x0123456789abcdef),.revision=9,.count=2,.armed=true};
@@ -130,6 +138,7 @@ static void test_commanded_outputs(void)
     state.outputs[0].pulse_deadline_ms=11000;
     strcpy(state.outputs[1].name,"Auxiliary");state.outputs[1].gpio=10;
     state.outputs[1].active=true;state.outputs[1].driven=true;
+    assert_output_writer_matches(&state,10000);
     cJSON *json=access_output_snapshot_json(&state,10000);assert(json);
     const cJSON *outputs=field(json,"outputs"),*low=cJSON_GetArrayItem(outputs,0),*high=cJSON_GetArrayItem(outputs,1);
     assert_const_json_keys(json);
@@ -150,6 +159,7 @@ static void test_commanded_outputs(void)
     cJSON_free(printed);cJSON_Delete(roundtrip);cJSON_Delete(json);
     state.fault=true;state.outputs[0].uncertain=true;state.outputs[1].disabled=true;
     state.outputs[1].driven=false;state.outputs[1].active=false;
+    assert_output_writer_matches(&state,12000);
     json=access_output_snapshot_json(&state,12000);assert(json);outputs=field(json,"outputs");
     low=cJSON_GetArrayItem(outputs,0);high=cJSON_GetArrayItem(outputs,1);
     assert(cJSON_IsNull(field(low,"commanded_high")) && cJSON_IsTrue(field(low,"fault")));

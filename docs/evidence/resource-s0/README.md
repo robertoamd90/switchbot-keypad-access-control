@@ -21,3 +21,6 @@ The runs use no keypad presses, no SwitchBot login and no MQTT reconnect.
 | `c3-s1b-full-read-tls-load.json` | C3 SuperMini, S1b firmware `e39780f26cbb` | Same scenario, run in parallel with the ESP32. |
 | `esp32-s3a-full-read-tls-load.json` | Relay ESP32, firmware `84c316a10018` | Same scenario after the SSE stack and edit-candidate fixes. |
 | `c3-s3a-full-read-tls-load.json` | C3 SuperMini, firmware `f856926c5f25` | Same, in parallel. |
+| `esp32-per-read-attribution.txt` | Relay ESP32 | Free heap and since-boot minimum before and after a single read, with the board rebooted by same-image OTA between reads. The last two lines are after S2b on both boards. |
+| `esp32-s2b-read-admission-load.json` | Relay ESP32, firmware `e6e35b6ac29b` | Streamed status, and heavy reads refused while TLS runs; refused reads retried as the UI does. |
+| `c3-s2b-read-admission-load.json` | C3 SuperMini, firmware `335e0253378b` | Same, in parallel. |
