@@ -190,7 +190,8 @@ skac_result_t skac_executor_clear_fault(skac_executor_t *x)
 static skac_result_t validate_plan(const skac_executor_t *x, const skac_action_plan_t *p,
                                    uint64_t now)
 {
-    if (!p || p->decision != SKAC_DECISION_ALLOW || !p->count || p->count > SKAC_PLAN_ACTIONS)
+    if (!p || p->decision != SKAC_DECISION_ALLOW || !p->count || p->count > SKAC_PLAN_ACTIONS ||
+        !p->actions || p->count > p->capacity)
         return SKAC_INVALID;
     if (!x->configured || !x->armed || x->fault || p->policy_revision != x->policy_revision ||
         p->hardware_generation != x->config.generation || p->event_id.boot != x->boot_id ||
@@ -226,10 +227,17 @@ skac_result_t skac_executor_submit(skac_executor_t *x, const skac_action_plan_t 
     uint64_t now, skac_execution_report_t *report)
 {
     if (!report) return SKAC_INVALID;
+    skac_action_outcome_t *const outcomes = report->outcomes;
+    const uint16_t capacity = outcomes ? report->capacity : 0;
     memset(report, 0, sizeof(*report));
+    report->outcomes = outcomes;
+    report->capacity = capacity;
     if (!x || !x->boot_id) return SKAC_INVALID;
     const skac_result_t valid = validate_plan(x, p, now);
     if (valid != SKAC_OK) return valid;
+    // The report must hold every outcome; checked before any effect.
+    if (p->count > capacity) return SKAC_INVALID;
+    memset(outcomes, 0, p->count * sizeof(outcomes[0]));
     x->last_sequence = p->event_id.sequence;
     x->last_monotonic_ms = now;
     report->event_id = p->event_id;

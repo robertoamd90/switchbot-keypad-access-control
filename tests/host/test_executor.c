@@ -53,7 +53,8 @@ static skac_hardware_policy_t hardware(void)
 }
 static skac_action_plan_t plan(uint64_t sequence)
 {
-    skac_action_plan_t p={.event_id={.boot=99,.sequence=sequence},.policy_revision=1,
+    static skac_planned_action_t p_e[SKAC_PLAN_ACTIONS]; // returned plans alias one buffer per helper
+    skac_action_plan_t p={SKAC_PLAN_BUFFER(p_e),.event_id={.boot=99,.sequence=sequence},.policy_revision=1,
         .hardware_generation=5,.decision=SKAC_DECISION_ALLOW,.count=3};
     p.actions[0]=(skac_planned_action_t){.rule_id=1,
         .action={.id=20,.kind=SKAC_ACTION_MQTT,.mqtt_reference=4}};
@@ -77,7 +78,7 @@ static void setup(skac_executor_t *x, fake_t *f)
 static void test_pulses_and_offline(void)
 {
     skac_executor_t x; fake_t f; setup(&x,&f);
-    skac_action_plan_t p=plan(1); skac_execution_report_t report;
+    skac_action_plan_t p=plan(1); skac_action_outcome_t report_o[SKAC_PLAN_ACTIONS];skac_execution_report_t report={SKAC_REPORT_BUFFER(report_o)};
     assert(skac_executor_submit(&x,&p,100,&report)==SKAC_OK);
     assert(f.levels[0] && f.levels[1] && f.mqtt_calls==1);
     assert(f.order[0]==100 && f.order[1]==101 && f.order[2]==200); // local phase first
@@ -108,7 +109,7 @@ static void test_http_enqueue_keeps_gpio_independent(void)
     x.providers.enqueue_http=enqueue_http;
     skac_action_plan_t p=plan(1);
     p.actions[0].action=(skac_action_t){.id=40,.kind=SKAC_ACTION_HTTP,.http_reference=7};
-    skac_execution_report_t report;
+    skac_action_outcome_t report_o[SKAC_PLAN_ACTIONS];skac_execution_report_t report={SKAC_REPORT_BUFFER(report_o)};
     assert(skac_executor_submit(&x,&p,100,&report)==SKAC_OK);
     assert(f.http_calls==1 && f.levels[0] && f.levels[1]);
     assert(f.order[0]==100 && f.order[1]==101 && f.order[2]==300);
@@ -127,7 +128,7 @@ static void test_http_enqueue_keeps_gpio_independent(void)
 static void test_admission(void)
 {
     skac_executor_t x; fake_t f; setup(&x,&f);
-    skac_action_plan_t p=plan(1); skac_execution_report_t report;
+    skac_action_plan_t p=plan(1); skac_action_outcome_t report_o[SKAC_PLAN_ACTIONS];skac_execution_report_t report={SKAC_REPORT_BUFFER(report_o)};
     p.actions[2].action.output_index=8; // bad LAST action cannot partially pulse first
     assert(skac_executor_submit(&x,&p,100,&report)==SKAC_INVALID && f.writes==2 && f.mqtt_calls==0);
     p=plan(1); p.policy_revision=2;
@@ -165,7 +166,7 @@ static void test_admission(void)
 static void test_driver_faults(void)
 {
     skac_executor_t x; fake_t f; setup(&x,&f);
-    skac_action_plan_t p=plan(1); skac_execution_report_t report;
+    skac_action_plan_t p=plan(1); skac_action_outcome_t report_o[SKAC_PLAN_ACTIONS];skac_execution_report_t report={SKAC_REPORT_BUFFER(report_o)};
     f.fail_at=f.writes+1;
     assert(skac_executor_submit(&x,&p,100,&report)==SKAC_PROVIDER_ERROR);
     assert(report.outcomes[1]==SKAC_ACTION_PROVIDER_FAILED && report.outcomes[2]==SKAC_ACTION_SKIPPED_FAULT);
@@ -191,7 +192,7 @@ static void test_optional_providers(void)
 {
     skac_executor_t x; fake_t f; setup(&x,&f);
     x.providers.enqueue_mqtt=NULL; // integration entirely disabled, not just offline
-    skac_action_plan_t p=plan(1); skac_execution_report_t report;
+    skac_action_plan_t p=plan(1); skac_action_outcome_t report_o[SKAC_PLAN_ACTIONS];skac_execution_report_t report={SKAC_REPORT_BUFFER(report_o)};
     assert(skac_executor_submit(&x,&p,100,&report)==SKAC_OK);
     assert(f.levels[0] && f.levels[1] && f.mqtt_calls==0);
     assert(report.outcomes[0]==SKAC_ACTION_MQTT_DROPPED);
@@ -224,7 +225,7 @@ static void test_disabled_outputs(void)
     assert(!x.outputs[0].active && !x.outputs[0].uncertain && x.outputs[1].uncertain==false);
     assert(skac_executor_arm(&x)==SKAC_OK);
     skac_action_plan_t p=plan(1);p.count=2;
-    skac_execution_report_t report;
+    skac_action_outcome_t report_o[SKAC_PLAN_ACTIONS];skac_execution_report_t report={SKAC_REPORT_BUFFER(report_o)};
     assert(skac_executor_submit(&x,&p,100,&report)==SKAC_DENIED);
     assert(report.count==0 && f.writes==1 && f.mqtt_calls==0 && !f.levels[0] &&
            !x.fault && x.armed && x.last_sequence==0);
@@ -233,7 +234,8 @@ static void test_disabled_outputs(void)
 }
 static skac_action_plan_t one_action(uint64_t sequence, skac_action_kind_t kind, uint32_t duration)
 {
-    skac_action_plan_t p={.event_id={.boot=99,.sequence=sequence},.policy_revision=1,
+    static skac_planned_action_t p_e[SKAC_PLAN_ACTIONS]; // returned plans alias one buffer per helper
+    skac_action_plan_t p={SKAC_PLAN_BUFFER(p_e),.event_id={.boot=99,.sequence=sequence},.policy_revision=1,
         .hardware_generation=5,.decision=SKAC_DECISION_ALLOW,.count=1};
     p.actions[0]=(skac_planned_action_t){.rule_id=1,
         .action={.id=(uint32_t)sequence,.kind=kind,.output_index=0,.pulse_ms=duration}};
@@ -241,7 +243,7 @@ static skac_action_plan_t one_action(uint64_t sequence, skac_action_kind_t kind,
 }
 static void test_last_command_wins(void)
 {
-    skac_executor_t x; fake_t f; setup(&x,&f); skac_execution_report_t report;
+    skac_executor_t x; fake_t f; setup(&x,&f); skac_action_outcome_t report_o[SKAC_PLAN_ACTIONS];skac_execution_report_t report={SKAC_REPORT_BUFFER(report_o)};
     skac_action_plan_t p=one_action(1,SKAC_ACTION_PULSE,250);
     assert(skac_executor_submit(&x,&p,100,&report)==SKAC_OK && x.outputs[0].pulse_deadline_ms==350);
     p=one_action(2,SKAC_ACTION_PULSE,1000);
@@ -267,7 +269,7 @@ static void test_last_command_wins(void)
 }
 static void test_reconfigure_preserves_runtime(void)
 {
-    skac_executor_t x; fake_t f; setup(&x,&f); skac_execution_report_t report;
+    skac_executor_t x; fake_t f; setup(&x,&f); skac_action_outcome_t report_o[SKAC_PLAN_ACTIONS];skac_execution_report_t report={SKAC_REPORT_BUFFER(report_o)};
     skac_action_plan_t p=plan(1);
     assert(skac_executor_submit(&x,&p,100,&report)==SKAC_OK);
     const unsigned before=f.writes;
@@ -300,9 +302,9 @@ static void test_reconfigure_provider_failures(void)
 {
     skac_hardware_policy_t h=hardware();
     skac_action_providers_t providers;
-    skac_execution_report_t report;
+    skac_action_outcome_t report_o[SKAC_PLAN_ACTIONS];skac_execution_report_t report={SKAC_REPORT_BUFFER(report_o)};
     skac_config_t c;
-    skac_action_plan_t p;
+    skac_planned_action_t p_e[SKAC_PLAN_ACTIONS];skac_action_plan_t p={SKAC_PLAN_BUFFER(p_e)};
     skac_executor_t x; fake_t f;
 
     setup(&x,&f); p=plan(1);
@@ -336,12 +338,31 @@ static void test_failed_initialization(void)
     assert(skac_executor_tick(&x,1)==SKAC_PROVIDER_ERROR && !x.outputs[0].uncertain);
     assert(skac_executor_clear_fault(&x)==SKAC_OK && skac_executor_arm(&x)==SKAC_OK);
 }
+static void test_caller_report_capacity(void)
+{
+    // The report must hold every outcome; a short or missing buffer is refused
+    // before any effect and the event sequence is not consumed.
+    skac_executor_t x; fake_t f; setup(&x,&f);
+    skac_action_plan_t p=plan(1);
+    skac_action_outcome_t two[2]; skac_execution_report_t small={SKAC_REPORT_BUFFER(two)};
+    assert(skac_executor_submit(&x,&p,100,&small)==SKAC_INVALID);
+    skac_execution_report_t missing={0};
+    assert(skac_executor_submit(&x,&p,100,&missing)==SKAC_INVALID);
+    p.capacity=2; // count 3 beyond the plan's own buffer
+    skac_action_outcome_t three[3]; skac_execution_report_t report={SKAC_REPORT_BUFFER(three)};
+    assert(skac_executor_submit(&x,&p,100,&report)==SKAC_INVALID);
+    assert(f.writes==2 && f.mqtt_calls==0 && x.last_sequence==0 && small.outcomes==two && small.capacity==2);
+    p=plan(1);
+    memset(three,0xa5,sizeof(three));
+    assert(skac_executor_submit(&x,&p,100,&report)==SKAC_OK && report.count==3 &&
+           three[0]==SKAC_ACTION_MQTT_DROPPED && three[1]==SKAC_ACTION_APPLIED && three[2]==SKAC_ACTION_APPLIED);
+}
 int main(void)
 {
     test_pulses_and_offline(); test_http_enqueue_keeps_gpio_independent();
     test_last_command_wins(); test_reconfigure_preserves_runtime();
     test_reconfigure_provider_failures();
-    test_admission(); test_driver_faults(); test_failed_initialization(); test_optional_providers(); test_disabled_outputs();
+    test_admission(); test_driver_faults(); test_failed_initialization(); test_optional_providers(); test_disabled_outputs(); test_caller_report_capacity();
     puts("PASS executor: offline GPIO phase, bounded pulses, admission/replay/version gates, disarm and fault recovery");
     return 0;
 }

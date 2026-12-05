@@ -119,10 +119,10 @@ static access_settings_t fixture(uint32_t revision,uint64_t generation,const int
     assert(access_settings_validate(&s)==SKAC_OK);return s;
 }
 static void activate_output(uint8_t index,uint64_t sequence,uint32_t revision,uint64_t generation){
-    skac_action_plan_t plan={.event_id={.boot=app.boot,.sequence=sequence},.policy_revision=revision,
+    skac_planned_action_t plan_e[SKAC_PLAN_ACTIONS];skac_action_plan_t plan={SKAC_PLAN_BUFFER(plan_e),.event_id={.boot=app.boot,.sequence=sequence},.policy_revision=revision,
         .hardware_generation=generation,.decision=SKAC_DECISION_ALLOW,.count=1};
     plan.actions[0]=(skac_planned_action_t){.rule_id=1,.action={.id=1,.kind=SKAC_ACTION_SET_ACTIVE,.output_index=index}};
-    skac_execution_report_t report;assert(skac_executor_submit(&app.executor,&plan,sequence*10,&report)==SKAC_OK);
+    skac_action_outcome_t report_o[SKAC_PLAN_ACTIONS];skac_execution_report_t report={SKAC_REPORT_BUFFER(report_o)};assert(skac_executor_submit(&app.executor,&plan,sequence*10,&report)==SKAC_OK);
 }
 '''
 
@@ -170,9 +170,9 @@ static void test_unrelated_changes_and_pulses_preserve_state(void){
     activate_output(0,1,1,1);clear_log();
     access_settings_t names_only=initial;names_only.revision=2;
     assert(apply_settings(&names_only)==SKAC_OK && app.executor.outputs[0].active && !gpio_event_count);
-    skac_action_plan_t pulse={.event_id={99,2},.policy_revision=2,.hardware_generation=1,.decision=SKAC_DECISION_ALLOW,.count=1};
+    skac_planned_action_t pulse_e[SKAC_PLAN_ACTIONS];skac_action_plan_t pulse={SKAC_PLAN_BUFFER(pulse_e),.event_id={99,2},.policy_revision=2,.hardware_generation=1,.decision=SKAC_DECISION_ALLOW,.count=1};
     pulse.actions[0]=(skac_planned_action_t){.rule_id=1,.action={.id=2,.kind=SKAC_ACTION_PULSE,.output_index=1,.pulse_ms=750}};
-    skac_execution_report_t report;assert(skac_executor_submit(&app.executor,&pulse,20,&report)==SKAC_OK);
+    skac_action_outcome_t report_o[SKAC_PLAN_ACTIONS];skac_execution_report_t report={SKAC_REPORT_BUFFER(report_o)};assert(skac_executor_submit(&app.executor,&pulse,20,&report)==SKAC_OK);
     clear_log();names_only.revision=3;names_only.hardware.generation=2;names_only.core.policy.hardware_generation=2;
     names_only.hardware.led_gpio=1;names_only.board.gpio|=bit(1);
     assert(apply_settings(&names_only)==SKAC_OK);

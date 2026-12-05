@@ -524,11 +524,12 @@ esp_err_t access_manager_test_action(const cJSON *request,cJSON **feedback,const
         return ESP_ERR_INVALID_ARG;
     }
     if(xSemaphoreTake(app.edits,0)!=pdTRUE){*error="Configuration is changing. Retry the test.";return ESP_ERR_INVALID_STATE;}
-    // Allocate the bounded plan and feedback BEFORE an effect. The local event
-    // path continues to use its existing owned stack; no request plan is admitted.
-    skac_action_plan_t *plan=calloc(1,sizeof(*plan));
+    // A Manual Test plan holds exactly one saved action: a fixed one-entry
+    // buffer on this stack, no heap (ADR-041). Feedback is allocated BEFORE an effect.
+    skac_planned_action_t plan_entry[1];
+    skac_action_plan_t plan={SKAC_PLAN_BUFFER(plan_entry)};
     cJSON *reply=cJSON_CreateObject();
-    if(!plan || !reply || !cJSON_AddBoolToObject(reply,"ok",true) ||
+    if(!reply || !cJSON_AddBoolToObject(reply,"ok",true) ||
        !cJSON_AddBoolToObject(reply,"saved_action",true) ||
        !cJSON_AddBoolToObject(reply,"success",false) ||
        !cJSON_AddNumberToObject(reply,"id",id->valuedouble) ||
@@ -536,7 +537,7 @@ esp_err_t access_manager_test_action(const cJSON *request,cJSON **feedback,const
        !cJSON_AddNumberToObject(reply,"outcome",0) ||
        !cJSON_AddNumberToObject(reply,"sequence",0) ||
        !cJSON_AddBoolToObject(reply,"history_recorded",false)){
-        free(plan);cJSON_Delete(reply);xSemaphoreGive(app.edits);
+        cJSON_Delete(reply);xSemaphoreGive(app.edits);
         *error="Not enough memory to test this action. No action was run.";return ESP_ERR_NO_MEM;
     }
     esp_err_t result=ESP_ERR_INVALID_STATE;
@@ -568,23 +569,24 @@ esp_err_t access_manager_test_action(const cJSON *request,cJSON **feedback,const
        (action.output_index>=app.settings.hardware.output_count || app.settings.hardware.outputs[action.output_index].disabled)){
         *error="The output is disabled or unavailable in the board template.";goto done;
     }
-    plan->event_id=(skac_event_id_t){app.boot,record.sequence};plan->decision=SKAC_DECISION_ALLOW;
-    plan->policy_revision=app.settings.revision;plan->hardware_generation=app.settings.hardware.generation;
-    plan->count=1;plan->actions[0]=(skac_planned_action_t){.rule_id=UINT32_MAX,.action=action};
+    plan.event_id=(skac_event_id_t){app.boot,record.sequence};plan.decision=SKAC_DECISION_ALLOW;
+    plan.policy_revision=app.settings.revision;plan.hardware_generation=app.settings.hardware.generation;
+    plan.count=1;plan.actions[0]=(skac_planned_action_t){.rule_id=UINT32_MAX,.action=action};
     app.dispatch = (dispatch_context_t){
         .seen_ms = now,
         .wall_time_ms = wall_ms,
         .wall_time_available = wall_ok,
         .manual_test = true,
     };
-    skac_execution_report_t report={0};
+    skac_action_outcome_t outcome[1];
+    skac_execution_report_t report={SKAC_REPORT_BUFFER(outcome)};
     if (action.kind == SKAC_ACTION_MQTT || action.kind == SKAC_ACTION_HTTP) {
         // The worker can run as soon as the queue is posted. Release the edit
         // gate first, while app.mutex still protects the profile and executor.
         xSemaphoreGive(app.edits);
         edit_locked = false;
     }
-    const skac_result_t executed=skac_executor_submit(&app.executor,plan,now,&report);
+    const skac_result_t executed=skac_executor_submit(&app.executor,&plan,now,&report);
     record.decision=executed==SKAC_OK || report.count?SKAC_DECISION_ALLOW:SKAC_DENY_INVALID;
     record.action_outcomes[0]=report.count?(uint8_t)report.outcomes[0]:SKAC_ACTION_NOT_RUN;
     record.failed=executed!=SKAC_OK || record.action_outcomes[0]==SKAC_ACTION_MQTT_DROPPED ||
@@ -598,7 +600,6 @@ done:
     xSemaphoreGive(app.mutex);
     if (edit_locked)
         xSemaphoreGive(app.edits);
-    free(plan);
     const bool recorded=record_ready && access_history_record(&record);
     if(result==ESP_OK){cJSON_SetBoolValue(cJSON_GetObjectItemCaseSensitive(reply,"history_recorded"),recorded);*feedback=reply;}
     else cJSON_Delete(reply);
@@ -963,14 +964,18 @@ static void process(input_t input)
                  .wall_time_available = input.wall_time_available,
                  .wall_time_ms = input.wall_time_ms},
         .assurance = SKAC_INTERNAL_LIMITED_NATIVE};
-    skac_action_plan_t plan;
+    // One rule matches a native event, so SKAC_RULE_ACTIONS entries hold every
+    // plan (ADR-041); a larger plan is denied whole by the evaluator.
+    skac_planned_action_t plan_entries[SKAC_RULE_ACTIONS];
+    skac_action_plan_t plan = {SKAC_PLAN_BUFFER(plan_entries)};
     skac_decision_t decision = skac_access_evaluate_native(&app.settings.core, &verified, &plan);
     if (input.revision != app.settings.revision) {
         decision = SKAC_DENY_STALE_EVENT;
         plan.count = 0;
     }
     bool failed = false;
-    skac_execution_report_t report={0};
+    skac_action_outcome_t outcomes[SKAC_RULE_ACTIONS];
+    skac_execution_report_t report = {SKAC_REPORT_BUFFER(outcomes)};
     uint16_t actions = 0;
     if (decision == SKAC_DECISION_ALLOW) {
         for (size_t i = 0; i < plan.count;) {
@@ -1530,7 +1535,8 @@ bool access_manager_status_write(access_json_callback_t write, void *ctx)
             "\"sizeof_access_settings\":%lu,\"sizeof_skac_access\":%lu,\"sizeof_action_plan\":%lu,\"sizeof_executor\":%lu,"
             "\"outputs\":",
             free_heap, largest_free, minimum_free, (unsigned long)sizeof(access_settings_t),
-            (unsigned long)sizeof(skac_access_t), (unsigned long)sizeof(skac_action_plan_t),
+            (unsigned long)sizeof(skac_access_t),
+            (unsigned long)(sizeof(skac_action_plan_t) + SKAC_RULE_ACTIONS * sizeof(skac_planned_action_t)), // native event plan
             (unsigned long)sizeof(skac_executor_t)) &&
         access_output_array_write(&output_state, output_state.sampled_ms, write, ctx) &&
         status_printf(write, ctx, ",\"uptime_ms\":%llu,\"mqtt_status\":\"%s\",\"armed\":%s,"

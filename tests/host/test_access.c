@@ -41,8 +41,8 @@ static void setup(skac_access_t *core, const skac_access_policy_t *p)
 }
 static void denied(skac_access_t *core, skac_verified_event_t *e, skac_decision_t reason)
 {
-    skac_action_plan_t plan;
-    memset(&plan,0xa5,sizeof(plan));
+    skac_planned_action_t plan_e[SKAC_PLAN_ACTIONS];skac_action_plan_t plan={SKAC_PLAN_BUFFER(plan_e)};
+    memset(plan_e,0xa5,sizeof(plan_e));plan.count=0xa5a5;plan.credential_id=0xa5a5a5a5u;
     assert(skac_access_evaluate(core,e,&plan)==reason);
     assert(plan.decision==reason && plan.count==0);
     // A reused output buffer cannot retain a previously authorized action.
@@ -73,7 +73,7 @@ static void test_event_gates(void)
     e=event_at(0);
     denied(&core,&e,SKAC_DENY_INVALID);
     e=event_at(1);
-    skac_action_plan_t plan;
+    skac_planned_action_t plan_e[SKAC_PLAN_ACTIONS];skac_action_plan_t plan={SKAC_PLAN_BUFFER(plan_e)};
     assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DECISION_ALLOW);
     assert(plan.count==2 && plan.credential_id==11 && plan.policy_revision==1 && plan.hardware_generation==5);
     assert(plan.actions[0].action.id==10 && plan.actions[0].rule_id==3);
@@ -170,7 +170,7 @@ static void test_lock_and_tie_order(void)
         .action_count=1,.action_ids={30}};
     skac_access_t core; setup(&core,&p);
     skac_verified_event_t e=event_at(1);
-    skac_action_plan_t plan;
+    skac_planned_action_t plan_e[SKAC_PLAN_ACTIONS];skac_action_plan_t plan={SKAC_PLAN_BUFFER(plan_e)};
     assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DECISION_ALLOW);
     assert(plan.actions[0].rule_id==2 && plan.actions[1].rule_id==3);
     e=event_at(2); e.data.kind=SKAC_EVENT_LOCK; e.data.credential.method=SKAC_METHOD_NONE;
@@ -194,7 +194,7 @@ static void test_maximum_plan(void)
             .event_kind=SKAC_EVENT_CREDENTIAL,.credential_id=11,.action_count=4,.action_ids={1,2,3,4}};
     skac_access_t core; setup(&core,&p);
     skac_verified_event_t e=event_at(1);
-    skac_action_plan_t plan;
+    skac_planned_action_t plan_e[SKAC_PLAN_ACTIONS];skac_action_plan_t plan={SKAC_PLAN_BUFFER(plan_e)};
     assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DECISION_ALLOW);
     assert(plan.count==SKAC_PLAN_ACTIONS);
     for (size_t i=0; i<SKAC_PLAN_ACTIONS; ++i) {
@@ -239,7 +239,7 @@ static void test_full_credential_and_lock_capacity(void)
     for (size_t i=1;i<SKAC_MAX_KEYPADS;++i)
         assert(skac_access_bind_keypad(&core,7+i,3,core.revision)==SKAC_OK);
     assert(skac_access_apply(&core,&p,core.revision)==SKAC_OK);
-    skac_action_plan_t plan;
+    skac_planned_action_t plan_e[SKAC_PLAN_ACTIONS];skac_action_plan_t plan={SKAC_PLAN_BUFFER(plan_e)};
     for (size_t i=0;i<SKAC_MAX_RULES;++i) {
         skac_verified_event_t e=event_at(i+1);
         if (i<SKAC_MAX_CREDENTIALS)
@@ -264,7 +264,7 @@ static void test_multiple_keypads(void)
     p.rule_count=4;p.rules[2]=p.rules[1];p.rules[2].id=4;p.rules[2].credential_id=12;
     p.rules[3]=p.rules[1];p.rules[3].id=5;p.rules[3].credential_id=13;
     assert(skac_access_apply(&core,&p,2)==SKAC_OK);
-    skac_verified_event_t e=event_at(1);skac_action_plan_t plan;
+    skac_verified_event_t e=event_at(1);skac_planned_action_t plan_e[SKAC_PLAN_ACTIONS];skac_action_plan_t plan={SKAC_PLAN_BUFFER(plan_e)};
     assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DECISION_ALLOW&&plan.credential_id==11);
     e=event_at(2);e.data.credential.keypad=8;e.data.credential.pairing_generation=1;
     assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DECISION_ALLOW&&plan.credential_id==12&&plan.actions[0].action.id==10);
@@ -291,7 +291,7 @@ static void test_multiple_keypads(void)
 }
 static void test_action_disable(void)
 {
-    skac_access_t core;skac_access_policy_t policy=base_policy();skac_action_plan_t plan;
+    skac_access_t core;skac_access_policy_t policy=base_policy();skac_planned_action_t plan_e[SKAC_PLAN_ACTIONS];skac_action_plan_t plan={SKAC_PLAN_BUFFER(plan_e)};
     policy.actions[0].disabled=true;setup(&core,&policy);
     skac_verified_event_t event=event_at(1);
     assert(skac_access_evaluate(&core,&event,&plan)==SKAC_DECISION_ALLOW&&plan.count==1&&plan.actions[0].action.id==20);
@@ -302,9 +302,28 @@ static void test_action_disable(void)
     assert(skac_access_apply(&core,&policy,core.revision)==SKAC_OK);
     event=event_at(3);assert(skac_access_evaluate(&core,&event,&plan)==SKAC_DECISION_ALLOW&&plan.count==1&&plan.actions[0].action.id==10);
 }
+static void test_caller_capacity(void)
+{
+    // ADR-041: plan entries are caller-sized. A buffer that fits the matched
+    // rule works; one that does not rejects the whole plan, never truncates it.
+    skac_access_policy_t policy=base_policy();skac_access_t core;setup(&core,&policy);
+    skac_planned_action_t fit[2];skac_action_plan_t plan={SKAC_PLAN_BUFFER(fit)};
+    skac_verified_event_t e=event_at(1);
+    assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DECISION_ALLOW && plan.count==2 &&
+           plan.capacity==2 && plan.actions==fit);
+    skac_planned_action_t small[1];skac_action_plan_t tight={SKAC_PLAN_BUFFER(small)};
+    memset(small,0xa5,sizeof(small));
+    e=event_at(2);
+    assert(skac_access_evaluate(&core,&e,&tight)==SKAC_DENY_INVALID && tight.count==0 &&
+           tight.decision==SKAC_DENY_INVALID && small[0].action.id==0 && tight.actions==small);
+    assert(core.last_sequence==2); // consumed: a later retry cannot replay it
+    skac_action_plan_t none={0};
+    e=event_at(3);
+    assert(skac_access_evaluate(&core,&e,&none)==SKAC_DENY_INVALID && none.count==0 && !none.actions);
+}
 int main(void)
 {
-    skac_action_plan_t zero = {0};
+    skac_planned_action_t zero_e[SKAC_PLAN_ACTIONS];skac_action_plan_t zero={SKAC_PLAN_BUFFER(zero_e)};
     assert(zero.decision == SKAC_DENY_INVALID);
     skac_access_policy_t policy=base_policy();
     policy.actions[1]=(skac_action_t){.id=20,.kind=SKAC_ACTION_HTTP,.http_reference=2};
@@ -315,7 +334,7 @@ int main(void)
     assert(zero.count==2 && zero.actions[1].action.kind==SKAC_ACTION_HTTP &&
            zero.actions[1].action.http_reference==2 && zero.event_id.sequence==1);
     test_action_disable();test_multiple_keypads();test_validation(); test_event_gates(); test_lock_and_tie_order(); test_maximum_plan();
-    test_full_credential_and_lock_capacity();
+    test_full_credential_and_lock_capacity();test_caller_capacity();
     puts("PASS access: default deny, identity scope, freshness, policy revisions, deterministic plans and limits");
     return 0;
 }

@@ -94,8 +94,15 @@ typedef struct {
     skac_decision_t decision;
     uint32_t credential_id;
     uint16_t count;
-    skac_planned_action_t actions[SKAC_PLAN_ACTIONS];
+    // Caller-owned entries sized by the caller's contract (ADR-041): generic
+    // core 128, native event SKAC_RULE_ACTIONS, Manual Test 1. A plan that would
+    // exceed capacity is zeroed and denied before any effect.
+    uint16_t capacity;
+    skac_planned_action_t *actions;
 } skac_action_plan_t;
+// Designated-initializer helper: skac_action_plan_t p = {SKAC_PLAN_BUFFER(entries)};
+#define SKAC_PLAN_BUFFER(entries) .capacity = (uint16_t)(sizeof(entries) / sizeof((entries)[0])), \
+    .actions = (entries)
 // Public event data has NO caller-settable validation flag. Verification envelope
 // construction belongs only to the internal protocol security boundary.
 typedef struct {
@@ -131,7 +138,8 @@ skac_result_t skac_access_bind_keypad(skac_access_t *core, uint64_t keypad,
 // high-water marks. A reset must supply a new pairing generation.
 skac_result_t skac_access_rebind(skac_access_t *core, uint64_t keypad,
     uint64_t pairing_generation, uint64_t expected_revision);
-// Every denial returns a zero-action plan, overwriting any old caller plan.
+// Every denial returns a zero-action plan, overwriting any old caller plan and
+// zeroing its entries; out->actions/capacity are kept.
 // This only plans actions; it cannot touch GPIO, MQTT, HTTP, network or storage.
 skac_decision_t skac_access_evaluate(skac_access_t *core,
     const skac_verified_event_t *event, skac_action_plan_t *out);

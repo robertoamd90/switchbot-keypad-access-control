@@ -105,9 +105,8 @@ static size_t output_count;
 static bool mqtt_accepted, provider_accepts=true;
 static size_t mqtt_calls, history_calls;
 static access_history_record_t stored_records[32];
-static bool fail_plan_calloc;
-static void *manual_plan_calloc(size_t n,size_t size){if(fail_plan_calloc)return NULL;return calloc(n,size);}
-#define calloc manual_plan_calloc
+// ADR-041: Manual Test uses a one-entry stack plan; any calloc is a regression.
+#define calloc(n,size) (abort(),(void *)0)
 static uint64_t now_ms(void){return 100;}
 static bool output_provider(void *context,uint8_t index,bool active)
 {
@@ -160,7 +159,7 @@ static esp_err_t call_test(const cJSON *request, cJSON **feedback, const char **
 }
 static esp_err_t run_test(uint32_t id,uint32_t revision,bool confirm,cJSON **feedback,const char **error){cJSON *r=request(id,revision,confirm);esp_err_t result=call_test(r,feedback,error);cJSON_Delete(r);return result;}
 static void fixture(skac_action_t action,bool has_output,bool active_low){
- memset(&app,0,sizeof(app));memset(output_levels,0,sizeof(output_levels));memset(output_logical,0,sizeof(output_logical));output_count=0;mqtt_calls=history_calls=0;mqtt_accepted=true;provider_accepts=true;fail_plan_calloc=false;action_name_alloc_fail=false;
+ memset(&app,0,sizeof(app));memset(output_levels,0,sizeof(output_levels));memset(output_logical,0,sizeof(output_logical));output_count=0;mqtt_calls=history_calls=0;mqtt_accepted=true;provider_accepts=true;action_name_alloc_fail=false;
  mutex_sem=(fake_sem_t){0};edits_sem=(fake_sem_t){0};app.mutex=&mutex_sem;app.edits=&edits_sem;app.ready=true;app.boot=99;app.settings.revision=7;
  skac_config_defaults(SKAC_TARGET_ESP32C3,&app.settings.hardware);app.settings.hardware.generation=5;app.settings.hardware.output_count=has_output?1:0;
  app.settings.hardware.outputs[0]=(skac_output_t){.gpio=3,.active_low=active_low};strcpy(app.settings.hardware.outputs[0].name,"Front Relay");
@@ -243,7 +242,6 @@ static void check_http(void){
 }
 static void check_allocation_failures(void){
  cJSON *fb=NULL;const char *err=NULL;fixture((skac_action_t){.id=42,.kind=SKAC_ACTION_SET_ACTIVE,.output_index=0},true,false);
- fail_plan_calloc=true;assert(run_test(42,7,true,&fb,&err)==ESP_ERR_NO_MEM&&!fb&&output_count==0&&history_calls==0);fail_plan_calloc=false;
  cJSON *r=request(42,7,true);cJSON_Hooks hooks={.malloc_fn=json_malloc,.free_fn=json_free};cJSON_InitHooks(&hooks);action_name_alloc_fail=true;
  assert(call_test(r,&fb,&err)==ESP_ERR_NO_MEM&&!fb&&output_count==0&&history_calls==0);
  action_name_alloc_fail=false;cJSON_InitHooks(NULL);cJSON_Delete(r);

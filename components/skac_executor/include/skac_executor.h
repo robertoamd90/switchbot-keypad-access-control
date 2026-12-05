@@ -25,9 +25,12 @@ typedef enum {
 typedef struct {
     skac_event_id_t event_id;
     uint16_t count;
+    uint16_t capacity; // caller-owned outcomes; must cover plan->count
     bool fault_latched;
-    skac_action_outcome_t outcomes[SKAC_PLAN_ACTIONS];
+    skac_action_outcome_t *outcomes;
 } skac_execution_report_t;
+#define SKAC_REPORT_BUFFER(outcomes_) .capacity = (uint16_t)(sizeof(outcomes_) / sizeof((outcomes_)[0])), \
+    .outcomes = (outcomes_)
 typedef struct {
     bool active, uncertain;
     uint64_t pulse_deadline_ms; // zero means no pulse timer

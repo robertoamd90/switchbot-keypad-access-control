@@ -233,9 +233,9 @@ static void scenario(const char *label, bool manual, bool before_release,
         // Established keypad dispatch holds the local mutex and supplies an
         // admitted plan without the edit gate. Use the same executor/queue.
         assert(xSemaphoreTake(app.mutex,portMAX_DELAY)==pdTRUE);
-        skac_action_plan_t plan={.event_id={1,1},.decision=SKAC_DECISION_ALLOW,.count=1,
-            .policy_revision=7,.hardware_generation=3,.actions={{.rule_id=42,.action=action}}};
-        skac_execution_report_t report={0};
+        skac_planned_action_t plan_e[1]={{.rule_id=42,.action=action}};skac_action_plan_t plan={SKAC_PLAN_BUFFER(plan_e),.event_id={1,1},.decision=SKAC_DECISION_ALLOW,.count=1,
+            .policy_revision=7,.hardware_generation=3};
+        skac_action_outcome_t report_o[SKAC_PLAN_ACTIONS];skac_execution_report_t report={SKAC_REPORT_BUFFER(report_o)};
         app.dispatch=(dispatch_context_t){.seen_ms=1000};
         assert(skac_executor_submit(&app.executor,&plan,1000,&report)==SKAC_OK);
         assert(report.outcomes[0]==SKAC_ACTION_MQTT_QUEUED);
@@ -309,9 +309,9 @@ static void scenario_mqtt_substitution(void)
     pthread_t thread;
     assert(!pthread_create(&thread,NULL,run_worker,NULL));
     assert(xSemaphoreTake(app.mutex,portMAX_DELAY)==pdTRUE);
-    skac_action_plan_t plan={.event_id={2,1},.decision=SKAC_DECISION_ALLOW,.count=1,
-        .policy_revision=7,.hardware_generation=3,.actions={{.rule_id=42,.action=action}}};
-    skac_execution_report_t report={0};
+    skac_planned_action_t plan_e[1]={{.rule_id=42,.action=action}};skac_action_plan_t plan={SKAC_PLAN_BUFFER(plan_e),.event_id={2,1},.decision=SKAC_DECISION_ALLOW,.count=1,
+        .policy_revision=7,.hardware_generation=3};
+    skac_action_outcome_t report_o[SKAC_PLAN_ACTIONS];skac_execution_report_t report={SKAC_REPORT_BUFFER(report_o)};
     app.dispatch=(dispatch_context_t){.seen_ms=1000,.wall_time_ms=INT64_C(1776000000321),
         .wall_time_available=true,.keypad=UINT64_C(0xa1b2c3d4e5f6),.generation=3,
         .credential_id=12,.method=2,.manual_test=false};

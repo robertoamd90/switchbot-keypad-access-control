@@ -180,7 +180,12 @@ static skac_decision_t evaluate(skac_access_t *c, const skac_verified_event_t *e
                                     skac_action_plan_t *out, bool native)
 {
     if (!out) return SKAC_DENY_INVALID;
+    skac_planned_action_t *const entries = out->actions;
+    const uint16_t capacity = entries ? out->capacity : 0;
+    if (capacity) memset(entries, 0, capacity * sizeof(entries[0]));
     memset(out, 0, sizeof(*out));
+    out->actions = entries;
+    out->capacity = capacity;
     out->decision = SKAC_DENY_INVALID;
     if (!c || !envelope || !c->boot_id) return out->decision;
     const skac_event_data_t *e = &envelope->data;
@@ -239,6 +244,13 @@ static skac_decision_t evaluate(skac_access_t *c, const skac_verified_event_t *e
             if(action->disabled)continue;
             // Validation bounds the total actions for this selector independently
             // of stored rule count; no concurrent policy mutation is permitted.
+            // A caller buffer too small for the matched rules rejects the whole
+            // plan: never a truncated partial plan.
+            if (out->count >= out->capacity) {
+                if (out->capacity) memset(out->actions, 0, out->capacity * sizeof(out->actions[0]));
+                out->count = 0;
+                return deny(out, SKAC_DENY_INVALID);
+            }
             out->actions[out->count++] = (skac_planned_action_t){.rule_id = r->id, .action = *action};
         }
     }

@@ -222,11 +222,11 @@ static void *worker(void *arg)
         uint64_t t = mono_us();
         if (event_at && t >= event_at) { // process(): submit the authorized pulse
             event_at = 0;
-            skac_action_plan_t plan = {.event_id = {.boot = 99, .sequence = ++sequence},
+            skac_planned_action_t plan_e[SKAC_PLAN_ACTIONS];skac_action_plan_t plan={SKAC_PLAN_BUFFER(plan_e),.event_id = {.boot = 99, .sequence = ++sequence},
                 .decision = SKAC_DECISION_ALLOW, .count = 1};
             plan.actions[0] = (skac_planned_action_t){.rule_id = 1,
                 .action = {.id = 1, .kind = SKAC_ACTION_PULSE, .output_index = PULSE_OUTPUT, .pulse_ms = PULSE_MS}};
-            skac_execution_report_t r;
+            skac_action_outcome_t r_o[SKAC_PLAN_ACTIONS];skac_execution_report_t r={SKAC_REPORT_BUFFER(r_o)};
             lock_worker();
             plan.policy_revision = executor.policy_revision;
             plan.hardware_generation = executor.config.generation;

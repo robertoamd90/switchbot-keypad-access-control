@@ -343,7 +343,7 @@ static void check_credential_triggered_http(void) {
  const skac_verified_event_t event={.data={.id={9,30},.credential={UINT64_C(0xc00000000001),1,
   SKAC_METHOD_FINGERPRINT,3},.kind=SKAC_EVENT_CREDENTIAL,.session_generation=1,.monotonic_ms=clock_ms},
   .assurance=SKAC_INTERNAL_LIMITED_NATIVE};
- skac_action_plan_t plan; skac_execution_report_t report;
+ skac_planned_action_t plan_e[SKAC_PLAN_ACTIONS];skac_action_plan_t plan={SKAC_PLAN_BUFFER(plan_e)}; skac_action_outcome_t report_o[SKAC_PLAN_ACTIONS];skac_execution_report_t report={SKAC_REPORT_BUFFER(report_o)};
  assert(skac_access_evaluate_native(&s->core,&event,&plan)==SKAC_DECISION_ALLOW && plan.count==2);
  app.dispatch=(dispatch_context_t){.seen_ms=clock_ms,.wall_time_ms=INT64_C(1776000000123),
   .wall_time_available=true,.keypad=UINT64_C(0xc00000000001),.generation=1,.credential_id=11,
