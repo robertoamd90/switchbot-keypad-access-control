@@ -44,6 +44,9 @@ static void *candidate_malloc(size_t size){
  assert(size==ACCESS_PERSIST_CHUNK_SIZE);return malloc(size);
 }
 static void candidate_free(void *value){free(value);}
+// Report room for the dense candidate so the malloc-failure fallback stays exercised.
+#define MALLOC_CAP_8BIT 0
+static size_t heap_caps_get_largest_free_block(unsigned caps){(void)caps;return SIZE_MAX;}
 void *skac_snapshot_test_malloc(size_t size){
  ++allocation_count;if(size>largest_allocation)largest_allocation=size;
  if(allocation_failure==allocation_count)return NULL;

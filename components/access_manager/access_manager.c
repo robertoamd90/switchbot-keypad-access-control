@@ -24,6 +24,7 @@
 #include "esp_timer.h"
 #include "esp_random.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "esp_ota_ops.h"
 #include "nvs.h"
 #include <string.h>
@@ -1913,7 +1914,10 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
     // size only as an allocation heuristic (never as a validation decision).
     // Fragmented heaps still fall through to small independent allocations.
     const uint32_t stored_size = __atomic_load_n(&app.storage_bytes, __ATOMIC_ACQUIRE);
-    if (restore || stored_size >= sizeof(access_settings_t) / 2u) {
+    // Skip the contiguous attempt when the heap cannot hold it, so ordinary
+    // fragmentation is not reported as an allocation failure (ADR-040 S0).
+    if ((restore || stored_size >= sizeof(access_settings_t) / 2u) &&
+        heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) >= sizeof(access_settings_t)) {
         access_settings_t *candidate = malloc(sizeof(*candidate));
         if (candidate) {
             access_settings_clone(candidate, &app.settings);

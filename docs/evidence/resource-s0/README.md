@@ -19,3 +19,5 @@ The runs use no keypad presses, no SwitchBot login and no MQTT reconnect.
 | `esp32-s2a-full-read-tls-load.json` | Relay ESP32, S2a firmware `9bd7d32ac4c7` | Worst case: a full `/api/access` read on every event. |
 | `esp32-s1b-full-read-tls-load.json` | Relay ESP32, S1b firmware `df0ea48e4372` | Full `/api/access` read on every event; refused saves retried every 2 s. |
 | `c3-s1b-full-read-tls-load.json` | C3 SuperMini, S1b firmware `e39780f26cbb` | Same scenario, run in parallel with the ESP32. |
+| `esp32-s3a-full-read-tls-load.json` | Relay ESP32, firmware `84c316a10018` | Same scenario after the SSE stack and edit-candidate fixes. |
+| `c3-s3a-full-read-tls-load.json` | C3 SuperMini, firmware `f856926c5f25` | Same, in parallel. |

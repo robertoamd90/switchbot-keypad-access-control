@@ -281,6 +281,9 @@ typedef struct {
     uint32_t generation;
     bool outputs_sent;
     access_output_snapshot_t outputs;
+    // Batch buffers live with the context, not on the 4 KiB task stack (ADR-040 criterion 5).
+    skac_console_line_t lines[SKAC_CONSOLE_READ_BATCH];
+    char record[320];
 } console_stream_ctx_t;
 static esp_err_t send_sse_event(httpd_req_t *req, const char *event_name, const char *data)
 {
@@ -376,7 +379,7 @@ static void console_stream_task(void *arg)
 
     uint64_t cursor = 0;
     TickType_t last_heartbeat = xTaskGetTickCount();
-    skac_console_line_t lines[SKAC_CONSOLE_READ_BATCH];
+    skac_console_line_t *lines = ctx->lines;
 
     char boot[24];snprintf(boot,sizeof(boot),"%016llx",(unsigned long long)s_console_boot);
     if(send_sse_event(req,"boot",boot)!=ESP_OK)goto done;
@@ -400,12 +403,12 @@ static void console_stream_task(void *arg)
             ctx->outputs=outputs;ctx->outputs_sent=true;
         }
         bool dropped = false;
-        size_t count = skac_console_get_since(&cursor, lines, 8, &dropped);
+        size_t count = skac_console_get_since(&cursor, lines, SKAC_CONSOLE_READ_BATCH, &dropped);
         if (dropped && send_sse_event(req, "notice", "Some older log lines were dropped from the in-memory backlog.") != ESP_OK) {
             break;
         }
         for (size_t i = 0; i < count; i++) {
-            char record[320];snprintf(record,sizeof(record),"{\"seq\":%llu,\"uptime_ms\":%llu,\"text\":\"%s\"}",(unsigned long long)lines[i].seq,(unsigned long long)lines[i].monotonic_ms,lines[i].text);
+            char *record=ctx->record;snprintf(record,sizeof(ctx->record),"{\"seq\":%llu,\"uptime_ms\":%llu,\"text\":\"%s\"}",(unsigned long long)lines[i].seq,(unsigned long long)lines[i].monotonic_ms,lines[i].text);
             if (send_sse_event(req, "log", record) != ESP_OK) {
                 goto done;
             }

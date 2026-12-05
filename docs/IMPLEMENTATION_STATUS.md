@@ -83,11 +83,22 @@ The remaining gaps are:
 - **Criterion 5, ≥ 1 KiB of unused stack:** `console_sse` has 652 B on the ESP32 and 856 B on the C3.
 - **The 26,608 B candidate:** the edit path still requests it once per save. That attempt fails cleanly and the small-block fallback then succeeds, but every save on the ESP32 counts one allocation failure.
 
-**Next:**
+**Stack and edit-candidate fixes done.**
 
-1. Give `console_sse` 1 KiB of stack headroom.
-2. Make edits stage the candidate without the 26,608/17,392 B contiguous request.
-3. Find the ESP32 low-water holder under load (TLS plus concurrent httpd sockets), then decide on S2b.
+- **SSE stack:** the line batch and record buffer of `console_sse` moved from its stack into its per-stream context. Total memory is unchanged, and unused stack is now 2,408 B on the ESP32 and 2,656 B on the C3.
+- **Edit candidate:** edits request the contiguous 26,608/17,392 B candidate only when the largest free block can hold it. Otherwise they go straight to the small-block path. The behavior is the same, but fragmentation no longer counts as a failed allocation.
+- **Firmware:** ESP32 ELF `84c316a10018`, C3 `f856926c5f25`, both on `ota_0`.
+
+The same load scenario now gives:
+
+- **Allocation failures:** 6 on the ESP32 and 5 on the C3, all about 1.6 KB in `tcpip`. None are local.
+- **Saves:** every refused save succeeded on retry.
+- **Idle largest block after the run:** 20,480 B on the ESP32 and 22,528 B on the C3, so criterion 4 now passes on both.
+- **Minimum heap:** 1,896 B on the ESP32 and 2,024 B on the C3. It varies from run to run, and the C3 had 7,632 B in the previous run.
+
+Criteria 1, 2, 4, 5 (application tasks), 6 and 7 pass. Criterion 3 does not. The SDK `ipc0`/`ipc1` stacks (372/452 B) remain an observation only.
+
+**Next:** find what holds heap at the low-water point (TLS session, concurrent httpd responses, lwIP) and choose the smallest change that keeps 8 KiB. Then decide on S2b.
 
 **Needs the maintainer, not blocking S1:** keypad presses, a SwitchBot login and an MQTT reconnect for the complete acceptance scenario.
 
