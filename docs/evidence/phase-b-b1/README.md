@@ -136,4 +136,6 @@ Data: [ab-verification.json](ab-verification.json), produced by `scripts/ab-heap
 
 **Verified after the targeted verification:** the `local-access` stack gain with real keypad events (+3,080 B unused on the ESP32), and no reproducible heap regression.
 
-**Not verified:** C3 keypad events (residual R5).
+**Not verified:** C3 keypad events (residual R5). Memory residuals R1–R3 are unchanged by B1.
+
+**Maintainer decision (2026-12-05):** B1 accepted on this evidence. Checkpoint tag `phase-b-b1`. Both boards run the B1 images with preserved configurations. No stack is resized and B2 is not authorized.

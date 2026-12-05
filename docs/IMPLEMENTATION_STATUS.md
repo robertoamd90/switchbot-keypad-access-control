@@ -4,7 +4,7 @@
 
 **Design:** [PHASE_B_DESIGN.md](PHASE_B_DESIGN.md). **Branch:** `feat/touch-beta`. Update this section at every checkpoint.
 
-- **Stage:** increment **B1 done, stopped for maintainer review** ([evidence](evidence/phase-b-b1/README.md)). B2 and later increments are not authorized.
+- **Stage:** increment **B1 accepted by the maintainer on 2026-12-05** on the measured evidence; checkpoint tag `phase-b-b1` ([evidence](evidence/phase-b-b1/README.md)). B2 and later increments are not authorized.
 - **B1 commits:**
   - `6fe573f`: caller-sized plan buffers, no Manual Test heap.
   - `7b0a1c0`: observation cache.
@@ -19,16 +19,23 @@
   - Realistic profile without functional regression.
   - Host 77/77, CI 9/9.
   - Targeted verification (balanced A/B and bisection, 28 runs with identical work): no reproducible heap regression; baseline and B1 overlap on both boards. `local-access` with real keypad events: 1,888 → 4,968 B unused (ESP32).
-- **Open:** one ESP32 B1 outlier (3,732 B minimum) in 7 B1 runs, unexplained but within the residual R1 variance class.
+- **Residual memory limits (unchanged by B1, still open):**
+  - R1: C3 minimum heap under realistic MQTT load stays below 8 KiB (3,200 B baseline, 632 B B1 in single 46 min runs; 5,316–10,560 B in the 8 balanced runs). Single-run minima vary widely on both images.
+  - ESP32: one B1 run reached 3,732 B minimum (largest block 9,216 B) in 7 B1 runs; not reproduced, not attributed.
+  - R2 (extreme-stress allocation failures) and R3 (MQTT over TLS unverifiable) as in the [resource plan](RESOURCE_PLAN.md#closure-and-residual-issues).
+- **Verifications still missing:**
+  - C3 `local-access` stack with real keypad events (R5: no keypad associated with the C3).
+  - Long-duration and mixed-load acceptance of the complete Phase B (B6).
+- **Stacks are not resized.** The measured `local-access` headroom (4,968 B unused on the ESP32) is not reclaimed until the C3 is measured and the maintainer authorizes it.
 - **CI policy (2026-12-05):** about 168 GitHub Actions minutes remain until 1 January. Development pushes no longer trigger CI. Verify locally with `scripts/local-ci.sh core|full` and dispatch the workflow only at significant checkpoints (AGENTS.md "CI resource policy").
 - **Budget:** net static RAM delta ≤ 0 B per target against `af36917`, checked by ELF comparison in every increment. Methodology: AGENTS.md "Resource-aware increments".
 
-**Bench state.** The ESP32 runs B1; the C3 runs the baseline image (last A/B run). Original configurations are restored and verified (`scripts/s0-scenario.py <ip> verify`). No synthetic items remain. The C3 has MQTT disabled.
+**Bench state.** Both boards run B1 from `ota_0`, installed by application-only OTA and verified 2026-12-05. Original configurations are restored and verified (`scripts/s0-scenario.py <ip> verify`). No synthetic items remain. The C3 has MQTT disabled.
 
 | Board | Address | Slot | `running_offset` | ELF |
 | --- | --- | --- | --- | --- |
 | Relay ESP32 | 192.168.10.115 | `ota_0` | 262144 | `8b946833e12f` (B1) |
-| C3 SuperMini | 192.168.10.106 | `ota_1` | 2162688 | `22298d58dbe0` (baseline) |
+| C3 SuperMini | 192.168.10.106 | `ota_0` | 262144 | `6ee8ab5d3c8f` (B1) |
 
 Baseline builds for rollback (application-only OTA): `/private/tmp/skac-s0/023ece81db4e0861/4m-dev-v2/<target>/build`. B1 builds: `/private/tmp/skac-b1/...`.
 
