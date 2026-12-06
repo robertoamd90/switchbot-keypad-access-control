@@ -28,20 +28,23 @@ void skac_lab_ble_test_start(void);
 
 // The existing bootloader enables rollback: confirm only after essential local
 // services are healthy. Network/broker/cloud availability is not a boot gate.
+// An unhealthy image stays unconfirmed, so a reboot rolls back; it is confirmed
+// as soon as it becomes healthy, e.g. after the administrator restores a
+// profile that a format change made unreadable (ADR-042).
 static void confirm_boot(void *argument)
 {
     (void)argument;const esp_partition_t *running=esp_ota_get_running_partition();
     esp_ota_img_states_t state=ESP_OTA_IMG_UNDEFINED;
     if(running&&esp_ota_get_state_partition(running,&state)==ESP_OK&&state==ESP_OTA_IMG_PENDING_VERIFY){
-        for(unsigned attempt=0;attempt<50;attempt++){
+        for(unsigned attempt=0;;attempt++){
             if(auth_manager_status()==ESP_OK&&access_manager_healthy()&&touch_manager_healthy()){
                 if(esp_ota_mark_app_valid_cancel_rollback()!=ESP_OK)ESP_LOGE("skac","Firmware boot confirmation failed");
                 else ESP_LOGI("skac","Firmware boot confirmed after local service startup");
-                vTaskDelete(NULL);return;
+                break;
             }
-            vTaskDelay(pdMS_TO_TICKS(200));
+            if(attempt==50)ESP_LOGE("skac","Local startup unhealthy; firmware stays unconfirmed for rollback until it becomes healthy");
+            vTaskDelay(pdMS_TO_TICKS(attempt<50?200:1000));
         }
-        ESP_LOGE("skac","Local startup unhealthy; firmware remains unconfirmed for rollback");
     }
     vTaskDelete(NULL);
 }

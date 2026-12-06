@@ -1726,12 +1726,22 @@ restore_done:
     return result;
 }
 
+// While a new image awaits confirmation, edits wait so that a rollback finds
+// the profile the previous image saved. A stored profile this image cannot read
+// (storage_error, e.g. after a format change, ADR-042) can only be replaced:
+// edits are allowed, and the healthy state they restore confirms the image.
+// Without them a reboot still rolls back to the previous image and profile.
 static bool firmware_pending_verify(void)
 {
     const esp_partition_t *running = esp_ota_get_running_partition();
     esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
-    return running && esp_ota_get_state_partition(running, &state) == ESP_OK &&
-           state == ESP_OTA_IMG_PENDING_VERIFY;
+    if (!running || esp_ota_get_state_partition(running, &state) != ESP_OK ||
+        state != ESP_OTA_IMG_PENDING_VERIFY)
+        return false;
+    xSemaphoreTake(app.mutex, portMAX_DELAY);
+    const bool unreadable = app.storage_error;
+    xSemaphoreGive(app.mutex);
+    return !unreadable;
 }
 
 // Caller holds the local mutex after successful persistence and activation.

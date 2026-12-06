@@ -4,13 +4,15 @@
 Reads /api/system.running_offset first (AGENTS.md), uploads skac.bin to the
 inactive slot, waits for the new ELF digest and prints a nonsecret settings
 summary for before/after comparison. Never erases NVS or uses flash offsets.
-Usage: ota-update.py IP BUILD_DIR [--same]   (BUILD_DIR contains skac.bin and skac.elf)
+Usage: ota-update.py IP BUILD_DIR [--same|--format-change]   (BUILD_DIR contains skac.bin and skac.elf)
 --same re-installs the running ELF, used only as a settings-preserving reboot.
+--format-change expects the access profile to fail closed (pre-release format
+change, ADR-042) and checks only that the keypad association is unchanged.
 """
 import hashlib, json, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
-ip, build = sys.argv[1], Path(sys.argv[2]); same = '--same' in sys.argv[3:]
+ip, build = sys.argv[1], Path(sys.argv[2]); same = '--same' in sys.argv[3:]; format_change = '--format-change' in sys.argv[3:]
 image, elf = (build / 'skac.bin').read_bytes(), (build / 'skac.elf').read_bytes()
 want = hashlib.sha256(elf).hexdigest()
 
@@ -47,5 +49,8 @@ else:
     sys.exit('controller did not report the new ELF digest')
 after = summary()
 print('after', now['running_offset'], now['ota_state'], want[:12], after)
-if {k: v for k, v in after.items() if k != 'mqtt'} != {k: v for k, v in before.items() if k != 'mqtt'}:
+if format_change:
+    if after['keypad'] != before['keypad']:
+        sys.exit('keypad association changed across OTA')
+elif {k: v for k, v in after.items() if k != 'mqtt'} != {k: v for k, v in before.items() if k != 'mqtt'}:
     sys.exit('settings summary changed across OTA')
