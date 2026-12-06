@@ -2,6 +2,7 @@
 #include "skac_access.h"
 #include "skac_event_internal.h"
 #include <string.h>
+#include <time.h>
 
 static bool method_valid(skac_method_t m)
 {
@@ -25,6 +26,20 @@ static const skac_action_t *action_by_id(const skac_access_policy_t *p, uint32_t
         if (p->actions[i].id == id) return &p->actions[i];
     return NULL;
 }
+static bool schedule_valid(const skac_schedule_t *s)
+{
+    if (!s->window_count) return !s->name[0];
+    if (s->window_count > SKAC_SCHEDULE_WINDOWS || !s->name[0] ||
+        !label_valid(s->name, sizeof(s->name)))
+        return false;
+    for (size_t i = 0; i < s->window_count; ++i) {
+        const skac_window_t *w = &s->windows[i];
+        if (!w->days || w->days > 0x7fu || w->start >= SKAC_MINUTES_PER_DAY ||
+            w->end >= SKAC_MINUTES_PER_DAY || w->start == w->end)
+            return false;
+    }
+    return true;
+}
 static bool same_selector(const skac_rule_t *a, const skac_rule_t *b)
 {
     return a->event_kind == b->event_kind && a->credential_id == b->credential_id &&
@@ -36,10 +51,14 @@ skac_result_t skac_access_policy_validate(const skac_access_policy_t *p)
         p->action_count > SKAC_MAX_ACTIONS || p->output_count > SKAC_MAX_OUTPUTS)
         return SKAC_INVALID;
     if (p->output_count && !p->hardware_generation) return SKAC_INVALID;
+    for (size_t i = 0; i < SKAC_SCHEDULES; ++i)
+        if (!schedule_valid(&p->schedules[i])) return SKAC_INVALID;
     for (size_t i = 0; i < p->credential_count; ++i) {
         const skac_credential_t *c = &p->credentials[i];
         if (!c->id || !c->key.keypad || !c->key.pairing_generation ||
-            !method_valid(c->key.method) || !label_valid(c->label, sizeof(c->label)))
+            !method_valid(c->key.method) || !label_valid(c->label, sizeof(c->label)) ||
+            c->schedule > SKAC_SCHEDULES ||
+            (c->schedule && !p->schedules[c->schedule - 1u].window_count))
             return SKAC_INVALID;
         for (size_t j = 0; j < i; ++j)
             if (c->id == p->credentials[j].id || key_equal(&c->key, &p->credentials[j].key))
@@ -67,6 +86,13 @@ skac_result_t skac_access_policy_validate(const skac_access_policy_t *p)
     for (size_t i = 0; i < p->rule_count; ++i) {
         const skac_rule_t *r = &p->rules[i];
         if (!r->id || !r->action_count || r->action_count > SKAC_RULE_ACTIONS) return SKAC_INVALID;
+        for (size_t a = 0; a < SKAC_RULE_ACTIONS; ++a) {
+            const unsigned condition = SKAC_RULE_CONDITION(r, a);
+            // Lock events have no denial outcome, so only OK applies to them.
+            if (condition > SKAC_CONDITION_ALWAYS || (a >= r->action_count && condition) ||
+                (r->event_kind == SKAC_EVENT_LOCK && condition))
+                return SKAC_INVALID;
+        }
         if (r->event_kind == SKAC_EVENT_CREDENTIAL) {
             if (!credential_by_id(p, r->credential_id) || r->keypad || r->pairing_generation) return SKAC_INVALID;
         } else if (r->event_kind == SKAC_EVENT_LOCK) {
@@ -176,6 +202,25 @@ static skac_decision_t deny(skac_action_plan_t *out, skac_decision_t reason)
     if (out) out->decision = reason;
     return reason;
 }
+// Local wall time from the process TZ. localtime_r allocates only when TZ
+// changed since the last tzset(), which the firmware calls when applying it.
+static skac_decision_t schedule_decision(const skac_schedule_t *s, const skac_event_data_t *e)
+{
+    if (!e->wall_time_available || e->wall_time_ms < 0) return SKAC_DENY_NO_CLOCK;
+    const time_t seconds = (time_t)(e->wall_time_ms / 1000);
+    struct tm local;
+    if (!localtime_r(&seconds, &local)) return SKAC_DENY_NO_CLOCK;
+    const unsigned day = (unsigned)(local.tm_wday + 6) % 7u, previous = (day + 6u) % 7u;
+    const unsigned minute = (unsigned)(local.tm_hour * 60 + local.tm_min);
+    for (size_t i = 0; i < s->window_count; ++i) {
+        const skac_window_t *w = &s->windows[i];
+        const bool today = (w->days >> day) & 1u, yesterday = (w->days >> previous) & 1u;
+        if (w->start < w->end ? today && minute >= w->start && minute < w->end
+                              : (today && minute >= w->start) || (yesterday && minute < w->end))
+            return SKAC_DECISION_ALLOW;
+    }
+    return SKAC_DENY_OUTSIDE_SCHEDULE;
+}
 static skac_decision_t evaluate(skac_access_t *c, const skac_verified_event_t *envelope,
                                     skac_action_plan_t *out, bool native)
 {
@@ -209,6 +254,8 @@ static skac_decision_t evaluate(skac_access_t *c, const skac_verified_event_t *e
     // policy edit must never turn an old unknown/disabled event into an action.
     c->last_sequence = e->id.sequence;
     c->last_monotonic_ms = e->monotonic_ms;
+    // Known-credential denials still plan their KO/ALWAYS assignments.
+    skac_decision_t decision = SKAC_DECISION_ALLOW;
     if (e->kind == SKAC_EVENT_CREDENTIAL) {
         const skac_credential_t *credential = NULL;
         for (size_t i = 0; i < c->policy.credential_count; ++i)
@@ -218,7 +265,9 @@ static skac_decision_t evaluate(skac_access_t *c, const skac_verified_event_t *e
             }
         if (!credential) return deny(out, SKAC_DENY_UNKNOWN_CREDENTIAL);
         out->credential_id = credential->id;
-        if (!credential->enabled) return deny(out, SKAC_DENY_DISABLED_CREDENTIAL);
+        if (!credential->enabled) decision = SKAC_DENY_DISABLED_CREDENTIAL;
+        else if (credential->schedule)
+            decision = schedule_decision(&c->policy.schedules[credential->schedule - 1u], e);
     }
     uint8_t matches[SKAC_MAX_RULES];
     size_t count = 0;
@@ -241,7 +290,10 @@ static skac_decision_t evaluate(skac_access_t *c, const skac_verified_event_t *e
         const skac_rule_t *r = &c->policy.rules[matches[i]];
         for (size_t a = 0; a < r->action_count; ++a) {
             const skac_action_t *action = action_by_id(&c->policy, r->action_ids[a]);
-            if(action->disabled)continue;
+            const skac_condition_t condition = SKAC_RULE_CONDITION(r, a);
+            if (action->disabled || condition == (decision == SKAC_DECISION_ALLOW ?
+                                                  SKAC_CONDITION_KO : SKAC_CONDITION_OK))
+                continue;
             // Validation bounds the total actions for this selector independently
             // of stored rule count; no concurrent policy mutation is permitted.
             // A caller buffer too small for the matched rules rejects the whole
@@ -254,6 +306,7 @@ static skac_decision_t evaluate(skac_access_t *c, const skac_verified_event_t *e
             out->actions[out->count++] = (skac_planned_action_t){.rule_id = r->id, .action = *action};
         }
     }
+    if (decision != SKAC_DECISION_ALLOW) return deny(out, decision);
     return deny(out, out->count ? SKAC_DECISION_ALLOW : SKAC_DENY_NO_RULE);
 }
 

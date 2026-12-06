@@ -64,7 +64,7 @@ static void compact_selector_offsets(const uint8_t *data, size_t *credential_id,
     offset += 2u;
     *credential_id = offset;
     for (size_t i = 0; i < credentials; ++i) {
-        offset += 4u + 8u + 4u + 1u + 4u + 4u + 1u;
+        offset += 4u + 8u + 4u + 1u + 4u + 4u + 1u + 2u; // v6 schedule, single_use
         offset = skip_string(data, offset);
     }
     const size_t rules = data[offset++];
@@ -74,7 +74,7 @@ static void compact_selector_offsets(const uint8_t *data, size_t *credential_id,
         if (data[offset + 7u] == SKAC_EVENT_LOCK && !*first_lock_rule_id)
             *first_lock_rule_id = offset;
         const size_t action_count = data[offset + 24u];
-        offset += 25u + action_count * 4u;
+        offset += 25u + action_count * 4u + 1u; // v6 conditions
     }
     assert(*credential_id && *first_rule_id && *first_lock_rule_id);
 }

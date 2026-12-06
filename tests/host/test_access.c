@@ -3,7 +3,9 @@
 #include "skac_event_internal.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static skac_access_policy_t base_policy(void)
 {
@@ -321,6 +323,114 @@ static void test_caller_capacity(void)
     e=event_at(3);
     assert(skac_access_evaluate(&core,&e,&none)==SKAC_DENY_INVALID && none.count==0 && !none.actions);
 }
+// Phase B: per-assignment conditions, credential schedules and fail-closed clock.
+static skac_decision_t run(skac_access_t *core, uint64_t sequence, int64_t wall_ms, bool clock,
+                           uint32_t expected[4], size_t *count)
+{
+    skac_planned_action_t entries[SKAC_RULE_ACTIONS];
+    skac_action_plan_t plan = {SKAC_PLAN_BUFFER(entries)};
+    skac_verified_event_t e = event_at(sequence);
+    e.data.wall_time_available = clock;
+    e.data.wall_time_ms = wall_ms;
+    const skac_decision_t d = skac_access_evaluate(core, &e, &plan);
+    assert(plan.decision == d);
+    *count = plan.count;
+    for (size_t i = 0; i < plan.count; ++i) expected[i] = plan.actions[i].action.id;
+    return d;
+}
+static void test_phase_b(void)
+{
+    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+    tzset();
+    skac_access_policy_t p = base_policy();
+    p.rule_count = 1;
+    p.rules[0] = (skac_rule_t){.id = 11, .enabled = true, .event_kind = SKAC_EVENT_CREDENTIAL,
+        .credential_id = 11, .action_count = 3, .action_ids = {10, 20, 30},
+        .conditions = SKAC_CONDITION_OK | SKAC_CONDITION_KO << 2 | SKAC_CONDITION_ALWAYS << 4};
+    skac_schedule_t *s = &p.schedules[0];
+    strcpy(s->name, "Office");
+    s->window_count = 2;
+    s->windows[0] = (skac_window_t){.days = 0x1f, .start = 480, .end = 1080};   // Mon-Fri 08:00-18:00
+    s->windows[1] = (skac_window_t){.days = 0x20, .start = 1380, .end = 180};   // Sat 23:00-03:00
+    skac_access_t core;
+    setup(&core, &p);
+    uint32_t ids[4]; size_t n; uint64_t seq = 1;
+    // Unscheduled: allowed without a clock; OK and ALWAYS run, KO does not.
+    assert(run(&core, seq++, 0, false, ids, &n) == SKAC_DECISION_ALLOW && n == 2 && ids[0] == 10 && ids[1] == 30);
+    p.credentials[0].enabled = false;
+    assert(skac_access_apply(&core, &p, core.revision) == SKAC_OK);
+    assert(run(&core, seq++, 0, false, ids, &n) == SKAC_DENY_DISABLED_CREDENTIAL && n == 2 && ids[0] == 20 && ids[1] == 30);
+    p.credentials[0].enabled = true;
+    p.credentials[0].schedule = 1;
+    assert(skac_access_apply(&core, &p, core.revision) == SKAC_OK);
+    const struct { int64_t utc_ms; skac_decision_t d; } cases[] = {
+        {1796634000000, SKAC_DECISION_ALLOW},          // Mon 2026-12-07 10:00 CET
+        {1796626740000, SKAC_DENY_OUTSIDE_SCHEDULE},   // Mon 07:59
+        {1796662800000, SKAC_DENY_OUTSIDE_SCHEDULE},   // Mon 18:00, end is exclusive
+        {1797112800000, SKAC_DECISION_ALLOW},          // Sat 23:00
+        {1797123540000, SKAC_DECISION_ALLOW},          // Sun 01:59, overnight from Saturday
+        {1797123600000, SKAC_DECISION_ALLOW},          // Sun 02:00, still inside
+        {1797127200000, SKAC_DENY_OUTSIDE_SCHEDULE},   // Sun 03:00, end is exclusive
+        {1797026400000, SKAC_DENY_OUTSIDE_SCHEDULE},   // Fri 23:00: overnight is Saturday only
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        skac_decision_t d = run(&core, seq++, cases[i].utc_ms, true, ids, &n);
+        assert(d == cases[i].d);
+        if (d == SKAC_DECISION_ALLOW) assert(n == 2 && ids[0] == 10 && ids[1] == 30);
+        else assert(n == 2 && ids[0] == 20 && ids[1] == 30);
+    }
+    // Scheduled credential without a valid clock fails closed.
+    assert(run(&core, seq++, 1796634000000, false, ids, &n) == SKAC_DENY_NO_CLOCK && n == 2 && ids[0] == 20);
+    // DST: Sunday window 03:00-04:00 local.
+    s->window_count = 1;
+    s->windows[0] = (skac_window_t){.days = 0x40, .start = 180, .end = 240};
+    assert(skac_access_apply(&core, &p, core.revision) == SKAC_OK);
+    assert(run(&core, seq++, 1774747800000, true, ids, &n) == SKAC_DECISION_ALLOW);       // 03:30 CEST, spring forward
+    s->windows[0] = (skac_window_t){.days = 0x40, .start = 120, .end = 180};
+    assert(skac_access_apply(&core, &p, core.revision) == SKAC_OK);
+    assert(run(&core, seq++, 1792888200000, true, ids, &n) == SKAC_DECISION_ALLOW);       // 02:30 CEST
+    assert(run(&core, seq++, 1792891800000, true, ids, &n) == SKAC_DECISION_ALLOW);       // 02:30 CET again
+    // Only KO assignments: allowed access runs nothing (no rule), as before Phase B.
+    p.credentials[0].schedule = 0;
+    p.rules[0].action_count = 1; p.rules[0].action_ids[0] = 20; p.rules[0].conditions = SKAC_CONDITION_KO;
+    assert(skac_access_apply(&core, &p, core.revision) == SKAC_OK);
+    assert(run(&core, seq++, 0, false, ids, &n) == SKAC_DENY_NO_RULE && n == 0);
+    // Unknown credentials never act.
+    skac_verified_event_t unknown = event_at(seq++);
+    unknown.data.credential.device_reference = 9;
+    denied(&core, &unknown, SKAC_DENY_UNKNOWN_CREDENTIAL);
+
+    // Validation.
+    skac_access_policy_t bad = p;
+    bad.rules[0].conditions = 3;
+    assert(skac_access_policy_validate(&bad) == SKAC_INVALID);
+    bad = p; bad.rules[0].conditions = SKAC_CONDITION_KO << 2; // beyond action_count
+    assert(skac_access_policy_validate(&bad) == SKAC_INVALID);
+    bad = p; bad.credentials[0].schedule = 2;                   // empty slot
+    assert(skac_access_policy_validate(&bad) == SKAC_INVALID);
+    bad = p; bad.credentials[0].schedule = SKAC_SCHEDULES + 1;
+    assert(skac_access_policy_validate(&bad) == SKAC_INVALID);
+    bad = p; strcpy(bad.schedules[1].name, "x");                // name on an unused slot
+    assert(skac_access_policy_validate(&bad) == SKAC_INVALID);
+    const skac_window_t windows[] = {{0, 1, 2}, {0x80, 1, 2}, {1, 5, 5}, {1, 1440, 2}, {1, 2, 1440}};
+    for (size_t i = 0; i < sizeof(windows) / sizeof(windows[0]); ++i) {
+        bad = p; bad.schedules[0].windows[0] = windows[i];
+        assert(skac_access_policy_validate(&bad) == SKAC_INVALID);
+    }
+    bad = p; bad.schedules[0].window_count = SKAC_SCHEDULE_WINDOWS + 1;
+    assert(skac_access_policy_validate(&bad) == SKAC_INVALID);
+    bad = p; bad.schedules[0].name[0] = 0;
+    assert(skac_access_policy_validate(&bad) == SKAC_INVALID);
+    bad = p; bad.rule_count = 2;                                 // Lock rules have no denial outcome
+    bad.rules[1] = (skac_rule_t){.id = 0x80000000u, .enabled = true, .event_kind = SKAC_EVENT_LOCK,
+        .keypad = 7, .pairing_generation = 3, .action_count = 1, .action_ids = {10},
+        .conditions = SKAC_CONDITION_ALWAYS};
+    assert(skac_access_policy_validate(&bad) == SKAC_INVALID);
+    bad.rules[1].conditions = 0;
+    assert(skac_access_policy_validate(&bad) == SKAC_OK);
+    unsetenv("TZ");
+    tzset();
+}
 int main(void)
 {
     skac_planned_action_t zero_e[SKAC_PLAN_ACTIONS];skac_action_plan_t zero={SKAC_PLAN_BUFFER(zero_e)};
@@ -334,7 +444,7 @@ int main(void)
     assert(zero.count==2 && zero.actions[1].action.kind==SKAC_ACTION_HTTP &&
            zero.actions[1].action.http_reference==2 && zero.event_id.sequence==1);
     test_action_disable();test_multiple_keypads();test_validation(); test_event_gates(); test_lock_and_tie_order(); test_maximum_plan();
-    test_full_credential_and_lock_capacity();test_caller_capacity();
+    test_full_credential_and_lock_capacity();test_caller_capacity();test_phase_b();
     puts("PASS access: default deny, identity scope, freshness, policy revisions, deterministic plans and limits");
     return 0;
 }

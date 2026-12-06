@@ -190,7 +190,9 @@ skac_result_t skac_executor_clear_fault(skac_executor_t *x)
 static skac_result_t validate_plan(const skac_executor_t *x, const skac_action_plan_t *p,
                                    uint64_t now)
 {
-    if (!p || p->decision != SKAC_DECISION_ALLOW || !p->count || p->count > SKAC_PLAN_ACTIONS ||
+    // Only evaluator plans: ALLOW, or a known-credential denial carrying its
+    // KO/ALWAYS assignments (ADR-041). Every other decision is rejected here.
+    if (!p || (p->decision != SKAC_DECISION_ALLOW && !skac_decision_known_denial(p->decision)) || !p->count || p->count > SKAC_PLAN_ACTIONS ||
         !p->actions || p->count > p->capacity)
         return SKAC_INVALID;
     if (!x->configured || !x->armed || x->fault || p->policy_revision != x->policy_revision ||

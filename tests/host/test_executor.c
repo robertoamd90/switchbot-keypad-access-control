@@ -139,6 +139,11 @@ static void test_admission(void)
     assert(skac_executor_submit(&x,&p,100,&report)==SKAC_CONFLICT);
     p=plan(1); p.decision=SKAC_DENY_UNVERIFIED;
     assert(skac_executor_submit(&x,&p,100,&report)==SKAC_INVALID);
+    // Only known-credential denials may carry actions; other denials never act.
+    const skac_decision_t never[]={SKAC_DENY_INVALID,SKAC_DENY_WRONG_DEVICE,SKAC_DENY_STALE_EVENT,
+        SKAC_DENY_UNKNOWN_CREDENTIAL,SKAC_DENY_NO_RULE};
+    for(size_t i=0;i<sizeof(never)/sizeof(never[0]);i++){p=plan(1);p.decision=never[i];
+        assert(skac_executor_submit(&x,&p,100,&report)==SKAC_INVALID);}
     p=plan(1); p.count=129;
     assert(skac_executor_submit(&x,&p,100,&report)==SKAC_INVALID);
     p=plan(1); p.actions[1].action.pulse_ms=0;
