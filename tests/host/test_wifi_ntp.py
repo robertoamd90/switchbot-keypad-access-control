@@ -14,8 +14,7 @@ adapter = "\n".join(extract_function(wifi, signature) for signature in (
     "static esp_err_t ntp_set_server_on_tcpip(",
     "static void wifi_ntp_update(bool reconnect)\n{",
     "static bool timezone_valid(",
-    "static esp_err_t wifi_timezone_read(",
-    "static void timezone_apply(",
+    "esp_err_t wifi_timezone_read(",
     "esp_err_t wifi_timezone_save(",
 ))
 shim = r'''
@@ -23,8 +22,6 @@ shim = r'''
 #include <arpa/inet.h>
 #include <assert.h>
 #include <string.h>
-#include <stdlib.h>
-#include <time.h>
 #define ESP_ERR_NVS_NOT_FOUND 75
 #define ESP_LOGW(tag, ...) ((void)(tag))
 #define TAG "wifi"
@@ -131,7 +128,8 @@ int main(void)
     wifi_ntp_update(true);
     assert(inits == 2 && starts == 3 && !strcmp(sdk_server, "ntp-gateway.lan."));
 
-    // Time zone for access schedules: default UTC, POSIX rule applied on save.
+    // Time zone for access schedules: default UTC, POSIX rule persisted on save
+    // (the access manager applies it; covered by the evaluator TZ tests).
     char tz[TIMEZONE_SIZE];
     strcpy(tz_pending, "");
     assert(wifi_timezone_read(tz) == ESP_OK && !strcmp(tz, "UTC0"));
@@ -141,15 +139,12 @@ int main(void)
         assert(wifi_timezone_save(bad_tz[i]) == ESP_ERR_INVALID_ARG);
     assert(wifi_timezone_save("CET-1CEST,M3.5.0,M10.5.0/3") == ESP_OK);
     assert(wifi_timezone_read(tz) == ESP_OK && !strcmp(tz, "CET-1CEST,M3.5.0,M10.5.0/3"));
-    struct tm local;
-    const time_t summer = 1782900000; // 2026-07-01 10:00 UTC
-    assert(localtime_r(&summer, &local) && local.tm_hour == 12);
     fail_commit = true;
     assert(wifi_timezone_save("UTC0") == ESP_FAIL);
-    assert(localtime_r(&summer, &local) && local.tm_hour == 12); // not applied without commit
+    assert(wifi_timezone_read(tz) == ESP_OK && !strcmp(tz, "CET-1CEST,M3.5.0,M10.5.0/3"));
     fail_commit = false;
     assert(wifi_timezone_save("<+0530>-5:30") == ESP_OK);
-    assert(localtime_r(&summer, &local) && local.tm_hour == 15 && local.tm_min == 30);
+    assert(wifi_timezone_read(tz) == ESP_OK && !strcmp(tz, "<+0530>-5:30"));
 }
 '''
 with tempfile.TemporaryDirectory() as temp:

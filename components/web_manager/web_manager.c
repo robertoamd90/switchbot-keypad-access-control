@@ -793,7 +793,9 @@ static esp_err_t handle(httpd_req_t *req)
             return send_error(req,result==ESP_ERR_INVALID_ARG?
                 "Enter a valid NTP hostname or IPv4 address":"Could not save the NTP server. Try again.");
         }
-        if(timezone && (result=cJSON_IsString(timezone)?wifi_timezone_save(timezone->valuestring):ESP_ERR_INVALID_ARG)!=ESP_OK) {
+        if(timezone && (result=cJSON_IsString(timezone)?wifi_timezone_save(timezone->valuestring):ESP_ERR_INVALID_ARG)==ESP_OK)
+            access_manager_set_timezone(timezone->valuestring);
+        else if(timezone) {
             wipe_json(o);
             return send_error(req,result==ESP_ERR_INVALID_ARG?
                 "Enter a POSIX time zone rule such as CET-1CEST,M3.5.0,M10.5.0/3":"Could not save the time zone. Try again.");

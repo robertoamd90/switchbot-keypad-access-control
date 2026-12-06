@@ -343,12 +343,12 @@ const beforeReview=(await(await fetch(base+'/test/state')).json()).posts.length;
 await evaluate(`(async()=>{globalThis.restoreFixture=await api('/api/settings/export');reviewedSettings=validateSettingsFile(restoreFixture);renderSettingsReview();})()`);
 assert.equal((await(await fetch(base+'/test/state')).json()).posts.length,beforeReview);
 assert.equal(await evaluate(`document.querySelectorAll('[data-restore-scope]').length`),6);
-for(const version of [1,2,3,4,5])assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${version}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));return validateSettingsFile(value)===value;})()`),true);
+for(const version of [1,2,3,4,5,6])assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${version}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));return validateSettingsFile(value)===value;})()`),true);
 assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v2-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(3,2,0,0,0,0));return validateSettingsFile(value)===value;})()`),true);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,target:'esp32'});return false;}catch{return true;}})()`),true);
 // Unsupported SKAP versions, or a label that does not match the profile, are
 // refused before any write.
-for(const [label,version] of [[6,6],[7,7],[5,6]])assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${label}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));try{validateSettingsFile(value);return false;}catch{return true;}})()`),true);
+for(const [label,version] of [[7,7],[6,5],[5,6]])assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${label}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));try{validateSettingsFile(value);return false;}catch{return true;}})()`),true);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,sections:{...restoreFixture.sections,auth:{...restoreFixture.sections.auth,password:'forbidden'}}});return false;}catch{return true;}})()`),true);
 await evaluate(`prepareSettingsScope('mqtt')`);
 assert.equal(await evaluate(`document.querySelector('#mqtt-form').elements.host.value`),'restored.example');
@@ -405,13 +405,14 @@ for(const width of [320,390,1280]){await call('Emulation.setDeviceMetricsOverrid
 if(shots){await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});for(const [tab,open] of [['outputs','openOutput(accessSnapshot.outputs[0])'],['actions','openAction(accessSnapshot.actions[0])']]){await evaluate(`showTab('${tab}');${open};document.documentElement.dataset.theme='dark'`);await nextPaint();const image=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:390,height:await evaluate(`document.documentElement.scrollHeight`),scale:1}});await fs.writeFile(path.join(shots,`${tab}-editor-dark-390.png`),Buffer.from(image.data,'base64'));await evaluate(`closeOutput();closeAction();applyTheme(theme)`);}}
 await evaluate(`showTab('system/mqtt');refreshVisible()`);await until(`document.querySelector('#mqtt-delivery').textContent.includes('3 queued')`);assert.match(await evaluate(`document.querySelector('#mqtt-delivery').textContent`),/1 submitted \(unconfirmed\).*1 dropped/);
 // A direct Wi-Fi page reload reads the saved hostname before starting a slow scan.
-await evaluate(`const savedNtp=ntpForm.elements.ntp_server;
+await evaluate(`const savedNtp=ntpForm.elements.ntp_server;ntpForm.elements.timezone.value='CET-1CEST,M3.5.0,M10.5.0/3';
  savedNtp.value='time.fixture.test';savedNtp.dispatchEvent(new Event('input',{bubbles:true}));ntpForm.requestSubmit()`);
 await until(`document.querySelector('#toast-ntp').textContent==='NTP server saved.' && ntpForm.elements.ntp_server.value==='time.fixture.test'`);
 await evaluate(`history.replaceState(null,'','#system/wifi');api('/test/control',{wifi_requests:[],delay_wifi_scan:1.5})`);
 const previousPage=await evaluate(`performance.timeOrigin`);
 await reload();
 await until(`performance.timeOrigin!==${previousPage} && document.querySelector('#ntp-server')?.value==='time.fixture.test'`);
+assert.equal(await evaluate(`document.querySelector('#ntp-timezone').value`),'CET-1CEST,M3.5.0,M10.5.0/3');
 await until(`document.querySelector('#wifi-scan')?.textContent==='Scanning…'`);
 const wifiRequests=(await(await fetch(base+'/test/state')).json()).wifi_requests;
 assert.deepEqual(wifiRequests.slice(0,2),['/api/wifi/config','/api/wifi/scan']);
@@ -441,7 +442,41 @@ assert.equal(await evaluate(`wizardStep`),4);
 assert.equal(await evaluate(`$('#wizard-done').hidden`),false);
 await evaluate(`closeWizard()`);
 assert.equal(await evaluate(`location.hash`),'#keypad/C0%3A00%3A00%3A00%3A00%3A01');
-assert.deepEqual(exceptions,[]);console.log('PASS five-domain navigation, legacy routes, board template without outputs, output create/edit/disable/delete with GPIO choices, action table with row Test/Edit/Delete, live commanded SSE state, history paging, stable credential rows, explicit credential authorization on Save, mobile layouts and reviewed restore/password handling and saved NTP on reload');
+// Phase B: schedules, per-action conditions, single use and a stale editor after consumption.
+const accessPosts=async op=>(await posts()).filter(p=>p.path==='/api/access'&&p.data.op===op);
+await evaluate(`api('/test/scenario',{name:'populated'}).then(()=>{showTab('ble');return refreshAccess();})`);
+await until(`!document.querySelector('#schedule-new').disabled`);
+assert.match(await evaluate(`$('#schedule-list').textContent`),/No schedules/);
+await evaluate(`{$('#schedule-new').click();const f=$('#schedule-form');f.elements.name.value='Working hours';f.requestSubmit()}`);
+await until(`$('#schedule-message').textContent==='Schedule saved.'`);
+assert.deepEqual((await accessPosts('schedule')).at(-1).data.windows,[{days:31,start:480,end:1080}]);
+assert.deepEqual([(await accessPosts('schedule')).at(-1).data.slot,(await accessPosts('schedule')).at(-1).data.name],[1,'Working hours']);
+await until(`$('#schedule-list').textContent.includes('Mon, Tue, Wed, Thu, Fri · 08:00–18:00')`);
+await evaluate(`location.hash='#keypad/C0%3A00%3A00%3A00%3A00%3A01'`);
+const finger=`document.querySelector('[data-credential="C0:00:00:00:00:01|1|Fingerprint|4"]')`;
+await until(`!!${finger}`);
+await evaluate(`${finger}.querySelector('button').click()`);
+assert.deepEqual(await evaluate(`[[...$('#credential-form').elements.schedule.options].map(o=>o.textContent),$('#credential-restrictions').hidden,$('#condition-hint').hidden,document.querySelectorAll('#credential-actions select[name=condition]').length]`),[['Any time','Working hours'],false,false,2]);
+await evaluate(`{const f=$('#credential-form');f.elements.schedule.value='1';f.elements.single_use.checked=true;
+ const select=document.querySelector('#credential-actions input[value="1"]').closest('label').querySelector('select');select.value='always';f.requestSubmit()}`);
+await until(`document.querySelector('#credential-save').textContent==='Saved on the controller.'`);
+const phaseB=(await credentialPosts()).at(-1).data;
+assert.deepEqual([phaseB.actions,phaseB.conditions,phaseB.schedule,phaseB.single_use,phaseB.consumed],[[1],['always'],1,true,0]);
+assert.match(await evaluate(`${finger}.textContent`),/Schedule: Working hours · Single use/);
+assert.match(await evaluate(`${finger}.textContent`),/Open gate · GPIO Pulse · 1000 ms · Always/);
+assert.deepEqual(await evaluate(`(()=>{openCredential({keypad:'C0:00:00:00:00:01',generation:1,method:'Lock',reference:0,name:'Front button',enabled:true,actions:[2],conditions:['ok']});return [$('#credential-restrictions').hidden,$('#condition-hint').hidden,document.querySelectorAll('#credential-actions select').length];})()`),[true,true,0]);
+await evaluate(`$('#credential-cancel').click();${finger}.querySelector('button').click()`);
+// The credential is consumed while its editor is open: saving the stale form is refused.
+await evaluate(`api('/test/control',{consume:true})`);
+const consumedWrites=(await credentialPosts()).length;
+await evaluate(`$('#credential-form').requestSubmit()`);
+await until(`document.querySelector('#credential-save').textContent==='Configuration changed. Refresh and try again.'`);
+assert.equal((await credentialPosts()).length,consumedWrites+1);
+await evaluate(`refreshAccessLive()`);
+await until(`${finger}.textContent.includes('Disabled · single use')`);
+assert.equal(await evaluate(`accessSnapshot.consumed`),1);
+await evaluate(`$('#credential-cancel').click()`);
+assert.deepEqual(exceptions,[]);console.log('PASS five-domain navigation, legacy routes, board template without outputs, output create/edit/disable/delete with GPIO choices, action table with row Test/Edit/Delete, live commanded SSE state, history paging, stable credential rows, explicit credential authorization on Save, mobile layouts and reviewed restore/password handling, saved NTP and time zone on reload, access schedules, per-action conditions, single use and stale editors after consumption');
 } catch(error) {
  if(page?.exceptions.length)console.error('Uncaught browser errors:',page.exceptions);
  const stderr=chrome?.stderr();

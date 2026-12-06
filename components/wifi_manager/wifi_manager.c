@@ -16,7 +16,6 @@
 #include "esp_log.h"
 
 #include <stdlib.h>
-#include <time.h>
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 #include "esp_mac.h"
@@ -396,8 +395,9 @@ esp_err_t wifi_ntp_save(const char *server)
 }
 
 // Local time zone for access schedules (Phase B): a POSIX TZ rule, so DST
-// needs no database. Stored beside the NTP server; default UTC.
-#define TIMEZONE_SIZE 64
+// needs no database. Stored beside the NTP server; default UTC. The access
+// manager applies it (TZ is read by the evaluator under its mutex).
+#define TIMEZONE_SIZE WIFI_TIMEZONE_SIZE
 #define TIMEZONE_DEFAULT "UTC0"
 static bool timezone_valid(const char *tz)
 {
@@ -405,7 +405,7 @@ static bool timezone_valid(const char *tz)
     return len && len < TIMEZONE_SIZE &&
            strspn(tz, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-,./:<>") == len;
 }
-static esp_err_t wifi_timezone_read(char tz[TIMEZONE_SIZE])
+esp_err_t wifi_timezone_read(char tz[WIFI_TIMEZONE_SIZE])
 {
     nvs_handle_t nvs;
     esp_err_t err = nvs_open("wifi", NVS_READONLY, &nvs);
@@ -421,13 +421,6 @@ static esp_err_t wifi_timezone_read(char tz[TIMEZONE_SIZE])
     if (err == ESP_OK && !timezone_valid(tz)) return ESP_ERR_INVALID_STATE;
     return err;
 }
-static void timezone_apply(const char *tz)
-{
-    // tzset() here, outside the access path, so localtime_r in the evaluator
-    // never re-parses (and never allocates for) a changed TZ.
-    setenv("TZ", tz, 1);
-    tzset();
-}
 esp_err_t wifi_timezone_save(const char *tz)
 {
     if (!timezone_valid(tz)) return ESP_ERR_INVALID_ARG;
@@ -437,7 +430,6 @@ esp_err_t wifi_timezone_save(const char *tz)
     err = nvs_set_str(nvs, "timezone", tz);
     if (err == ESP_OK) err = nvs_commit(nvs);
     nvs_close(nvs);
-    if (err == ESP_OK) timezone_apply(tz);
     return err;
 }
 
@@ -740,8 +732,6 @@ esp_err_t wifi_clean_credentials(void)
 void wifi_init(bool setup_only)
 {
     s_setup_only = setup_only;
-    char tz[TIMEZONE_SIZE];
-    timezone_apply(wifi_timezone_read(tz) == ESP_OK ? tz : TIMEZONE_DEFAULT);
     s_ap_lock = xSemaphoreCreateMutexStatic(&s_ap_lock_storage);
     s_dns_stopped = xSemaphoreCreateBinaryStatic(&s_dns_stopped_storage);
     // Stack init

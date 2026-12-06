@@ -114,8 +114,12 @@ struct cJSON *wifi_ap_config_export(void);
 
 // Persist a hostname or IPv4 address and notify the network worker.
 esp_err_t wifi_ntp_save(const char *server);
-// Persist and apply a POSIX TZ rule (for example "CET-1CEST,M3.5.0,M10.5.0/3").
+// POSIX TZ rule for access schedules (for example "CET-1CEST,M3.5.0,M10.5.0/3").
+// Save only persists it; access_manager_set_timezone() applies it.
+#define WIFI_TIMEZONE_SIZE 64
 esp_err_t wifi_timezone_save(const char *timezone);
+// Saved rule, or "UTC0" when none is saved.
+esp_err_t wifi_timezone_read(char timezone[WIFI_TIMEZONE_SIZE]);
 
 // Exports the WiFi scan result array used by the web API.
 // Returns ESP_OK and stores a caller-owned cJSON array in *out on success.

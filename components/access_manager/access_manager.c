@@ -1318,6 +1318,15 @@ static void http_worker(void *arg)
         xSemaphoreGive(app.mutex);
     }
 }
+void access_manager_set_timezone(const char *timezone)
+{
+    // tzset() outside the access path, so localtime_r in the evaluator finds
+    // TZ unchanged and never re-parses (or allocates for) it.
+    if (app.mutex) xSemaphoreTake(app.mutex, portMAX_DELAY);
+    setenv("TZ", timezone, 1);
+    tzset();
+    if (app.mutex) xSemaphoreGive(app.mutex);
+}
 esp_err_t access_manager_start(skac_target_t target)
 {
     access_tls_gate_init();
@@ -1327,6 +1336,8 @@ esp_err_t access_manager_start(skac_target_t target)
     if (!app.mutex || !app.edits || !app.events)
         return ESP_ERR_NO_MEM;
     access_settings_init(&app.settings, target);
+    char timezone[WIFI_TIMEZONE_SIZE];
+    access_manager_set_timezone(wifi_timezone_read(timezone) == ESP_OK ? timezone : "UTC0");
     app.boot = ((uint64_t)esp_random() << 32) | esp_random();
     if (!app.boot)
         app.boot = 1;
