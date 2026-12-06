@@ -28,10 +28,10 @@
   - static against the clock checkpoint: −1,952 B (ESP32), −928 B (C3).
 
   **Open:**
-  - the bench transition to SKAP v7: both boards' HTTP action holds a Bearer token the API cannot return, so the maintainer must decide how it is re-entered;
+  - the bench transition to SKAP v7 (Bearer actions restored disabled, tokens re-entered by the maintainer). The first attempt found the boot-confirmation deadlock fixed in `39210b9`. Both boards now wait, unconfirmed and fail-closed, for a power cycle that rolls them back to `592ef06` with their profiles intact; see the [evidence](evidence/phase-b/README.md#closure-lock-credential-clock-card-and-one-format);
   - bench heap/stack measurements of the new image;
   - B6.
-- **Phase B commits:** `6247665`, `9a61789`, `34949e9`, `2b92def`, `592ef06`, `80a827b`, `94105cf`, `67a5646`, `d6a2651`, `81d0c0c`, `6a9e8f4`.
+- **Phase B commits:** `6247665`, `9a61789`, `34949e9`, `2b92def`, `592ef06`, `80a827b`, `94105cf`, `67a5646`, `d6a2651`, `81d0c0c`, `6a9e8f4`, `39210b9`.
 - **B1 commits:**
   - `6fe573f`: caller-sized plan buffers, no Manual Test heap.
   - `7b0a1c0`: observation cache.

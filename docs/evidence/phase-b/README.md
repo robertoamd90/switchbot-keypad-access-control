@@ -178,10 +178,22 @@ Full-capacity profile with four full schedules; time zone set to the CET rule du
 - **DRAM.** Each policy copy drops 16 B × 132 rules (ESP32) or 16 B × 68 rules (C3); the four devices drop their 48 B Lock name. Both figures match the measurement exactly.
 - **Against `af36917`.** The cumulative static delta is −3,440 B (ESP32) and −1,896 B (C3), including the clock card (+8 / 0 B).
 
-**Bench transition (not executed).**
+**Bench transition (attempted, blocked by a confirmation deadlock, now fixed).**
 - **Read-only checks on both boards:**
   - SKAP v6, revisions 3303 and 3172, no `storage_error`, both on `ota_1` (2162688);
+  - history: 32 retained v3 records each, all from 2026-12-06, no `storage_error`;
   - the host-converted schema 6 profiles restore cleanly with the new code, offline.
-- **Why it stopped.** The transition script stopped before any change: each board's HTTP action uses a Bearer token, which the admin API never returns. Full restoration of secrets, the condition of the authorization, cannot be shown.
-- **State.** The boards remain on `592ef06` with their profiles untouched, awaiting the maintainer's decision.
-- **Still to measure on the new image:** heap and stack.
+- **Maintainer decision (option A).** A Bearer token cannot be read back. Those actions (ESP32 action 4, C3 action 8) are restored disabled, with authentication None, and the token is re-entered during acceptance.
+- **Attempt, 2026-12-06.** Application-only OTA to `6a9e8f4` on the C3 (`c20d9e9668da`) and `39210b9`-pre on the ESP32 (`3f973fca251e`), both into `ota_0`. Both booted with `storage_error` as designed, keypad association kept. The restore was refused ("Firmware update startup check is in progress"):
+  - edits wait while the image is unconfirmed;
+  - the image is confirmed only when healthy, which needs a readable profile;
+  - so a format-change image could never be restored or confirmed. Any further OTA is also refused until confirmation.
+
+  Nothing was written: the v6 profiles, HTTP details and history are intact in NVS.
+- **Fix (`39210b9`, ADR-042 amendment).**
+  - Edits during the startup check are allowed only while the stored profile is unreadable.
+  - The boot check keeps polling and confirms the image once healthy.
+  - Static: DRAM/IRAM unchanged; flash code +52 B (ESP32), +98 B (C3).
+  - Images `b633ccb06914` (ESP32) and `2212b4cf7636` (C3), archived in `build/b1/phase-b-confirm`; local CI core PASS.
+- **State.** Both boards wait on the unconfirmed image, fail-closed with inactive outputs. Software cannot reboot them: OTA is refused until confirmation, there is no reboot API, and the Mac's serial adapter is not wired to either board. A power cycle rolls each back to `592ef06` with its profile intact.
+- **Next.** After the power cycles: transition with `39210b9`, then confirmation, a reboot, a re-check of profile, HTTP details, history, association and settings, and heap/stack on the new image.

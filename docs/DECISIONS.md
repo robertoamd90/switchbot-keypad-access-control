@@ -563,4 +563,10 @@ ADR-029 integration follow-through: the native facade additionally validates rep
     - a backup or template → refused before any write.
 
     The UI tells the administrator the file comes from an older firmware.
-  - **Bench transition.** The two bench boards were reconfigured from host-converted schema 6 documents through the restore API (no firmware migration). HTTP request details were re-entered from the admin API, kept in memory only. Wi-Fi, MQTT and keypad associations are outside SKAP and were not touched.
+  - **Bench transition (procedure).** The two bench boards are reconfigured from host-converted schema 6 documents through the restore API (no firmware migration). HTTP request details are re-entered from the admin API, kept in memory only. A Bearer token cannot be read back: by maintainer decision (2026-12-06), those actions are restored disabled, with authentication None, and the maintainer re-enters the token. Wi-Fi, MQTT and keypad associations are outside SKAP and are not touched.
+  - **Format change and boot confirmation (2026-12-06).** The first bench attempt showed that an image which cannot read the stored profile could never be confirmed. Edits were refused while the image awaited verification, confirmation needed a healthy (readable) profile, and the boot check gave up after 10 s. The next reboot would roll back, onto a restored profile the old image cannot read. Now:
+    - edits during the startup check are allowed only while the stored profile is unreadable (`storage_error`); otherwise they still wait, so a rollback finds the previous profile;
+    - the boot check keeps polling and confirms the image once local services are healthy, for example right after the restore;
+    - without a restore, a reboot still rolls back to the previous image and its intact profile.
+
+    This is not a migration: it is the recovery path decision 5 needs.
