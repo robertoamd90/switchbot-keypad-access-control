@@ -496,7 +496,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
     - It cannot be deleted; it can be disabled or emptied.
     - Reassociation drops it with the keypad's other credentials and creates a fresh one.
   - **Behavior.**
-    - Enabled with no actions: an allowed press runs nothing.
+    - Enabled with no actions: the Lock has no rule, so a press is recorded as `no_rule` and runs nothing (corrected by the closure amendment below).
     - A press on a keypad without a Lock credential is `no_rule`, as before.
     - A disabled or out-of-schedule Lock is a verified denial of a known credential, so only its KO/ALWAYS actions run.
   - **Capacity.**
@@ -505,6 +505,11 @@ ADR-029 integration follow-through: the native facade additionally validates rep
   - **Rule record.** It no longer carries keypad, generation or event kind: 48 → 32 B.
   - **Measured static RAM** against the clock checkpoint: ESP32 −1,952 B, C3 −928 B.
   - **Security note.** Anyone at the keypad can press Lock. A single-use Lock can be consumed, and its KO/ALWAYS actions triggered, by whoever is standing there. See [SECURITY.md](SECURITY.md).
+- **Closure amendment (maintainer, 2026-12-06).** Details in the [Phase B design, section 13](PHASE_B_DESIGN.md#13-closure-corrections-2026-12-06).
+  - **Keypad suspension replaces `revoke_keypad`.** One persistent flag per keypad. A suspended keypad's events are identified and recorded (`keypad suspended`, decision 10) but run no action, KO/ALWAYS included, and consume no single-use credential. Credentials, enable flags, schedules, rules and the association are unchanged. No per-credential state is added. Suspension does not solve reference reuse: the administrator checks the mappings before resuming.
+  - **`no_rule`** means no enabled rule for the credential. Conditions and filtered (disabled) actions or outputs never change the authorization result: an authorized credential with only KO actions is `allowed` with nothing to run, and a single-use credential is consumed at its first authorized event.
+  - **Single use** is not consumed when the access could not run (OTA pause, disarmed or faulted executor, `storage_error`). Markers record the profile generation; an unreadable marker counts as consumed.
+  - **Time zone.** Strict POSIX validation; an unreadable or unapplied rule leaves local time unknown (`no_clock` for scheduled credentials) instead of UTC. Browser-derived rules for zones with year-dependent transitions are approximate and flagged; no time zone database.
 
 ## ADR-042 — No backward compatibility before the first public release
 
@@ -568,5 +573,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
     - edits during the startup check are allowed only while the stored profile is unreadable (`storage_error`); otherwise they still wait, so a rollback finds the previous profile;
     - the boot check keeps polling and confirms the image once local services are healthy, for example right after the restore;
     - without a restore, a reboot still rolls back to the previous image and its intact profile.
+  - **Precision (2026-12-06).** A pre-manifest JSON profile (NVS key `state`) is no longer read. Without a manifest the controller starts with an empty profile, not `storage_error`. No installation stores one: the bench boards use the manifest.
+- **Phase B closure format (2026-12-06).** SKAP v8 and JSON profile schema 7 (keypad `suspended`, credential `rule_enabled`) replace v7/schema 6, under the same one-format rule. The bench boards are reconfigured with the same procedure.
 
     This is not a migration: it is the recovery path decision 5 needs.

@@ -238,7 +238,7 @@ B3, B4 and B5 were implemented together with single use as one candidate (commit
 
 **Model as implemented.**
 - Credentials carry `schedule` (0–4) and `single_use`; rules carry `conditions`. The Lock button had none of them; superseded by [section 12](#12-closure-lock-credential-clock-card-and-one-format-2026-12-06).
-- Evaluation: unknown credential → denied, no actions. Disabled → `disabled`. Scheduled → `no_clock` without a valid wall time, else `outside_schedule` when no window matches. Allowed with no remaining action → `no_rule`.
+- Evaluation: unknown credential → denied, no actions. Disabled → `disabled`. Scheduled → `no_clock` without a valid wall time, else `outside_schedule` when no window matches. Allowed with no remaining action → `no_rule` (superseded by [section 13](#13-closure-corrections-2026-12-06): `no_rule` now means no enabled rule).
 - Plan: `ALLOW` selects `OK`/`ALWAYS`, a known denial selects `KO`/`ALWAYS`. Disabled actions and actions on disabled outputs are skipped as before. The executor admits only `ALLOW` or a known denial.
 - Decision codes 8 (`outside_schedule`) and 9 (`no_clock`) are recorded in history and shown as denial reasons.
 
@@ -246,7 +246,7 @@ B3, B4 and B5 were implemented together with single use as one candidate (commit
 - An option on the credential: after the first *authorized* access the credential is disabled. It keeps its name, actions, schedule and conditions and can be re-enabled manually. No counter.
 - Write-ahead, fail-closed: in the local-access task, once the final decision is `allowed` (after schedule and output filtering, before any effect), the manager takes the edit lock with zero wait, writes the marker `u<credential id>` in NVS namespace `skac_used` (partition `config`) and commits it, then disables the credential in RAM. If the lock is busy (a save in progress) or NVS fails, the access is denied as stale and nothing runs.
 - A second presentation is evaluated against the disabled credential: `disabled`, so only its KO/ALWAYS actions can run.
-- Boot re-applies the markers to the loaded profile; every successful profile save stores the disabled state and erases the markers. Saves and consumption both hold the edit lock, so a save cannot drop a fresh marker.
+- Boot re-applies the markers to the loaded profile; every successful profile save stores the disabled state and erases the markers. Saves and consumption both hold the edit lock, so a save cannot drop a fresh marker. (Marker supersession by generation replaces the erase as the correctness mechanism: [section 13](#13-closure-corrections-2026-12-06).)
 - The policy revision is not changed, so in-flight MQTT/HTTP actions of other accesses stay valid. A `consumed` counter in the access status is required by every credential edit: an editor opened before a consumption is refused ("Configuration changed. Refresh and try again.") and cannot silently re-enable the credential. The UI reloads the configuration when the counter changes.
 
 **Persistence.**
@@ -304,3 +304,49 @@ Maintainer requests before the final Phase B acceptance.
 - IRAM is unchanged.
 - No stack size was changed.
 - Bench state and verification: [evidence/phase-b](evidence/phase-b/README.md#closure-lock-credential-clock-card-and-one-format).
+
+## 13. Closure corrections (2026-12-06)
+
+Maintainer mandate after the Astra review: correct, document and measure; no new features.
+
+**Keypad suspension (replaces `revoke_keypad`).**
+- One persistent flag per keypad, set by `suspend_keypad` `{keypad, generation, suspended}` from the individual keypad page (Suspend keypad / Resume keypad). The page summary and the keypad list show a "Suspended" badge.
+- While suspended, events are still identified and recorded in History, with decision 10 (`keypad suspended`). No action runs, KO/ALWAYS included, and no single-use credential is consumed. Unknown, unverified and stale events keep their own denial.
+- Credentials, their enable flags, schedules, rules and the BLE association are unchanged. The flag survives reboots, backups and a new pairing generation (resuming is always explicit).
+- Suspension does not solve reference reuse. After credentials are changed on the SwitchBot keypad, the administrator checks every mapping on the keypad page before resuming.
+- The previous `revoke_keypad` command and its UI are removed.
+
+**`no_rule`.**
+- `no_rule` means the credential has no enabled rule: a credential without actions (the default Lock button included), or one whose rule a wiring change suspended.
+- Conditions never change the authorization result. An enabled credential inside its schedule whose actions are all KO is `allowed`, with nothing to run. Disabled actions and actions on disabled outputs are filtered after the decision and never turn it into a denial.
+- A single-use credential is consumed at its first authorized event, even if no action matches.
+
+**Backups.** SKAP v8 and JSON profile schema 7 add the keypad `suspended` flag and each credential's `rule_enabled`. The JSON restore requires every restriction member (`enabled`, `schedule`, `single_use`, `actions`, `conditions`, `rule_enabled`, `suspended`), so a missing member is refused rather than read as "no restriction", and a rule suspended by a wiring change stays suspended.
+
+**Single use.**
+- The editor token (`consumed`) starts from the random boot ID, so an editor opened before a reboot is refused after it. Each view and backup window checks it together with the revision; the access envelope reports the token read with the configuration (the status block may already be newer).
+- A marker stores the manifest generation of the profile it was written against. At boot, a marker at least as new as the loaded profile keeps the credential disabled; an older one was superseded by a later save, which already holds the credential's state, an explicit re-enable included. An unreadable marker or marker store counts as consumed. Erasing markers after a save is housekeeping only.
+- No consumption while the access could not run: outputs paused for OTA, executor disarmed or faulted, or no durable profile (`storage_error`). The event is denied as `stale` (shown as "not run, try again") and the credential stays available.
+- Accepted limit: while an MQTT publication holds the edit lock, a single-use access is denied the same way (not consumed); the user can retry. Ordinary credentials are not affected. MQTT is not restructured.
+
+**Time zone.**
+- The firmware validates the POSIX TZ grammar strictly: `std offset [dst [offset] [,date[/time],date[/time]]]`, names of three or more letters or `<…>`, offsets up to 24 h, dates `Mm.w.d`, `Jn` or `n`, rule times up to ±167 h. The clock request is validated before anything is saved, the NTP server included.
+- A saved rule that cannot be read or applied leaves local time unknown: events carry no usable wall time, so scheduled credentials are denied as `no_clock`, and the clock card shows no local time. It never silently becomes UTC. A rule that was never saved is UTC.
+- Limits (accepted): the browser derives one rule from the current year. Zones whose transition dates change between years (for example Morocco around Ramadan, or Israel's Friday-before-last-Sunday rule in some years) are approximated; the clock card warns when the next two years derive a different rule and asks to select the zone again each year, or to adjust the rule under Advanced. No time zone database and no per-country special case are added.
+
+**Other fixes.**
+- The boot check retries a failed image confirmation instead of giving up.
+- Output pulse timing while MQTT holds the access mutex is not measured (no simple measurement without new instrumentation). The local worker ticks output deadlines every 10 ms when it gets the mutex; a long synchronous MQTT publish can lengthen a pulse. No new task, timer or IRAM change was made.
+
+**Measured static cost against `39210b9` (`build/b1/phase-b-confirm`).**
+
+| | ESP32 | C3 |
+| --- | ---: | ---: |
+| DRAM (.data + .bss) | 0 B (82,943) | 0 B (63,417) |
+| IRAM | 0 B | 0 B |
+| Flash code + data | +2,128 B | +2,184 B |
+| Application image / OTA slot (1,900,544 B) | 1,382,448 B (72.7 %) | 1,469,392 B (77.3 %) |
+
+- The keypad flag fits the existing padding of the device record. The view capture grows by 8 B of transient heap (2,240 → 2,248 B, host measurement).
+- Admission reserve: 21,541 B (ESP32) and 14,821 B (C3), +4 B. Maximum SKAP v8: 21,365 B. The ESP32 HTTP headroom at maximum capacity is 3,035 B (was 3,039 B).
+

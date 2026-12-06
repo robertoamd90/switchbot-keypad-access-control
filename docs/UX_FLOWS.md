@@ -38,7 +38,7 @@ Actions may use ON/OFF/TOGGLE/PULSE (1–60000 ms for each pulse action) or MQTT
 
 ## Removing a keypad
 
-The individual keypad page offers Remove keypad with confirmation naming the device and MAC. Remove only the controller association, its local names/credential and Lock mappings, and its persistent history. Shared actions, GPIO definitions, other keypads, network settings and physical keypad credentials/account membership remain. Stop active relay outputs before committing the mapping change. A failed multi-store change reports an error and supports retry; mappings may already have been revoked. Reassociation uses a persisted increasing generation, including after removal of the last keypad.
+The individual keypad page offers Suspend keypad / Resume keypad with confirmation. A suspended keypad shows a "Suspended" badge on its page and in the keypad list; its events still appear (denied · keypad suspended), nothing runs and nothing is consumed. The individual keypad page offers Remove keypad with confirmation naming the device and MAC. Remove only the controller association, its local names/credential and Lock mappings, and its persistent history. Shared actions, GPIO definitions, other keypads, network settings and physical keypad credentials/account membership remain. Stop active relay outputs before committing the mapping change. A failed multi-store change reports an error and supports retry; mappings may already have been revoked. Reassociation uses a persisted increasing generation, including after removal of the last keypad.
 
 ## Dedicated association page
 
