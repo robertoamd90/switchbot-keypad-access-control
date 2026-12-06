@@ -157,7 +157,7 @@ def run(iterations):
             save_op = None; retry_attempts = None
             if SAVES and it % 10 == 9:
                 cr = creds[it % len(creds)]
-                save_op = {'op': 'credential', 'revision': rev,
+                save_op = {'op': 'credential', 'revision': rev, 'consumed': status().get('consumed', 0),
                     'keypad': cr['keypad'], 'generation': cr['generation'], 'method': cr['method'],
                     'reference': cr['reference'], 'name': label('credential', cr['reference'] - REF0)[:-1] + str(it % 10),
                     'enabled': True, 'actions': [test_id]}
