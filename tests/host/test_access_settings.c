@@ -24,7 +24,7 @@ static void template(const char *body)
 static void roundtrip(void)
 {
     cJSON *json=access_settings_export(&settings);assert(json);
-    assert(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(json,"schema"))==4);
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(json,"schema"))==5);
     assert(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(json,"outputs"))==settings.hardware.output_count);
     const cJSON *board=cJSON_GetObjectItemCaseSensitive(json,"board");
     assert(cJSON_IsObject(board));

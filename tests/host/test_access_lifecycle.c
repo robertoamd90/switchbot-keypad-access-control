@@ -53,7 +53,8 @@ static void test_credential_action_and_lock_lifecycle(void)
     credential("C0:00:00:00:00:01",1,4,"Renamed finger",false,"[1]");
     assert(settings.core.policy.credential_count==1 && settings.core.policy.credentials[0].id==first_id);
     assert(!strcmp(settings.core.policy.credentials[0].label,"Renamed finger") && !settings.core.policy.credentials[0].enabled);
-    assert(settings.core.policy.rule_count==1 && !settings.core.policy.rules[0].enabled && settings.core.policy.rules[0].action_ids[0]==1);
+    // The credential flag decides OK versus denied; its rule stays enabled (Phase B).
+    assert(settings.core.policy.rule_count==1 && settings.core.policy.rules[0].enabled && settings.core.policy.rules[0].action_ids[0]==1);
     credential("C0:00:00:00:00:01",1,4,"Reenabled finger",true,"[1,2]");
     credential("C0:00:00:00:00:02",2,4,"Other keypad finger",true,"[1]");
     assert(settings.core.policy.credential_count==2 && credential_index(keypad1,4)!=credential_index(keypad2,4));
@@ -191,8 +192,76 @@ static void test_export_allocation_failures_leave_profile_unchanged(void)
     assert(!memcmp(&settings,&before_bad_topic,sizeof(settings)));
     assert(access_settings_validate(&settings)==SKAC_OK);
 }
+// Phase B JSON: schedules, conditions and single use survive export/restore,
+// and a document can never carry a restriction this firmware would skip.
+static skac_result_t restore_text(const char *text)
+{
+    cJSON *json=cJSON_Parse(text);assert(json);
+    const skac_result_t result=access_settings_restore(json,SKAC_TARGET_ESP32C3,&copy);
+    cJSON_Delete(json);if(result==SKAC_OK)access_settings_release(&copy);return result;
+}
+// A failed edit leaves a partial candidate that production discards: run
+// expected failures on a throwaway clone.
+static skac_result_t rejected(const char *body,const char **error_out)
+{
+    access_settings_t saved;access_settings_clone(&saved,&settings);
+    const skac_result_t result=edit(body,error_out);
+    access_settings_move(&settings,&saved);
+    assert(result!=SKAC_OK);return result;
+}
+static void test_phase_b_json(void)
+{
+    fixture();
+    const char *error=NULL;
+    const char *office="{\"op\":\"schedule\",\"slot\":2,\"name\":\"Office\",\"windows\":[{\"days\":31,\"start\":480,\"end\":1080},{\"days\":32,\"start\":1380,\"end\":180}]}";
+    assert(edit(office,&error)==SKAC_OK);
+    assert(settings.core.policy.schedules[1].window_count==2 && settings.core.policy.schedules[1].windows[1].end==180);
+    assert(rejected("{\"op\":\"schedule\",\"slot\":5,\"name\":\"x\",\"windows\":[{\"days\":1,\"start\":0,\"end\":1}]}",NULL)==SKAC_INVALID);
+    assert(rejected("{\"op\":\"schedule\",\"slot\":1,\"name\":\"x\",\"windows\":[]}",NULL)==SKAC_INVALID);
+    assert(rejected("{\"op\":\"schedule\",\"slot\":1,\"name\":\"x\",\"windows\":[{\"days\":1,\"start\":5,\"end\":5}]}",NULL)==SKAC_INVALID);
+    assert(rejected("{\"op\":\"schedule\",\"slot\":1,\"name\":\"x\",\"windows\":[{\"days\":1,\"start\":0,\"end\":1,\"dates\":[]}]}",NULL)==SKAC_INVALID);
+    assert(rejected("{\"op\":\"schedule\",\"slot\":1,\"name\":\"x\",\"holidays\":[],\"windows\":[{\"days\":1,\"start\":0,\"end\":1}]}",NULL)==SKAC_INVALID);
+    const char *scheduled="{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"PIN\",\"reference\":7,\"name\":\"Guest\",\"enabled\":true,\"actions\":[1,2],\"conditions\":[\"ok\",\"always\"],\"schedule\":2,\"single_use\":true}";
+    assert(edit(scheduled,&error)==SKAC_OK);
+    const skac_credential_t *guest=&settings.core.policy.credentials[0];
+    assert(guest->schedule==2 && guest->single_use && settings.core.policy.rules[0].conditions==(SKAC_CONDITION_ALWAYS<<2));
+    // Referenced schedules cannot be deleted; unknown or misplaced members are refused.
+    assert(rejected("{\"op\":\"delete_schedule\",\"slot\":2}",&error)==SKAC_CONFLICT && strstr(error,"assigned"));
+    assert(rejected("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"PIN\",\"reference\":7,\"name\":\"Guest\",\"enabled\":true,\"actions\":[1],\"valid_until\":0}",NULL)==SKAC_INVALID);
+    assert(rejected("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"PIN\",\"reference\":7,\"name\":\"Guest\",\"enabled\":true,\"actions\":[1],\"conditions\":[\"maybe\"]}",NULL)==SKAC_INVALID);
+    assert(rejected("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"PIN\",\"reference\":7,\"name\":\"Guest\",\"enabled\":true,\"actions\":[1],\"conditions\":[\"ok\",\"ko\"]}",NULL)==SKAC_INVALID);
+    assert(rejected("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"PIN\",\"reference\":7,\"name\":\"Guest\",\"enabled\":true,\"actions\":[1],\"schedule\":3}",&error)==SKAC_INVALID && strstr(error,"existing schedule"));
+    assert(rejected("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0,\"name\":\"Lock\",\"enabled\":true,\"actions\":[1],\"conditions\":[\"ko\"]}",NULL)==SKAC_INVALID);
+    assert(rejected("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0,\"name\":\"Lock\",\"enabled\":true,\"actions\":[1],\"schedule\":2}",NULL)==SKAC_INVALID);
+    assert(guest->schedule==2 && guest->single_use);
+
+    // Round trip through the schema-5 export.
+    cJSON *json=access_settings_export(&settings);assert(json);
+    assert(cJSON_GetObjectItemCaseSensitive(json,"schema")->valueint==5);
+    assert(access_settings_restore(json,SKAC_TARGET_ESP32C3,&copy)==SKAC_OK);
+    assert(copy.core.policy.credentials[0].schedule==2 && copy.core.policy.credentials[0].single_use &&
+           copy.core.policy.rules[0].conditions==settings.core.policy.rules[0].conditions &&
+           !memcmp(&copy.core.policy.schedules,&settings.core.policy.schedules,sizeof(settings.core.policy.schedules)));
+    access_settings_release(&copy);
+    char *text=cJSON_PrintUnformatted(json);assert(text);
+    // An unknown member anywhere, or restrictions under an older schema, are refused.
+    char *bad=malloc(strlen(text)+64);assert(bad);
+    snprintf(bad,strlen(text)+64,"{\"holidays\":[],%s",text+1);assert(restore_text(bad)==SKAC_CORRUPT);
+    strcpy(bad,text);char *mark=strstr(bad,"\"single_use\":true");assert(mark);memcpy(mark,"\"single_usf\"",12);
+    assert(restore_text(bad)==SKAC_CORRUPT);
+    strcpy(bad,text);mark=strstr(bad,"\"schema\":5");assert(mark);mark[9]='4';assert(restore_text(bad)==SKAC_CORRUPT);
+    strcpy(bad,text);mark=strstr(bad,"\"schema\":5");mark[9]='6';assert(restore_text(bad)==SKAC_CORRUPT);
+    assert(restore_text(text)==SKAC_OK);
+    free(bad);free(text);cJSON_Delete(json);
+    // Deleting an unreferenced schedule clears its slot.
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"PIN\",\"reference\":7,\"name\":\"Guest\",\"enabled\":true,\"actions\":[1]}",NULL)==SKAC_OK);
+    assert(!guest->schedule && !guest->single_use && !settings.core.policy.rules[0].conditions);
+    assert(edit("{\"op\":\"delete_schedule\",\"slot\":2}",NULL)==SKAC_OK && !settings.core.policy.schedules[1].window_count);
+    access_settings_release(&settings);
+}
 int main(void)
 {
+    test_phase_b_json();
     test_credential_action_and_lock_lifecycle();
     test_restore_pairing_and_redaction_lifecycle();
     test_export_allocation_failures_leave_profile_unchanged();

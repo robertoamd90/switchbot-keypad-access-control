@@ -46,16 +46,19 @@ static bool string(writer_t *w,const char *text,size_t capacity)
 }
 bool access_json_string(access_json_callback_t callback,void *context,const char *text,size_t capacity)
 { writer_t w={callback,context};return string(&w,text,capacity); }
+// "actions":[ids],"conditions":[names] for one rule.
 static bool actions(writer_t *w,const access_settings_t *s,uint32_t rule_id)
 {
-    if(!literal(w,"["))return false;
-    bool first=true;
-    for(size_t i=0;i<s->core.policy.rule_count;i++){
-        const skac_rule_t *r=&s->core.policy.rules[i];if(r->id!=rule_id)continue;
-        for(size_t a=0;a<r->action_count;a++){
-            if((!first && !literal(w,",")) || !number(w,r->action_ids[a]))return false;
-            first=false;
-        }
+    static const char *const names[]={"\"ok\"","\"ko\"","\"always\""};
+    const skac_rule_t *rule=NULL;
+    for(size_t i=0;i<s->core.policy.rule_count;i++)if(s->core.policy.rules[i].id==rule_id)rule=&s->core.policy.rules[i];
+    const size_t count=rule?rule->action_count:0;
+    if(!literal(w,",\"actions\":["))return false;
+    for(size_t a=0;a<count;a++)if((a && !literal(w,",")) || !number(w,rule->action_ids[a]))return false;
+    if(!literal(w,"],\"conditions\":["))return false;
+    for(size_t a=0;a<count;a++){
+        const unsigned c=SKAC_RULE_CONDITION(rule,a);
+        if((a && !literal(w,",")) || c>2u || !literal(w,names[c]))return false;
     }
     return literal(w,"]");
 }
@@ -123,7 +126,7 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
        s->core.policy.rule_count>SKAC_MAX_RULES)return false;
     for(size_t i=0;i<s->core.policy.rule_count;i++)if(s->core.policy.rules[i].action_count>SKAC_RULE_ACTIONS)return false;
     writer_t w={callback,context};
-    if(!literal(&w,"{\"schema\":4,\"target\":") ||
+    if(!literal(&w,"{\"schema\":5,\"target\":") ||
        !target_text(&w,s->hardware.target) ||
        !literal(&w,",\"revision\":") || !number(&w,s->revision) ||
        !literal(&w,",\"hardware_generation\":") || !number(&w,s->hardware.generation) ||
@@ -163,6 +166,20 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
              !literal(&w,",\"url\":\"\",\"headers\":\"\",\"body\":\"\",\"secrets_configured\":") ||
              !boolean(&w,!config_only && url[0]!=0))) || !literal(&w,"}"))return false;
     }
+    if(!literal(&w,"],\"schedules\":["))return false;
+    bool first=true;
+    for(size_t i=0;i<SKAC_SCHEDULES;i++){
+        const skac_schedule_t *v=&s->core.policy.schedules[i];
+        if(!v->window_count)continue;
+        if(v->window_count>SKAC_SCHEDULE_WINDOWS || (!first && !literal(&w,",")) || !literal(&w,"{\"slot\":") || !number(&w,i+1u) ||
+           !literal(&w,",\"name\":") || !string(&w,v->name,sizeof(v->name)) || !literal(&w,",\"windows\":["))return false;
+        for(size_t x=0;x<v->window_count;x++)
+            if((x && !literal(&w,",")) || !literal(&w,"{\"days\":") || !number(&w,v->windows[x].days) ||
+               !literal(&w,",\"start\":") || !number(&w,v->windows[x].start) ||
+               !literal(&w,",\"end\":") || !number(&w,v->windows[x].end) || !literal(&w,"}"))return false;
+        if(!literal(&w,"]}"))return false;
+        first=false;
+    }
     if(!literal(&w,"],\"credentials\":["))return false;
     for(size_t i=0;i<s->device_count;i++){
         const access_device_t *d=&s->devices[i];char id[18];access_device_text(d->id,id);
@@ -173,7 +190,8 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
            !literal(&w,",\"method\":\"Lock\",\"reference\":0,\"name\":") ||
            !(d->lock_name[0]?string(&w,d->lock_name,sizeof(d->lock_name)):literal(&w,"\"Lock button\"")) ||
            !literal(&w,",\"enabled\":") || !boolean(&w,enabled) ||
-           !literal(&w,",\"actions\":") || !actions(&w,s,rule_id) || !literal(&w,"}"))return false;
+           !literal(&w,",\"schedule\":0,\"single_use\":false") ||
+           !actions(&w,s,rule_id) || !literal(&w,"}"))return false;
     }
     for(size_t i=0;i<s->core.policy.credential_count;i++){
         const skac_credential_t *v=&s->core.policy.credentials[i];char id[18];access_device_text(v->key.keypad,id);
@@ -184,7 +202,9 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
            !literal(&w,",\"reference\":") || !number(&w,v->key.device_reference) ||
            !literal(&w,",\"name\":") || !string(&w,v->label,sizeof(v->label)) ||
            !literal(&w,",\"enabled\":") || !boolean(&w,v->enabled) ||
-           !literal(&w,",\"actions\":") || !actions(&w,s,v->id) || !literal(&w,"}"))return false;
+           !literal(&w,",\"schedule\":") || !number(&w,v->schedule) ||
+           !literal(&w,",\"single_use\":") || !boolean(&w,v->single_use) ||
+           !actions(&w,s,v->id) || !literal(&w,"}"))return false;
     }
     return literal(&w,"]}");
 }

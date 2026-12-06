@@ -46,6 +46,43 @@ static bool text(const cJSON *o, const char *key, char *out, size_t size, bool r
     snprintf(out, size, "%s", v->valuestring);
     return true;
 }
+// Phase B members are interpreted, never skipped: an object carrying a member
+// this firmware does not know is refused instead of silently dropping it.
+static bool only_keys(const cJSON *o, const char *const *keys, size_t count)
+{
+    const cJSON *item;
+    cJSON_ArrayForEach(item, o) {
+        size_t i = 0;
+        while (i < count && (!item->string || strcmp(item->string, keys[i]))) ++i;
+        if (i == count) return false;
+    }
+    return true;
+}
+static const char *const condition_names[] = {"ok", "ko", "always"};
+static bool schedule_edit(skac_schedule_t *out, const cJSON *o)
+{
+    skac_schedule_t parsed, *schedule = &parsed; // the slot changes only when valid
+    static const char *const keys[] = {"op", "revision", "slot", "name", "windows"},
+                             *const window_keys[] = {"days", "start", "end"};
+    const cJSON *windows = field(o, "windows");
+    if (!only_keys(o, keys, 5) || !cJSON_IsArray(windows) || cJSON_GetArraySize(windows) < 1 ||
+        cJSON_GetArraySize(windows) > (int)SKAC_SCHEDULE_WINDOWS)
+        return false;
+    memset(schedule, 0, sizeof(*schedule));
+    if (!text(o, "name", schedule->name, sizeof(schedule->name), true)) return false;
+    const cJSON *item;
+    cJSON_ArrayForEach(item, windows) {
+        uint32_t days, start, end;
+        if (!cJSON_IsObject(item) || !only_keys(item, window_keys, 3) ||
+            !number(item, "days", 0x7f, &days) || !number(item, "start", SKAC_MINUTES_PER_DAY - 1u, &start) ||
+            !number(item, "end", SKAC_MINUTES_PER_DAY - 1u, &end))
+            return false;
+        schedule->windows[schedule->window_count++] =
+            (skac_window_t){.days = (uint8_t)days, .start = (uint16_t)start, .end = (uint16_t)end};
+    }
+    *out = parsed;
+    return true;
+}
 static bool http_lengths_valid(const uint16_t lengths[3])
 {
     return lengths[0] <= ACCESS_HTTP_URL_MAX && lengths[1] <= ACCESS_HTTP_HEADERS_MAX &&
@@ -1399,6 +1436,24 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
         s->actions[index] = info;
         if (index == s->core.policy.action_count)
             ++s->core.policy.action_count;
+    } else if (!strcmp(op->valuestring, "schedule") || !strcmp(op->valuestring, "delete_schedule")) {
+        uint32_t slot;
+        const bool remove = !strcmp(op->valuestring, "delete_schedule");
+        static const char *const keys[] = {"op", "revision", "slot"};
+        if (!number(o, "slot", SKAC_SCHEDULES, &slot) || !slot || (remove && !only_keys(o, keys, 3)))
+            return SKAC_INVALID;
+        skac_schedule_t *schedule = &s->core.policy.schedules[slot - 1u];
+        if (remove) {
+            for (size_t i = 0; i < s->core.policy.credential_count; i++)
+                if (s->core.policy.credentials[i].schedule == slot) {
+                    *error = "This schedule is assigned to a credential. Unassign it before deleting.";
+                    return SKAC_CONFLICT;
+                }
+            memset(schedule, 0, sizeof(*schedule));
+        } else if (!schedule_edit(schedule, o)) {
+            *error = "Check the schedule name, days and times.";
+            return SKAC_INVALID;
+        }
     } else if (!strcmp(op->valuestring, "delete_credential")) {
         uint64_t id;
         uint32_t generation, reference;
@@ -1453,8 +1508,26 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
         uint64_t id;
         uint32_t generation, reference;
         const cJSON *keypad = field(o, "keypad"), *method = field(o, "method"),
-                    *enabled = field(o, "enabled"), *actions = field(o, "actions");
+                    *enabled = field(o, "enabled"), *actions = field(o, "actions"),
+                    *conditions = field(o, "conditions"), *single_use = field(o, "single_use");
+        static const char *const keys[] = {"op", "revision", "keypad", "generation", "method",
+            "reference", "name", "enabled", "actions", "conditions", "schedule", "single_use"};
         char name[ACCESS_LABEL_SIZE];
+        uint32_t schedule = 0;
+        uint8_t condition_bits = 0;
+        if (!only_keys(o, keys, sizeof(keys) / sizeof(keys[0])) ||
+            (field(o, "schedule") && !number(o, "schedule", SKAC_SCHEDULES, &schedule)) ||
+            (single_use && !cJSON_IsBool(single_use)) ||
+            (conditions && (!cJSON_IsArray(conditions) || !cJSON_IsArray(actions) ||
+                            cJSON_GetArraySize(conditions) != cJSON_GetArraySize(actions))))
+            return SKAC_INVALID;
+        for (int i = 0; conditions && i < cJSON_GetArraySize(conditions); i++) {
+            const cJSON *c = cJSON_GetArrayItem(conditions, i);
+            unsigned value = 0;
+            while (value < 3u && (!cJSON_IsString(c) || strcmp(c->valuestring, condition_names[value]))) ++value;
+            if (value == 3u || i >= (int)SKAC_RULE_ACTIONS) return SKAC_INVALID;
+            condition_bits |= (uint8_t)(value << (2u * (unsigned)i));
+        }
         if (!cJSON_IsString(keypad) || !access_device_id(keypad->valuestring, &id) ||
             !number(o, "generation", UINT32_MAX, &generation) || !device(s, id, generation) ||
             !cJSON_IsString(method) || !number(o, "reference", UINT32_MAX, &reference) ||
@@ -1469,6 +1542,14 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
         const bool lock = !strcmp(method->valuestring, "Lock");
         if ((type == SKAC_METHOD_NONE && !lock) || (lock && reference))
             return SKAC_INVALID;
+        if (lock && (schedule || cJSON_IsTrue(single_use) || condition_bits)) {
+            *error = "The Lock button has no schedule, single use or denied-access actions.";
+            return SKAC_INVALID;
+        }
+        if (schedule && !s->core.policy.schedules[schedule - 1u].window_count) {
+            *error = "Select an existing schedule.";
+            return SKAC_INVALID;
+        }
         uint32_t rule_id = 0, credential_id = 0;
         if (lock) {
             for (size_t i = 0; i < s->device_count; i++)
@@ -1501,6 +1582,8 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
             }
             credential->key = (skac_credential_key_t){id, generation, type, reference};
             credential->enabled = cJSON_IsTrue(enabled);
+            credential->schedule = (uint8_t)schedule;
+            credential->single_use = cJSON_IsTrue(single_use);
             snprintf(credential->label, sizeof(credential->label), "%s", name);
             credential_id = credential->id;
             rule_id = credential_id;
@@ -1512,8 +1595,12 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
                 *error = "Rule limit reached";
                 return SKAC_CAPACITY;
             }
+            // A credential rule stays enabled: the credential's own flag decides
+            // between OK and denied, so KO/ALWAYS assignments still run when it
+            // is disabled (ADR-041). The Lock rule's flag is its on/off switch.
             skac_rule_t rule = {.id = rule_id,
-                                .enabled = cJSON_IsTrue(enabled),
+                                .enabled = lock ? cJSON_IsTrue(enabled) : true,
+                                .conditions = condition_bits,
                                 .event_kind = lock ? SKAC_EVENT_LOCK : SKAC_EVENT_CREDENTIAL,
                                 .credential_id = credential_id,
                                 .action_count = (uint8_t)count};
@@ -1541,14 +1628,17 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
 }
 static bool rule_export(const access_settings_t *s, cJSON *o, uint32_t rule_id)
 {
-    cJSON *actions = cJSON_AddArrayToObject(o, "actions");
-    if (!actions)
+    cJSON *actions = cJSON_AddArrayToObject(o, "actions"),
+          *conditions = cJSON_AddArrayToObject(o, "conditions");
+    if (!actions || !conditions)
         return false;
     for (size_t i = 0; i < s->core.policy.rule_count; i++)
         if (s->core.policy.rules[i].id == rule_id)
             for (size_t j = 0; j < s->core.policy.rules[i].action_count; j++)
                 if (!cJSON_AddItemToArray(
-                        actions, cJSON_CreateNumber(s->core.policy.rules[i].action_ids[j])))
+                        actions, cJSON_CreateNumber(s->core.policy.rules[i].action_ids[j])) ||
+                    !cJSON_AddItemToArray(conditions, cJSON_CreateString(
+                        condition_names[SKAC_RULE_CONDITION(&s->core.policy.rules[i], j)])))
                     return false;
     return true;
 }
@@ -1588,7 +1678,7 @@ cJSON *access_settings_export(const access_settings_t *s)
     cJSON *root = cJSON_CreateObject();
     if (!root)
         return NULL;
-    if (!cJSON_AddNumberToObject(root, "schema", 4))
+    if (!cJSON_AddNumberToObject(root, "schema", 5))
         goto failed;
     if (!cJSON_AddStringToObject(root, "target", skac_target_name(s->hardware.target)))
         goto failed;
@@ -1604,9 +1694,27 @@ cJSON *access_settings_export(const access_settings_t *s)
     if (!output_list_export(root,&s->hardware))goto failed;
     cJSON *devices = cJSON_AddArrayToObject(root, "devices"),
           *actions = cJSON_AddArrayToObject(root, "actions"),
+          *schedules = cJSON_AddArrayToObject(root, "schedules"),
           *credentials = cJSON_AddArrayToObject(root, "credentials");
-    if (!devices || !actions || !credentials)
+    if (!devices || !actions || !schedules || !credentials)
         goto failed;
+    for (size_t i = 0; i < SKAC_SCHEDULES; i++) {
+        const skac_schedule_t *v = &s->core.policy.schedules[i];
+        if (!v->window_count)
+            continue;
+        cJSON *o = cJSON_CreateObject(), *windows;
+        if (!o || !cJSON_AddItemToArray(schedules, o) || !cJSON_AddNumberToObject(o, "slot", (double)(i + 1u)) ||
+            !cJSON_AddStringToObject(o, "name", v->name) || !(windows = cJSON_AddArrayToObject(o, "windows")))
+            goto failed;
+        for (size_t w = 0; w < v->window_count; w++) {
+            cJSON *x = cJSON_CreateObject();
+            if (!x || !cJSON_AddItemToArray(windows, x) ||
+                !cJSON_AddNumberToObject(x, "days", v->windows[w].days) ||
+                !cJSON_AddNumberToObject(x, "start", v->windows[w].start) ||
+                !cJSON_AddNumberToObject(x, "end", v->windows[w].end))
+                goto failed;
+        }
+    }
     for (size_t i = 0; i < s->device_count; i++) {
         char id[18];
         access_device_text(s->devices[i].id, id);
@@ -1639,7 +1747,8 @@ cJSON *access_settings_export(const access_settings_t *s)
         for (size_t j = 0; j < s->core.policy.rule_count; j++)
             if (s->core.policy.rules[j].id == UINT32_C(0x80000000) + (uint32_t)i)
                 enabled = s->core.policy.rules[j].enabled;
-        if (!cJSON_AddBoolToObject(lock, "enabled", enabled))
+        if (!cJSON_AddBoolToObject(lock, "enabled", enabled) ||
+            !cJSON_AddNumberToObject(lock, "schedule", 0) || !cJSON_AddBoolToObject(lock, "single_use", false))
             goto failed;
         if (!rule_export(s, lock, UINT32_C(0x80000000) + (uint32_t)i))
             goto failed;
@@ -1695,7 +1804,9 @@ cJSON *access_settings_export(const access_settings_t *s)
             goto failed;
         if (!cJSON_AddStringToObject(o, "name", v->label))
             goto failed;
-        if (!cJSON_AddBoolToObject(o, "enabled", v->enabled))
+        if (!cJSON_AddBoolToObject(o, "enabled", v->enabled) ||
+            !cJSON_AddNumberToObject(o, "schedule", v->schedule) ||
+            !cJSON_AddBoolToObject(o, "single_use", v->single_use))
             goto failed;
         if (!rule_export(s, o, v->id))
             goto failed;
@@ -1708,7 +1819,7 @@ failed:
 static skac_result_t restore_profile(const cJSON *root, skac_target_t target, access_settings_t *s)
 {
     uint32_t schema, revision, generation;
-    if (!number(root, "schema", 4, &schema) || schema < 1 ||
+    if (!number(root, "schema", 5, &schema) || schema < 1 ||
         !number(root, "revision", UINT32_MAX - 1, &revision) || !revision ||
         !number(root, "hardware_generation", UINT32_MAX, &generation) || !generation)
         return SKAC_CORRUPT;
@@ -1719,7 +1830,15 @@ static skac_result_t restore_profile(const cJSON *root, skac_target_t target, ac
     char legacy_modes[SKAC_MAX_OUTPUTS]={0};
     uint32_t legacy_durations[SKAC_MAX_OUTPUTS]={0};
     const cJSON *root_outputs=field(root,"outputs");
-    if(schema==4) {
+    // Schema 5 adds schedules and per-credential restrictions. Its members are
+    // closed so that no restriction can be skipped; earlier schemas cannot carry them.
+    static const char *const root_keys[] = {"schema", "target", "revision", "hardware_generation",
+        "board", "outputs", "devices", "actions", "schedules", "credentials"};
+    if ((schema == 5 && (!only_keys(root, root_keys, sizeof(root_keys) / sizeof(root_keys[0])) ||
+                         !cJSON_IsArray(field(root, "schedules")))) ||
+        (schema < 5 && field(root, "schedules")))
+        return SKAC_CORRUPT;
+    if(schema>=4) {
         // Board template and installation outputs are separate domains.
         if(field(root,"peripherals"))return SKAC_CORRUPT;
         const cJSON *board=field(root,"board");
@@ -1792,10 +1911,14 @@ static skac_result_t restore_profile(const cJSON *root, skac_target_t target, ac
             !text(item, "lock_name", d->lock_name, sizeof(d->lock_name), false))
             return SKAC_CORRUPT;
     }
-    const char *lists[] = {"actions", "credentials"}, *ops[] = {"action", "credential"};
-    for (size_t i = 0; i < 2; i++) {
+    const char *lists[] = {"actions", "schedules", "credentials"},
+               *ops[] = {"action", "schedule", "credential"};
+    for (size_t i = 0; i < 3; i++) {
         const cJSON *list = field(root, lists[i]);
-        const int limit = i == 0 ? SKAC_MAX_ACTIONS : SKAC_MAX_CREDENTIALS + SKAC_MAX_KEYPADS;
+        if (i == 1 && !list)
+            continue; // schema < 5
+        const int limit = i == 0 ? SKAC_MAX_ACTIONS : i == 1 ? SKAC_SCHEDULES
+                        : SKAC_MAX_CREDENTIALS + SKAC_MAX_KEYPADS;
         if (!cJSON_IsArray(list) || cJSON_GetArraySize(list) > limit)
             return SKAC_CORRUPT;
         cJSON_ArrayForEach(item, list)
