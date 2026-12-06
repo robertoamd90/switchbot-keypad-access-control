@@ -1,0 +1,46 @@
+{
+ "note": "esp_idf_size layout totals from map files; baseline B2a (0a425c061df1 / 605f7d362408), Phase B HEAD 592ef06 development images (a08fd2d7a223 / 778e5cafa068). RTC SLOW (64 B) is unchanged in both ELFs; the newer size report omits it.",
+ "esp32": {
+  "b2a": {
+   "Flash Code": 924968,
+   "Flash Data": 306552,
+   "IRAM": 112479,
+   "DRAM": 84559,
+   "RTC SLOW": 64
+  },
+  "phase_b": {
+   "Flash Code": 931372,
+   "Flash Data": 310288,
+   "IRAM": 112479,
+   "DRAM": 84887
+  },
+  "delta": {
+   "Flash Code": 6404,
+   "Flash Data": 3736,
+   "IRAM": 0,
+   "DRAM": 328
+  },
+  "image_bytes": 1378336,
+  "ota_slot": 1900544
+ },
+ "esp32c3": {
+  "b2a": {
+   "Flash Code": 1032834,
+   "Flash Data": 317716,
+   "DRAM": 153993,
+   "RTC SLOW": 60
+  },
+  "phase_b": {
+   "Flash Code": 1039476,
+   "Flash Data": 321564,
+   "DRAM": 154337
+  },
+  "delta": {
+   "Flash Code": 6642,
+   "Flash Data": 3848,
+   "DRAM": 344
+  },
+  "image_bytes": 1465328,
+  "ota_slot": 1900544
+ }
+}

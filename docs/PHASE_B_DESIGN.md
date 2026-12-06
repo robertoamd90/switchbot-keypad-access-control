@@ -261,7 +261,7 @@ B3, B4 and B5 were implemented together with single use as one candidate (commit
 | DRAM (static) | +328 B (84,559 → 84,887) | +344 B (153,993 → 154,337) |
 | of which schedule table + single-use state | +208 B | +208 B |
 | of which libc time zone state (`tzinfo`, names) | ≈ +120 B | ≈ +130 B |
-| Flash code + data | +10,140 B | +10,498 B |
+| Flash code + data | +10,140 B | +10,490 B |
 | Application image / OTA slot (1,900,544 B) | 1,378,336 B (72.5 %) | 1,465,328 B (77.1 %) |
 
-The static cost is covered by the measured B1/B2a savings against `af36917` (−1,824 B ESP32, −1,312 B C3). The section 5 estimate assumed 76 B schedules and a separate TZ buffer; the measured values replace it.
+The static cost is covered by the measured B1/B2a savings against `af36917` (−1,824 B ESP32, −1,312 B C3): cumulative −1,496 B and −968 B. Bench evidence: [evidence/phase-b](evidence/phase-b/README.md). The section 5 estimate assumed 76 B schedules and a separate TZ buffer; the measured values replace it.

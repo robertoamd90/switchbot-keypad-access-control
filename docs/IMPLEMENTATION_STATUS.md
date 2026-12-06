@@ -4,7 +4,21 @@
 
 **Design:** [PHASE_B_DESIGN.md](PHASE_B_DESIGN.md). **Branch:** `feat/touch-beta`. Update this section at every checkpoint.
 
-- **Stage:** increment **B1 accepted by the maintainer on 2026-12-05** on the measured evidence; checkpoint tag `phase-b-b1` ([evidence](evidence/phase-b-b1/README.md)). **B2a (48 B rule record) accepted by the maintainer on 2026-12-05**; checkpoint tag `phase-b-b2a` ([evidence](evidence/phase-b-b2a/README.md)): SKAP bytes unchanged, −1,056 B (ESP32) / −544 B (C3) static as predicted, no realistic-profile regression, 440/440 saves under load. The lower C3 minimum of the first save series did not reproduce in the targeted 1 Hz check (p = 0.89). Every fall of the minimum was in a TLS window with both images (B1 down to 8.9 KB), never after a save. It is recorded under R1. B3 and later increments are not authorized. **B2b dropped on 2026-12-06 by [ADR-042](DECISIONS.md#adr-042--no-backward-compatibility-before-the-first-public-release)** (no backward compatibility before the first public release): schedule and condition fields land with B3 (SKAP v6) and B4 (SKAP v7), one format at a time. The [preparation](PHASE_B_B2B_PREPARATION.md) is kept as superseded history; its measurements stay valid.
+- **Stage:** increment **B1 accepted by the maintainer on 2026-12-05** on the measured evidence; checkpoint tag `phase-b-b1` ([evidence](evidence/phase-b-b1/README.md)). **B2a (48 B rule record) accepted by the maintainer on 2026-12-05**; checkpoint tag `phase-b-b2a` ([evidence](evidence/phase-b-b2a/README.md)): SKAP bytes unchanged, −1,056 B (ESP32) / −544 B (C3) static as predicted, no realistic-profile regression, 440/440 saves under load. The lower C3 minimum of the first save series did not reproduce in the targeted 1 Hz check (p = 0.89). Every fall of the minimum was in a TLS window with both images (B1 down to 8.9 KB), never after a save. It is recorded under R1. **B2b dropped on 2026-12-06 by [ADR-042](DECISIONS.md#adr-042--no-backward-compatibility-before-the-first-public-release)** (no backward compatibility before the first public release): schedule and condition fields land with B3 (SKAP v6) and B4 (SKAP v7), one format at a time. The [preparation](PHASE_B_B2B_PREPARATION.md) is kept as superseded history; its measurements stay valid.
+- **Phase B candidate (2026-12-06, under the maintainer's Phase B mandate):** B3–B5 and single-use credentials implemented together at `592ef06` ([evidence](evidence/phase-b/README.md), [implementation record](PHASE_B_DESIGN.md#11-implementation-record-2026-12-06)). It includes:
+  - access schedules on credentials with a POSIX time zone;
+  - OK/KO/ALWAYS per assigned action (Lock OK only);
+  - `${decision}`/`${reason}`;
+  - single use (write-ahead NVS marker, fail-closed);
+  - SKAP v6 and JSON schema 5.
+
+  Verified so far:
+  - host 79/79, the browser lifecycle and local CI core PASS;
+  - static +328 B (ESP32) / +344 B (C3) against B2a, −1,496 / −968 B cumulative against `af36917`;
+  - bench: profiles preserved across OTA, 160/160 saves under load (snapshot path reached and passed for the first time), and the realistic profile without regression (minima within or above B2a, zero allocation failures).
+
+  **Open:** physical acceptance B6 (keypad presses, real denial actions, `localtime_r` stack on a scheduled event, C3 R5).
+- **Phase B commits:** `6247665`, `9a61789`, `34949e9`, `2b92def`, `592ef06`, `80a827b`.
 - **B1 commits:**
   - `6fe573f`: caller-sized plan buffers, no Manual Test heap.
   - `7b0a1c0`: observation cache.
@@ -31,18 +45,18 @@
   - R2 (extreme-stress allocation failures) and R3 (MQTT over TLS unverifiable) as in the [resource plan](RESOURCE_PLAN.md#closure-and-residual-issues).
 - **Verifications still missing:**
   - C3 `local-access` stack with real keypad events (R5: no keypad associated with the C3).
-  - Fragmented snapshot save path with a full profile on hardware (never reached on the bench; host-tested only). Estimated need with a full profile: about 49 KB of free heap on the ESP32, more than its idle free heap, so a full-profile edit on a fragmented ESP32 heap would be refused without loss. About 33.7 KB on the C3 (B2b preparation, F5).
+  - ~~Fragmented snapshot save path with a full profile on hardware~~: reached in the Phase B save series (one run per board, inferred path), 20/20 saves each, minimum 5,756 B (ESP32) and 19,356 B (C3), no allocation failure.
   - Long-duration and mixed-load acceptance of the complete Phase B (B6).
 - **Stacks are not resized.** The measured `local-access` headroom (4,968 B unused on the ESP32) is not reclaimed until the C3 is measured and the maintainer authorizes it.
 - **CI policy (2026-12-05):** about 168 GitHub Actions minutes remain until 1 January. Development pushes no longer trigger CI. Verify locally with `scripts/local-ci.sh core|full` and dispatch the workflow only at significant checkpoints (AGENTS.md "CI resource policy").
 - **Budget:** net static RAM delta ≤ 0 B per target against `af36917`, checked by ELF comparison in every increment. Methodology: AGENTS.md "Resource-aware increments".
 
-**Bench state.** Both boards run B2a from `ota_1`, installed by application-only OTA and verified 2026-12-05. Original configurations are restored and verified (`scripts/s0-scenario.py <ip> verify`). No synthetic items remain. The C3 has MQTT disabled.
+**Bench state.** Both boards run the Phase B candidate (`592ef06`) from `ota_1`, installed by application-only OTA and verified 2026-12-06. Original configurations are restored and verified (`scripts/s0-scenario.py <ip> verify`); their stored profile is now SKAP v6. No synthetic items remain. The time zone is `UTC0`, now stored explicitly. The C3 has MQTT disabled. B2a can no longer read the stored profile (ADR-042): rolling back needs a compatible backup restore.
 
 | Board | Address | Slot | `running_offset` | ELF |
 | --- | --- | --- | --- | --- |
-| Relay ESP32 | 192.168.10.115 | `ota_1` | 2162688 | `0a425c061df1` (B2a) |
-| C3 SuperMini | 192.168.10.106 | `ota_1` | 2162688 | `605f7d362408` (B2a) |
+| Relay ESP32 | 192.168.10.115 | `ota_1` | 2162688 | `a08fd2d7a223` (Phase B) |
+| C3 SuperMini | 192.168.10.106 | `ota_1` | 2162688 | `778e5cafa068` (Phase B) |
 
 Baseline builds for rollback (application-only OTA): `/private/tmp/skac-s0/023ece81db4e0861/4m-dev-v2/<target>/build`. B1 builds: `/private/tmp/skac-b1/...`. B2a builds: `/private/tmp/skac-b2a/...`.
 

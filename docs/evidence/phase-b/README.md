@@ -1,0 +1,140 @@
+# Phase B candidate — evidence (2026-12-06)
+
+**Scope:** B3–B5 of the [Phase B design](../../PHASE_B_DESIGN.md) implemented together, plus single-use credentials (maintainer request, 2026-12-06):
+- access schedules on credentials;
+- per-action conditions OK / KO / ALWAYS (the Lock button stays OK only);
+- `${decision}` / `${reason}`;
+- single use;
+- the POSIX time zone setting.
+
+The model as implemented is in design section 11. Physical keypad acceptance (B6) is still open.
+
+**Baseline:** tag `phase-b-b2a`, ELFs `0a425c061df1` (ESP32) and `605f7d362408` (C3).
+
+| Commit | Change |
+| --- | --- |
+| `6247665` | Core: conditions, credential schedules, single-use flag, SKAP v6 |
+| `9a61789` | JSON API: schedule ops, credential schedule/single use/conditions, export/restore schema 5 |
+| `34949e9` | Runtime: denial plans, decision variables, single-use consumption, time zone |
+| `2b92def` | UI: schedules card, credential restrictions and conditions, time zone, history reasons |
+| `592ef06` | Implementation record, ADR amendments, security notes, bench scenario |
+| `80a827b` | Scenario: consumed token on the realistic-profile save |
+
+**Candidate images** (development builds of `592ef06`): `a08fd2d7a223` (ESP32) and `778e5cafa068` (C3).
+
+## Software verification
+
+- **Host suite 79/79** (ASan/UBSan). New or extended tests cover:
+  - the decision matrix: window edges, overnight windows, DST in both directions, no clock, conditions × decisions;
+  - executor gating of denial plans;
+  - validation, and the v6 golden digests;
+  - JSON schema 5 round trip and refusals;
+  - decision/reason expansion;
+  - history codes 8/9;
+  - time zone validation and persistence;
+  - extracted single-use consumption: write-ahead marker, revision kept, consumed counter, fail-closed on lock and NVS errors;
+  - stale credential editors refused after a consumption.
+- **Browser lifecycle (Chrome, real embedded UI):**
+  - schedule create and display;
+  - credential schedule, single use and per-action condition saved;
+  - Lock without restrictions;
+  - a stale editor refused after a consumption, with live reload showing "Disabled · single use";
+  - time zone saved and reloaded;
+  - compact profile v6 accepted, v7 and mismatched labels refused.
+- **Local CI core PASS at `592ef06`:** host, packaging, UI lifecycle, ESP32/C3 candidates and the private installer. No GitHub Actions minutes were used.
+
+## Static ([static-sizes.json](static-sizes.json))
+
+| | ESP32 | C3 |
+| --- | ---: | ---: |
+| DRAM (.data + .bss) | **+328 B** | **+344 B** |
+| of which schedule table + single-use state (`app`) | +208 B | +208 B |
+| of which libc time-zone state (`tzinfo`, names) | ≈ +120 B | ≈ +130 B |
+| Flash code + data | +10,140 B | +10,490 B |
+| Application image / OTA slot (1,900,544 B) | 1,378,336 B (72.5 %) | 1,465,328 B (77.1 %) |
+
+- Cumulative against the ADR-040 closure (`af36917`): −1,496 B on the ESP32 and −968 B on the C3. The ≤ 0 B budget is met on both targets.
+- `sizeof(access_settings_t)`: 25,752 B (ESP32) and 17,048 B (C3), +200 B each.
+- Maximum SKAP v6: 23,145 B with four full schedules, against a budget of 24,576 B.
+- No stack size was changed.
+- In the linked image, picolibc's `localtime_r` re-parses `TZ` on each call (`getenv`, `sscanf`, `strtoul`, `__tzcalc_limits`) and calls no allocator.
+
+## Bench
+
+**Profile preservation:**
+- Application-only OTA B2a → Phase B on both boards, read from `ota_1` first.
+- The v5 profiles decoded unchanged: `scripts/s0-scenario.py verify` passed for configuration, MQTT settings and HTTP-detail digests, and the keypad association and revision were kept.
+- Every later save wrote v6. The full v6 profile (capacity credentials and four full schedules) reloaded after at least 8 reboots on each board.
+- Both boards were restored and verified after every series.
+
+### Save paths under load ([saves-probe.json](saves-probe.json))
+
+**Method:** `s0-scenario.py saves 20` with a 1 Hz timeline, 4 runs per board, each after a fresh boot. The image was `2b92def`, code-identical to `592ef06`.
+
+**Results:**
+- **160/160 saves accepted**, revision advanced, no `storage_error`, no allocation failure.
+- Path inferred from the pre-attempt sample:
+  - one ESP32 run and one C3 run took the snapshot path (largest block below `sizeof(access_settings_t)`). This is the first time the bench reached it with a full profile, and every save succeeded;
+  - the firmware does not report the path, so the inference is approximate.
+- Minimum heap since boot:
+  - ESP32: 15,216 / 5,756 / 14,424 / 16,144 B. The 5,756 B run is the snapshot run; its fall happened during saves.
+  - C3: 20,184 / 19,008 / 19,356 / 18,960 B.
+  - This probe saves right after every TLS start and is a stress observation. Criterion 3 applies to the realistic profile below.
+- **Free heap after each save falls by about 100–135 B per save, and identically with B1 and B2a** (`saves3` timelines: 123–135 B per save on both images). This is pre-existing, not Phase B.
+
+### Realistic profile ([realistic-profile.json](realistic-profile.json))
+
+**Method:** `scripts/ab-heap.py`, 4 runs per board on `592ef06`. Same profile and workload as B1/B2a:
+- 10 events 18 s apart, each with one HTTPS Manual Test and three parallel API reads, with one save;
+- the C3 adds a synthetic pulse and MQTT every 5 events;
+- 90 s boot and 30 s idle.
+
+Full-capacity profile with four full schedules; time zone set to the CET rule during the runs.
+
+**Deviation:** the HTTPS target answers 404 after a complete TLS exchange. SKAC counts that as failed. B2a's target answered 200. The TLS work is the same; ntfy is no longer used.
+
+| | ESP32 B2a (4 runs) | ESP32 Phase B | C3 B2a (4 runs) | C3 Phase B |
+| --- | --- | --- | --- | --- |
+| Minimum free heap since boot | 10,528 / 6,912 / 12,168 / 11,908 | 14,760 / 14,100 / 10,172 / 8,352 | 880 / 4,204 / 2,340 / 12,744 | 7,848 / 9,196 / 6,872 / 11,568 |
+| Lowest sampled largest block | 12,800 – 18,432 | 14,336 – 21,504 | 7,680 – 9,216 | 7,936 – 10,752 |
+| Idle free heap after boot | median 48,388 | 47,900 – 47,920 | median 49,358 | 48,520 – 48,960 |
+| Idle largest block | 47,104 | 45,056 – 47,104 | 38,912 – 40,960 | 38,912 |
+| HTTPS exchanges / dropped | 40 / 0 | 40 / 0 | 40 / 0 | 40 / 0 |
+| Saves (refused by TLS gate → accepted on retry) | 4 → 4 | 4 → 4 | 4 → 4 | 4 → 4 |
+| Allocation failures (local path) | 0 (0) | 0 (0) | 0 (0) | 0 (0) |
+
+- **No regression.** The minima are within or above the B2a distribution on both boards. Idle free heap is about 0.5 KB lower, consistent with the static cost.
+- **Criterion 3 (≥ 8 KiB):**
+  - The ESP32 passes in 4/4 runs.
+  - The C3 passes in 2/4 runs (B2a: 1/4). This is residual R1, not worsened.
+- Every MQTT test was submitted (C3, 8/8).
+
+**Stack** (minimum unused over all runs and save series, 1 KiB required):
+
+| Task | ESP32 | C3 |
+| --- | ---: | ---: |
+| `local-access` (no keypad events) | 5,016 | 5,112 |
+| `access-history` | 1,564 | 1,836 |
+| `httpd` (including the time zone save, which calls `tzset`) | 2,808 | 3,116 |
+| `http-actions` | 1,780 | 2,516 |
+| `mqtt-output` | 2,240 | 2,308 |
+
+**Time zone:**
+- Saved through the API on both boards.
+- An invalid rule was refused.
+- The value persisted across five reboots.
+- It was restored to `UTC0` at the end. It is now stored explicitly instead of being the default, with the same effect.
+
+## Not verified (needs the maintainer, B6)
+
+- Keypad presses:
+  - allowed;
+  - disabled;
+  - outside schedule;
+  - single use: first press allowed, second denied, reboot keeps it disabled, manual re-enable works.
+- KO/ALWAYS actions running on real denials.
+- `${decision}` and `${reason}` in real payloads.
+- History reason labels from real events.
+- `local-access` stack and heap counters around a real scheduled event. On the ESP32 the B1 measurement left 4,968 B unused; the TZ parse adds an `sscanf` frame.
+- C3 `local-access` with keypad events (R5).
+- Long-duration and extreme-stress profiles of the complete Phase B.
