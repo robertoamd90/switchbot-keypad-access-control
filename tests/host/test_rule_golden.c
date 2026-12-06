@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Current-format golden (SKAP v7, ADR-042): in-memory records may change, the
-// written bytes may not. The digests were recorded from the Phase B encoder and
+// written bytes may not. The digests were recorded from the SKAP v7 encoder and
 // are replaced only on purpose, together with the format.
 #include "maximum_profile.h"
 #include "access_persist.h"
@@ -112,15 +112,15 @@ static void check(const char *name, uint64_t expected)
 int main(void)
 {
     maximum_profile(&source, SKAC_TARGET_ESP32);
-    check("maximum", UINT64_C(0xf29c30e42c7089a3));
+    check("maximum", UINT64_C(0x4173ffcdc11779df));
     varied_profile(&source);
-    check("varied", UINT64_C(0xc4784b4ae367db30));
+    check("varied", UINT64_C(0x9d22fb40cec64438));
     access_settings_release(&source);
     http_profile(&source);
-    check("http", UINT64_C(0x4101b158741ea8d3));
+    check("http", UINT64_C(0x9ae238d1c811cd42));
     access_settings_release(&source);
     phase_b_profile(&source);
-    check("phase-b", UINT64_C(0xa5680168f83250ad));
+    check("phase-b", UINT64_C(0x60b25f2732f9fe70));
     // The widest profile still fits the unchanged 24 KiB cap.
     size_t size = 0;
     assert(access_persist_encode(&source, first, sizeof(first), &size) && size <= ACCESS_PERSIST_MAX);

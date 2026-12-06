@@ -335,7 +335,9 @@ static void check_credential_triggered_http(void) {
  access_settings_t *s=&app.settings;
  assert(skac_access_init(&s->core,9,UINT64_C(0xc00000000001),1)==SKAC_OK);
  skac_access_policy_t policy={0};
- policy.hardware_generation=5; policy.credential_count=1;
+ policy.hardware_generation=5; policy.credential_count=2;
+ policy.credentials[1]=(skac_credential_t){.id=12,.key={.keypad=UINT64_C(0xc00000000001),
+  .pairing_generation=1,.method=SKAC_METHOD_NONE},.enabled=true,.label="Main Lock"};
  policy.credentials[0]=(skac_credential_t){.id=11,.key={.keypad=UINT64_C(0xc00000000001),
   .pairing_generation=1,.method=SKAC_METHOD_FINGERPRINT,.device_reference=3},.enabled=true,.label="Owner \"A\" \\"};
  policy.action_count=2;
@@ -382,26 +384,26 @@ static void check_credential_triggered_http(void) {
         "{\"id\":\"0000000000000009-30\",\"c\":\"Owner \\\"A\\\" \\\\\",\"k\":\"Front \\\"Door\\\"\",\"m\":\"Fingerprint\",\"t\":\"2026-04-12T13:20:00.123Z\"}"));
  assert(app.http_last_action==42 && app.http_last_event.sequence==30);
 
- /* Lock event: credential uses lock_name, keypad uses Touch friendly name (not lock_name),
-    and unavailable receipt clock expands timestamp to empty text. */
+ /* Lock event: credential is the keypad's Lock button credential, keypad uses the
+    Touch friendly name, and an unavailable receipt clock expands timestamp to empty text. */
  s->device_count=1;
- s->devices[0]=(access_device_t){.id=UINT64_C(0xc00000000001),.generation=1,.lock_name="Main Lock"};
+ s->devices[0]=(access_device_t){.id=UINT64_C(0xc00000000001),.generation=1};
  publication_t lock_pub=fresh(31);
  lock_pub.keypad=UINT64_C(0xc00000000001); lock_pub.generation=1;
- lock_pub.credential_id=0; lock_pub.method=4;
+ lock_pub.credential_id=12; lock_pub.method=4;
  lock_pub.wall_time_available=false; lock_pub.wall_time_ms=INT64_C(1776000000999);
  run_worker(&lock_pub,1);
  assert(!strcmp(sent_body,
         "{\"id\":\"0000000000000009-31\",\"c\":\"Main Lock\",\"k\":\"Front \\\"Door\\\"\",\"m\":\"Lock\",\"t\":\"\"}"));
 
- /* Generation mismatch or missing friendly name falls back to MAC representation. */
+ /* A generation mismatch drops the stale label and falls back to the MAC. */
  s->devices[0].generation=2;
  lock_pub=fresh(32);
  lock_pub.keypad=UINT64_C(0xc00000000001); lock_pub.generation=2;
- lock_pub.credential_id=0; lock_pub.method=4;
+ lock_pub.credential_id=12; lock_pub.method=4;
  run_worker(&lock_pub,1);
  assert(!strcmp(sent_body,
-        "{\"id\":\"0000000000000009-32\",\"c\":\"Main Lock\",\"k\":\"C0:00:00:00:00:01\",\"m\":\"Lock\",\"t\":\"\"}"));
+        "{\"id\":\"0000000000000009-32\",\"c\":\"\",\"k\":\"C0:00:00:00:00:01\",\"m\":\"Lock\",\"t\":\"\"}"));
 
  /* Manual Test semantics: own event ID, test receipt timestamp, Manual test, empty credential & keypad. */
  publication_t manual_pub=fresh(33);

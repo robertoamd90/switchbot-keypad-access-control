@@ -323,7 +323,7 @@ static void test_nvs_space_and_failed_replacement(void){
  // allocation and committed state across both sparse and dense transaction paths.
  for(unsigned dense=0;dense<2;dense++){
   setup();app.storage_bytes=dense?sizeof(access_settings_t):0;
-  add_http(1,1000u);add_http(2,1000u);
+  add_http(1,ACCESS_HTTP_BODY_MAX);add_http(2,1000u); // the replacement exceeds the SKAP v7 reserve
   access_http_data_t *first=app.settings.actions[0].http.external;
   access_http_data_t *second=app.settings.actions[1].http.external;
   access_settings_clone(&expected,&app.settings);

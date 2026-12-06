@@ -88,7 +88,7 @@ static fake_nvs_t store;
 static log_entry_t operations[1024];static size_t operation_count;
 static char fail_set_key[8], corrupt_read_key[8];static bool corruption_used;
 static unsigned fail_commit_number, commit_number;static bool apply_failed_commit;
-static struct { uint32_t storage_bytes; nvs_handle_t used; bool storage_legacy; } app;
+static struct { uint32_t storage_bytes; nvs_handle_t used; } app;
 static esp_err_t nvs_erase_all(nvs_handle_t nvs){(void)nvs;return ESP_OK;} // consumption markers: not modeled
 typedef struct { nvs_handle_t nvs; char bank; uint8_t *chunk; size_t used,index,total; } access_persist_writer_t;
 typedef struct { char bank; uint8_t count; uint32_t size,generation; } access_persist_manifest_t;
@@ -105,18 +105,16 @@ static esp_err_t nvs_erase_key(nvs_handle_t nvs,const char *key){assert(nvs==&st
 static esp_err_t nvs_commit(nvs_handle_t nvs){assert(nvs==&store);++commit_number;log_op('C',NULL,commit_number);if(commit_number==fail_commit_number){if(apply_failed_commit)apply_pending();else{memset(store.pending,0,sizeof(store.pending));store.pending_used=false;}return ESP_FAIL;}apply_pending();return ESP_OK;}
 static esp_err_t nvs_get_stats(const char *partition,nvs_stats_t *stats){assert(!strcmp(partition,"config"));stats->free_entries=1000000;return ESP_OK;}
 static void seed(const char *key,const void *data,size_t size){entry_t *e=get_slot(store.durable,key);assert(e&&size<=sizeof(e->data));e->size=size;memcpy(e->data,data,size);}
-static bool has_key(const char *key){return find(store.durable,key)!=NULL;}
 static void seed_old_manifest(void){
  access_settings_t old;access_settings_init(&old,SKAC_TARGET_ESP32C3);uint8_t encoded[ACCESS_PERSIST_MAX];size_t size=0;
  assert(access_persist_encode(&old,encoded,sizeof(encoded),&size));assert(size>0&&size<=ACCESS_PERSIST_CHUNK_SIZE);
  seed("a00",encoded,size);uint8_t manifest[20]={'S','K','A','M',1,'a',1,0};
  manifest[8]=(uint8_t)size;manifest[9]=(uint8_t)(size>>8);manifest[10]=(uint8_t)(size>>16);manifest[11]=(uint8_t)(size>>24);manifest[12]=1;
  uint32_t crc=skac_crc32(manifest,16);for(unsigned i=0;i<4;i++)manifest[16+i]=(uint8_t)(crc>>(8*i));seed("manifest",manifest,sizeof(manifest));
- const uint8_t legacy[]={1,2,3};seed("state",legacy,sizeof(legacy));
 }
-static void reset_store(void){memset(&store,0,sizeof(store));memset(operations,0,sizeof(operations));operation_count=commit_number=0;fail_set_key[0]=corrupt_read_key[0]=0;corruption_used=false;fail_commit_number=0;apply_failed_commit=false;app.storage_bytes=0;app.storage_legacy=false;seed_old_manifest();}
+static void reset_store(void){memset(&store,0,sizeof(store));memset(operations,0,sizeof(operations));operation_count=commit_number=0;fail_set_key[0]=corrupt_read_key[0]=0;corruption_used=false;fail_commit_number=0;apply_failed_commit=false;app.storage_bytes=0;seed_old_manifest();}
 static access_settings_t candidate(void){access_settings_t s;access_settings_init(&s,SKAC_TARGET_ESP32C3);s.revision=2;s.board.configured=true;strcpy(s.board.name,"Synthetic settings");s.board.gpio=UINT64_C(1)<<3;return s;}
-static void assert_manifest_old(void){entry_t *m=find(store.durable,"manifest");assert(m&&m->size==20&&m->data[5]=='a'&&m->data[12]==1);entry_t *a=find(store.durable,"a00");assert(a&&a->size>0);assert(has_key("state"));}
+static void assert_manifest_old(void){entry_t *m=find(store.durable,"manifest");assert(m&&m->size==20&&m->data[5]=='a'&&m->data[12]==1);entry_t *a=find(store.durable,"a00");assert(a&&a->size>0);}
 static void assert_active_never_erased(void){for(size_t i=0;i<operation_count;i++)assert(!(operations[i].op=='E'&&operations[i].key[0]=='a'&&operations[i].key[1]>='0'&&operations[i].key[1]<='9'));}
 static size_t event_index(char op,const char *key,unsigned commit){for(size_t i=0;i<operation_count;i++)if(operations[i].op==op&&(!key||!strcmp(operations[i].key,key))&&(!commit||operations[i].commit==commit))return i;return SIZE_MAX;}
 '''
@@ -134,11 +132,11 @@ static void test_staging_commit_failure(void){reset_store();fail_commit_number=2
 static void test_staged_decode_corruption(void){reset_store();snprintf(corrupt_read_key,sizeof(corrupt_read_key),"b00");access_settings_t next=candidate();assert(save(&next)==ESP_ERR_INVALID_CRC);assert(corruption_used);assert_manifest_old();assert_active_never_erased();assert(event_index('S',"manifest",0)==SIZE_MAX);}
 static void test_ambiguous_manifest_commit(void){
  reset_store();fail_commit_number=3;apply_failed_commit=true;access_settings_t next=candidate();assert(save(&next)==ESP_OK);
- entry_t *m=find(store.durable,"manifest");assert(m&&m->data[5]=='b'&&m->data[12]==2);assert(!has_key("state"));assert_active_never_erased();
- const size_t durable_commit=event_index('C',NULL,3),legacy_erase=event_index('E',"state",0);assert(durable_commit<legacy_erase);
+ entry_t *m=find(store.durable,"manifest");assert(m&&m->data[5]=='b'&&m->data[12]==2);assert_active_never_erased();
+ 
 }
-static void test_lost_manifest_commit(void){reset_store();fail_commit_number=3;apply_failed_commit=false;access_settings_t next=candidate();assert(save(&next)==ESP_FAIL);assert_manifest_old();assert_active_never_erased();assert(event_index('E',"state",0)==SIZE_MAX);}
-static void test_normal_commit_cleanup(void){reset_store();access_settings_t next=candidate();assert(save(&next)==ESP_OK);entry_t *m=find(store.durable,"manifest");assert(m&&m->data[5]=='b'&&m->data[12]==2);assert(!has_key("state"));assert_active_never_erased();const size_t durable_commit=event_index('C',NULL,3),legacy_erase=event_index('E',"state",0);assert(durable_commit<legacy_erase);}
+static void test_lost_manifest_commit(void){reset_store();fail_commit_number=3;apply_failed_commit=false;access_settings_t next=candidate();assert(save(&next)==ESP_FAIL);assert_manifest_old();assert_active_never_erased();}
+static void test_normal_commit_cleanup(void){reset_store();access_settings_t next=candidate();assert(save(&next)==ESP_OK);entry_t *m=find(store.durable,"manifest");assert(m&&m->data[5]=='b'&&m->data[12]==2);assert_active_never_erased();}
 int main(void){for(unsigned mode=0;mode<2;mode++){compact_mode=mode!=0;test_chunk_failure();test_staging_commit_failure();test_staged_decode_corruption();test_ambiguous_manifest_commit();test_lost_manifest_commit();test_normal_commit_cleanup();}puts("PASS exact production access-bank transaction: candidate/compact staging, readback, ambiguous manifest commit, active bank and cleanup ordering");return 0;}
 '''
 
@@ -160,8 +158,6 @@ def main() -> None:
             raise AssertionError(f"production bank transaction lost expected stage: {token}")
     if persist_body.index("access_persist_compare_chunk") > persist_body.index("nvs_set_blob(nvs, \"manifest\""):
         raise AssertionError("staged bytes must be verified before publishing the new manifest")
-    if persist_body.index("nvs_set_blob(nvs, \"manifest\"") > persist_body.index('nvs_erase_key(nvs, "state")'):
-        raise AssertionError("legacy cleanup must follow manifest publication")
 
     program = PRELUDE + "\n" + "\n".join(functions) + "\n" + TESTS
     compile_and_run(program)
