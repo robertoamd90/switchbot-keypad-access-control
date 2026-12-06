@@ -93,10 +93,12 @@ def populate():
         i += 1
         if i % 16 == 0: print('credentials', status()['usage'], flush=True)
     # Phase B worst case: four schedules of four windows with maximum-length names.
-    for slot in range(1, 5):
+    # Only free slots: an administrator's schedule is never overwritten.
+    used = {v['slot'] for v in config().get('schedules', [])}
+    for slot in sorted({1, 2, 3, 4} - used):
         edit({'op': 'schedule', 'slot': slot, 'name': f'{MARK} sched {slot}'.ljust(23, 'x'),
               'windows': [{'days': 127, 'start': 60 * w, 'end': 60 * w + 30} for w in range(4)]})
-    print('populated', status()['usage'], 'synthetic actions', n, 'credentials', i, 'schedules 4')
+    print('populated', status()['usage'], 'synthetic actions', n, 'credentials', i, 'synthetic schedules', 4 - len(used))
 
 def cleanup():
     c = config()
@@ -198,20 +200,12 @@ def run(iterations):
 
 SNAP = f'build/acceptance/original-{IP}.json'
 def KEEP(c):
-    # Phase B fields at their defaults (no schedules, no restrictions, OK-only
-    # actions) describe the same configuration as a pre-Phase B snapshot.
-    c = {k: v for k, v in c.items() if k != 'revision'}
-    if c.get('schedules') == []:
-        c.pop('schedules'); c['schema'] = min(c.get('schema', 4), 4)
-    c['credentials'] = [{k: v for k, v in x.items()
-                         if not ((k == 'schedule' and v == 0) or (k == 'single_use' and v is False) or
-                                 (k == 'conditions' and all(v2 == 'ok' for v2 in v)))} for x in c.get('credentials', [])]
-    return c
+    return {k: v for k, v in c.items() if k != 'revision'}
 
 def original(c):
     c = KEEP(c)
     c['actions'] = [a for a in c['actions'] if not a['name'].startswith(MARK)]
-    if 'schedules' in c: c['schedules'] = [v for v in c['schedules'] if not v['name'].startswith(MARK)]
+    c['schedules'] = [v for v in c['schedules'] if not v['name'].startswith(MARK)]
     c['credentials'] = [x for x in c['credentials'] if not x.get('name', '').startswith(MARK)]
     return c
 
@@ -258,7 +252,7 @@ def prepare():
 def restore():
     snap = json.load(open(SNAP))
     # Rewrite only what prepare remapped, Lock buttons included, with their
-    # restrictions and conditions (absent keys are the defaults, see KEEP).
+    # restrictions and conditions.
     for cr in snap['config']['credentials']:
         if cr['actions']:
             edit({'op': 'credential', **{k: cr[k] for k in ('keypad', 'generation', 'method', 'reference', 'name', 'enabled', 'actions',

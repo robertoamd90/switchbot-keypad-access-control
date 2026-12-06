@@ -24,13 +24,17 @@
   - **Pre-release compatibility code removed** (ADR-042): SKAP v7 and JSON schema 6 only.
 
   Verified:
-  - host 79/79, the browser lifecycle and local CI core PASS at `6a9e8f4`;
+  - host 79/79, the browser lifecycle and local CI core PASS at `6a9e8f4`; local CI core PASS again at `39210b9` (boot-confirmation fix);
   - static against the clock checkpoint: −1,952 B (ESP32), −928 B (C3).
 
   **Open:**
-  - the bench transition to SKAP v7 (Bearer actions restored disabled, tokens re-entered by the maintainer). The first attempt found the boot-confirmation deadlock fixed in `39210b9`. Both boards now wait, unconfirmed and fail-closed, for a power cycle that rolls them back to `592ef06` with their profiles intact; see the [evidence](evidence/phase-b/README.md#closure-lock-credential-clock-card-and-one-format);
-  - bench heap/stack measurements of the new image;
-  - B6.
+  - B6 (physical acceptance).
+
+  **Bench (done):**
+  - transition to SKAP v7 on both boards with `39210b9`; the boot-confirmation deadlock found by the first attempt is fixed there;
+  - the final image measured on the realistic profile: no allocation failure; criterion 3 met by the ESP32 4/4 and the C3 3/4 (R1).
+
+  See the [evidence](evidence/phase-b/README.md#realistic-profile-on-the-final-image-realistic-profile-v7json).
 - **Phase B commits:** `6247665`, `9a61789`, `34949e9`, `2b92def`, `592ef06`, `80a827b`, `94105cf`, `67a5646`, `d6a2651`, `81d0c0c`, `6a9e8f4`, `39210b9`.
 - **B1 commits:**
   - `6fe573f`: caller-sized plan buffers, no Manual Test heap.

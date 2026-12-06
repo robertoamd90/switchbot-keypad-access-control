@@ -178,7 +178,7 @@ Full-capacity profile with four full schedules; time zone set to the CET rule du
 - **DRAM.** Each policy copy drops 16 B × 132 rules (ESP32) or 16 B × 68 rules (C3); the four devices drop their 48 B Lock name. Both figures match the measurement exactly.
 - **Against `af36917`.** The cumulative static delta is −3,440 B (ESP32) and −1,896 B (C3), including the clock card (+8 / 0 B).
 
-**Bench transition (attempted, blocked by a confirmation deadlock, now fixed).**
+**Bench transition (first attempt blocked by a confirmation deadlock, fixed, then completed).**
 - **Read-only checks on both boards:**
   - SKAP v6, revisions 3303 and 3172, no `storage_error`, both on `ota_1` (2162688);
   - history: 32 retained v3 records each, all from 2026-12-06, no `storage_error`;
@@ -195,5 +195,60 @@ Full-capacity profile with four full schedules; time zone set to the CET rule du
   - The boot check keeps polling and confirms the image once healthy.
   - Static: DRAM/IRAM unchanged; flash code +52 B (ESP32), +98 B (C3).
   - Images `b633ccb06914` (ESP32) and `2212b4cf7636` (C3), archived in `build/b1/phase-b-confirm`; local CI core PASS.
-- **State.** Both boards wait on the unconfirmed image, fail-closed with inactive outputs. Software cannot reboot them: OTA is refused until confirmation, there is no reboot API, and the Mac's serial adapter is not wired to either board. A power cycle rolls each back to `592ef06` with its profile intact.
-- **Next.** After the power cycles: transition with `39210b9`, then confirmation, a reboot, a re-check of profile, HTTP details, history, association and settings, and heap/stack on the new image.
+- **Completed after the maintainer's power cycles (2026-12-06).**
+  - **Rollback.** Both boards rolled back by themselves to `592ef06` on `ota_1`. Profiles (revisions 3303 and 3172), history and associations were intact.
+  - **Transition with `39210b9`.** Application-only OTA into `ota_0`, then restore of the converted profile and the HTTP details. Bearer actions were restored disabled, with authentication None.
+  - **Confirmation.** The image was confirmed right after the restore (`ota_state` VALID).
+  - **Reboot check** (`ota-update.py --same`), identical before and after:
+    - profile;
+    - HTTP-detail digests;
+    - history (32 records each);
+    - keypad association (generations 10 and 11);
+    - Wi-Fi, AP, MQTT and authentication settings.
+
+    The only new member is the clock card's empty `timezone_name`, which `592ef06` does not report.
+  - **ESP32 credentials.** The restore disabled the four credentials with GPIO actions (Lock, NFC 1, Fingerprint 11/12). This is the existing wiring revalidation: after `storage_error` the previous hardware is empty, so every restored output counts as new. The wiring is unchanged, so they were re-enabled with their original values.
+  - **Profile.** Both profiles equal the converted documents, and each board has one Lock per keypad.
+  - **Tokens.** The maintainer re-entered the Bearer tokens (ESP32 action 4, C3 action 8). Both actions are enabled with a token, which survived the measurement reboots.
+  - **Images on the boards:** `b633ccb06914` (ESP32) and `2212b4cf7636` (C3), now on `ota_1` after the measurement reboots.
+
+### Realistic profile on the final image ([realistic-profile-v7.json](realistic-profile-v7.json))
+
+**Method.** Same as the Phase B candidate:
+- `scripts/ab-heap.py`, 4 runs per board;
+- full capacity: 128/64 personal credentials plus the Lock, 32 actions, four full schedules, SKAP v7;
+- CET-1CEST during the runs;
+- the two boards ran in parallel.
+
+| | ESP32 Phase B (`592ef06`) | ESP32 final (`39210b9`) | C3 Phase B | C3 final |
+| --- | --- | --- | --- | --- |
+| Minimum free heap since boot | 14,760 / 14,100 / 10,172 / 8,352 | 13,944 / 15,960 / 12,468 / 13,072 | 7,848 / 9,196 / 6,872 / 11,568 | 10,700 / 9,068 / 3,968 / 8,640 |
+| Lowest sampled largest block | 14,336 – 21,504 | 13,824 – 23,552 | 7,936 – 10,752 | 7,680 – 10,752 |
+| Idle free heap after boot | 47,900 – 47,920 | 49,780 – 49,836 | 48,520 – 48,960 | 49,644 – 49,852 |
+| Idle largest block | 45,056 – 47,104 | 47,104 | 38,912 | 38,912 – 40,960 |
+| HTTPS exchanges / dropped | 40 / 0 | 41 / 0 | 40 / 0 | 40 / 0 |
+| Allocation failures | 0 | 0 | 0 | 0 |
+
+- **Idle heap.** It rose by about 1.9 KB (ESP32) and 1.0 KB (C3), matching the static saving (−1,952 / −928 B).
+- **Criterion 3 (≥ 8 KiB).**
+  - ESP32: 4/4 runs.
+  - C3: 3/4 runs (Phase B 2/4, B2a 1/4).
+  - The C3's 3,968 B run is below the Phase B lowest (6,872 B) but within the B2a distribution (880–12,744 B). This is residual R1, not a new failure mode: no allocation failed and every action ran.
+- **Saves.** Every save was accepted, after the usual single TLS-gate refusal.
+- **Real keypad event.** ESP32 run 4 includes a real NFC 1 press (allowed). During the workload, `prepare` maps real credentials to the synthetic actions, so it ran a 500 ms pulse on the first output, the test MQTT publish and the synthetic HTTPS request.
+
+**Stack** (minimum unused over all runs, 1 KiB required):
+
+| Task | ESP32 | C3 |
+| --- | ---: | ---: |
+| `local-access` (ESP32: includes one real keypad event) | 4,972 | 5,108 |
+| `access-history` | 1,556 | 1,976 |
+| `httpd` | 2,800 | 3,068 |
+| `http-actions` | 1,800 | 2,596 |
+| `mqtt-output` | 2,036 | 2,320 |
+
+**Restoration.**
+- **Schedule overwrite.** `s0-scenario.py populate` overwrote the ESP32's own schedule "Fascia 1" (slot 1) with a synthetic one. It was restored from the converted document. `populate` now fills only free slots.
+- **Snapshots.** The acceptance snapshots were regenerated from the verified state. `KEEP` no longer normalizes pre-Phase B snapshots.
+- **Final check.** Both boards equal their original profiles, MQTT settings and HTTP details; the C3 time zone is back to `UTC0`.
+- **History.** The measurement Manual Tests rotated the 32-record history window. A local copy of the earlier records is kept outside the repository.
