@@ -1134,14 +1134,14 @@ function validateSettingsFile(data){
  if(mqtt&&(!text(mqtt.host,127)||mqtt.host.includes('://')||!text(mqtt.username,63)||!Number.isInteger(mqtt.port)||mqtt.port<1||mqtt.port>65535||typeof mqtt.enabled!=='boolean'||typeof mqtt.tls!=='boolean'||typeof mqtt.password_set!=='boolean'||(mqtt.enabled&&!mqtt.host)))throw Error('Invalid MQTT settings in the file.');
  if(auth&&(!text(auth.username,32)||auth.username.includes(':')||typeof auth.enabled!=='boolean'||typeof auth.password_set!=='boolean'||(auth.enabled&&(!auth.username||!auth.password_set))))throw Error('Invalid administrator settings in the file.');
  if(!wifi||!ap||!mqtt||!auth)throw Error('Settings file is missing a declared section.');
- const compactVersion=typeof data.access_encoding==='string'?Number(data.access_encoding.match(/^skac-compact-v([1-6])-base64$/)?.[1]):0;
- if(compactVersion){
+ // Only the current access formats are accepted: compact SKAP v7 or JSON schema 6.
+ if('access_encoding' in data){
+  if(data.access_encoding!=='skac-compact-v7-base64')throw Error('This settings file was made by an older firmware version and cannot be restored.');
   const value=data.sections.access_compact;if(typeof value!=='string'||value.length>32768)throw Error('Invalid compact access section.');
-  const raw=atob(value),version=raw.charCodeAt(4);
-  // Older exports labeled every compact profile v2, including v3 HTTP.
-  const legacy=compactVersion<=2&&version>=1&&version<=2||compactVersion===2&&version===3;
-  if(raw.length<10||raw.length>24576||raw.slice(0,4)!=='SKAP'||(!legacy&&version!==compactVersion))throw Error('Invalid compact access section.');
+  const raw=atob(value);
+  if(raw.length<10||raw.length>24576||raw.slice(0,4)!=='SKAP'||raw.charCodeAt(4)!==7)throw Error('Invalid compact access section.');
  }else if(!data.sections.access||data.sections.access.target!==data.target)throw Error('Missing or incompatible access configuration.');
+ else if(data.sections.access.schema!==6)throw Error('This settings file was made by an older firmware version and cannot be restored.');
  return data;
 }
 function renderSettingsReview(){
@@ -1157,7 +1157,7 @@ async function prepareSettingsScope(scope){
  if(!reviewedSettings)return;
  try{
   if(scope==='access'){
-   if(/^skac-compact-v[1-6]-base64$/.test(reviewedSettings.access_encoding)){const raw=atob(reviewedSettings.sections.access_compact);if(!await restoreCompact(Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer))return;}
+   if(reviewedSettings.access_encoding==='skac-compact-v7-base64'){const raw=atob(reviewedSettings.sections.access_compact);if(!await restoreCompact(Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer))return;}
    else{if(!confirm('Restore the access section only? Review wiring and credential assignments afterwards. Other sections remain unchanged.'))return;await api('/api/settings/restore',{...reviewedSettings,restore_scope:'access'});await refreshAccess();}
    restoredSections.add(scope);renderSettingsReview();$('#settings-message').textContent='Access configuration restored; other sections were not changed.';return;
   }

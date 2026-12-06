@@ -257,10 +257,12 @@ def prepare():
 
 def restore():
     snap = json.load(open(SNAP))
-    # Rewrite only what prepare remapped: a credential edit also stores the Lock name.
+    # Rewrite only what prepare remapped, Lock buttons included, with their
+    # restrictions and conditions (absent keys are the defaults, see KEEP).
     for cr in snap['config']['credentials']:
         if cr['actions']:
-            edit({'op': 'credential', **{k: cr[k] for k in ('keypad', 'generation', 'method', 'reference', 'name', 'enabled', 'actions')}})
+            edit({'op': 'credential', **{k: cr[k] for k in ('keypad', 'generation', 'method', 'reference', 'name', 'enabled', 'actions',
+                                                          'schedule', 'single_use', 'conditions') if k in cr}})
     if mqtt_view()['enabled'] != snap['mqtt']['enabled']: mqtt_set(snap['mqtt'], snap['mqtt']['enabled'])
     cleanup(); verify()
 
