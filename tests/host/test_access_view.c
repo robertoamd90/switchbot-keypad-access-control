@@ -55,7 +55,9 @@ static size_t track_end(void){tracking=false;cJSON_InitHooks(NULL);assert(!track
 static access_settings_t live;
 static access_observed_t observations[SKAC_MAX_CREDENTIALS];
 static size_t observation_count,observed_calls,status_calls;
-static bool snapshot_ready=true,status_ready=true,mutate_on_write,mutated;
+static bool snapshot_ready=true,status_ready=true,mutate_on_write,mutated,consume_instead;
+static uint32_t consumed=0x5eed;
+uint32_t access_manager_consumed_locked(void){return consumed;}
 bool access_manager_read(bool (*reader)(const access_settings_t *,void *),void *context)
 { if(!snapshot_ready)return false;return reader(&live,context); }
 bool access_manager_observed_at(size_t index,access_observed_t *out)
@@ -193,7 +195,7 @@ static bool collect_bytes(void *context,const uint8_t *data,size_t size)
 static bool collect_mutating_bytes(void *context,const uint8_t *data,size_t size)
 {
     const bool ok=collect_bytes(context,data,size);
-    if(mutate_on_write&&!mutated){mutated=true;live.revision=8;}
+    if(mutate_on_write&&!mutated){mutated=true;if(consume_instead)++consumed;else live.revision=8;}
     return ok;
 }
 static void test_backup_capture(void)
@@ -239,8 +241,9 @@ static void test_backup_capture(void)
 // Resource plan S0: requested heap of size-proportional serializers with the
 // maximum host profile (ESP32 capacities). The bounds are regression ceilings
 // recorded at 97e4715 (34,480/34,480/23,552 B) and lowered by S2a windowed streaming. Response bytes go to the caller's sink.
-#define VIEW_CONFIG_PEAK_MAX 2240u
-#define VIEW_FULL_PEAK_MAX 2240u
+// +8 B in the Phase B closure: each window also checks the single-use counter.
+#define VIEW_CONFIG_PEAK_MAX 2248u
+#define VIEW_FULL_PEAK_MAX 2248u
 #define BACKUP_PEAK_MAX 2048u
 #define OUTPUTS_PEAK_MAX 10299u
 // S2a: a revision change between windows stops the response instead of mixing revisions.
@@ -253,7 +256,11 @@ static void test_window_revision_change(void)
     static bytes_t out;memset(&out,0,sizeof(out));size_t written=1;
     maximum_profile(&live,SKAC_TARGET_ESP32);live.revision=7;mutated=false;
     assert(!access_view_backup_write(collect_mutating_bytes,&out,&written)&&written==0&&out.calls==1);
-    mutate_on_write=false;
+    // A single-use consumption between windows changes a credential without a
+    // revision: the backup must stop too, not mix both states.
+    memset(&out,0,sizeof(out));written=1;mutated=false;consume_instead=true;
+    assert(!access_view_backup_write(collect_mutating_bytes,&out,&written)&&written==0&&out.calls==1);
+    consume_instead=false;mutate_on_write=false;
 }
 // S1a: the live view carries generation-filtered observations and status only.
 static void test_live_view(void)

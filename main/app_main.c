@@ -37,12 +37,12 @@ static void confirm_boot(void *argument)
     esp_ota_img_states_t state=ESP_OTA_IMG_UNDEFINED;
     if(running&&esp_ota_get_state_partition(running,&state)==ESP_OK&&state==ESP_OTA_IMG_PENDING_VERIFY){
         for(unsigned attempt=0;;attempt++){
+            // A failed confirmation is retried: the image must not stay
+            // pending (edits and OTA refused) while it is healthy.
             if(auth_manager_status()==ESP_OK&&access_manager_healthy()&&touch_manager_healthy()){
-                if(esp_ota_mark_app_valid_cancel_rollback()!=ESP_OK)ESP_LOGE("skac","Firmware boot confirmation failed");
-                else ESP_LOGI("skac","Firmware boot confirmed after local service startup");
-                break;
-            }
-            if(attempt==50)ESP_LOGE("skac","Local startup unhealthy; firmware stays unconfirmed for rollback until it becomes healthy");
+                if(esp_ota_mark_app_valid_cancel_rollback()==ESP_OK){ESP_LOGI("skac","Firmware boot confirmed after local service startup");break;}
+                if(attempt%50==0)ESP_LOGE("skac","Firmware boot confirmation failed; retrying");
+            }else if(attempt==50)ESP_LOGE("skac","Local startup unhealthy; firmware stays unconfirmed for rollback until it becomes healthy");
             vTaskDelay(pdMS_TO_TICKS(attempt<50?200:1000));
         }
     }

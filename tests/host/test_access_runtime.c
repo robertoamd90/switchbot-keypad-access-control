@@ -48,7 +48,7 @@ static void compact_selector_offsets(const uint8_t *data, size_t *credential_id,
         offset = skip_string(data, offset);
     }
     const size_t devices = data[offset++];
-    offset += devices * (8u + 4u);
+    offset += devices * (8u + 4u + 1u); // id, generation, suspended
     const size_t actions = data[offset++];
     *first_mqtt_reference = offset + 11u;
     for (size_t i = 0; i < actions; ++i) {

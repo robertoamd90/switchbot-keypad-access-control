@@ -15,6 +15,15 @@ static skac_result_t edit(const char *body,const char **error_out)
     if(error_out)*error_out=error;
     cJSON_Delete(json);return result;
 }
+// A failed edit leaves a partial candidate that production discards: run
+// expected failures on a throwaway clone.
+static skac_result_t rejected(const char *body,const char **error_out)
+{
+    access_settings_t saved;access_settings_clone(&saved,&settings);
+    const skac_result_t result=edit(body,error_out);
+    access_settings_move(&settings,&saved);
+    assert(result!=SKAC_OK);return result;
+}
 static void fixture(void)
 {
     access_settings_init(&settings,SKAC_TARGET_ESP32C3);
@@ -72,10 +81,17 @@ static void test_credential_action_and_lock_lifecycle(void)
     assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0,\"name\":\"Front lock\",\"enabled\":true,\"single_use\":true,\"actions\":[1,2],\"conditions\":[\"ok\",\"ko\"]}",NULL)==SKAC_OK);
     assert(credential_index(keypad1,0)==lock && settings.core.policy.credentials[lock].single_use);
     assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":1,\"name\":\"Front lock\",\"enabled\":true,\"actions\":[]}",NULL)==SKAC_INVALID);
-    assert(edit("{\"op\":\"revoke_keypad\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1}",NULL)==SKAC_OK);
-    assert(!settings.core.policy.credentials[credential_index(keypad1,4)].enabled);
-    assert(settings.core.policy.credentials[credential_index(keypad2,4)].enabled);
-    assert(!settings.core.policy.credentials[lock].enabled);
+    // Suspension is one keypad flag: credentials, rules and the other keypad are untouched.
+    skac_access_policy_t before_suspend;memcpy(&before_suspend,&settings.core.policy,sizeof(before_suspend));
+    assert(edit("{\"op\":\"suspend_keypad\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"suspended\":true}",NULL)==SKAC_OK);
+    assert(settings.devices[0].suspended && !settings.devices[1].suspended);
+    assert(!memcmp(&before_suspend,&settings.core.policy,sizeof(before_suspend)));
+    assert(rejected("{\"op\":\"suspend_keypad\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":2,\"suspended\":false}",NULL)==SKAC_INVALID);
+    assert(rejected("{\"op\":\"suspend_keypad\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"suspended\":1}",NULL)==SKAC_INVALID);
+    assert(rejected("{\"op\":\"suspend_keypad\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1}",NULL)==SKAC_INVALID);
+    (void)rejected("{\"op\":\"revoke_keypad\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1}",NULL); // removed op
+    assert(edit("{\"op\":\"suspend_keypad\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"suspended\":false}",NULL)==SKAC_OK);
+    assert(!settings.devices[0].suspended && !memcmp(&before_suspend,&settings.core.policy,sizeof(before_suspend)));
 
     assert(edit("{\"op\":\"delete_credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Fingerprint\",\"reference\":4}",NULL)==SKAC_OK);
     assert(credential_index(keypad1,4)==settings.core.policy.credential_count);
@@ -208,15 +224,6 @@ static skac_result_t restore_text(const char *text)
     const skac_result_t result=access_settings_restore(json,SKAC_TARGET_ESP32C3,&copy);
     cJSON_Delete(json);if(result==SKAC_OK)access_settings_release(&copy);return result;
 }
-// A failed edit leaves a partial candidate that production discards: run
-// expected failures on a throwaway clone.
-static skac_result_t rejected(const char *body,const char **error_out)
-{
-    access_settings_t saved;access_settings_clone(&saved,&settings);
-    const skac_result_t result=edit(body,error_out);
-    access_settings_move(&settings,&saved);
-    assert(result!=SKAC_OK);return result;
-}
 static void test_phase_b_json(void)
 {
     fixture();
@@ -246,14 +253,22 @@ static void test_phase_b_json(void)
     assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0,\"name\":\"Lock\",\"enabled\":true,\"actions\":[1],\"conditions\":[\"ko\"],\"schedule\":2,\"single_use\":true}",NULL)==SKAC_OK);
     assert(guest->schedule==2 && guest->single_use);
 
-    // Round trip through the schema-6 export.
+    // Round trip through the schema-7 export, with a suspended keypad and a rule
+    // suspended by a wiring change: restore must not re-enable either.
+    settings.devices[0].suspended=true;
+    for(size_t i=0;i<settings.core.policy.rule_count;i++)
+        if(settings.core.policy.rules[i].credential_id==guest->id)settings.core.policy.rules[i].enabled=false;
     cJSON *json=access_settings_export(&settings);assert(json);
-    assert(cJSON_GetObjectItemCaseSensitive(json,"schema")->valueint==6);
+    assert(cJSON_GetObjectItemCaseSensitive(json,"schema")->valueint==7);
     assert(access_settings_restore(json,SKAC_TARGET_ESP32C3,&copy)==SKAC_OK);
     const size_t g=(size_t)(guest-settings.core.policy.credentials);
     uint8_t copied_conditions=0xff;
     for(size_t i=0;i<copy.core.policy.rule_count;i++)
         if(copy.core.policy.rules[i].credential_id==copy.core.policy.credentials[g].id)copied_conditions=copy.core.policy.rules[i].conditions;
+    bool copied_rule_enabled=true;
+    for(size_t i=0;i<copy.core.policy.rule_count;i++)
+        if(copy.core.policy.rules[i].credential_id==copy.core.policy.credentials[g].id)copied_rule_enabled=copy.core.policy.rules[i].enabled;
+    assert(copy.devices[0].suspended && !copy.devices[1].suspended && !copied_rule_enabled);
     assert(copy.core.policy.credentials[g].schedule==2 && copy.core.policy.credentials[g].single_use &&
            copied_conditions==guest_rule->conditions &&
            !memcmp(&copy.core.policy.schedules,&settings.core.policy.schedules,sizeof(settings.core.policy.schedules)));
@@ -264,8 +279,19 @@ static void test_phase_b_json(void)
     snprintf(bad,strlen(text)+64,"{\"holidays\":[],%s",text+1);assert(restore_text(bad)==SKAC_CORRUPT);
     strcpy(bad,text);char *mark=strstr(bad,"\"single_use\":true");assert(mark);memcpy(mark,"\"single_usf\"",12);
     assert(restore_text(bad)==SKAC_CORRUPT);
-    strcpy(bad,text);mark=strstr(bad,"\"schema\":6");assert(mark);mark[9]='5';assert(restore_text(bad)!=SKAC_OK);
-    strcpy(bad,text);mark=strstr(bad,"\"schema\":6");mark[9]='7';assert(restore_text(bad)!=SKAC_OK);
+    strcpy(bad,text);mark=strstr(bad,"\"schema\":7");assert(mark);mark[9]='6';assert(restore_text(bad)!=SKAC_OK);
+    strcpy(bad,text);mark=strstr(bad,"\"schema\":7");mark[9]='8';assert(restore_text(bad)!=SKAC_OK);
+    // Every restriction member is required: a missing one never means "none".
+    static const char *const required[]={"\"suspended\":","\"rule_enabled\":","\"schedule\":","\"single_use\":","\"conditions\":","\"enabled\":"};
+    for(size_t r=0;r<sizeof(required)/sizeof(required[0]);r++){
+        cJSON *missing=cJSON_Parse(text);assert(missing);
+        const bool device=r==0;
+        cJSON *list=cJSON_GetObjectItemCaseSensitive(missing,device?"devices":"credentials");
+        char key[24];snprintf(key,sizeof(key),"%.*s",(int)(strlen(required[r])-3),required[r]+1);
+        cJSON_DeleteItemFromObjectCaseSensitive(cJSON_GetArrayItem(list,device?0:(int)g),key);
+        assert(access_settings_restore(missing,SKAC_TARGET_ESP32C3,&copy)==SKAC_CORRUPT);
+        cJSON_Delete(missing);
+    }
     assert(restore_text(text)==SKAC_OK);
     free(bad);free(text);cJSON_Delete(json);
     // Deleting an unreferenced schedule clears its slot.

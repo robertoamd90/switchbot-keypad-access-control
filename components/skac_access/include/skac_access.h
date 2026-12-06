@@ -110,7 +110,8 @@ typedef enum {
     SKAC_DENY_INVALID = 0, SKAC_DECISION_ALLOW, SKAC_DENY_UNVERIFIED,
     SKAC_DENY_WRONG_DEVICE, SKAC_DENY_STALE_EVENT, SKAC_DENY_UNKNOWN_CREDENTIAL,
     SKAC_DENY_DISABLED_CREDENTIAL, SKAC_DENY_NO_RULE,
-    SKAC_DENY_OUTSIDE_SCHEDULE, SKAC_DENY_NO_CLOCK
+    SKAC_DENY_OUTSIDE_SCHEDULE, SKAC_DENY_NO_CLOCK,
+    SKAC_DENY_KEYPAD_SUSPENDED // set by the manager: the event is recorded, nothing runs
 } skac_decision_t;
 // Verified denials of a known credential: only these may carry KO/ALWAYS actions.
 static inline bool skac_decision_known_denial(skac_decision_t d)

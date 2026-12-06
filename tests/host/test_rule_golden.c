@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Current-format golden (SKAP v7, ADR-042): in-memory records may change, the
-// written bytes may not. The digests were recorded from the SKAP v7 encoder and
+// Current-format golden (SKAP v8, ADR-042): in-memory records may change, the
+// written bytes may not. The digests were recorded from the SKAP v8 encoder and
 // are replaced only on purpose, together with the format.
 #include "maximum_profile.h"
 #include "access_persist.h"
@@ -13,12 +13,13 @@ static uint64_t fnv1a(const uint8_t *data, size_t size)
     return h;
 }
 
-// Nonzero, mixed priorities, disabled rules, a Lock credential at the largest
-// wire generation and JSON-escaped MQTT.
+// Nonzero, mixed priorities, disabled rules, a suspended keypad, a Lock
+// credential at the largest wire generation and JSON-escaped MQTT.
 static void varied_profile(access_settings_t *s)
 {
     maximum_profile(s, SKAC_TARGET_ESP32);
     s->devices[3].generation = UINT32_MAX;
+    s->devices[1].suspended = true;
     for (size_t i = 0; i < SKAC_MAX_CREDENTIALS; i++)
         if (s->core.policy.credentials[i].key.keypad == s->devices[3].id)
             s->core.policy.credentials[i].key.pairing_generation = UINT32_MAX;
@@ -98,12 +99,16 @@ static void check(const char *name, uint64_t expected)
 {
     size_t size = 0, again = 0;
     assert(access_persist_encode(&source, first, sizeof(first), &size));
-    assert(first[4] == 7u);
+    assert(first[4] == 8u);
     const uint64_t digest = fnv1a(first, size);
-    printf("%s v7 %zu B fnv1a=0x%016llx\n", name, size, (unsigned long long)digest);
+    printf("%s v8 %zu B fnv1a=0x%016llx\n", name, size, (unsigned long long)digest);
+    fflush(stdout);
     assert(digest == expected);
     assert(access_persist_decode(first, size, source.hardware.target, &restored));
     same_rules(&source.core.policy, &restored.core.policy);
+    assert(restored.device_count == source.device_count);
+    for (size_t i = 0; i < source.device_count; i++)
+        assert(restored.devices[i].suspended == source.devices[i].suspended);
     assert(access_persist_encode(&restored, second, sizeof(second), &again));
     assert(again == size && !memcmp(first, second, size));
     access_settings_release(&restored);
@@ -112,15 +117,15 @@ static void check(const char *name, uint64_t expected)
 int main(void)
 {
     maximum_profile(&source, SKAC_TARGET_ESP32);
-    check("maximum", UINT64_C(0x4173ffcdc11779df));
+    check("maximum", UINT64_C(0xe9e1fabaee4eb5eb));
     varied_profile(&source);
-    check("varied", UINT64_C(0x9d22fb40cec64438));
+    check("varied", UINT64_C(0xd3dd8a7bef3f50e7));
     access_settings_release(&source);
     http_profile(&source);
-    check("http", UINT64_C(0x9ae238d1c811cd42));
+    check("http", UINT64_C(0x790c6a38e4c45d71));
     access_settings_release(&source);
     phase_b_profile(&source);
-    check("phase-b", UINT64_C(0x60b25f2732f9fe70));
+    check("phase-b", UINT64_C(0x387a7ab59cceb774));
     // The widest profile still fits the unchanged 24 KiB cap.
     size_t size = 0;
     assert(access_persist_encode(&source, first, sizeof(first), &size) && size <= ACCESS_PERSIST_MAX);

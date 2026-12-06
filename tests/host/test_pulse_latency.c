@@ -97,6 +97,7 @@ static const skac_action_providers_t providers = {.write_output = write_output, 
 
 // Link stubs required by access_view.c. Only the config-only capture path is used.
 static samples_t *hold_sink;
+uint32_t access_manager_consumed_locked(void) { return 0; }
 bool access_manager_read(bool (*reader)(const access_settings_t *, void *), void *context)
 {
     lock_low_priority();

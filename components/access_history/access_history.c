@@ -27,7 +27,7 @@ static bool record_valid(const access_history_record_t *v)
            (v->action_outcomes[0]==0?(v->decision!=0 || !v->failed):
             v->failed!=(v->action_outcomes[0]>=4 && v->action_outcomes[0]!=7)))return false;
     }else if(!v->keypad || !v->generation || v->method<1 || v->method>4 ||
-             (v->method==4 && v->reference) || v->decision>9u)return false; // 9: SKAC_DENY_NO_CLOCK (asserted in access_manager.c)
+             (v->method==4 && v->reference) || v->decision>10u)return false; // 10: SKAC_DENY_KEYPAD_SUSPENDED (asserted in access_manager.c)
     for(size_t i=0;i<4;i++){
         const bool required=v->action_ids_known && i<v->action_count;
         if(required?!v->action_ids[i]:v->action_ids[i]!=0)return false;

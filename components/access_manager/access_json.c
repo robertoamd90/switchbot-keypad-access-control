@@ -60,7 +60,8 @@ static bool actions(writer_t *w,const access_settings_t *s,uint32_t rule_id)
         const unsigned c=SKAC_RULE_CONDITION(rule,a);
         if((a && !literal(w,",")) || c>2u || !literal(w,names[c]))return false;
     }
-    return literal(w,"]");
+    // A rule suspended by a wiring change stays suspended through a backup.
+    return literal(w,rule && !rule->enabled?"],\"rule_enabled\":false":"],\"rule_enabled\":true");
 }
 static bool gpio_array(writer_t *w,uint64_t mask)
 {
@@ -136,7 +137,8 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
     for(size_t i=0;i<s->device_count;i++){
         const access_device_t *d=&s->devices[i];char id[18];access_device_text(d->id,id);
         if((i && !literal(&w,",")) || !literal(&w,"{\"id\":") || !string(&w,id,sizeof(id)) ||
-           !literal(&w,",\"generation\":") || !number(&w,d->generation) || !literal(&w,"}"))return false;
+           !literal(&w,",\"generation\":") || !number(&w,d->generation) ||
+           !literal(&w,d->suspended?",\"suspended\":true}":",\"suspended\":false}"))return false;
     }
     if(!literal(&w,"],\"actions\":["))return false;
     for(size_t i=0;i<s->core.policy.action_count;i++){

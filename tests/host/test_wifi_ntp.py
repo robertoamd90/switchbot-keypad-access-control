@@ -13,6 +13,10 @@ adapter = "\n".join(extract_function(wifi, signature) for signature in (
     "esp_err_t wifi_ntp_save(",
     "static esp_err_t ntp_set_server_on_tcpip(",
     "static void wifi_ntp_update(bool reconnect)\n{",
+    "static bool tz_number(",
+    "static bool tz_name(",
+    "static bool tz_time(",
+    "static bool tz_date(",
     "static bool timezone_valid(",
     "static bool timezone_name_valid(",
     "esp_err_t wifi_timezone_read(",
@@ -22,6 +26,7 @@ shim = r'''
 #include "wifi_manager.h"
 #include <arpa/inet.h>
 #include <assert.h>
+#include <ctype.h>
 #include <string.h>
 #define ESP_ERR_NVS_NOT_FOUND 75
 #define ESP_LOGW(tag, ...) ((void)(tag))
@@ -144,14 +149,24 @@ int main(void)
     char tz[TIMEZONE_SIZE], name[WIFI_TIMEZONE_NAME_SIZE];
     strcpy(tz_pending, "");
     assert(wifi_timezone_read(tz, name) == ESP_OK && !strcmp(tz, "UTC0") && !name[0]);
+    // Structurally invalid rules are refused, not silently read as UTC.
     const char *bad_tz[] = {"", "CET-1;rm", "Europe/Rome rule", "CET-1CEST,M3.5.0,M10.5.0/3 ",
-        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"};
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "CET", "UTC", "+1", "1CET", "CE-1", "CET-25", "CET-1:60", "CET-1CEST,M3.5.0",
+        "CET-1CEST,M13.5.0,M10.5.0/3", "CET-1CEST,M3.6.0,M10.5.0/3", "CET-1CEST,M3.5.7,M10.5.0/3",
+        "CET-1CEST,M3.0.0,M10.5.0/3", "CET-1CEST,J0,J365", "CET-1CEST,366,10", "CET-1CEST,M3.5.0/168,M10.5.0",
+        "<+0>-1", "<+01-1", "CET-1CEST,,", "CET-1CEST,M3.5.0,M10.5.0,M1.1.1", "Europe/Rome"};
     for (size_t i = 0; i < sizeof(bad_tz)/sizeof(*bad_tz); ++i)
         assert(wifi_timezone_save(bad_tz[i], "") == ESP_ERR_INVALID_ARG);
     const char *bad_name[] = {"Europe/Rome rule", "Europe/Rome;", "<Rome>",
         "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"};
     for (size_t i = 0; i < sizeof(bad_name)/sizeof(*bad_name); ++i)
         assert(wifi_timezone_save("UTC0", bad_name[i]) == ESP_ERR_INVALID_ARG);
+    const char *good_tz[] = {"UTC0", "CET-1CEST", "CET-1CEST,M3.5.0,M10.5.0/3", "EST5EDT4,M3.2.0/2:00,M11.1.0/2:00:00",
+        "<-03>3", "<+0545>-5:45", "IST-2IDT,M3.4.4/26,M10.5.0", "<+01>-1<+00>,J1/0,J365/25", "WGT3WGST,0/-1,365/-2",
+        "<-01>1<+00>,M3.5.0/0,M10.5.0/1", "NZST-12NZDT,M9.5.0,M4.1.0/3"};
+    for (size_t i = 0; i < sizeof(good_tz)/sizeof(*good_tz); ++i)
+        assert(wifi_timezone_save(good_tz[i], "") == ESP_OK);
     assert(wifi_timezone_save("<+01>-1<+02>,M3.5.0/2,M10.5.0/3", "Europe/Rome") == ESP_OK);
     assert(wifi_timezone_read(tz, name) == ESP_OK && !strcmp(tz, "<+01>-1<+02>,M3.5.0/2,M10.5.0/3") &&
            !strcmp(name, "Europe/Rome"));

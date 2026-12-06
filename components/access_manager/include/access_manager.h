@@ -15,7 +15,10 @@ esp_err_t access_manager_start(skac_target_t);
 void access_manager_start_mqtt(void);
 // Applies a validated POSIX TZ rule for access schedules, serialized with
 // policy evaluation (which reads TZ through localtime_r).
-void access_manager_set_timezone(const char *timezone);
+// Applies a validated POSIX rule; NULL (unreadable saved rule) or a failure
+// leaves local time unknown. Returns whether the rule is in effect.
+bool access_manager_set_timezone(const char *timezone);
+bool access_manager_timezone_applied(void);
 // Called only by the native transport after successful supported verification.
 // Copies to a fixed queue without waiting. No caller-controlled assurance flag.
 void access_manager_event(const uint8_t mac[6], uint32_t generation, unsigned method,
@@ -28,6 +31,9 @@ cJSON *access_manager_export(void); // Legacy handler shim only; native API stre
 bool access_manager_status_write(access_json_callback_t, void *context);
 // Runs a short CPU-only reader under the settings lock; avoids a full settings copy.
 bool access_manager_read(bool (*reader)(const access_settings_t *settings, void *context), void *context);
+// Single-use editor token; call only from an access_manager_read reader, so it
+// is read under the same lock as the settings.
+uint32_t access_manager_consumed_locked(void);
 size_t access_manager_observed_count(void);
 bool access_manager_observed_at(size_t index, access_observed_t *out);
 esp_err_t access_manager_restore_stream(access_persist_read_fn read, void *context, size_t size,

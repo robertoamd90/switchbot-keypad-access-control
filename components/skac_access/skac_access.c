@@ -297,8 +297,11 @@ static skac_decision_t evaluate(skac_access_t *c, const skac_verified_event_t *e
             out->actions[out->count++] = (skac_planned_action_t){.rule_id = r->id, .action = *action};
         }
     }
+    // no_rule means no enabled rule for the credential. Conditions never turn an
+    // authorization into a denial: an allowed credential whose actions are all
+    // KO is allowed with nothing to run.
     if (decision != SKAC_DECISION_ALLOW) return deny(out, decision);
-    return deny(out, out->count ? SKAC_DECISION_ALLOW : SKAC_DENY_NO_RULE);
+    return deny(out, count ? SKAC_DECISION_ALLOW : SKAC_DENY_NO_RULE);
 }
 
 skac_decision_t skac_access_evaluate(skac_access_t *c,const skac_verified_event_t *event,skac_action_plan_t *out)

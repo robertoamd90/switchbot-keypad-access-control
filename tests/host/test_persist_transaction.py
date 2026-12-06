@@ -88,7 +88,7 @@ static fake_nvs_t store;
 static log_entry_t operations[1024];static size_t operation_count;
 static char fail_set_key[8], corrupt_read_key[8];static bool corruption_used;
 static unsigned fail_commit_number, commit_number;static bool apply_failed_commit;
-static struct { uint32_t storage_bytes; nvs_handle_t used; } app;
+static struct { uint32_t storage_bytes, profile_generation; nvs_handle_t used; } app;
 static esp_err_t nvs_erase_all(nvs_handle_t nvs){(void)nvs;return ESP_OK;} // consumption markers: not modeled
 typedef struct { nvs_handle_t nvs; char bank; uint8_t *chunk; size_t used,index,total; } access_persist_writer_t;
 typedef struct { char bank; uint8_t count; uint32_t size,generation; } access_persist_manifest_t;
@@ -136,7 +136,8 @@ static void test_ambiguous_manifest_commit(void){
  
 }
 static void test_lost_manifest_commit(void){reset_store();fail_commit_number=3;apply_failed_commit=false;access_settings_t next=candidate();assert(save(&next)==ESP_FAIL);assert_manifest_old();assert_active_never_erased();}
-static void test_normal_commit_cleanup(void){reset_store();access_settings_t next=candidate();assert(save(&next)==ESP_OK);entry_t *m=find(store.durable,"manifest");assert(m&&m->data[5]=='b'&&m->data[12]==2);assert_active_never_erased();}
+// The saved generation supersedes earlier single-use markers (checked at boot).
+static void test_normal_commit_cleanup(void){reset_store();app.profile_generation=1;access_settings_t next=candidate();assert(save(&next)==ESP_OK);entry_t *m=find(store.durable,"manifest");assert(m&&m->data[5]=='b'&&m->data[12]==2&&app.profile_generation==2);assert_active_never_erased();}
 int main(void){for(unsigned mode=0;mode<2;mode++){compact_mode=mode!=0;test_chunk_failure();test_staging_commit_failure();test_staged_decode_corruption();test_ambiguous_manifest_commit();test_lost_manifest_commit();test_normal_commit_cleanup();}puts("PASS exact production access-bank transaction: candidate/compact staging, readback, ambiguous manifest commit, active bank and cleanup ordering");return 0;}
 '''
 

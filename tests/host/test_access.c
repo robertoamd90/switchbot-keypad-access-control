@@ -307,7 +307,8 @@ static void test_action_disable(void)
     assert(skac_access_evaluate(&core,&event,&plan)==SKAC_DECISION_ALLOW&&plan.count==1&&plan.actions[0].action.id==20);
     policy.actions[1].disabled=true;
     assert(skac_access_apply(&core,&policy,core.revision)==SKAC_OK);
-    event=event_at(2);denied(&core,&event,SKAC_DENY_NO_RULE);
+    // Every action disabled: the credential is still authorized, with nothing to run.
+    event=event_at(2);assert(skac_access_evaluate(&core,&event,&plan)==SKAC_DECISION_ALLOW&&plan.count==0);
     policy.actions[0].disabled=false;
     assert(skac_access_apply(&core,&policy,core.revision)==SKAC_OK);
     event=event_at(3);assert(skac_access_evaluate(&core,&event,&plan)==SKAC_DECISION_ALLOW&&plan.count==1&&plan.actions[0].action.id==10);
@@ -398,11 +399,17 @@ static void test_phase_b(void)
     assert(skac_access_apply(&core, &p, core.revision) == SKAC_OK);
     assert(run(&core, seq++, 1792888200000, true, ids, &n) == SKAC_DECISION_ALLOW);       // 02:30 CEST
     assert(run(&core, seq++, 1792891800000, true, ids, &n) == SKAC_DECISION_ALLOW);       // 02:30 CET again
-    // Only KO assignments: allowed access runs nothing (no rule), as before Phase B.
+    // Only KO assignments: the access is authorized and runs nothing; conditions
+    // never turn it into a denial (no_rule means no enabled rule).
     p.credentials[0].schedule = 0;
     p.rules[0].action_count = 1; p.rules[0].action_ids[0] = 20; p.rules[0].conditions = SKAC_CONDITION_KO;
     assert(skac_access_apply(&core, &p, core.revision) == SKAC_OK);
+    assert(run(&core, seq++, 0, false, ids, &n) == SKAC_DECISION_ALLOW && n == 0);
+    p.rules[0].enabled = false;
+    assert(skac_access_apply(&core, &p, core.revision) == SKAC_OK);
     assert(run(&core, seq++, 0, false, ids, &n) == SKAC_DENY_NO_RULE && n == 0);
+    p.rules[0].enabled = true;
+    assert(skac_access_apply(&core, &p, core.revision) == SKAC_OK);
     // Unknown credentials never act.
     skac_verified_event_t unknown = event_at(seq++);
     unknown.data.credential.device_reference = 9;

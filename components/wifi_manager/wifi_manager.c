@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Adapted from robertoamd90/blu-button-bridge at
 // bf5822b2f4822e2722da7d9a2818482e5dfdd87b. See THIRD_PARTY_NOTICES.md.
+#include <ctype.h>
 #include <string.h>
 #include <stdbool.h>
 #include "cJSON.h"
@@ -400,12 +401,81 @@ esp_err_t wifi_ntp_save(const char *server)
 // manager applies it (TZ is read by the evaluator under its mutex).
 #define TIMEZONE_SIZE WIFI_TIMEZONE_SIZE
 #define TIMEZONE_DEFAULT "UTC0"
+// Bounded decimal at *p; false if absent or above max.
+static bool tz_number(const char **p, unsigned max, unsigned *out)
+{
+    unsigned v = 0, digits = 0;
+    while (**p >= '0' && **p <= '9' && digits < 3) v = v * 10u + (unsigned)(*(*p)++ - '0'), ++digits;
+    if (out) *out = v;
+    return digits && v <= max;
+}
+// Zone abbreviation: three or more letters, or <...> of letters, digits and signs.
+static bool tz_name(const char **p)
+{
+    const char *s = *p;
+    if (*s == '<') {
+        const char *end = ++s;
+        while (isalnum((unsigned char)*end) || *end == '+' || *end == '-') ++end;
+        if (*end != '>' || end - s < 3) return false;
+        *p = end + 1;
+        return true;
+    }
+    while (isalpha((unsigned char)*s)) ++s;
+    if (s - *p < 3) return false;
+    *p = s;
+    return true;
+}
+// [+-]hh[:mm[:ss]]; hh up to max (24 for offsets, 167 for rule times).
+static bool tz_time(const char **p, unsigned max)
+{
+    if (**p == '+' || **p == '-') ++*p;
+    if (!tz_number(p, max, NULL)) return false;
+    for (int i = 0; i < 2 && **p == ':'; i++) {
+        ++*p;
+        if (!(**p >= '0' && **p <= '5' && (*p)[1] >= '0' && (*p)[1] <= '9')) return false;
+        *p += 2;
+    }
+    return true;
+}
+// Jn (1-365), n (0-365) or Mm.w.d, then an optional /time.
+static bool tz_date(const char **p)
+{
+    if (**p == 'M') {
+        unsigned m, w, d;
+        ++*p;
+        if (!tz_number(p, 12, &m) || !m || *(*p)++ != '.' || !tz_number(p, 5, &w) || !w ||
+            *(*p)++ != '.' || !tz_number(p, 6, &d))
+            return false;
+    } else {
+        unsigned n;
+        const bool julian = **p == 'J';
+        if (julian) ++*p;
+        if (!tz_number(p, 365, &n) || (julian && !n)) return false;
+    }
+    if (**p == '/') {
+        ++*p;
+        return tz_time(p, 167);
+    }
+    return true;
+}
+// POSIX TZ: std offset [dst [offset] [,date[/time],date[/time]]]. Anything
+// else is refused rather than silently read as UTC by the C library.
 static bool timezone_valid(const char *tz)
 {
     const size_t len = tz ? strlen(tz) : 0;
-    return len && len < TIMEZONE_SIZE &&
-           strspn(tz, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-,./:<>") == len;
+    if (!len || len >= TIMEZONE_SIZE) return false;
+    const char *p = tz;
+    if (!tz_name(&p) || !tz_time(&p, 24)) return false;
+    if (!*p) return true;
+    if (!tz_name(&p)) return false;
+    if (*p && *p != ',' && !tz_time(&p, 24)) return false;
+    if (*p == ',') {
+        ++p;
+        if (!tz_date(&p) || *p++ != ',' || !tz_date(&p)) return false;
+    }
+    return !*p;
 }
+bool wifi_timezone_valid(const char *tz) { return timezone_valid(tz); }
 static bool timezone_name_valid(const char *name)
 {
     const size_t len = name ? strlen(name) : 0;
@@ -1072,7 +1142,7 @@ struct cJSON *wifi_config_export(wifi_export_view_t view)
                        cJSON_AddBoolToObject(wifi, "password_set", pass[0] != '\0') &&
                        wifi_ntp_read(server) == ESP_OK &&
                        cJSON_AddStringToObject(wifi, "ntp_server", server) &&
-                       wifi_timezone_read(tz, tz_name) == ESP_OK &&
+                       (wifi_timezone_read(tz, tz_name) == ESP_OK || (tz[0] = tz_name[0] = 0, true)) &&
                        cJSON_AddStringToObject(wifi, "timezone", tz) &&
                        cJSON_AddStringToObject(wifi, "timezone_name", tz_name);
     memset(pass, 0, sizeof(pass));

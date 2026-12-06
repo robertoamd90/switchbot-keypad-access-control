@@ -55,6 +55,14 @@ assert.equal(await evaluate(`'outputs' in JSON.parse(document.querySelector('#te
 await evaluate(`showTab('keypad/C0%3A00%3A00%3A00%3A00%3A01')`);
 await until(`document.querySelectorAll('#credential-rows [data-credential]').length===1`);
 assert.equal(await evaluate(`document.querySelector('#device-title').textContent`),'Outside');
+// Suspend/Resume: one reversible keypad flag, visible on the page; credentials are untouched.
+const credentialsBeforeSuspend=await evaluate(`JSON.stringify(accessSnapshot.credentials)`);
+await evaluate(`window.confirm=()=>true;$('#keypad-suspend').click()`);
+await until(`$('#keypad-suspend').textContent==='Resume keypad'&&$('#device-summary').textContent.includes('Suspended')`);
+assert.deepEqual(await evaluate(`(async()=>(await fetch('/test/state').then(r=>r.json())).posts.filter(p=>p.data.op==='suspend_keypad').map(p=>[p.data.keypad,p.data.generation,p.data.suspended]))()`),[['C0:00:00:00:00:01',1,true]]);
+assert.equal(await evaluate(`JSON.stringify(accessSnapshot.credentials)`),credentialsBeforeSuspend);
+await evaluate(`$('#keypad-suspend').click()`);
+await until(`$('#keypad-suspend').textContent==='Suspend keypad'&&!$('#device-summary').textContent.includes('Suspended')`);
 // A failed first access load must be retried by the live poll even when the access status signature is unchanged.
 await evaluate(`(async()=>{
  while(liveBusy||accessRefreshPromise)await new Promise(requestAnimationFrame);
@@ -344,14 +352,14 @@ const beforeReview=(await(await fetch(base+'/test/state')).json()).posts.length;
 await evaluate(`(async()=>{globalThis.restoreFixture=await api('/api/settings/export');reviewedSettings=validateSettingsFile(restoreFixture);renderSettingsReview();})()`);
 assert.equal((await(await fetch(base+'/test/state')).json()).posts.length,beforeReview);
 assert.equal(await evaluate(`document.querySelectorAll('[data-restore-scope]').length`),6);
-assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v7-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(7,2,0,0,0,0));return validateSettingsFile(value)===value;})()`),true);
-// Files from older firmware (compact v1-v6, JSON schema 5) are refused with a clear message.
-for(const version of [1,2,3,4,5,6])assert.match(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${version}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));try{validateSettingsFile(value);return '';}catch(error){return error.message;}})()`),/older firmware/);
-assert.match(await evaluate(`(()=>{const value=structuredClone(restoreFixture);value.sections.access={...value.sections.access,schema:5};try{validateSettingsFile(value);return '';}catch(error){return error.message;}})()`),/older firmware/);
+assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v8-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(8,2,0,0,0,0));return validateSettingsFile(value)===value;})()`),true);
+// Files from older firmware (compact v1-v7, JSON schema 6) are refused with a clear message.
+for(const version of [1,2,3,4,5,6,7])assert.match(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${version}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));try{validateSettingsFile(value);return '';}catch(error){return error.message;}})()`),/older firmware/);
+assert.match(await evaluate(`(()=>{const value=structuredClone(restoreFixture);value.sections.access={...value.sections.access,schema:6};try{validateSettingsFile(value);return '';}catch(error){return error.message;}})()`),/older firmware/);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,target:'esp32'});return false;}catch{return true;}})()`),true);
 // Unsupported SKAP versions, or a label that does not match the profile, are
 // refused before any write.
-for(const [label,version] of [[7,6],[7,8],[8,8]])assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${label}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));try{validateSettingsFile(value);return false;}catch{return true;}})()`),true);
+for(const [label,version] of [[8,7],[8,9],[9,9]])assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${label}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));try{validateSettingsFile(value);return false;}catch{return true;}})()`),true);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,sections:{...restoreFixture.sections,auth:{...restoreFixture.sections.auth,password:'forbidden'}}});return false;}catch{return true;}})()`),true);
 await evaluate(`prepareSettingsScope('mqtt')`);
 assert.equal(await evaluate(`document.querySelector('#mqtt-form').elements.host.value`),'restored.example');

@@ -624,7 +624,7 @@ static esp_err_t handle(httpd_req_t *req)
         // changes TZ, so this read cannot race a rule update.
         const time_t now=time(NULL);
         char local[40]="";struct tm tm;
-        if(now>=ACCESS_WALL_TIME_MIN_SEC && localtime_r(&now,&tm))strftime(local,sizeof(local),"%Y-%m-%d %H:%M %Z",&tm);
+        if(now>=ACCESS_WALL_TIME_MIN_SEC && access_manager_timezone_applied() && localtime_r(&now,&tm))strftime(local,sizeof(local),"%Y-%m-%d %H:%M %Z",&tm);
         if(!cJSON_AddStringToObject(o,"local_time",local) ||
            !cJSON_AddNumberToObject(o,"synced_ago_s",wifi_ntp_synced_ago_s())) {
             cJSON_Delete(o);return send_error(req,"Configuration unavailable");
@@ -799,19 +799,26 @@ static esp_err_t handle(httpd_req_t *req)
         const cJSON *server=cJSON_GetObjectItemCaseSensitive(o,"ntp_server"),
                     *timezone=cJSON_GetObjectItemCaseSensitive(o,"timezone"),
                     *timezone_name=cJSON_GetObjectItemCaseSensitive(o,"timezone_name");
+        // Check the whole request before saving any of it.
+        if(timezone && (!cJSON_IsString(timezone) || !wifi_timezone_valid(timezone->valuestring) ||
+                        (timezone_name && !cJSON_IsString(timezone_name)))) {
+            wipe_json(o);
+            return send_error(req,"Choose a time zone, or enter a valid POSIX rule.");
+        }
         result=cJSON_IsString(server)?wifi_ntp_save(server->valuestring):ESP_ERR_INVALID_ARG;
         if(result!=ESP_OK) {
             wipe_json(o);
             return send_error(req,result==ESP_ERR_INVALID_ARG?
                 "Enter a valid NTP hostname or IPv4 address":"Could not save the NTP server. Try again.");
         }
-        if(timezone && (result=cJSON_IsString(timezone) && (!timezone_name || cJSON_IsString(timezone_name))?
-                wifi_timezone_save(timezone->valuestring,timezone_name?timezone_name->valuestring:""):ESP_ERR_INVALID_ARG)==ESP_OK)
-            access_manager_set_timezone(timezone->valuestring);
-        else if(timezone) {
+        if(timezone && (result=wifi_timezone_save(timezone->valuestring,timezone_name?timezone_name->valuestring:""))!=ESP_OK) {
             wipe_json(o);
             return send_error(req,result==ESP_ERR_INVALID_ARG?
                 "Choose a time zone, or enter a valid POSIX rule.":"Could not save the time zone. Try again.");
+        }
+        if(timezone && !access_manager_set_timezone(timezone->valuestring)) {
+            wipe_json(o);
+            return send_error(req,"Time zone saved but not applied. Restart the controller.");
         }
     } else if (!strcmp(req->uri,"/api/wifi/clear")) {
         result=wifi_clean_credentials();

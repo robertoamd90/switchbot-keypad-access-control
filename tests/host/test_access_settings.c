@@ -201,8 +201,10 @@ static void test_boot_pairing_generation(void)
     }
     uint32_t revision=settings.revision;
     const uint64_t id=settings.devices[0].id;
+    // A suspended keypad stays suspended through a new pairing generation.
+    settings.devices[0].suspended=true;
     assert(access_settings_bind_keypad(&settings,id,6)==SKAC_OK);
-    assert(settings.revision==revision+1 && settings.devices[0].generation==6);
+    assert(settings.revision==revision+1 && settings.devices[0].generation==6 && settings.devices[0].suspended);
     // Reassociation drops the keypad's credentials (its Lock included) and
     // creates a fresh, unassigned Lock button credential.
     assert(settings.core.policy.credential_count==2);
@@ -226,6 +228,6 @@ int main(void)
     test_restore_wiring_match();
     test_profile_schema();
     test_s3_target_roundtrip();
-    puts("PASS board/output domains, output lifecycle, scoped revoke, dependencies and schema 1-3 migration");
+    puts("PASS board/output domains, output lifecycle, suspension across reassociation, dependencies and schema 1-3 migration");
     return 0;
 }

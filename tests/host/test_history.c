@@ -117,8 +117,8 @@ static void test_record_versions(void)
     v=manual_record(4);v.action_ids[0]=0;assert(!encodes(&v));
     v=manual_record(4);v.keypad=2;assert(!encodes(&v));
     v=manual_record(4);v.decision=2;assert(!encodes(&v));
-    // Phase B decisions 8 (outside schedule) and 9 (no clock) are stored; 10 is not.
-    v=record(9);v.decision=9;assert(encodes(&v));v.decision=10;assert(!encodes(&v));
+    // Phase B decisions 8 (outside schedule), 9 (no clock) and 10 (keypad suspended) are stored; 11 is not.
+    v=record(9);v.decision=9;assert(encodes(&v));v.decision=10;assert(encodes(&v));v.decision=11;assert(!encodes(&v));
     v=stored(manual_record(4),4);v.decision=0;v.action_outcomes[0]=6;v.failed=true;
     assert(access_history_record_encode(&v,current,sizeof(current)));
     current[20+59]|=0x10;crc_write(current,ACCESS_HISTORY_RECORD_WIRE_SIZE);assert(!access_history_record_decode(current,sizeof(current),&v));

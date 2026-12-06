@@ -103,7 +103,12 @@ static struct {
     uint8_t mqtt_last_outcome;
     uint32_t storage_bytes;
     nvs_handle_t used; // single-use consumption markers, cleared by each profile save
-    uint32_t consumed; // single-use consumptions since boot; guards credential edits
+    // Editor token: starts from the random boot ID, so it never repeats after a
+    // reboot, and moves with each single-use consumption.
+    uint32_t consumed;
+    // Manifest generation of the profile in NVS; a consumption marker records
+    // it, and the next profile save (which holds the consumption) supersedes it.
+    uint32_t profile_generation;
     bool ready, storage_error, updating;
 } app;
 ESP_EVENT_DEFINE_BASE(SKAC_RECOVERY_EVENTS);
@@ -806,7 +811,9 @@ static esp_err_t persist_profile(const access_settings_t *settings, const access
     }
     if (result == ESP_OK) {
         // The saved profile now holds every consumed single-use credential as
-        // disabled (consumption and saves both hold app.edits).
+        // disabled (consumption and saves both hold app.edits). Markers are now
+        // superseded by generation; erasing them is housekeeping only.
+        app.profile_generation = staged.generation;
         if (app.used && nvs_erase_all(app.used) == ESP_OK)
             (void)nvs_commit(app.used);
         __atomic_store_n(&app.storage_bytes, (uint32_t)size, __ATOMIC_RELEASE);
@@ -894,7 +901,7 @@ esp_err_t access_manager_reconcile_keypad(const uint8_t mac[6], uint32_t generat
     return result == SKAC_OK ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
 
-_Static_assert(SKAC_DENY_NO_CLOCK == 9, "SKAH history validates decisions up to 9");
+_Static_assert(SKAC_DENY_KEYPAD_SUSPENDED == 10, "SKAH history validates decisions up to 10");
 static void used_key(uint32_t credential_id, char key[10])
 {
     snprintf(key, 10, "u%08" PRIx32, credential_id);
@@ -905,6 +912,31 @@ static void used_key(uint32_t credential_id, char key[10])
 // the consumed counter makes a credential editor opened before it stale.
 // Failure (edit in progress, NVS error) denies the access: fail-closed.
 // Called by process() with app.mutex held.
+// A suspended keypad: its identified events are recorded as keypad_suspended,
+// nothing runs (not even KO/ALWAYS) and no single-use credential is consumed.
+// Unknown, unverified and stale events keep their own denial.
+static bool suspended_decision(bool suspended, skac_decision_t *decision)
+{
+    if (!suspended || !(*decision == SKAC_DECISION_ALLOW || *decision == SKAC_DENY_NO_RULE ||
+                        skac_decision_known_denial(*decision)))
+        return false;
+    *decision = SKAC_DENY_KEYPAD_SUSPENDED;
+    return true;
+}
+static void apply_consumption_markers(void)
+{
+    for (size_t i = 0; i < app.settings.core.policy.credential_count; i++) {
+        skac_credential_t *credential = &app.settings.core.policy.credentials[i];
+        if (!credential->single_use)
+            continue;
+        char key[10];
+        uint32_t marker = 0;
+        used_key(credential->id, key);
+        const esp_err_t read = app.used ? nvs_get_u32(app.used, key, &marker) : ESP_FAIL;
+        if (read != ESP_ERR_NVS_NOT_FOUND && (read != ESP_OK || marker >= app.profile_generation))
+            credential->enabled = false;
+    }
+}
 static bool consume_single_use_locked(skac_action_plan_t *plan)
 {
     skac_credential_t *credential = NULL;
@@ -913,11 +945,16 @@ static bool consume_single_use_locked(skac_action_plan_t *plan)
             credential = &app.settings.core.policy.credentials[i];
     if (!credential || !credential->single_use)
         return true;
+    // Outputs paused (OTA), faulted or no durable profile: the access could not
+    // run, so it is denied without spending the credential.
+    if (app.updating || app.storage_error || app.executor.fault || !app.executor.armed)
+        return false;
     if (!app.used || !app.edits || xSemaphoreTake(app.edits, 0) != pdTRUE)
         return false;
     char key[10];
     used_key(credential->id, key);
-    const bool stored = nvs_set_u8(app.used, key, 1) == ESP_OK && nvs_commit(app.used) == ESP_OK;
+    const bool stored = nvs_set_u32(app.used, key, app.profile_generation) == ESP_OK &&
+                        nvs_commit(app.used) == ESP_OK;
     if (stored) {
         credential->enabled = false;
         ++app.consumed;
@@ -996,6 +1033,8 @@ static void process(input_t input)
         decision = SKAC_DENY_STALE_EVENT;
         plan.count = 0;
     }
+    if (suspended_decision(app.settings.devices[slot].suspended, &decision))
+        plan.count = 0;
     bool failed = false;
     skac_action_outcome_t outcomes[SKAC_RULE_ACTIONS];
     skac_execution_report_t report = {SKAC_REPORT_BUFFER(outcomes)};
@@ -1015,8 +1054,6 @@ static void process(input_t input)
                 ++i;
             }
         }
-        if (!plan.count && decision == SKAC_DECISION_ALLOW)
-            decision = SKAC_DENY_NO_RULE;
     }
     if (decision == SKAC_DECISION_ALLOW && !consume_single_use_locked(&plan)) {
         decision = SKAC_DENY_STALE_EVENT;
@@ -1297,17 +1334,25 @@ static void http_worker(void *arg)
         xSemaphoreGive(app.mutex);
     }
 }
-void access_manager_set_timezone(const char *timezone)
+// False while the saved time zone is unreadable or could not be applied:
+// local time is then unknown, so events carry no usable wall time and
+// scheduled credentials are denied as no_clock instead of using UTC.
+static bool timezone_applied;
+bool access_manager_set_timezone(const char *timezone)
 {
     // TZ changes only here, under the mutex that serializes evaluation.
     // ESP-IDF's picolibc localtime_r re-parses TZ on every call with sscanf and
     // no allocation (checked in the linked call graph), so it never reads a
     // half-written TZ.
     if (app.mutex) xSemaphoreTake(app.mutex, portMAX_DELAY);
-    setenv("TZ", timezone, 1);
-    tzset();
+    const bool applied = timezone && setenv("TZ", timezone, 1) == 0;
+    if (applied)
+        tzset();
+    __atomic_store_n(&timezone_applied, applied, __ATOMIC_RELEASE);
     if (app.mutex) xSemaphoreGive(app.mutex);
+    return applied;
 }
+bool access_manager_timezone_applied(void) { return __atomic_load_n(&timezone_applied, __ATOMIC_ACQUIRE); }
 esp_err_t access_manager_start(skac_target_t target)
 {
     access_tls_gate_init();
@@ -1318,10 +1363,13 @@ esp_err_t access_manager_start(skac_target_t target)
         return ESP_ERR_NO_MEM;
     access_settings_init(&app.settings, target);
     char timezone[WIFI_TIMEZONE_SIZE];
-    access_manager_set_timezone(wifi_timezone_read(timezone, NULL) == ESP_OK ? timezone : "UTC0");
+    // Never saved reads as UTC0; a read error or invalid rule leaves local time unknown.
+    if (!access_manager_set_timezone(wifi_timezone_read(timezone, NULL) == ESP_OK ? timezone : NULL))
+        ESP_LOGE("access", "saved time zone unusable: scheduled credentials are denied until it is set again");
     app.boot = ((uint64_t)esp_random() << 32) | esp_random();
     if (!app.boot)
         app.boot = 1;
+    app.consumed = (uint32_t)app.boot;
     // access_settings_init established the empty, structurally valid policy.
     // Do not reinitialize its embedded core and erase hardware_generation.
     app.settings.core.boot_id = app.boot;
@@ -1344,6 +1392,7 @@ esp_err_t access_manager_start(skac_target_t target)
             else {
                 loaded = true;
                 stored = ESP_OK;
+                app.profile_generation = manifest.generation;
                 __atomic_store_n(&app.storage_bytes, manifest.size, __ATOMIC_RELEASE);
             }
         } else {
@@ -1352,19 +1401,16 @@ esp_err_t access_manager_start(skac_target_t target)
         nvs_close(nvs);
     }
     app.storage_error = !loaded && stored != ESP_ERR_NVS_NOT_FOUND;
-    // Consumption markers written after the last profile save keep their
-    // single-use credentials disabled across a reboot. Without the marker store
-    // single-use credentials fail closed at consumption.
+    // A consumption marker records the profile generation it was written
+    // against. One at least as new as the loaded profile keeps its credential
+    // disabled across a reboot; an older one was superseded by a later save,
+    // which already holds the credential's state (including an explicit
+    // re-enable). An unreadable marker counts as consumed. Without the marker
+    // store, single-use credentials fail closed at consumption.
     if (nvs_open_from_partition("config", "skac_used", NVS_READWRITE, &app.used) != ESP_OK)
         app.used = 0;
-    for (size_t i = 0; loaded && app.used && i < app.settings.core.policy.credential_count; i++) {
-        skac_credential_t *credential = &app.settings.core.policy.credentials[i];
-        char key[10];
-        uint8_t marker = 0;
-        used_key(credential->id, key);
-        if (credential->single_use && nvs_get_u8(app.used, key, &marker) == ESP_OK)
-            credential->enabled = false;
-    }
+    if (loaded)
+        apply_consumption_markers();
     if (!loaded) {
         access_settings_release(&app.settings);
         access_settings_init(&app.settings, target);
@@ -1443,7 +1489,7 @@ void access_manager_event(const uint8_t mac[6], uint32_t generation, unsigned me
         return;
     const uint64_t id = keypad_id(mac);
     int64_t wall_ms = 0;
-    const bool wall_ok = capture_wall_time(&wall_ms);
+    const bool wall_ok = capture_wall_time(&wall_ms) && access_manager_timezone_applied();
     input_t input = {.keypad = id,
                      .generation = generation,
                      .reference = reference,
@@ -1603,6 +1649,8 @@ bool access_manager_status_write(access_json_callback_t write, void *ctx)
         (unsigned long)snapshot.http_dropped, (unsigned long)snapshot.http_last_action,
         (unsigned long long)snapshot.http_last_event.sequence, snapshot.http_last_status, http_outcome);
 }
+
+uint32_t access_manager_consumed_locked(void) { return app.consumed; }
 
 bool access_manager_read(bool (*reader)(const access_settings_t *settings, void *context), void *context)
 {

@@ -96,7 +96,7 @@ failed:
 // repetition if read CPU ever matters (reads are rare after S1a).
 #define VIEW_WINDOW 2048u
 typedef struct {
-    char *data;size_t skip,used;uint32_t revision;bool started,full,changed;
+    char *data;size_t skip,used;uint32_t revision,consumed;bool started,full,changed;
 } view_window_t;
 static bool window_append(view_window_t *w,const void *data,size_t size)
 {
@@ -116,10 +116,13 @@ static bool window_pass(view_window_t *w,size_t sent,bool (*reader)(const access
     if(w->changed || (!completed && !w->full))return false;
     *more=w->full;return true;
 }
+// A single-use consumption changes a credential without a new revision, so
+// every window must also see the same consumption counter.
 static bool window_revision(view_window_t *w,const access_settings_t *s)
 {
-    if(!w->started){w->started=true;w->revision=s->revision;}
-    else if(s->revision!=w->revision){w->changed=true;return false;}
+    const uint32_t consumed=access_manager_consumed_locked();
+    if(!w->started){w->started=true;w->revision=s->revision;w->consumed=consumed;}
+    else if(s->revision!=w->revision || consumed!=w->consumed){w->changed=true;return false;}
     return true;
 }
 typedef struct {uint64_t id;uint32_t generation;} view_device_t;
@@ -283,7 +286,10 @@ bool access_view_write(access_json_callback_t write,void *ctx,bool config_only)
     }
     free(snapshot->window.data);snapshot->window.data=NULL;
     if(ok&&!config_only){
-        ok=emit(write,ctx,",")&&write_live(write,ctx,snapshot->devices,snapshot->device_count);
+        // The editor token read with the configuration above (the status below
+        // is a later read and may already be newer).
+        char consumed[32];snprintf(consumed,sizeof(consumed),",\"consumed\":%lu",(unsigned long)snapshot->window.consumed);
+        ok=emit(write,ctx,consumed)&&emit(write,ctx,",")&&write_live(write,ctx,snapshot->devices,snapshot->device_count);
         bool comma=false;
         if(ok)ok=emit(write,ctx,",\"available_gpio\":[");
         skac_hardware_policy_t policy=skac_hardware_native_policy(snapshot->board.gpio,snapshot->board.reserved_gpio,snapshot->board.configured);

@@ -130,7 +130,10 @@ esp_err_t wifi_timezone_save(const char *timezone,const char *name)
     return ESP_OK;
 }
 int32_t wifi_ntp_synced_ago_s(void){return -1;}
-void access_manager_set_timezone(const char *timezone){(void)timezone;}
+bool wifi_timezone_valid(const char *timezone){return !strcmp(timezone,"CET-1CEST,M3.5.0,M10.5.0/3");}
+static bool tz_applied=true;
+bool access_manager_set_timezone(const char *timezone){(void)timezone;return tz_applied;}
+bool access_manager_timezone_applied(void){return tz_applied;}
 static unsigned ntp_saves;
 esp_err_t wifi_ntp_save(const char *server)
 {
@@ -218,6 +221,17 @@ int main(void)
     assert(r.status==200 && !strcmp(saved_tz_name,"Europe/Rome"));
     r=request("/api/wifi/config",HTTP_POST,"{\"ntp_server\":\"192.168.1.5\",\"timezone\":\"CET-1CEST,M3.5.0,M10.5.0/3\",\"timezone_name\":7}",false,NULL,"application/json");
     assert(r.status==400 && strstr(r.response,"Choose a time zone"));
+    // An invalid rule is refused before anything is saved, the NTP server included.
+    const unsigned ntp_before=ntp_saves;
+    r=request("/api/wifi/config",HTTP_POST,"{\"ntp_server\":\"192.168.1.5\",\"timezone\":\"CET\"}",false,NULL,"application/json");
+    assert(r.status==400 && strstr(r.response,"Choose a time zone") && ntp_saves==ntp_before);
+    // A rule that cannot be applied is reported, and local time is not shown.
+    tz_applied=false;
+    r=request("/api/wifi/config",HTTP_POST,"{\"ntp_server\":\"192.168.1.5\",\"timezone\":\"CET-1CEST,M3.5.0,M10.5.0/3\"}",false,NULL,"application/json");
+    assert(r.status==400 && strstr(r.response,"not applied"));
+    r=request("/api/wifi/config",HTTP_GET,NULL,false,NULL,NULL);
+    assert(r.status==200 && strstr(r.response,"\"local_time\":\"\""));
+    tz_applied=true;
     r=request("/api/wifi/config",HTTP_GET,NULL,false,NULL,NULL);
     assert(r.status==200 && strstr(r.response,"\"local_time\":\"20") && strstr(r.response,"\"synced_ago_s\":-1"));
     r=request("/api/actions/details",HTTP_POST,"{\"id\":7,\"revision\":3}",false,"http://192.168.4.1","application/json");

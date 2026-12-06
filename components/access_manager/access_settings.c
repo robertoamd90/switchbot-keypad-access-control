@@ -846,9 +846,11 @@ skac_result_t access_settings_bind_keypad(access_settings_t *s, uint64_t id, uin
     skac_result_t result = skac_access_bind_keypad(&s->core, id, generation, s->revision);
     if (result != SKAC_OK)
         return result;
+    // A new pairing generation keeps the keypad's suspension.
+    const bool suspended = slot < s->device_count && s->devices[slot].suspended;
     if (slot == s->device_count)
         ++s->device_count;
-    s->devices[slot] = (access_device_t){.id = id, .generation = generation};
+    s->devices[slot] = (access_device_t){.id = id, .generation = generation, .suspended = suspended};
     s->revision = (uint32_t)s->core.revision;
     return add_lock(s, id, generation);
 }
@@ -1156,11 +1158,21 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
     const cJSON *op = field(o, "op");
     if (!cJSON_IsString(op))
         return SKAC_INVALID;
-    if (!strcmp(op->valuestring,"revoke_keypad")) {
-        uint64_t id;uint32_t generation;const cJSON *keypad=field(o,"keypad");
-        if(!cJSON_IsString(keypad)||!access_device_id(keypad->valuestring,&id)||!number(o,"generation",UINT32_MAX,&generation)||!device(s,id,generation))return SKAC_INVALID;
-        for(size_t i=0;i<s->core.policy.credential_count;i++)if(s->core.policy.credentials[i].key.keypad==id)s->core.policy.credentials[i].enabled=false;
-        ++s->revision;return SKAC_OK;
+    if (!strcmp(op->valuestring, "suspend_keypad")) {
+        // Reversible: only the keypad flag changes, never its credentials or rules.
+        static const char *const keys[] = {"op", "revision", "keypad", "generation", "suspended"};
+        uint64_t id;
+        uint32_t generation;
+        const cJSON *keypad = field(o, "keypad"), *suspended = field(o, "suspended");
+        if (!only_keys(o, keys, sizeof(keys) / sizeof(keys[0])) || !cJSON_IsString(keypad) ||
+            !access_device_id(keypad->valuestring, &id) || !number(o, "generation", UINT32_MAX, &generation) ||
+            !cJSON_IsBool(suspended) || !device(s, id, generation))
+            return SKAC_INVALID;
+        for (size_t i = 0; i < s->device_count; i++)
+            if (s->devices[i].id == id)
+                s->devices[i].suspended = cJSON_IsTrue(suspended);
+        ++s->revision;
+        return SKAC_OK;
     }
     if (!strcmp(op->valuestring, "restore"))
         return restore_edit_profile(s, o, error);
@@ -1577,7 +1589,12 @@ static bool rule_export(const access_settings_t *s, cJSON *o, uint32_t rule_id)
 {
     cJSON *actions = cJSON_AddArrayToObject(o, "actions"),
           *conditions = cJSON_AddArrayToObject(o, "conditions");
-    if (!actions || !conditions)
+    // A rule suspended by a wiring change stays suspended through a backup.
+    bool enabled = true;
+    for (size_t i = 0; i < s->core.policy.rule_count; i++)
+        if (s->core.policy.rules[i].id == rule_id)
+            enabled = s->core.policy.rules[i].enabled;
+    if (!actions || !conditions || !cJSON_AddBoolToObject(o, "rule_enabled", enabled))
         return false;
     for (size_t i = 0; i < s->core.policy.rule_count; i++)
         if (s->core.policy.rules[i].id == rule_id)
@@ -1640,7 +1657,8 @@ cJSON *access_settings_export(const access_settings_t *s)
         cJSON_AddItemToArray(devices, o);
         if (!cJSON_AddStringToObject(o, "id", id))
             goto failed;
-        if (!cJSON_AddNumberToObject(o, "generation", s->devices[i].generation))
+        if (!cJSON_AddNumberToObject(o, "generation", s->devices[i].generation) ||
+            !cJSON_AddBoolToObject(o, "suspended", s->devices[i].suspended))
             goto failed;
     }
     for (size_t i = 0; i < s->core.policy.action_count; i++) {
@@ -1711,7 +1729,9 @@ static skac_result_t restore_profile(const cJSON *root, skac_target_t target, ac
     // One schema (ADR-042). Members are closed so that no restriction can be skipped.
     static const char *const root_keys[] = {"schema", "target", "revision", "hardware_generation",
         "board", "outputs", "devices", "actions", "schedules", "credentials"},
-        *const device_keys[] = {"id", "generation"};
+        *const device_keys[] = {"id", "generation", "suspended"},
+        // Every restriction is required: a missing member never means "none".
+        *const credential_required[] = {"enabled", "schedule", "single_use", "actions", "conditions", "rule_enabled"};
     uint32_t schema, revision, generation, board_schema = 0;
     if (!number(root, "schema", ACCESS_PROFILE_SCHEMA, &schema) || schema != ACCESS_PROFILE_SCHEMA ||
         !only_keys(root, root_keys, sizeof(root_keys) / sizeof(root_keys[0])) ||
@@ -1739,11 +1759,13 @@ static skac_result_t restore_profile(const cJSON *root, skac_target_t target, ac
     cJSON_ArrayForEach(item, devices)
     {
         access_device_t *d = &s->devices[s->device_count++];
-        const cJSON *id = field(item, "id");
-        if (!only_keys(item, device_keys, 2) || !cJSON_IsString(id) ||
+        const cJSON *id = field(item, "id"), *suspended = field(item, "suspended");
+        if (!only_keys(item, device_keys, 3) || !cJSON_IsString(id) ||
             !access_device_id(id->valuestring, &d->id) ||
-            !number(item, "generation", UINT32_MAX, &d->generation) || !d->generation)
+            !number(item, "generation", UINT32_MAX, &d->generation) || !d->generation ||
+            !cJSON_IsBool(suspended))
             return SKAC_CORRUPT;
+        d->suspended = cJSON_IsTrue(suspended);
     }
     const char *lists[] = {"actions", "schedules", "credentials"},
                *ops[] = {"action", "schedule", "credential"};
@@ -1762,6 +1784,21 @@ static skac_result_t restore_profile(const cJSON *root, skac_target_t target, ac
                 cJSON_Delete(edit);
                 return SKAC_CAPACITY;
             }
+            bool rule_enabled = true;
+            if (i == 2) {
+                for (size_t k = 0; k < sizeof(credential_required) / sizeof(credential_required[0]); k++)
+                    if (!field(edit, credential_required[k])) {
+                        cJSON_Delete(edit);
+                        return SKAC_CORRUPT;
+                    }
+                const cJSON *flag = field(edit, "rule_enabled");
+                if (!cJSON_IsBool(flag)) {
+                    cJSON_Delete(edit);
+                    return SKAC_CORRUPT;
+                }
+                rule_enabled = cJSON_IsTrue(flag);
+                cJSON_DeleteItemFromObjectCaseSensitive(edit, "rule_enabled");
+            }
             uint32_t saved_id = 0;
             if (i == 0) {
                 if (!number(edit, "id", UINT32_MAX - 1, &saved_id) || !saved_id) {
@@ -1777,6 +1814,14 @@ static skac_result_t restore_profile(const cJSON *root, skac_target_t target, ac
                 return SKAC_CORRUPT;
             if (i == 0)
                 s->core.policy.actions[s->core.policy.action_count - 1].id = saved_id;
+            // The credential edit recreates its rule enabled; restore the saved state.
+            if (i == 2 && !rule_enabled) {
+                const skac_credential_t *c =
+                    &s->core.policy.credentials[s->core.policy.credential_count - 1];
+                for (size_t r = 0; r < s->core.policy.rule_count; r++)
+                    if (s->core.policy.rules[r].credential_id == c->id)
+                        s->core.policy.rules[r].enabled = false;
+            }
         }
     }
     // A keypad without a Lock entry gets its default Lock button.

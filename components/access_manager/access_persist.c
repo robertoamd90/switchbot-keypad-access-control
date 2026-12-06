@@ -4,7 +4,7 @@
 #include <string.h>
 
 // The only version written and read (ADR-042); any other fails closed.
-#define ACCESS_PERSIST_VERSION 7u
+#define ACCESS_PERSIST_VERSION 8u
 #define ACCESS_PERSIST_HEADER_SIZE 6u
 #define ACCESS_PERSIST_CRC_SIZE 4u
 
@@ -13,7 +13,7 @@ enum {
     PROFILE_FIXED_MAX = ACCESS_PERSIST_HEADER_SIZE + ACCESS_PERSIST_CRC_SIZE +
         4 + 1 + ACCESS_LABEL_SIZE + 8 + 8 + 8 + 4 + 6, // revision, board, roles, counts
     PROFILE_OUTPUT_MAX = 3 + SKAC_OUTPUT_NAME_SIZE,
-    PROFILE_DEVICE_MAX = 8 + 4,
+    PROFILE_DEVICE_MAX = 8 + 4 + 1,
     PROFILE_ACTION_PREFIX_MAX = 4 + 1 + 1 + 4 + 1 + 2 + ACCESS_LABEL_SIZE,
     PROFILE_MQTT_FIELDS_MAX = ACCESS_TOPIC_SIZE + ACCESS_PAYLOAD_SIZE,
     PROFILE_HTTP_FIELDS_FIXED = 1 + 2 + 3 * 2, // method, timeout, v4 lengths
@@ -311,6 +311,7 @@ static bool encode_stream(const access_settings_t *settings, access_persist_writ
         const access_device_t *device = &settings->devices[i];
         write_u64(&w, device->id);
         write_u32(&w, device->generation);
+        write_bool(&w, device->suspended);
     }
 
     write_u8(&w, settings->core.policy.action_count);
@@ -459,6 +460,8 @@ static bool decode_stream_internal(size_t size, skac_target_t target, access_per
         access_device_t *device = &settings->devices[i];
         device->id = read_u64(&r);
         device->generation = read_u32(&r);
+        if (!read_bool(&r, &device->suspended))
+            return false;
     }
 
     settings->core.policy.action_count = read_u8(&r);

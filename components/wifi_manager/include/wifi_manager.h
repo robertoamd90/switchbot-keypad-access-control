@@ -121,6 +121,8 @@ esp_err_t wifi_ntp_save(const char *server);
 #define WIFI_TIMEZONE_SIZE 64
 #define WIFI_TIMEZONE_NAME_SIZE 48
 esp_err_t wifi_timezone_save(const char *timezone, const char *name);
+// Strict POSIX TZ syntax check (the rule save applies).
+bool wifi_timezone_valid(const char *timezone);
 // Saved rule, or "UTC0" when none is saved; name may be NULL ("" when custom).
 esp_err_t wifi_timezone_read(char timezone[WIFI_TIMEZONE_SIZE], char *name);
 // Seconds since the last NTP synchronization, -1 when none yet.
