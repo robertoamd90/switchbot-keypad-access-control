@@ -55,13 +55,14 @@ Treat supported limits as software bounds until their populated hardware workloa
 
 **Current stage.** Follow the [Phase B design](PHASE_B_DESIGN.md) under [ADR-041](DECISIONS.md#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract). It covers:
 - access schedules;
-- per-action conditions (always / OK / KO) on credential and Lock assignments;
+- per-action conditions (always / OK / KO) on credential assignments (Lock stays OK only);
 - the `${decision}` and `${reason}` variables;
+- single-use credentials (maintainer request, 2026-12-06);
 - the action-engine contract: caller-sized plan buffers, Manual Test without heap, compact rules and the network deadline fix.
 
-It does not wait for stage 4. Increments B1, B2a and B3–B5 are host-tested and installed by OTA (B2b was dropped by ADR-042: new persistent fields land with the feature that uses them). Until the first public release, persisted formats carry no backward-compatibility obligation ([ADR-042](DECISIONS.md#adr-042--no-backward-compatibility-before-the-first-public-release)); from that release on, compatibility is a requirement. Physical acceptance is one campaign (B6) on both targets.
+It does not wait for stage 4. B1 and B2a are accepted; B3–B5 and single use form the Phase B candidate of 2026-12-06, host-, browser- and bench-verified with synthetic items, awaiting the physical acceptance (B6) (B2b was dropped by ADR-042: new persistent fields land with the feature that uses them). Until the first public release, persisted formats carry no backward-compatibility obligation ([ADR-042](DECISIONS.md#adr-042--no-backward-compatibility-before-the-first-public-release)); from that release on, compatibility is a requirement. Physical acceptance is one campaign (B6) on both targets.
 
-**Budget.** Net static RAM delta ≤ 0 B per target, no heap in the local path. Functional decisions D1–D5 are resolved.
+**Budget.** Net static RAM delta ≤ 0 B per target against `af36917` (measured: B1/B2a −1,824/−1,312 B, Phase B candidate +328/+344 B), no heap in the local path. Functional decisions D1–D5 are resolved.
 
 **Exit evidence.** Both acceptance profiles re-run on both targets with Phase B features populated, plus the keypad, schedule and condition checks in B6.
 

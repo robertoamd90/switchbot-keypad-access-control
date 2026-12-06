@@ -62,7 +62,8 @@ def status():
 
 def edit(op):
     for _ in range(5):
-        op['revision'] = status()['revision']
+        st = status(); op['revision'] = st['revision']
+        if op['op'] == 'credential': op['consumed'] = st.get('consumed', 0)  # Phase B stale-editor token
         code, out = req('POST', '/api/access', op)
         if code == 200: return out
         if code != 409: raise SystemExit(f'{op["op"]} failed {code}: {out}')
@@ -91,7 +92,11 @@ def populate():
               'reference': REF0 + i, 'name': label('credential', i), 'enabled': True, 'actions': [first]})
         i += 1
         if i % 16 == 0: print('credentials', status()['usage'], flush=True)
-    print('populated', status()['usage'], 'synthetic actions', n, 'credentials', i)
+    # Phase B worst case: four schedules of four windows with maximum-length names.
+    for slot in range(1, 5):
+        edit({'op': 'schedule', 'slot': slot, 'name': f'{MARK} sched {slot}'.ljust(23, 'x'),
+              'windows': [{'days': 127, 'start': 60 * w, 'end': 60 * w + 30} for w in range(4)]})
+    print('populated', status()['usage'], 'synthetic actions', n, 'credentials', i, 'schedules 4')
 
 def cleanup():
     c = config()
@@ -102,6 +107,9 @@ def cleanup():
     for a in config()['actions']:
         if a['name'].startswith(MARK):
             edit({'op': 'delete_action', 'id': a['id']})
+    for v in config().get('schedules', []):
+        if v['name'].startswith(MARK):
+            edit({'op': 'delete_schedule', 'slot': v['slot']})
     print('cleaned', status()['usage'])
 
 def resources():
@@ -189,11 +197,21 @@ def run(iterations):
     json.dump({'log': log, 'summary': summary}, open(f's0-run-{IP}-{int(time.time())}.json', 'w'))
 
 SNAP = f'build/acceptance/original-{IP}.json'
-KEEP = lambda c: {k: v for k, v in c.items() if k != 'revision'}
+def KEEP(c):
+    # Phase B fields at their defaults (no schedules, no restrictions, OK-only
+    # actions) describe the same configuration as a pre-Phase B snapshot.
+    c = {k: v for k, v in c.items() if k != 'revision'}
+    if c.get('schedules') == []:
+        c.pop('schedules'); c['schema'] = min(c.get('schema', 4), 4)
+    c['credentials'] = [{k: v for k, v in x.items()
+                         if not ((k == 'schedule' and v == 0) or (k == 'single_use' and v is False) or
+                                 (k == 'conditions' and all(v2 == 'ok' for v2 in v)))} for x in c.get('credentials', [])]
+    return c
 
 def original(c):
     c = KEEP(c)
     c['actions'] = [a for a in c['actions'] if not a['name'].startswith(MARK)]
+    if 'schedules' in c: c['schedules'] = [v for v in c['schedules'] if not v['name'].startswith(MARK)]
     c['credentials'] = [x for x in c['credentials'] if not x.get('name', '').startswith(MARK)]
     return c
 
@@ -315,7 +333,7 @@ def saves(n):
         req('POST', '/api/actions/test', {'id': test_id, 'revision': status()['revision'], 'confirm': True})
         for attempt in range(60):
             s = status(); mark('retry', i, s)
-            op = {'op': 'credential', 'revision': s['revision'], **{k: cr[k] for k in ('keypad', 'generation', 'method', 'reference')},
+            op = {'op': 'credential', 'revision': s['revision'], 'consumed': s.get('consumed', 0), **{k: cr[k] for k in ('keypad', 'generation', 'method', 'reference')},
                   'name': label('credential', cr['reference'] - REF0)[:-1] + str(i % 10), 'enabled': True, 'actions': cr['actions']}
             code, out = req('POST', '/api/access', op, 30)
             if code != 503: break

@@ -465,7 +465,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
      - Unknown, unverified, invalid, unbound and stale events never run actions.
      - Conditions apply to every action kind alike, with one general UI warning for non-OK conditions. A webhook can open a door as well as a relay.
      - The per-event maximum stays 4, as derived from the model, and is fully recorded by the unchanged SKAH history.
-  2. **Schedules.** Up to 4 schedules × 4 weekly windows, referenced by credential and Lock rules. They are evaluated in the local path from the ingress wall time with a configured POSIX TZ, without allocation. Without a valid clock, scheduled credentials fail closed (`no_clock`). LAN NTP is unauthenticated, and this is documented.
+  2. **Schedules.** Up to 4 schedules × 4 weekly windows, referenced by credential and Lock rules (implemented on credentials only; the Lock button has no schedule, conditions or single use — see the [Phase B design](PHASE_B_DESIGN.md#11-implementation-record-2026-12-06)). They are evaluated in the local path from the ingress wall time with a configured POSIX TZ, without allocation. Without a valid clock, scheduled credentials fail closed (`no_clock`). LAN NTP is unauthenticated, and this is documented.
   3. **Variables.** `${decision}` and `${reason}` are captured at dispatch and never recomputed by a worker.
   4. **Engine and memory.**
      - Keep the planner, executor and workers.
@@ -525,3 +525,8 @@ ADR-029 integration follow-through: the native facade additionally validates rep
     - or, for paths outside the codec, after a read-only bench check and maintainer authorization.
   - Each removal's saving is measured before it is counted.
   - The anticipatory v6 reference fixture and the compatibility test were removed. The multi-version golden digests stay until the B3 codec replaces them with one current-format golden.
+- **Implementation amendment (2026-12-06, Phase B candidate):**
+  - One SKAP v6 carries all Phase B fields (schedules, single use and conditions). It is the only version written; golden digests are v6 only.
+  - **Exception to decision 3:** the decoder keeps its read-only v1–v5 branches, which decode with every Phase B field at its default. Without them the two bench boards would need a profile replacement whose JSON backup omits HTTP action secrets, so full restoration could not be shown beforehand. The readers add no writer, migration or UI; they are removed with the general legacy cleanup, which the maintainer kept out of Phase B scope.
+  - The JSON backup moved to schema 5 (closed root members, `schedules` required). Older firmware refuses schema 5 and SKAP v6, so a backup containing restrictions cannot be applied without them.
+  - The time zone uses NVS key `wifi/timezone`; single-use consumption markers use namespace `skac_used`.

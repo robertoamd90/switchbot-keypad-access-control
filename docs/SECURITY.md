@@ -51,6 +51,13 @@ Controller-local keypad removal revokes source-scoped credential/Lock mappings b
 ADR-031: the template owns board exposure/reservations/roles while native checks enforce real capabilities, actual flash/PSRAM use and active driver/console ownership. There is no second board blacklist or blanket strap/pad-JTAG/UART exclusion. Output requests cannot self-declare a board pin exposed. Templates contain no automation commands and cannot create outputs or access grants. Legacy profile migration retains existing assignments only; no full board identity or exposure is guessed. Physical pin exposure and external circuit safety still require actual module evidence.
 
 
+### Access schedules, conditional actions and single use (Phase B, ADR-041)
+
+- Schedules depend on the controller clock, set by unauthenticated (LAN) NTP. They limit ordinary use; they are not a boundary against an attacker who can spoof network time or the configured time zone. A scheduled credential without a valid clock is denied (`no_clock`); unscheduled credentials never depend on the clock.
+- KO and ALWAYS actions run on verified denials of known credentials (disabled, outside schedule, no clock). An opening action set to ALWAYS defeats disabling and schedules; the editor warns, and the choice is the administrator's. Unknown, unverified, invalid, stale or ambiguous events still run nothing. The Lock button has no schedule, single use or KO/ALWAYS actions.
+- Single use is persisted before any effect (NVS marker, then the in-memory disable); if the marker cannot be written the access is denied. It limits reuse of one SKAC mapping; it does not delete or disable the credential on the keypad, and the same physical credential presented on another keypad is a distinct mapping. A credential editor opened before a consumption is refused, so a stale form cannot re-enable it.
+- A backup containing schedules, conditions or single use is schema 5 / SKAP v6, which earlier firmware refuses; restrictions are never applied partially.
+
 ## Current quality boundaries (ADR-029)
 
 Original monotonic receipt age (at most two seconds), ingress revision and supported verification are checked before local action admission. MQTT rechecks eligibility at its separate online-only submission boundary, uses non-retained QoS 0 and reports queued/submitted-unconfirmed/dropped. These bounds neither establish manufacturer replay protection nor promise broker delivery/exactly-once behavior. A reused credential reference within the same pairing can still identify a changed physical credential; revoke the keypad's local authorizations and explicitly revalidate after maintenance/reset. No additional cloud credential metadata is assumed.

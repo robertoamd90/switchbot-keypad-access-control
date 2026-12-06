@@ -202,8 +202,8 @@ static skac_decision_t deny(skac_action_plan_t *out, skac_decision_t reason)
     if (out) out->decision = reason;
     return reason;
 }
-// Local wall time from the process TZ. localtime_r allocates only when TZ
-// changed since the last tzset(), which the firmware calls when applying it.
+// Local wall time from the process TZ (set by the manager under its mutex).
+// picolibc's localtime_r re-parses TZ on each call without allocating.
 static skac_decision_t schedule_decision(const skac_schedule_t *s, const skac_event_data_t *e)
 {
     if (!e->wall_time_available || e->wall_time_ms < 0) return SKAC_DENY_NO_CLOCK;

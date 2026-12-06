@@ -1320,8 +1320,10 @@ static void http_worker(void *arg)
 }
 void access_manager_set_timezone(const char *timezone)
 {
-    // tzset() outside the access path, so localtime_r in the evaluator finds
-    // TZ unchanged and never re-parses (or allocates for) it.
+    // TZ changes only here, under the mutex that serializes evaluation.
+    // ESP-IDF's picolibc localtime_r re-parses TZ on every call with sscanf and
+    // no allocation (checked in the linked call graph), so it never reads a
+    // half-written TZ.
     if (app.mutex) xSemaphoreTake(app.mutex, portMAX_DELAY);
     setenv("TZ", timezone, 1);
     tzset();

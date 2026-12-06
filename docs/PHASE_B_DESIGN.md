@@ -1,6 +1,6 @@
 # Phase B design — Access Schedules & Conditional Actions
 
-**Status:** Official direction, accepted by the maintainer on 2026-12-05 ([ADR-041](DECISIONS.md#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract)). Persistence follows [ADR-042](DECISIONS.md#adr-042--no-backward-compatibility-before-the-first-public-release) (2026-12-06). All functional decisions are resolved (section 9).
+**Status:** Official direction, accepted by the maintainer on 2026-12-05 ([ADR-041](DECISIONS.md#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract)). Persistence follows [ADR-042](DECISIONS.md#adr-042--no-backward-compatibility-before-the-first-public-release) (2026-12-06). All functional decisions are resolved (section 9). **Implemented** on 2026-12-06 as one candidate (B3–B5 together, plus single-use credentials); where the implementation differs from the earlier plan, section 11 is authoritative.
 
 **Inputs:**
 - [ROADMAP](ROADMAP.md) stage 5.
@@ -18,8 +18,9 @@
 
 Phase B scope as defined by the maintainer: access schedules, timezone-based authorization, decision/reason substitutions and denied-access actions.
 
-1. **Access schedules.** A credential or a keypad's Lock button can be restricted to weekly time windows in a configured timezone.
-2. **Conditional actions (denied-access actions).** Each action already assigned to a credential or Lock gets a condition: **always**, **OK only** or **KO only**.
+1. **Access schedules.** A credential can be restricted to weekly time windows in a configured timezone. (Implemented on credentials only: the Lock button has no schedule, section 11.)
+2. **Conditional actions (denied-access actions).** Each action already assigned to a credential gets a condition: **always**, **OK only** or **KO only**. (Lock actions stay OK only, section 11.)
+6. **Single-use credentials** (maintainer request, 2026-12-06): section 11.
 3. **Notification variables** `${decision}` and `${reason}`.
 4. **Engine contract** (maintainer decisions from the two reviews):
    - fixed plan and report buffers sized by each caller's contract;
@@ -39,10 +40,10 @@ Out of scope:
 
 ## 2. Rule model and conditions
 
-The rule tables and their capacities are unchanged: one rule per credential (`rule.id == credential_id`) and one Lock rule per keypad slot, each with up to 4 action IDs. Phase B adds two fields to each rule:
+The rule tables and their capacities are unchanged: one rule per credential (`rule.id == credential_id`) and one Lock rule per keypad slot, each with up to 4 action IDs. Phase B adds:
 
-- **`schedule`:** 0 means always valid; 1–4 references a schedule.
-- **`conditions`:** 2 bits per assigned action, packed into one byte. The values are `OK` (default, today's behavior), `KO` and `ALWAYS`.
+- **`schedule`** on the credential (implemented there, not on the rule): 0 means always valid; 1–4 references a schedule.
+- **`conditions`** on each rule: 2 bits per assigned action, packed into one byte. The values are `OK` (default, today's behavior), `KO` and `ALWAYS`. Lock rules accept only `OK`.
 
 **Decisions** for a verified event from a bound keypad:
 
@@ -56,7 +57,7 @@ The rule tables and their capacities are unchanged: one rule per credential (`ru
 | Unverified, invalid, unbound, stale, wrong generation | denied | — | — | none (history only) |
 
 - **Disabled credentials.** Today a disabled credential runs nothing. With the defaults (all existing assignments are `OK`) it still runs nothing. It runs actions only if the administrator assigns `KO` or `ALWAYS`.
-- **Lock events** follow the same table, using the Lock rule.
+- **Lock events** are always `allowed` through the Lock rule: the button identifies no person, so it has no schedule, no single use and no KO/ALWAYS actions.
 
 **Per-event limit: 4.**
 - The limit follows from the functional model: exactly one rule can match an event, with at most 4 assignments, each run or skipped by its condition.
@@ -95,17 +96,17 @@ bool enabled;                          // 45 B used, 48 B with alignment
 
 ## 3. Access schedules and time
 
-- **Schedule table (D4): 4 schedules**, each with a name (up to 47 bytes) and up to 4 weekly windows `{days mask, start minute, end minute}`.
-  - A window with `end <= start` crosses midnight and belongs to its start day.
+- **Schedule table (D4): 4 schedules**, each with a name (up to 23 bytes) and up to 4 weekly windows `{days mask, start minute, end minute}`. Days bit 0 is Monday; `end` is exclusive.
+  - A window with `end < start` crosses midnight and belongs to its start day; `start == end` is refused.
   - Deleting a referenced schedule is refused, as with actions.
   - No dates or holidays.
 - **Evaluation:** in the pure evaluator, from the ingress wall time and its validity flag, which are captured before queueing as today.
   - Local time comes from `localtime_r` with the configured POSIX TZ.
-  - `tzset()` runs only when the setting is applied.
-  - B3 verifies on both targets, with heap counters around an event, that `localtime_r` does not allocate. Otherwise a fixed-rule POSIX TZ converter replaces it in the same increment.
-- **Timezone:** a POSIX TZ string of up to 63 bytes, stored with the NTP settings under a new NVS key. Older firmware ignores it.
-  - The UI offers presets plus free text. DST is automatic through the TZ rule.
-  - Default: UTC.
+  - `setenv("TZ")` and `tzset()` run only when the setting is applied (boot and save), inside `access_manager_set_timezone()` under the access mutex that also serializes policy evaluation.
+  - ESP-IDF v6 links picolibc, whose `localtime_r` re-parses `TZ` on every call (`getenv`, `sscanf`, `strtoul`, `__tzcalc_limits`) and never allocates: `_tzset_unlocked` calls no allocator in the linked image. This runs only for scheduled credentials. Its stack use in `local-access` is measured with a physical scheduled event (section 11).
+- **Timezone:** a POSIX TZ string of up to 63 bytes (`[A-Za-z0-9+-,./:<>]`), stored with the NTP server (NVS key `wifi/timezone`).
+  - The UI offers a free-text field with examples. DST is automatic through the TZ rule.
+  - Default: `UTC0`.
 - **No valid clock (D2): fail-closed.** A scheduled credential is denied with `no_clock`. Unscheduled credentials never depend on the clock.
 - **Security note:** LAN NTP is unauthenticated. A schedule is an access-policy convenience against ordinary use, not a boundary against an attacker who can spoof network time. The UI help and the security documentation say so.
 
@@ -173,6 +174,8 @@ Edit candidates shrink by the same static delta. The stabilization residuals mus
 
 ## 7. Persistence (ADR-042: no compatibility before the first public release)
 
+> **Implemented differently (2026-12-06), see section 11:** one SKAP v6 carries all Phase B fields; the v1–v5 decode branches are kept read-only so the bench boards upgraded without a profile replacement; the JSON backup is schema 5. The text below is the earlier plan.
+
 - **One format at a time.** The firmware writes only the current SKAP version and reads only that version. Any other version, a trailing byte or a bad CRC gives `storage_error`, an empty policy and inactive outputs, and the stored banks stay untouched. This is today's fail-closed path; no migration, no minimum-version writer, no downgrade support.
 - **Fields land with their feature.**
   - B3 introduces SKAP v6: the schedule table, then one `schedule` byte per rule.
@@ -228,3 +231,37 @@ Each increment is small, host-tested, built for both targets, installed on both 
 | **B4** Conditions | SKAP v7 (rule `conditions` byte), per-assignment condition, evaluator selection, executor decision invariant, UI selector and non-OK warning, history labels | Host: condition × decision matrix; unknown/unverified events never act; existing profiles behave identically |
 | **B5** Variables | `${decision}`, `${reason}` captured at dispatch, editor help | Host expansion and escaping tests |
 | **B6** Acceptance | One physical campaign on both targets: keypad presses for OK, disabled and outside schedule; condition outcomes; both resource profiles; stack measurement and any resize, then a short re-check | Updated acceptance record |
+
+B3, B4 and B5 were implemented together with single use as one candidate (commits `6247665`, `9a61789`, `34949e9`, `2b92def`); B6 is the acceptance below.
+
+## 11. Implementation record (2026-12-06)
+
+**Model as implemented.**
+- Credentials carry `schedule` (0–4) and `single_use`; rules carry `conditions`. The Lock button has none of them (validation refuses them).
+- Evaluation: unknown credential → denied, no actions. Disabled → `disabled`. Scheduled → `no_clock` without a valid wall time, else `outside_schedule` when no window matches. Allowed with no remaining action → `no_rule`.
+- Plan: `ALLOW` selects `OK`/`ALWAYS`, a known denial selects `KO`/`ALWAYS`. Disabled actions and actions on disabled outputs are skipped as before. The executor admits only `ALLOW` or a known denial.
+- Decision codes 8 (`outside_schedule`) and 9 (`no_clock`) are recorded in history and shown as denial reasons.
+
+**Single-use credentials.**
+- An option on the credential: after the first *authorized* access the credential is disabled. It keeps its name, actions, schedule and conditions and can be re-enabled manually. No counter.
+- Write-ahead, fail-closed: in the local-access task, once the final decision is `allowed` (after schedule and output filtering, before any effect), the manager takes the edit lock with zero wait, writes the marker `u<credential id>` in NVS namespace `skac_used` (partition `config`) and commits it, then disables the credential in RAM. If the lock is busy (a save in progress) or NVS fails, the access is denied as stale and nothing runs.
+- A second presentation is evaluated against the disabled credential: `disabled`, so only its KO/ALWAYS actions can run.
+- Boot re-applies the markers to the loaded profile; every successful profile save stores the disabled state and erases the markers. Saves and consumption both hold the edit lock, so a save cannot drop a fresh marker.
+- The policy revision is not changed, so in-flight MQTT/HTTP actions of other accesses stay valid. A `consumed` counter in the access status is required by every credential edit: an editor opened before a consumption is refused ("Configuration changed. Refresh and try again.") and cannot silently re-enable the credential. The UI reloads the configuration when the counter changes.
+
+**Persistence.**
+- SKAP v6 is the only format written. It adds per credential `schedule` (u8) and `single_use` (bool), per rule `conditions` (u8), and four schedule slots. The decoder still reads v1–v5 (all Phase B fields at their defaults), a deliberate exception to ADR-042 §3 recorded in ADR-042: the bench boards then upgrade by OTA without a restore, whose JSON backup omits HTTP action secrets. No legacy component outside Phase B was cleaned up.
+- Maximum profile: 22,965 B with empty schedules, 23,145 B with four full schedules (budget 24,576 B). The candidate admission reserve is 23,141 B (ESP32) and 15,589 B (C3).
+- JSON backup schema 5 adds `schedules` and the credential `schedule`/`single_use`, and `conditions` beside `actions`. A schema 5 file needs every root member, and a schema < 5 file with `schedules` is refused. Firmware before Phase B refuses schema 5 and SKAP v6, so a backup with restrictions is never applied without them. The settings export accepts compact profile v6.
+
+**Measured static cost against B2a (`build/b1/phase-b`).**
+
+| | ESP32 | C3 |
+| --- | ---: | ---: |
+| DRAM (static) | +328 B (84,559 → 84,887) | +344 B (153,993 → 154,337) |
+| of which schedule table + single-use state | +208 B | +208 B |
+| of which libc time zone state (`tzinfo`, names) | ≈ +120 B | ≈ +130 B |
+| Flash code + data | +10,140 B | +10,498 B |
+| Application image / OTA slot (1,900,544 B) | 1,378,336 B (72.5 %) | 1,465,328 B (77.1 %) |
+
+The static cost is covered by the measured B1/B2a savings against `af36917` (−1,824 B ESP32, −1,312 B C3). The section 5 estimate assumed 76 B schedules and a separate TZ buffer; the measured values replace it.
