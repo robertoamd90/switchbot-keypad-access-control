@@ -176,7 +176,7 @@ Full-capacity profile with four full schedules; time zone set to the CET rule du
 | Image / OTA slot | 1,380,256 B (72.6 %) | 1,467,088 B (77.2 %) |
 
 - **DRAM.** Each policy copy drops 16 B × 132 rules (ESP32) or 16 B × 68 rules (C3); the four devices drop their 48 B Lock name. Both figures match the measurement exactly.
-- **Against `af36917`.** The cumulative static delta is −3,448 B (ESP32) and −1,896 B (C3), including the clock card (+8 / 0 B).
+- **Against `af36917`.** The cumulative static delta is −3,440 B (ESP32) and −1,896 B (C3), including the clock card (+8 / 0 B).
 
 **Bench transition (not executed).**
 - **Read-only checks on both boards:**
