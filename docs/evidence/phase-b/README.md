@@ -104,9 +104,9 @@ Full-capacity profile with four full schedules; time zone set to the CET rule du
 | Allocation failures (local path) | 0 (0) | 0 (0) | 0 (0) | 0 (0) |
 
 - **No regression.** The minima are within or above the B2a distribution on both boards. Idle free heap is about 0.5 KB lower, consistent with the static cost.
-- **Criterion 3 (≥ 8 KiB):**
-  - The ESP32 passes in 4/4 runs.
-  - The C3 passes in 2/4 runs (B2a: 1/4). This is residual R1, not worsened.
+- **8 KiB indicator (A/B, not the ADR-040 criterion 3; corrected 2026-12-06).** These are 10-event A/B runs, shorter than the ADR-040 realistic profile (100 events and 10 minutes idle), so they compare images; they do not evaluate criterion 3. Criterion 4 (idle largest block and idle recovery after the run) was not evaluated. Runs at or above 8 KiB:
+  - ESP32 4/4;
+  - C3 2/4 (B2a: 1/4), consistent with residual R1, not worsened.
 - Every MQTT test was submitted (C3, 8/8).
 
 **Stack** (minimum unused over all runs and save series, 1 KiB required):
@@ -230,7 +230,7 @@ Full-capacity profile with four full schedules; time zone set to the CET rule du
 | Allocation failures | 0 | 0 | 0 | 0 |
 
 - **Idle heap.** It rose by about 1.9 KB (ESP32) and 1.0 KB (C3), matching the static saving (−1,952 / −928 B).
-- **Criterion 3 (≥ 8 KiB).**
+- **8 KiB indicator (A/B, not the ADR-040 criterion 3; corrected 2026-12-06).** Same 10-event A/B method as above, so not a criterion 3 evaluation; criterion 4 was not evaluated. The ADR-040 realistic profile on the closure image is [below](#adr-040-realistic-profile-on-the-closure-image).
   - ESP32: 4/4 runs.
   - C3: 3/4 runs (Phase B 2/4, B2a 1/4).
   - The C3's 3,968 B run is below the Phase B lowest (6,872 B) but within the B2a distribution (880–12,744 B). This is residual R1, not a new failure mode: no allocation failed and every action ran.
@@ -252,3 +252,63 @@ Full-capacity profile with four full schedules; time zone set to the CET rule du
 - **Snapshots.** The acceptance snapshots were regenerated from the verified state. `KEEP` no longer normalizes pre-Phase B snapshots.
 - **Final check.** Both boards equal their original profiles, MQTT settings and HTTP details; the C3 time zone is back to `UTC0`.
 - **History.** The measurement Manual Tests rotated the 32-record history window. A local copy of the earlier records is kept outside the repository.
+
+### ADR-040 realistic profile on the closure image
+
+Evidence: [realistic-profile-v8.json](realistic-profile-v8.json).
+
+**Image and bench state.**
+- Firmware `c4c3bc8` on both boards: ESP32 ELF `cc9c736e6e8b`, C3 ELF `23273fce83f5`. `82ab5d0` changes only the JSON restore.
+- Both boards were moved to SKAP v8 / schema 7 with the same procedure as the v7 transition:
+  - profile equal to the converted document;
+  - history 32/32;
+  - association, Wi-Fi, MQTT and authentication unchanged;
+  - checked across a reboot.
+- On the ESP32, the four credentials with GPIO actions were re-enabled after the wiring revalidation. The Bearer actions (ESP32 action 4, C3 action 8) are disabled without a token until the maintainer re-enters it.
+
+**Method.** The ADR-040 protocol, not A/B:
+- full-capacity profile;
+- a settings-preserving reboot, then 90 s of boot wait;
+- 100 events 18 s apart, then 600 s idle;
+- each event: one HTTPS Manual Test to a 2xx health endpoint (R6), three parallel API reads, an SSE viewer, and a save every 10 events;
+- MQTT enabled on both boards;
+- both boards ran in parallel;
+- the keypads were suspended during the runs, so a real press would be recorded and run nothing.
+
+| | ESP32 | C3 |
+| --- | ---: | ---: |
+| Criterion 1: boot ID unchanged | yes | yes |
+| Criterion 2: HTTPS responses / failed / dropped; allocation failures (local path) | 100 / 0 / 0; 0 (0) | 100 / 0 / 0; 0 (0) |
+| Criterion 3: minimum free heap since boot (≥ 8,192 B) | **13,048 — pass** | **2,512 — fails (R1)** |
+| Lowest sampled largest block during the load | 26,624 | 25,600 |
+| Largest block / free heap at the end of the load | 26,624 / 48,124 | 31,744 / 48,404 |
+| Criterion 4: idle largest block after 10 min (≥ 20,480 B) | 26,624 — pass | 31,744 — pass |
+| Criterion 4: idle free heap, before → after | 42,078 → 49,216 — pass | 41,965 → 49,492 — pass |
+| Criterion 6: saves refused by the TLS gate → accepted on the first retry | 10 → 10 | 10 → 10 |
+
+- **C3 minimum.** The minimum fell at events 2 and 54, both during an HTTPS exchange with parallel reads, and not at a save. This is R1, as in every earlier C3 run with MQTT on. The run had no allocation failure; the earlier R1 run had 7 Wi-Fi failures. Criterion 4, which failed in R1 at 16 KiB, passes here.
+- **Pre-run idle.** The value is sampled right after the boot wait, before MQTT and TLS settle, so it is lower than the post-run idle.
+- **Criterion 5 (stack, at least 1 KiB unused).**
+  - Every application task passes. Lowest: ESP32 `access-history` 1,636 and `http-actions` 1,784; C3 `access-history` 1,828.
+  - `local-access` had no keypad event, so its value covers Manual Tests only: 5,020 (ESP32), 5,112 (C3).
+  - SDK tasks below 1 KiB, ESP32 only: `ipc0` 372, `ipc1` 500, `IDLE0` 972, `IDLE1` 964. They are not application tasks, and their stacks were not changed. The C3 `IDLE` task has 1,180.
+- **Criterion 7.** The host serializer bounds pass, with view capture at 2,248 B.
+
+**Scoped save measurement** (20 saves, no HTTPS session, 1 Hz sampling, after a settings-preserving reboot):
+
+| | ESP32 | C3 |
+| --- | ---: | ---: |
+| Saves accepted (dense candidate path) | 20/20 (20) | 20/20 (20) |
+| Candidate size (`sizeof(access_settings_t)`) | 23,800 | 16,120 |
+| Largest drop below the pre-save free heap (upper bound from new minima) | 28,412 | 18,712 |
+| Minimum free heap after the series | 21,604 | 31,180 |
+| Allocation failures | 0 | 0 |
+
+A save takes the candidate plus a persistence chunk and parse buffers, all released afterwards: the lowest sampled free heap was 49,920 B (ESP32) and 49,424 B (C3).
+
+**History.** History keeps 32 records. The 120 Manual Test records of these runs replaced the 32 records that were present after the transition, and those had not been exported. The records from before the v7 measurement are kept in `build/acceptance/history-before-measure-*.json` (not committed).
+
+**Not measured here.**
+- The extreme-stress profile, which needs a SwitchBot login and a broker restart.
+- The C3 `local-access` stack with real keypad events (R5).
+- Pulse timing while MQTT holds the mutex.

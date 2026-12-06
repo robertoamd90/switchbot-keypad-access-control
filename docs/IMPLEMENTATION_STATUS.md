@@ -35,7 +35,25 @@
   - the final image measured on the realistic profile: no allocation failure; criterion 3 met by the ESP32 4/4 and the C3 3/4 (R1).
 
   See the [evidence](evidence/phase-b/README.md#realistic-profile-on-the-final-image-realistic-profile-v7json).
-- **Phase B commits:** `6247665`, `9a61789`, `34949e9`, `2b92def`, `592ef06`, `80a827b`, `94105cf`, `67a5646`, `d6a2651`, `81d0c0c`, `6a9e8f4`, `39210b9`.
+- **Phase B closure corrections (2026-12-06, maintainer mandate after the Astra review)** ([design section 13](PHASE_B_DESIGN.md#13-closure-corrections-2026-12-06)):
+  - keypad suspension replaces `revoke_keypad`;
+  - `no_rule` means no enabled rule;
+  - SKAP v8 / schema 7 with keypad suspension and `rule_enabled`, and a strict restore;
+  - single-use integrity (boot-seeded editor token, consistent views and backups, generation markers, no consumption while outputs cannot run);
+  - strict POSIX time zone with an unknown local time instead of UTC;
+  - boot confirmation retried.
+
+  Verified:
+  - host 79/79, the browser lifecycle and local CI core PASS at `c4c3bc8`;
+  - static RAM and IRAM unchanged, flash +2,128 B (ESP32) / +2,184 B (C3);
+  - both boards moved to SKAP v8 with settings, association and history preserved, checked across a reboot;
+  - ADR-040 realistic profile (100 events and 10 min idle, HTTPS 2xx): ESP32 criteria 1–7 pass; C3 criteria 1, 2, 4, 5, 6, 7 pass and criterion 3 fails at 2,512 B (R1, with no allocation failure);
+  - scoped save peak 28.4 KB (ESP32) and 18.7 KB (C3), 40/40 saves.
+
+  [Evidence](evidence/phase-b/README.md#adr-040-realistic-profile-on-the-closure-image).
+
+  **Open:** B6 physical acceptance with the maintainer, including the extreme-stress profile and the C3 real keypad path (R5).
+- **Phase B commits:** `6247665`, `9a61789`, `34949e9`, `2b92def`, `592ef06`, `80a827b`, `94105cf`, `67a5646`, `d6a2651`, `81d0c0c`, `6a9e8f4`, `39210b9`, `c4c3bc8`, `82ab5d0`.
 - **B1 commits:**
   - `6fe573f`: caller-sized plan buffers, no Manual Test heap.
   - `7b0a1c0`: observation cache.
