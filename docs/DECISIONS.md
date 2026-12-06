@@ -465,7 +465,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
      - Unknown, unverified, invalid, unbound and stale events never run actions.
      - Conditions apply to every action kind alike, with one general UI warning for non-OK conditions. A webhook can open a door as well as a relay.
      - The per-event maximum stays 4, as derived from the model, and is fully recorded by the unchanged SKAH history.
-  2. **Schedules.** Up to 4 schedules × 4 weekly windows, referenced by credential and Lock rules (implemented on credentials only; the Lock button has no schedule, conditions or single use — see the [Phase B design](PHASE_B_DESIGN.md#11-implementation-record-2026-12-06)). They are evaluated in the local path from the ingress wall time with a configured POSIX TZ, without allocation. Without a valid clock, scheduled credentials fail closed (`no_clock`). LAN NTP is unauthenticated, and this is documented.
+  2. **Schedules.** Up to 4 schedules × 4 weekly windows, referenced by credentials. Since the Lock amendment below, the Lock button is a credential and takes schedules, conditions and single use like any other. They are evaluated in the local path from the ingress wall time with a configured POSIX TZ, without allocation. Without a valid clock, scheduled credentials fail closed (`no_clock`). LAN NTP is unauthenticated, and this is documented.
   3. **Variables.** `${decision}` and `${reason}` are captured at dispatch and never recomputed by a worker.
   4. **Engine and memory.**
      - Keep the planner, executor and workers.
@@ -489,6 +489,22 @@ ADR-029 integration follow-through: the native facade additionally validates rep
   - The executor's ALLOW-only rule is widened to known-credential denials. Responsibility for KO/always assignments lies with the administrator.
   - Downgrading after using Phase B features requires removing them first, or restoring a backup. Superseded by ADR-042: a downgrade across a format change is unsupported before the first public release.
   - Physical acceptance is concentrated in one campaign at the end (B6).
+- **Lock amendment (maintainer request, 2026-12-06):**
+  - **Change.** The Lock button is the keypad's credential with method `NONE` and reference 0, instead of a separate Lock rule class. It gets enable/disable, a schedule, single use and per-action OK/KO/ALWAYS conditions through the same evaluator, rule, editor and persistence paths as other credentials.
+  - **Lifecycle.**
+    - Each associated keypad gets one Lock credential ("Lock button", enabled, no actions) at association, profile reset and restore.
+    - It cannot be deleted; it can be disabled or emptied.
+    - Reassociation drops it with the keypad's other credentials and creates a fresh one.
+  - **Behavior.**
+    - Enabled with no actions: an allowed press runs nothing.
+    - A press on a keypad without a Lock credential is `no_rule`, as before.
+    - A disabled or out-of-schedule Lock is a verified denial of a known credential, so only its KO/ALWAYS actions run.
+  - **Capacity.**
+    - `SKAC_MAX_CREDENTIALS` = personal capacity + one Lock slot per keypad. Lock slots never consume personal capacity.
+    - Rules: one per credential, so the total count is unchanged.
+  - **Rule record.** It no longer carries keypad, generation or event kind: 48 → 32 B.
+  - **Measured static RAM** against the clock checkpoint: ESP32 −1,952 B, C3 −928 B.
+  - **Security note.** Anyone at the keypad can press Lock. A single-use Lock can be consumed, and its KO/ALWAYS actions triggered, by whoever is standing there. See [SECURITY.md](SECURITY.md).
 
 ## ADR-042 — No backward compatibility before the first public release
 
@@ -530,3 +546,21 @@ ADR-029 integration follow-through: the native facade additionally validates rep
   - **Exception to decision 3:** the decoder keeps its read-only v1–v5 branches, which decode with every Phase B field at its default. Without them the two bench boards would need a profile replacement whose JSON backup omits HTTP action secrets, so full restoration could not be shown beforehand. The readers add no writer, migration or UI; they are removed with the general legacy cleanup, which the maintainer kept out of Phase B scope.
   - The JSON backup moved to schema 5 (closed root members, `schedules` required). Older firmware refuses schema 5 and SKAP v6, so a backup containing restrictions cannot be applied without them.
   - The time zone uses NVS key `wifi/timezone`; single-use consumption markers use namespace `skac_used`.
+- **Legacy removal (2026-12-06, Phase B closure).** The decision 3 exception is closed; there is one format at a time again.
+  - **Removed:**
+    - the SKAP v1–v6 decoder branches; the format is now v7;
+    - the JSON "state" profile reader and erase, plus the `storage_legacy` status;
+    - history record v1/v2 decoding (v3 only);
+    - skac_config schema 1;
+    - the touch `pair`/`name` legacy reader;
+    - device-settings backup schema 1 in the firmware and the UI;
+    - JSON profile schemas below 6, which also had board-template-schema-3 outputs;
+    - board template schemas 2–3;
+    - compact backup versions 1–6 in the UI.
+  - **Kept as live state:** the touch `candidate` key.
+  - **Rejection.** Every older format fails closed:
+    - a stored profile → `storage_error` with inactive outputs;
+    - a backup or template → refused before any write.
+
+    The UI tells the administrator the file comes from an older firmware.
+  - **Bench transition.** The two bench boards were reconfigured from host-converted schema 6 documents through the restore API (no firmware migration). HTTP request details were re-entered from the admin API, kept in memory only. Wi-Fi, MQTT and keypad associations are outside SKAP and were not touched.

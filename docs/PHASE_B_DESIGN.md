@@ -237,7 +237,7 @@ B3, B4 and B5 were implemented together with single use as one candidate (commit
 ## 11. Implementation record (2026-12-06)
 
 **Model as implemented.**
-- Credentials carry `schedule` (0–4) and `single_use`; rules carry `conditions`. The Lock button has none of them (validation refuses them).
+- Credentials carry `schedule` (0–4) and `single_use`; rules carry `conditions`. The Lock button had none of them; superseded by [section 12](#12-closure-lock-credential-clock-card-and-one-format-2026-12-06).
 - Evaluation: unknown credential → denied, no actions. Disabled → `disabled`. Scheduled → `no_clock` without a valid wall time, else `outside_schedule` when no window matches. Allowed with no remaining action → `no_rule`.
 - Plan: `ALLOW` selects `OK`/`ALWAYS`, a known denial selects `KO`/`ALWAYS`. Disabled actions and actions on disabled outputs are skipped as before. The executor admits only `ALLOW` or a known denial.
 - Decision codes 8 (`outside_schedule`) and 9 (`no_clock`) are recorded in history and shown as denial reasons.
@@ -250,7 +250,7 @@ B3, B4 and B5 were implemented together with single use as one candidate (commit
 - The policy revision is not changed, so in-flight MQTT/HTTP actions of other accesses stay valid. A `consumed` counter in the access status is required by every credential edit: an editor opened before a consumption is refused ("Configuration changed. Refresh and try again.") and cannot silently re-enable the credential. The UI reloads the configuration when the counter changes.
 
 **Persistence.**
-- SKAP v6 is the only format written. It adds per credential `schedule` (u8) and `single_use` (bool), per rule `conditions` (u8), and four schedule slots. The decoder still reads v1–v5 (all Phase B fields at their defaults), a deliberate exception to ADR-042 §3 recorded in ADR-042: the bench boards then upgrade by OTA without a restore, whose JSON backup omits HTTP action secrets. No legacy component outside Phase B was cleaned up.
+- SKAP v6 is the only format written. It adds per credential `schedule` (u8) and `single_use` (bool), per rule `conditions` (u8), and four schedule slots. The decoder still read v1–v5 (all Phase B fields at their defaults), a deliberate exception to ADR-042 §3, closed in section 12: the bench boards then upgrade by OTA without a restore, whose JSON backup omits HTTP action secrets. No legacy component outside Phase B was cleaned up.
 - Maximum profile: 22,965 B with empty schedules, 23,145 B with four full schedules (budget 24,576 B). The candidate admission reserve is 23,141 B (ESP32) and 15,589 B (C3).
 - JSON backup schema 5 adds `schedules` and the credential `schedule`/`single_use`, and `conditions` beside `actions`. A schema 5 file needs every root member, and a schema < 5 file with `schedules` is refused. Firmware before Phase B refuses schema 5 and SKAP v6, so a backup with restrictions is never applied without them. The settings export accepts compact profile v6.
 
@@ -265,3 +265,42 @@ B3, B4 and B5 were implemented together with single use as one candidate (commit
 | Application image / OTA slot (1,900,544 B) | 1,378,336 B (72.5 %) | 1,465,328 B (77.1 %) |
 
 The static cost is covered by the measured B1/B2a savings against `af36917` (−1,824 B ESP32, −1,312 B C3): cumulative −1,496 B and −968 B. Bench evidence: [evidence/phase-b](evidence/phase-b/README.md). The section 5 estimate assumed 76 B schedules and a separate TZ buffer; the measured values replace it.
+
+## 12. Closure: Lock credential, clock card and one format (2026-12-06)
+
+Maintainer requests before the final Phase B acceptance.
+
+**Clock and time zone.**
+- The administrator picks a geographic zone (IANA name). The browser derives its POSIX rule, DST included, from the platform time zone data: daily offset scan plus binary search for transitions. No time zone database is in the firmware.
+- On a board without a zone, the browser's own zone is preselected.
+- The POSIX rule stays available under "Advanced" as a custom rule.
+- The board stores the rule (`wifi/timezone`) and the zone name (`wifi/tz_name`, at most 47 characters).
+- The clock card shows:
+  - the board's effective local time;
+  - when NTP last synchronized, or that it never has;
+  - one "Save clock settings" action for server and zone.
+- Derived rules were checked against the host's zoneinfo for 11 zones in the browser test.
+
+**Lock button as a credential (ADR-041 Lock amendment).**
+- The Lock button is the keypad's credential with method `NONE` and reference 0. Evaluation, rules, conditions, schedules, single use, editor, history and persistence are the credential paths.
+- One per keypad, created as "Lock button" (enabled, no actions) at association, profile reset and restore. It cannot be deleted.
+- A Lock press on a keypad without a Lock credential is `no_rule`. A disabled or out-of-schedule Lock runs only KO/ALWAYS actions.
+- Rule records: 48 → 32 B (no keypad, generation or event kind). Credential slots: personal capacity + one per keypad.
+
+**One format (ADR-042 legacy removal).**
+- Removed: SKAP v1–v6 decoding (SKAP v7 now), the JSON `state` profile and `storage_legacy`, history v1/v2, skac_config schema 1, the touch `pair`/`name` reader, device-settings schema 1, JSON profile schemas < 6, board template schemas < 4 and compact backup versions 1–6 in the UI.
+- Older stored data fails closed (`storage_error`, inactive outputs). Older files are refused before any write, with an "older firmware" message.
+- The admission reserve is now 21,537 B (ESP32) and 14,817 B (C3). Maximum SKAP v7: 21,361 B, within the 24,576 B budget.
+
+**Measured static cost against the clock checkpoint (`build/b1/phase-b-tz` → `build/b1/phase-b-lock`).**
+
+| | ESP32 | C3 |
+| --- | ---: | ---: |
+| DRAM (.data + .bss) | −1,952 B (84,895 → 82,943) | −928 B (64,345 → 63,417) |
+| Flash code + data | −4,920 B | −5,570 B |
+| Application image / OTA slot | 1,380,256 B (72.6 %) | 1,467,088 B (77.2 %) |
+
+- The clock card cost +8 B DRAM on the ESP32 and 0 B on the C3.
+- IRAM is unchanged.
+- No stack size was changed.
+- Bench state and verification: [evidence/phase-b](evidence/phase-b/README.md#closure-lock-credential-clock-card-and-one-format).

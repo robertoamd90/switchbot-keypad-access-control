@@ -2,7 +2,7 @@
 
 **Scope:** B3–B5 of the [Phase B design](../../PHASE_B_DESIGN.md) implemented together, plus single-use credentials (maintainer request, 2026-12-06):
 - access schedules on credentials;
-- per-action conditions OK / KO / ALWAYS (the Lock button stays OK only);
+- per-action conditions OK / KO / ALWAYS (the Lock button stayed OK only until the closure below);
 - `${decision}` / `${reason}`;
 - single use;
 - the POSIX time zone setting.
@@ -138,3 +138,50 @@ Full-capacity profile with four full schedules; time zone set to the CET rule du
 - `local-access` stack and heap counters around a real scheduled event. On the ESP32 the B1 measurement left 4,968 B unused; the TZ parse adds an `sscanf` frame.
 - C3 `local-access` with keypad events (R5).
 - Long-duration and extreme-stress profiles of the complete Phase B.
+
+## Closure: Lock credential, clock card and one format
+
+**Changes:** design [section 12](../../PHASE_B_DESIGN.md#12-closure-lock-credential-clock-card-and-one-format-2026-12-06).
+
+| Commit | Change |
+| --- | --- |
+| `67a5646` | Clock card: geographic zones resolved in the browser, board time and sync status |
+| `d6a2651` | Lock button as a credential; SKAP v7 / JSON schema 6 only; legacy readers removed |
+| `81d0c0c` | Host tests for the Lock model and single-version formats |
+| `6a9e8f4` | UI and bench tooling: current formats only, Lock restrictions in the editor |
+
+**Images** (development builds of `6a9e8f4`, archived in `build/b1/phase-b-lock`): `bc88186a53ae` (ESP32) and `c20d9e9668da` (C3).
+
+**Software verification:**
+- **Host 79/79** (ASan/UBSan). Covered:
+  - Lock press allowed, disabled (KO only), missing (`no_rule`) and malformed;
+  - Lock schedule, single use and conditions through the edit API;
+  - Lock not deletable, recreated at reassociation and restore;
+  - personal capacity unaffected by Lock slots;
+  - SKAP v1–v6, JSON schemas ≠ 6, template schemas < 4, history v1/v2/v4, config schema 1 and backup schema 1 refused;
+  - v7 golden digests;
+  - admission reserve 21,537 / 14,817 B, as computed from the format.
+- **Browser lifecycle PASS:**
+  - Lock editor shows restrictions and conditions, with no Delete;
+  - files from older firmware are refused with a clear message;
+  - the zone picker is checked against host zoneinfo.
+- **Local CI core PASS at `6a9e8f4`.** No GitHub Actions minutes were used.
+
+**Static** (`build/b1/phase-b-tz` → `build/b1/phase-b-lock`):
+
+| | ESP32 | C3 |
+| --- | ---: | ---: |
+| DRAM (.data + .bss) | −1,952 B | −928 B |
+| Flash code + data | −4,920 B | −5,570 B |
+| Image / OTA slot | 1,380,256 B (72.6 %) | 1,467,088 B (77.2 %) |
+
+- **DRAM.** Each policy copy drops 16 B × 132 rules (ESP32) or 16 B × 68 rules (C3); the four devices drop their 48 B Lock name. Both figures match the measurement exactly.
+- **Against `af36917`.** The cumulative static delta is −3,448 B (ESP32) and −1,896 B (C3), including the clock card (+8 / 0 B).
+
+**Bench transition (not executed).**
+- **Read-only checks on both boards:**
+  - SKAP v6, revisions 3303 and 3172, no `storage_error`, both on `ota_1` (2162688);
+  - the host-converted schema 6 profiles restore cleanly with the new code, offline.
+- **Why it stopped.** The transition script stopped before any change: each board's HTTP action uses a Bearer token, which the admin API never returns. Full restoration of secrets, the condition of the authorization, cannot be shown.
+- **State.** The boards remain on `592ef06` with their profiles untouched, awaiting the maintainer's decision.
+- **Still to measure on the new image:** heap and stack.

@@ -18,7 +18,20 @@
   - bench: profiles preserved across OTA, 160/160 saves under load (snapshot path reached and passed for the first time), and the realistic profile without regression (minima within or above B2a, zero allocation failures).
 
   **Open:** physical acceptance B6 (keypad presses, real denial actions, `localtime_r` stack on a scheduled event, C3 R5).
-- **Phase B commits:** `6247665`, `9a61789`, `34949e9`, `2b92def`, `592ef06`, `80a827b`.
+- **Phase B closure (2026-12-06, maintainer requests before final acceptance)** ([design section 12](PHASE_B_DESIGN.md#12-closure-lock-credential-clock-card-and-one-format-2026-12-06)):
+  - **Clock card:** geographic time zones resolved in the browser, board time and sync status.
+  - **Lock button:** now a credential, with schedule, enable/disable, OK/KO/ALWAYS and single use.
+  - **Pre-release compatibility code removed** (ADR-042): SKAP v7 and JSON schema 6 only.
+
+  Verified:
+  - host 79/79, the browser lifecycle and local CI core PASS at `6a9e8f4`;
+  - static against the clock checkpoint: −1,952 B (ESP32), −928 B (C3).
+
+  **Open:**
+  - the bench transition to SKAP v7: both boards' HTTP action holds a Bearer token the API cannot return, so the maintainer must decide how it is re-entered;
+  - bench heap/stack measurements of the new image;
+  - B6.
+- **Phase B commits:** `6247665`, `9a61789`, `34949e9`, `2b92def`, `592ef06`, `80a827b`, `94105cf`, `67a5646`, `d6a2651`, `81d0c0c`, `6a9e8f4`.
 - **B1 commits:**
   - `6fe573f`: caller-sized plan buffers, no Manual Test heap.
   - `7b0a1c0`: observation cache.
@@ -51,7 +64,7 @@
 - **CI policy (2026-12-05):** about 168 GitHub Actions minutes remain until 1 January. Development pushes no longer trigger CI. Verify locally with `scripts/local-ci.sh core|full` and dispatch the workflow only at significant checkpoints (AGENTS.md "CI resource policy").
 - **Budget:** net static RAM delta ≤ 0 B per target against `af36917`, checked by ELF comparison in every increment. Methodology: AGENTS.md "Resource-aware increments".
 
-**Bench state.** Both boards run the Phase B candidate (`592ef06`) from `ota_1`, installed by application-only OTA and verified 2026-12-06. Original configurations are restored and verified (`scripts/s0-scenario.py <ip> verify`); their stored profile is now SKAP v6. No synthetic items remain. The time zone is `UTC0`, now stored explicitly. The C3 has MQTT disabled. B2a can no longer read the stored profile (ADR-042): rolling back needs a compatible backup restore.
+**Bench state.** Both boards run the Phase B candidate (`592ef06`) from `ota_1`, installed by application-only OTA and verified 2026-12-06. Original configurations are restored and verified (`scripts/s0-scenario.py <ip> verify`); their stored profile is now SKAP v6. No synthetic items remain. The time zone is `UTC0` on the C3 and `CET-1CEST` on the ESP32 (set by the maintainer after the Phase B runs). The C3 has MQTT disabled. B2a can no longer read the stored profile (ADR-042): rolling back needs a compatible backup restore.
 
 | Board | Address | Slot | `running_offset` | ELF |
 | --- | --- | --- | --- | --- |
