@@ -57,7 +57,7 @@ typedef struct {
     int64_t wall_time_ms;
     uint64_t keypad;
     uint32_t generation, credential_id;
-    uint8_t method;
+    uint8_t method, decision;
     bool wall_time_available, manual_test;
 } dispatch_context_t;
 typedef struct {

@@ -15,7 +15,22 @@ enum {
     VAR_KEYPAD,
     VAR_METHOD,
     VAR_TIMESTAMP,
+    VAR_DECISION,
+    VAR_REASON,
 };
+#define DECISION_TEXT_MAX 7u  // "allowed"
+#define REASON_TEXT_MAX 16u   // "outside_schedule"
+const char *access_expand_decision_text(skac_decision_t decision)
+{
+    return decision == SKAC_DECISION_ALLOW ? "allowed" : "denied";
+}
+const char *access_expand_reason_text(skac_decision_t decision)
+{
+    return decision == SKAC_DENY_DISABLED_CREDENTIAL ? "disabled"
+           : decision == SKAC_DENY_OUTSIDE_SCHEDULE  ? "outside_schedule"
+           : decision == SKAC_DENY_NO_CLOCK          ? "no_clock"
+                                                     : "";
+}
 
 static bool header_name_char(unsigned char c)
 {
@@ -90,6 +105,8 @@ static int match_variable(const char *name, size_t length)
     if (length == 6u && !memcmp(name, "keypad", 6u)) return VAR_KEYPAD;
     if (length == 6u && !memcmp(name, "method", 6u)) return VAR_METHOD;
     if (length == 9u && !memcmp(name, "timestamp", 9u)) return VAR_TIMESTAMP;
+    if (length == 8u && !memcmp(name, "decision", 8u)) return VAR_DECISION;
+    if (length == 6u && !memcmp(name, "reason", 6u)) return VAR_REASON;
     return -1;
 }
 
@@ -108,6 +125,10 @@ static size_t worst_case_var_length(int var_id, skac_escape_mode_t mode)
         return ACCESS_METHOD_TEXT_MAX;
     case VAR_TIMESTAMP:
         return ACCESS_TIMESTAMP_SIZE - 1u;
+    case VAR_DECISION:
+        return DECISION_TEXT_MAX;
+    case VAR_REASON:
+        return REASON_TEXT_MAX;
     default:
         return 0;
     }
@@ -180,6 +201,10 @@ static const char *resolve_variable(int var_id, const access_expand_context_t *c
         access_expand_format_timestamp(ctx->wall_time_ms, ctx->wall_time_available,
                                        ts_buf, ACCESS_TIMESTAMP_SIZE);
         return ts_buf;
+    case VAR_DECISION:
+        return access_expand_decision_text(ctx->decision);
+    case VAR_REASON:
+        return access_expand_reason_text(ctx->decision);
     default:
         return "";
     }
@@ -301,6 +326,7 @@ access_expand_status_t access_expand_validate_body(const char *input, skac_escap
         .method = "Fingerprint",
         .wall_time_ms = INT64_C(1776000000123),
         .wall_time_available = true,
+        .decision = SKAC_DENY_OUTSIDE_SCHEDULE,
     };
     const access_expand_context_t empty_optional = {
         .event = {.boot = UINT64_C(0x0123456789abcdef), .sequence = 42},
@@ -309,6 +335,7 @@ access_expand_status_t access_expand_validate_body(const char *input, skac_escap
         .method = "Manual test",
         .wall_time_ms = 0,
         .wall_time_available = false,
+        .decision = SKAC_DECISION_ALLOW,
     };
     size_t probe_len = 0;
     access_expand_status_t st = access_expand_body(input, SKAC_ESCAPE_JSON, NULL,

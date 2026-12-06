@@ -88,7 +88,8 @@ static fake_nvs_t store;
 static log_entry_t operations[1024];static size_t operation_count;
 static char fail_set_key[8], corrupt_read_key[8];static bool corruption_used;
 static unsigned fail_commit_number, commit_number;static bool apply_failed_commit;
-static struct { uint32_t storage_bytes; bool storage_legacy; } app;
+static struct { uint32_t storage_bytes; nvs_handle_t used; bool storage_legacy; } app;
+static esp_err_t nvs_erase_all(nvs_handle_t nvs){(void)nvs;return ESP_OK;} // consumption markers: not modeled
 typedef struct { nvs_handle_t nvs; char bank; uint8_t *chunk; size_t used,index,total; } access_persist_writer_t;
 typedef struct { char bank; uint8_t count; uint32_t size,generation; } access_persist_manifest_t;
 typedef struct { nvs_handle_t nvs; char bank; size_t size,position,chunk_position,chunk_length; unsigned chunk_index; uint8_t *chunk; } access_persist_reader_t;

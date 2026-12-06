@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Native composition of the existing registry/planner/executor. No wire decoder.
+#include <inttypes.h>
 #include "access_manager.h"
 #include "skac_event_internal.h"
 #include "skac_executor.h"
@@ -60,7 +61,7 @@ typedef struct {
     uint64_t keypad;
     uint32_t generation, credential_id;
     uint32_t revision, station_session;
-    uint8_t method;
+    uint8_t method, decision; // decision captured at dispatch (ADR-041)
     bool wall_time_available, manual_test;
 } publication_t;
 typedef struct {
@@ -68,7 +69,7 @@ typedef struct {
     int64_t wall_time_ms;
     uint64_t keypad;
     uint32_t generation, credential_id;
-    uint8_t method;
+    uint8_t method, decision;
     bool wall_time_available, manual_test;
 } dispatch_context_t;
 typedef struct {
@@ -101,6 +102,8 @@ static struct {
     skac_event_id_t mqtt_last_event;
     uint8_t mqtt_last_outcome;
     uint32_t storage_bytes;
+    nvs_handle_t used; // single-use consumption markers, cleared by each profile save
+    uint32_t consumed; // single-use consumptions since boot; guards credential edits
     bool ready, storage_error, storage_legacy, updating;
 } app;
 ESP_EVENT_DEFINE_BASE(SKAC_RECOVERY_EVENTS);
@@ -261,6 +264,7 @@ static bool enqueue_mqtt(void *context, uint16_t reference, skac_event_id_t even
         .credential_id = app.dispatch.credential_id,
         .revision = (uint32_t)revision,
         .method = app.dispatch.method,
+        .decision = app.dispatch.decision,
         .wall_time_available = app.dispatch.wall_time_available,
         .manual_test = app.dispatch.manual_test,
     };
@@ -294,6 +298,7 @@ static bool enqueue_http(void *context, uint16_t reference, skac_event_id_t even
         .revision = (uint32_t)revision,
         .station_session = session,
         .method = app.dispatch.method,
+        .decision = app.dispatch.decision,
         .wall_time_available = app.dispatch.wall_time_available,
         .manual_test = app.dispatch.manual_test,
     };
@@ -349,6 +354,7 @@ static int mqtt_publish_under_edit_lock(void *context)
                                             publication->manual_test),
         .wall_time_ms = publication->wall_time_ms,
         .wall_time_available = publication->wall_time_available,
+        .decision = (skac_decision_t)publication->decision,
     };
     char payload[ACCESS_MQTT_EXPANDED_MAX + 1u];
     if (access_expand_body(info->payload, (skac_escape_mode_t)action->escape_mode,
@@ -570,6 +576,7 @@ esp_err_t access_manager_test_action(const cJSON *request,cJSON **feedback,const
         .seen_ms = now,
         .wall_time_ms = wall_ms,
         .wall_time_available = wall_ok,
+        .decision = SKAC_DECISION_ALLOW,
         .manual_test = true,
     };
     skac_action_outcome_t outcome[1];
@@ -806,6 +813,10 @@ static esp_err_t persist_profile(const access_settings_t *settings, const access
             result = ESP_OK; // Commit outcome was ambiguous, but the new manifest is durable.
     }
     if (result == ESP_OK) {
+        // The saved profile now holds every consumed single-use credential as
+        // disabled (consumption and saves both hold app.edits).
+        if (app.used && nvs_erase_all(app.used) == ESP_OK)
+            (void)nvs_commit(app.used);
         const esp_err_t legacy = nvs_erase_key(nvs, "state");
         if (legacy == ESP_OK)
             (void)nvs_commit(nvs);
@@ -896,6 +907,37 @@ esp_err_t access_manager_reconcile_keypad(const uint8_t mac[6], uint32_t generat
     return result == SKAC_OK ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
 
+_Static_assert(SKAC_DENY_NO_CLOCK == 9, "SKAH history validates decisions up to 9");
+static void used_key(uint32_t credential_id, char key[10])
+{
+    snprintf(key, 10, "u%08" PRIx32, credential_id);
+}
+// Single-use credentials: the consumption is written to NVS before any effect,
+// so neither a quick second use nor a reboot can reuse the credential. The
+// revision is kept, so in-flight actions of other accesses are not cancelled;
+// the consumed counter makes a credential editor opened before it stale.
+// Failure (edit in progress, NVS error) denies the access: fail-closed.
+// Called by process() with app.mutex held.
+static bool consume_single_use_locked(skac_action_plan_t *plan)
+{
+    skac_credential_t *credential = NULL;
+    for (size_t i = 0; i < app.settings.core.policy.credential_count; i++)
+        if (app.settings.core.policy.credentials[i].id == plan->credential_id)
+            credential = &app.settings.core.policy.credentials[i];
+    if (!credential || !credential->single_use)
+        return true;
+    if (!app.used || !app.edits || xSemaphoreTake(app.edits, 0) != pdTRUE)
+        return false;
+    char key[10];
+    used_key(credential->id, key);
+    const bool stored = nvs_set_u8(app.used, key, 1) == ESP_OK && nvs_commit(app.used) == ESP_OK;
+    if (stored) {
+        credential->enabled = false;
+        ++app.consumed;
+    }
+    xSemaphoreGive(app.edits);
+    return stored;
+}
 static void process(input_t input)
 {
     xSemaphoreTake(app.mutex, portMAX_DELAY);
@@ -970,7 +1012,9 @@ static void process(input_t input)
     bool failed = false;
     skac_action_outcome_t outcomes[SKAC_RULE_ACTIONS];
     skac_execution_report_t report = {SKAC_REPORT_BUFFER(outcomes)};
-    if (decision == SKAC_DECISION_ALLOW) {
+    // ALLOW and known-credential denials (KO/ALWAYS assignments) dispatch alike.
+    const bool dispatch = decision == SKAC_DECISION_ALLOW || skac_decision_known_denial(decision);
+    if (dispatch) {
         for (size_t i = 0; i < plan.count;) {
             const skac_action_t *action = &plan.actions[i].action;
             const bool disabled_output = action->kind != SKAC_ACTION_MQTT && action->kind != SKAC_ACTION_HTTP &&
@@ -984,10 +1028,14 @@ static void process(input_t input)
                 ++i;
             }
         }
-        if (!plan.count)
+        if (!plan.count && decision == SKAC_DECISION_ALLOW)
             decision = SKAC_DENY_NO_RULE;
     }
-    if (decision == SKAC_DECISION_ALLOW) {
+    if (decision == SKAC_DECISION_ALLOW && !consume_single_use_locked(&plan)) {
+        decision = SKAC_DENY_STALE_EVENT;
+        plan.count = 0;
+    }
+    if (dispatch && plan.count) {
         app.dispatch = (dispatch_context_t){
             .seen_ms = input.seen,
             .wall_time_ms = input.wall_time_ms,
@@ -995,6 +1043,7 @@ static void process(input_t input)
             .generation = input.generation,
             .credential_id = plan.credential_id,
             .method = (uint8_t)input.method,
+            .decision = (uint8_t)decision,
             .wall_time_available = input.wall_time_available,
             .manual_test = false,
         };
@@ -1193,6 +1242,7 @@ static void http_worker(void *arg)
                                                     request.manual_test),
                 .wall_time_ms = request.wall_time_ms,
                 .wall_time_available = request.wall_time_available,
+                .decision = (skac_decision_t)request.decision,
             };
             size_t expanded_headers_size=0;
             submitted = access_expand_headers(stored_headers, NULL, ACCESS_HTTP_HEADERS_MAX + 1u,
@@ -1332,6 +1382,19 @@ esp_err_t access_manager_start(skac_target_t target)
         nvs_close(nvs);
     }
     app.storage_error = !loaded && stored != ESP_ERR_NVS_NOT_FOUND;
+    // Consumption markers written after the last profile save keep their
+    // single-use credentials disabled across a reboot. Without the marker store
+    // single-use credentials fail closed at consumption.
+    if (nvs_open_from_partition("config", "skac_used", NVS_READWRITE, &app.used) != ESP_OK)
+        app.used = 0;
+    for (size_t i = 0; loaded && app.used && i < app.settings.core.policy.credential_count; i++) {
+        skac_credential_t *credential = &app.settings.core.policy.credentials[i];
+        char key[10];
+        uint8_t marker = 0;
+        used_key(credential->id, key);
+        if (credential->single_use && nvs_get_u8(app.used, key, &marker) == ESP_OK)
+            credential->enabled = false;
+    }
     if (!loaded) {
         access_settings_release(&app.settings);
         access_settings_init(&app.settings, target);
@@ -1456,7 +1519,7 @@ bool access_manager_status_write(access_json_callback_t write, void *ctx)
     if (!app.ready || !app.mutex || !write)
         return false;
     struct {
-        uint32_t revision, storage_bytes;
+        uint32_t revision, storage_bytes, consumed;
         bool http_enabled;
         uint64_t sequence, boot;
         uint32_t mqtt_queued, mqtt_submitted, mqtt_dropped;
@@ -1475,6 +1538,7 @@ bool access_manager_status_write(access_json_callback_t write, void *ctx)
     } snapshot;
     xSemaphoreTake(app.mutex, portMAX_DELAY);
     snapshot.revision = app.settings.revision;
+    snapshot.consumed = app.consumed;
     snapshot.storage_bytes = __atomic_load_n(&app.storage_bytes, __ATOMIC_ACQUIRE);
     snapshot.storage_legacy = __atomic_load_n(&app.storage_legacy, __ATOMIC_ACQUIRE);
     snapshot.sequence = app.sequence;
@@ -1518,9 +1582,9 @@ bool access_manager_status_write(access_json_callback_t write, void *ctx)
         snapshot.http_last_outcome==5?"dropped":"none";
 #define B(v) ((v) ? "true" : "false")
     const bool ok =
-        status_printf(write, ctx, "{\"revision\":%lu,\"sequence\":%llu,\"boot_id\":\"%016llx\",\"fault\":%s,"
+        status_printf(write, ctx, "{\"revision\":%lu,\"consumed\":%lu,\"sequence\":%llu,\"boot_id\":\"%016llx\",\"fault\":%s,"
             "\"peripheral_fault\":%s,\"recovery_ready\":%s,\"storage_error\":%s,\"updating\":%s,\"storage_format\":\"%s\",",
-            (unsigned long)snapshot.revision, (unsigned long long)snapshot.sequence, (unsigned long long)snapshot.boot,
+            (unsigned long)snapshot.revision, (unsigned long)snapshot.consumed, (unsigned long long)snapshot.sequence, (unsigned long long)snapshot.boot,
             B(snapshot.fault), B(snapshot.peripheral_fault), B(recovery_event_ready), B(snapshot.storage_error),
             B(snapshot.updating), snapshot.storage_legacy ? "legacy_json" : snapshot.storage_bytes ? "compact" : "none") &&
         status_printf(write, ctx, "\"storage_used_bytes\":%lu,\"compact_reserved_bytes\":%lu,\"compact_limit_bytes\":%lu,"
@@ -1863,12 +1927,17 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
     const uint32_t expected = app.settings.revision;
     const skac_target_t target = app.settings.hardware.target;
     const cJSON *revision = cJSON_GetObjectItemCaseSensitive(command, "revision");
-    if (!forgotten && (!cJSON_IsNumber(revision) || revision->valuedouble != expected)) {
+    const cJSON *operation = cJSON_GetObjectItemCaseSensitive(command, "op");
+    // A credential editor carries "enabled"; one opened before a single-use
+    // consumption must not silently re-enable the consumed credential.
+    const cJSON *consumed = cJSON_GetObjectItemCaseSensitive(command, "consumed");
+    const bool credential_edit = cJSON_IsString(operation) && !strcmp(operation->valuestring, "credential");
+    if (!forgotten && (!cJSON_IsNumber(revision) || revision->valuedouble != expected ||
+                       (credential_edit && (!cJSON_IsNumber(consumed) || consumed->valuedouble != app.consumed)))) {
         xSemaphoreGive(app.mutex);
         *error = "Configuration changed. Refresh and try again.";
         goto done;
     }
-    const cJSON *operation = cJSON_GetObjectItemCaseSensitive(command, "op");
     const bool restore = cJSON_IsString(operation) && !strcmp(operation->valuestring, "restore");
     const access_persist_budget_t previous = access_persist_budget(&app.settings);
     // Two compact images can cost more than one complete candidate for a dense

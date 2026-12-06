@@ -13,22 +13,29 @@ adapter = "\n".join(extract_function(wifi, signature) for signature in (
     "esp_err_t wifi_ntp_save(",
     "static esp_err_t ntp_set_server_on_tcpip(",
     "static void wifi_ntp_update(bool reconnect)\n{",
+    "static bool timezone_valid(",
+    "static esp_err_t wifi_timezone_read(",
+    "static void timezone_apply(",
+    "esp_err_t wifi_timezone_save(",
 ))
 shim = r'''
 #include "wifi_manager.h"
 #include <arpa/inet.h>
 #include <assert.h>
 #include <string.h>
+#include <stdlib.h>
+#include <time.h>
 #define ESP_ERR_NVS_NOT_FOUND 75
 #define ESP_LOGW(tag, ...) ((void)(tag))
 #define TAG "wifi"
 #define NVS_READONLY 0
 #define NVS_READWRITE 1
-''' + "\n".join(line for line in wifi.splitlines() if line.startswith("#define NTP_")) + r'''
+''' + "\n".join(line for line in wifi.splitlines() if line.startswith(("#define NTP_", "#define TIMEZONE_"))) + r'''
 typedef int nvs_handle_t;
 static const unsigned WIFI_WORK_NTP_CONFIG = 8;
 static wifi_status_t s_status = WIFI_STATUS_NOT_CONFIG;
 static char saved[NTP_SERVER_SIZE], pending[NTP_SERVER_SIZE], s_ntp_active[NTP_SERVER_SIZE];
+static char tz_saved[TIMEZONE_SIZE], tz_pending[TIMEZONE_SIZE];
 static unsigned scheduled, inits, starts;
 static bool fail_commit, fail_init, in_tcpip;
 static const char *sdk_server;
@@ -40,15 +47,16 @@ static esp_err_t nvs_open(const char *ns, int mode, int *out)
 }
 static esp_err_t nvs_get_str(int handle, const char *key, char *value, size_t *size)
 {
-    assert(handle == NVS_READONLY && !strcmp(key, "ntp_server") && *size == sizeof(saved));
-    if (!saved[0]) return ESP_ERR_NVS_NOT_FOUND;
-    strcpy(value, saved);
+    const bool tz = !strcmp(key, "timezone");
+    assert(handle == NVS_READONLY && (tz ? *size == sizeof(tz_saved) : !strcmp(key, "ntp_server") && *size == sizeof(saved)));
+    if (!(tz ? tz_saved : saved)[0]) return ESP_ERR_NVS_NOT_FOUND;
+    strcpy(value, tz ? tz_saved : saved);
     return ESP_OK;
 }
 static esp_err_t nvs_set_str(int handle, const char *key, const char *value)
 {
-    assert(handle == NVS_READWRITE && !strcmp(key, "ntp_server"));
-    strcpy(pending, value);
+    assert(handle == NVS_READWRITE);
+    strcpy(!strcmp(key, "timezone") ? tz_pending : pending, value);
     return ESP_OK;
 }
 static esp_err_t nvs_commit(int handle)
@@ -56,6 +64,7 @@ static esp_err_t nvs_commit(int handle)
     assert(handle == NVS_READWRITE);
     if (fail_commit) return ESP_FAIL;
     strcpy(saved, pending);
+    strcpy(tz_saved, tz_pending);
     return ESP_OK;
 }
 static void nvs_close(int handle) { (void)handle; }
@@ -121,6 +130,26 @@ int main(void)
     s_status = WIFI_STATUS_UP;
     wifi_ntp_update(true);
     assert(inits == 2 && starts == 3 && !strcmp(sdk_server, "ntp-gateway.lan."));
+
+    // Time zone for access schedules: default UTC, POSIX rule applied on save.
+    char tz[TIMEZONE_SIZE];
+    strcpy(tz_pending, "");
+    assert(wifi_timezone_read(tz) == ESP_OK && !strcmp(tz, "UTC0"));
+    const char *bad_tz[] = {"", "CET-1;rm", "Europe/Rome rule", "CET-1CEST,M3.5.0,M10.5.0/3 ",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"};
+    for (size_t i = 0; i < sizeof(bad_tz)/sizeof(*bad_tz); ++i)
+        assert(wifi_timezone_save(bad_tz[i]) == ESP_ERR_INVALID_ARG);
+    assert(wifi_timezone_save("CET-1CEST,M3.5.0,M10.5.0/3") == ESP_OK);
+    assert(wifi_timezone_read(tz) == ESP_OK && !strcmp(tz, "CET-1CEST,M3.5.0,M10.5.0/3"));
+    struct tm local;
+    const time_t summer = 1782900000; // 2026-07-01 10:00 UTC
+    assert(localtime_r(&summer, &local) && local.tm_hour == 12);
+    fail_commit = true;
+    assert(wifi_timezone_save("UTC0") == ESP_FAIL);
+    assert(localtime_r(&summer, &local) && local.tm_hour == 12); // not applied without commit
+    fail_commit = false;
+    assert(wifi_timezone_save("<+0530>-5:30") == ESP_OK);
+    assert(localtime_r(&summer, &local) && local.tm_hour == 15 && local.tm_min == 30);
 }
 '''
 with tempfile.TemporaryDirectory() as temp:

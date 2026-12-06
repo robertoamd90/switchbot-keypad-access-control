@@ -1511,7 +1511,8 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
                     *enabled = field(o, "enabled"), *actions = field(o, "actions"),
                     *conditions = field(o, "conditions"), *single_use = field(o, "single_use");
         static const char *const keys[] = {"op", "revision", "keypad", "generation", "method",
-            "reference", "name", "enabled", "actions", "conditions", "schedule", "single_use"};
+            "reference", "name", "enabled", "actions", "conditions", "schedule", "single_use",
+            "consumed"}; // consumed: checked by the manager (stale single-use editor)
         char name[ACCESS_LABEL_SIZE];
         uint32_t schedule = 0;
         uint8_t condition_bits = 0;

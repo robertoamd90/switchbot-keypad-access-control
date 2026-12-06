@@ -16,6 +16,7 @@
 #include "esp_log.h"
 
 #include <stdlib.h>
+#include <time.h>
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 #include "esp_mac.h"
@@ -394,6 +395,52 @@ esp_err_t wifi_ntp_save(const char *server)
     return err;
 }
 
+// Local time zone for access schedules (Phase B): a POSIX TZ rule, so DST
+// needs no database. Stored beside the NTP server; default UTC.
+#define TIMEZONE_SIZE 64
+#define TIMEZONE_DEFAULT "UTC0"
+static bool timezone_valid(const char *tz)
+{
+    const size_t len = tz ? strlen(tz) : 0;
+    return len && len < TIMEZONE_SIZE &&
+           strspn(tz, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-,./:<>") == len;
+}
+static esp_err_t wifi_timezone_read(char tz[TIMEZONE_SIZE])
+{
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open("wifi", NVS_READONLY, &nvs);
+    if (err == ESP_OK) {
+        size_t size = TIMEZONE_SIZE;
+        err = nvs_get_str(nvs, "timezone", tz, &size);
+        nvs_close(nvs);
+    }
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        memcpy(tz, TIMEZONE_DEFAULT, sizeof(TIMEZONE_DEFAULT));
+        return ESP_OK;
+    }
+    if (err == ESP_OK && !timezone_valid(tz)) return ESP_ERR_INVALID_STATE;
+    return err;
+}
+static void timezone_apply(const char *tz)
+{
+    // tzset() here, outside the access path, so localtime_r in the evaluator
+    // never re-parses (and never allocates for) a changed TZ.
+    setenv("TZ", tz, 1);
+    tzset();
+}
+esp_err_t wifi_timezone_save(const char *tz)
+{
+    if (!timezone_valid(tz)) return ESP_ERR_INVALID_ARG;
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open("wifi", NVS_READWRITE, &nvs);
+    if (err != ESP_OK) return err;
+    err = nvs_set_str(nvs, "timezone", tz);
+    if (err == ESP_OK) err = nvs_commit(nvs);
+    nvs_close(nvs);
+    if (err == ESP_OK) timezone_apply(tz);
+    return err;
+}
+
 static char s_ntp_active[NTP_SERVER_SIZE];
 
 static esp_err_t ntp_set_server_on_tcpip(void *server)
@@ -693,6 +740,8 @@ esp_err_t wifi_clean_credentials(void)
 void wifi_init(bool setup_only)
 {
     s_setup_only = setup_only;
+    char tz[TIMEZONE_SIZE];
+    timezone_apply(wifi_timezone_read(tz) == ESP_OK ? tz : TIMEZONE_DEFAULT);
     s_ap_lock = xSemaphoreCreateMutexStatic(&s_ap_lock_storage);
     s_dns_stopped = xSemaphoreCreateBinaryStatic(&s_dns_stopped_storage);
     // Stack init
@@ -998,12 +1047,14 @@ struct cJSON *wifi_config_export(wifi_export_view_t view)
     }
 
     (void)view;
-    char server[NTP_SERVER_SIZE];
+    char server[NTP_SERVER_SIZE], tz[TIMEZONE_SIZE];
     const bool added = cJSON_AddStringToObject(wifi, "ssid", ssid) &&
                        cJSON_AddBoolToObject(wifi, "ssid_set", ssid[0] != '\0') &&
                        cJSON_AddBoolToObject(wifi, "password_set", pass[0] != '\0') &&
                        wifi_ntp_read(server) == ESP_OK &&
-                       cJSON_AddStringToObject(wifi, "ntp_server", server);
+                       cJSON_AddStringToObject(wifi, "ntp_server", server) &&
+                       wifi_timezone_read(tz) == ESP_OK &&
+                       cJSON_AddStringToObject(wifi, "timezone", tz);
     memset(pass, 0, sizeof(pass));
     if (!added) {
         cJSON_Delete(wifi);

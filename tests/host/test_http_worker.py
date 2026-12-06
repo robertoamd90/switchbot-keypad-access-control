@@ -61,7 +61,7 @@ typedef struct {
  int64_t wall_time_ms;
  uint64_t keypad;
  uint32_t generation, credential_id;
- uint8_t method;
+ uint8_t method, decision;
  bool wall_time_available, manual_test;
 } dispatch_context_t;
 typedef struct {
@@ -96,7 +96,7 @@ typedef struct {
  uint32_t generation;
  uint32_t credential_id;
  uint32_t revision, station_session;
- uint8_t method;
+ uint8_t method, decision;
  bool wall_time_available;
  bool manual_test;
 } publication_t;

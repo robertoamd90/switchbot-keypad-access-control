@@ -29,7 +29,7 @@ typedef int esp_err_t;
 static struct {
  int mutex,edits;
  access_settings_t settings;
- uint32_t ingress_revision,storage_bytes;
+ uint32_t ingress_revision,storage_bytes,consumed;
  bool ready,updating,storage_error;
 } app;
 static bool local_locked,edit_locked,pending,apply_fail,pause_during_save,nvs_no_space;
@@ -161,9 +161,15 @@ static void test_every_allocation_and_invalid_edit(void){
  }
  assert(reached_success);
  setup();const char *error=NULL;
- cJSON *value=cJSON_Parse("{\"op\":\"credential\",\"revision\":1,\"keypad\":\"C0:00:00:00:00:01\",\"generation\":11,\"method\":\"PIN\",\"reference\":4,\"name\":\"Invalid partial edit\",\"enabled\":true,\"actions\":[999]}");assert(value);
+ cJSON *value=cJSON_Parse("{\"op\":\"credential\",\"revision\":1,\"keypad\":\"C0:00:00:00:00:01\",\"generation\":11,\"method\":\"PIN\",\"reference\":4,\"name\":\"Invalid partial edit\",\"enabled\":true,\"actions\":[999],\"consumed\":0}");assert(value);
  assert(change_settings(value,&error,0)==ESP_ERR_INVALID_ARG);cJSON_Delete(value);assert_released();
  assert(!memcmp(&app.settings,&expected,sizeof(expected)) && !persistence_calls && !apply_calls);
+ // A credential editor opened before a single-use consumption (or without the token) is stale.
+ for(int stale=0;stale<2;stale++){
+  setup();app.consumed=1;value=cJSON_Parse(stale?"{\"op\":\"credential\",\"revision\":1,\"consumed\":0}":"{\"op\":\"credential\",\"revision\":1}");assert(value);
+  assert(change_settings(value,&error,0)==ESP_ERR_INVALID_STATE&&!strcmp(error,"Configuration changed. Refresh and try again."));cJSON_Delete(value);assert_released();
+  assert(!memcmp(&app.settings,&expected,sizeof(expected)) && !persistence_calls);app.consumed=0;
+ }
  setup();value=command();cJSON_ReplaceItemInObject(value,"revision",cJSON_CreateNumber(0));
  assert(change_settings(value,&error,0)==ESP_ERR_INVALID_STATE);cJSON_Delete(value);assert_released();assert(!allocation_count);
  setup();edit_locked=true;value=command();assert(change_settings(value,&error,0)==ESP_ERR_INVALID_STATE);cJSON_Delete(value);assert(edit_locked && !local_locked && !allocation_count);edit_locked=false;

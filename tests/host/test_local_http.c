@@ -122,6 +122,10 @@ esp_err_t httpd_req_async_handler_complete(httpd_req_t *req)
     ++async_closed;
     return ESP_OK;
 }
+esp_err_t wifi_timezone_save(const char *timezone)
+{
+    return strcmp(timezone,"CET-1CEST,M3.5.0,M10.5.0/3")?ESP_ERR_INVALID_ARG:ESP_OK;
+}
 static unsigned ntp_saves;
 esp_err_t wifi_ntp_save(const char *server)
 {

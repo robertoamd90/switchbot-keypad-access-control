@@ -21,6 +21,9 @@ typedef struct {
     const char *method;     // "PIN", "NFC", "Fingerprint", "Lock", "Manual test"
     int64_t wall_time_ms;
     bool wall_time_available;
+    // Captured at dispatch (ADR-041): ${decision} allowed/denied, ${reason}
+    // empty, disabled, outside_schedule or no_clock. Manual Test is ALLOW.
+    skac_decision_t decision;
 } access_expand_context_t;
 
 typedef enum {
@@ -32,6 +35,8 @@ typedef enum {
     ACCESS_EXPAND_INVALID_HEADER,
 } access_expand_status_t;
 
+const char *access_expand_decision_text(skac_decision_t decision);
+const char *access_expand_reason_text(skac_decision_t decision);
 const char *access_expand_method_text(skac_method_t method, bool lock_event, bool manual_test);
 bool access_expand_format_timestamp(int64_t wall_time_ms, bool available,
                                     char *out, size_t capacity);

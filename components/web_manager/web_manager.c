@@ -785,12 +785,18 @@ static esp_err_t handle(httpd_req_t *req)
         if (!wifi_get_sta_ip(ip,sizeof(ip))) { wipe_json(o); return send_error(req,"Connect to Wi-Fi before stopping the setup AP"); }
         wifi_stop_ap(); result=ESP_OK;
     } else if (!strcmp(req->uri,"/api/wifi/config")) {
-        const cJSON *server=cJSON_GetObjectItemCaseSensitive(o,"ntp_server");
+        const cJSON *server=cJSON_GetObjectItemCaseSensitive(o,"ntp_server"),
+                    *timezone=cJSON_GetObjectItemCaseSensitive(o,"timezone");
         result=cJSON_IsString(server)?wifi_ntp_save(server->valuestring):ESP_ERR_INVALID_ARG;
         if(result!=ESP_OK) {
             wipe_json(o);
             return send_error(req,result==ESP_ERR_INVALID_ARG?
                 "Enter a valid NTP hostname or IPv4 address":"Could not save the NTP server. Try again.");
+        }
+        if(timezone && (result=cJSON_IsString(timezone)?wifi_timezone_save(timezone->valuestring):ESP_ERR_INVALID_ARG)!=ESP_OK) {
+            wipe_json(o);
+            return send_error(req,result==ESP_ERR_INVALID_ARG?
+                "Enter a POSIX time zone rule such as CET-1CEST,M3.5.0,M10.5.0/3":"Could not save the time zone. Try again.");
         }
     } else if (!strcmp(req->uri,"/api/wifi/clear")) {
         result=wifi_clean_credentials();

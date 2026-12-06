@@ -50,7 +50,7 @@ static void test_variables_and_escaping(void)
     // Removed and unknown variables rejected.
     static const char *const bad_vars[] = {
         "${boot_id}", "${sequence}", "${action_id}", "${reference}",
-        "${action}", "${decision}", "${reason}", "${unknown}", "${pin}", "${credential }",
+        "${action}", "${unknown}", "${Decision}", "${pin}", "${credential }",
     };
     for (size_t i = 0; i < sizeof(bad_vars) / sizeof(bad_vars[0]); i++) {
         assert(access_expand_body(bad_vars[i], SKAC_ESCAPE_TEXT, out, sizeof(out), &ctx, NULL) ==
@@ -58,6 +58,24 @@ static void test_variables_and_escaping(void)
         assert(access_expand_validate_body(bad_vars[i], SKAC_ESCAPE_TEXT, 512) ==
                ACCESS_EXPAND_UNKNOWN_VAR);
     }
+
+    // ${decision} and ${reason} come from the captured decision (ADR-041).
+    access_expand_context_t decided = ctx;
+    const struct { skac_decision_t d; const char *text; } decisions[] = {
+        {SKAC_DECISION_ALLOW, "allowed/"}, {SKAC_DENY_DISABLED_CREDENTIAL, "denied/disabled"},
+        {SKAC_DENY_OUTSIDE_SCHEDULE, "denied/outside_schedule"}, {SKAC_DENY_NO_CLOCK, "denied/no_clock"}};
+    for (size_t i = 0; i < sizeof(decisions) / sizeof(decisions[0]); i++) {
+        decided.decision = decisions[i].d;
+        assert(access_expand_body("${decision}/${reason}", SKAC_ESCAPE_TEXT, out, sizeof(out), &decided, NULL) == ACCESS_EXPAND_OK);
+        assert(!strcmp(out, decisions[i].text));
+    }
+    decided.decision = SKAC_DENY_OUTSIDE_SCHEDULE;
+    assert(access_expand_body("{\"d\":\"${decision}\",\"r\":\"${reason}\"}", SKAC_ESCAPE_JSON, out, sizeof(out), &decided, NULL) == ACCESS_EXPAND_OK);
+    assert(!strcmp(out, "{\"d\":\"denied\",\"r\":\"outside_schedule\"}"));
+    assert(access_expand_validate_body("{\"r\":\"${reason}\"}", SKAC_ESCAPE_JSON, 512) == ACCESS_EXPAND_OK);
+    assert(access_expand_validate_body("{\"r\":${reason}}", SKAC_ESCAPE_JSON, 512) == ACCESS_EXPAND_INVALID_JSON);
+    assert(access_expand_validate_body("${reason}", SKAC_ESCAPE_TEXT, 15) == ACCESS_EXPAND_OVERFLOW);
+    assert(access_expand_validate_body("${reason}", SKAC_ESCAPE_TEXT, 16) == ACCESS_EXPAND_OK);
 
     // Malformed expressions rejected.
     static const char *const malformed[] = {"${", "${}", "${event_id", "abc${method"};
@@ -247,6 +265,6 @@ int main(void)
     test_variables_and_escaping();
     test_json_mode();
     test_http_headers();
-    puts("PASS access expand: 5 variables, backslash escaping, JSON mode, dynamic headers, injection checks and timestamps");
+    puts("PASS access expand: 7 variables, backslash escaping, JSON mode, dynamic headers, injection checks and timestamps");
     return 0;
 }
