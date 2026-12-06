@@ -1808,9 +1808,12 @@ static skac_result_t restore_profile(const cJSON *root, skac_target_t target, ac
                 cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(edit, "id"), 0);
             }
             const char *error;
+            const size_t credentials_before = s->core.policy.credential_count;
             const skac_result_t result = access_settings_edit(s, edit, &error);
             cJSON_Delete(edit);
-            if (result != SKAC_OK)
+            // A repeated credential would update an earlier entry: a backup
+            // never holds one, so it is corrupt.
+            if (result != SKAC_OK || (i == 2 && s->core.policy.credential_count != credentials_before + 1))
                 return SKAC_CORRUPT;
             if (i == 0)
                 s->core.policy.actions[s->core.policy.action_count - 1].id = saved_id;

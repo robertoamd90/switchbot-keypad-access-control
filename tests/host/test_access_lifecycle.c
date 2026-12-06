@@ -281,6 +281,14 @@ static void test_phase_b_json(void)
     assert(restore_text(bad)==SKAC_CORRUPT);
     strcpy(bad,text);mark=strstr(bad,"\"schema\":7");assert(mark);mark[9]='6';assert(restore_text(bad)!=SKAC_OK);
     strcpy(bad,text);mark=strstr(bad,"\"schema\":7");mark[9]='8';assert(restore_text(bad)!=SKAC_OK);
+    // A repeated credential entry is refused (it would rewrite the first one).
+    {
+        cJSON *twice=cJSON_Parse(text);assert(twice);
+        cJSON *list=cJSON_GetObjectItemCaseSensitive(twice,"credentials");
+        cJSON_AddItemToArray(list,cJSON_Duplicate(cJSON_GetArrayItem(list,(int)g),true));
+        assert(access_settings_restore(twice,SKAC_TARGET_ESP32C3,&copy)==SKAC_CORRUPT);
+        cJSON_Delete(twice);
+    }
     // Every restriction member is required: a missing one never means "none".
     static const char *const required[]={"\"suspended\":","\"rule_enabled\":","\"schedule\":","\"single_use\":","\"conditions\":","\"enabled\":"};
     for(size_t r=0;r<sizeof(required)/sizeof(required[0]);r++){
