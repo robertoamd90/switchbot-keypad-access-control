@@ -369,7 +369,7 @@ int main(void)
     assert(field(field(json,"config"),"revision")->valuedouble==7);
     assert(field(field(json,"status"),"revision")->valuedouble==8);
     const cJSON *credentials=field(field(json,"config"),"credentials");
-    assert(!strcmp(field(cJSON_GetArrayItem(credentials,1),"name")->valuestring,"Original public label"));
+    assert(!strcmp(field(cJSON_GetArrayItem(credentials,0),"name")->valuestring,"Original public label"));
     const cJSON *rows=field(json,"observations");assert(cJSON_GetArraySize(rows)==2);
     assert(field(cJSON_GetArrayItem(rows,0),"reference")->valuedouble==5);
     assert(field(cJSON_GetArrayItem(rows,1),"reference")->valuedouble==6);

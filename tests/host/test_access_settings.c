@@ -24,7 +24,7 @@ static void template(const char *body)
 static void roundtrip(void)
 {
     cJSON *json=access_settings_export(&settings);assert(json);
-    assert(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(json,"schema"))==5);
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(json,"schema"))==ACCESS_PROFILE_SCHEMA);
     assert(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(json,"outputs"))==settings.hardware.output_count);
     const cJSON *board=cJSON_GetObjectItemCaseSensitive(json,"board");
     assert(cJSON_IsObject(board));
@@ -72,8 +72,8 @@ static void test_board_template_excludes_outputs(void)
     fixture();
     assert(settings.core.policy.actions[0].pulse_ms==725 && settings.core.policy.actions[1].pulse_ms==0);
     const uint32_t generation=settings.hardware.generation;
-    // Templates describe the board only; legacy schema-3 outputs are refused, not merged.
-    rejected("{\"op\":\"template\",\"schema\":3,\"target\":\"esp32c3\",\"name\":\"Lab board\",\"reserved_gpio\":[],\"led\":null,\"button\":null,\"gpio\":[3,4],\"outputs\":[{\"name\":\"Gate\",\"gpio\":3,\"active_low\":false}]}",SKAC_INVALID,"Outputs page");
+    // Templates describe the board only (schema 4); other schemas and outputs are refused.
+    rejected("{\"op\":\"template\",\"schema\":3,\"target\":\"esp32c3\",\"name\":\"Lab board\",\"reserved_gpio\":[],\"led\":null,\"button\":null,\"gpio\":[3,4]}",SKAC_INVALID,"schema 4");
     rejected("{" BOARD ",\"gpio\":[3,4],\"outputs\":[]}",SKAC_INVALID,NULL);
     // A template that stops exposing a configured output pin names that output.
     rejected("{" BOARD ",\"gpio\":[4,5,10]}",SKAC_CONFLICT,"\"Gate\"");
@@ -82,9 +82,9 @@ static void test_board_template_excludes_outputs(void)
     assert(settings.hardware.generation==generation);
     // Board edits keep outputs, live grants and action references untouched.
     template("{\"op\":\"template\",\"schema\":4,\"target\":\"esp32c3\",\"name\":\"Renamed board\",\"gpio\":[3,4,5,8,10],\"reserved_gpio\":[],\"led\":{\"gpio\":8,\"active_low\":true},\"button\":null}");
-    template("{\"op\":\"template\",\"schema\":3,\"target\":\"esp32c3\",\"name\":\"Renamed board\",\"gpio\":[3,4,5,8,10],\"reserved_gpio\":[],\"led\":{\"gpio\":8,\"active_low\":true},\"button\":null,\"outputs\":[]}");
-    template("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Renamed board\",\"gpio\":[3,4,5,8,10],\"reserved_gpio\":[],\"led\":{\"gpio\":8,\"active_low\":true},\"button\":null}");
-    assert(settings.hardware.generation==generation+3 && settings.hardware.output_count==2);
+    rejected("{\"op\":\"template\",\"schema\":3,\"target\":\"esp32c3\",\"name\":\"Renamed board\",\"gpio\":[3,4,5,8,10],\"reserved_gpio\":[],\"led\":{\"gpio\":8,\"active_low\":true},\"button\":null,\"outputs\":[]}",SKAC_INVALID,"schema 4");
+    rejected("{\"op\":\"template\",\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Renamed board\",\"gpio\":[3,4,5,8,10],\"reserved_gpio\":[],\"led\":{\"gpio\":8,\"active_low\":true},\"button\":null}",SKAC_INVALID,"schema 4");
+    assert(settings.hardware.generation==generation+1 && settings.hardware.output_count==2);
     assert(!strcmp(settings.hardware.outputs[0].name,"Gate") && !strcmp(settings.hardware.outputs[1].name,"Lobby"));
     assert(settings.core.policy.credentials[0].enabled && settings.core.policy.credentials[1].enabled);
     assert(settings.core.policy.rules[0].enabled && settings.core.policy.rules[1].enabled);
@@ -139,26 +139,6 @@ static void test_output_lifecycle(void)
     access_settings_init(&settings,SKAC_TARGET_ESP32C3);
     rejected("{\"op\":\"output\",\"name\":\"Gate\",\"gpio\":3,\"active_low\":false}",SKAC_CONFLICT,"board template");
 }
-static void test_schema3_board_outputs_restore(void)
-{
-    static const char v3[] =
-        "{\"schema\":3,\"target\":\"esp32c3\",\"revision\":6,\"hardware_generation\":11,"
-        "\"board\":{\"schema\":3,\"target\":\"esp32c3\",\"name\":\"Old board\",\"gpio\":[3,4,8],\"reserved_gpio\":[],"
-        "\"led\":{\"gpio\":8,\"active_low\":true},\"button\":null,\"outputs\":["
-        "{\"name\":\"Gate\",\"gpio\":3,\"active_low\":true,\"enabled\":true},"
-        "{\"name\":\"Aux\",\"gpio\":4,\"active_low\":false,\"enabled\":false}]},"
-        "\"devices\":[],\"actions\":["
-        "{\"id\":7,\"name\":\"Open\",\"enabled\":true,\"kind\":\"pulse\",\"output\":\"Gate\",\"pulse_ms\":900,\"topic\":\"\",\"payload\":\"\"},"
-        "{\"id\":8,\"name\":\"Aux on\",\"enabled\":true,\"kind\":\"on\",\"output\":\"Aux\",\"topic\":\"\",\"payload\":\"\"}],\"credentials\":[]}";
-    cJSON *json=cJSON_Parse(v3);assert(json);
-    assert(access_settings_restore(json,SKAC_TARGET_ESP32C3,&restored)==SKAC_OK);
-    assert(restored.hardware.output_count==2 && restored.hardware.outputs[0].active_low && restored.hardware.outputs[1].disabled);
-    assert(restored.core.policy.actions[0].id==7 && restored.core.policy.actions[0].pulse_ms==900);
-    assert(restored.core.policy.actions[1].output_index==1 && restored.hardware.led_gpio==8);
-    assert(restored.revision==6 && restored.hardware.generation==11);
-    cJSON_Delete(json);
-    settings=restored;roundtrip();
-}
 static void test_restore_wiring_match(void)
 {
     fixture();
@@ -174,53 +154,19 @@ static void test_restore_wiring_match(void)
     assert(!candidate.core.policy.credentials[0].enabled && !candidate.core.policy.rules[0].enabled);
     assert(candidate.core.policy.credentials[1].enabled && candidate.core.policy.rules[1].enabled);
 }
-static const char *legacy_json(unsigned schema)
+static void test_profile_schema(void)
 {
-    static const char v1[] =
-        "{\"schema\":1,\"target\":\"esp32c3\",\"revision\":4,\"hardware_generation\":9,"
-        "\"devices\":[],\"outputs\":["
-        "{\"index\":0,\"name\":\"Fast\",\"gpio\":3,\"enabled\":true,\"active_low\":false,\"mode\":\"pulse\",\"pulse_ms\":275},"
-        "{\"index\":1,\"name\":\"Slow\",\"gpio\":4,\"enabled\":true,\"active_low\":true,\"mode\":\"pulse\",\"pulse_ms\":1875}],"
-        "\"actions\":["
-        "{\"id\":10,\"name\":\"Fast action\",\"enabled\":true,\"kind\":\"pulse\",\"output\":0,\"topic\":\"\",\"payload\":\"\"},"
-        "{\"id\":11,\"name\":\"Slow action\",\"enabled\":true,\"kind\":\"pulse\",\"output\":1,\"topic\":\"\",\"payload\":\"\"}],\"credentials\":[]}";
-    static const char v2[] =
-        "{\"schema\":2,\"target\":\"esp32c3\",\"revision\":4,\"hardware_generation\":9,"
-        "\"board\":{\"schema\":2,\"target\":\"esp32c3\",\"name\":\"Old board\",\"gpio\":[3,4],\"reserved_gpio\":[],\"led\":null,\"button\":null},"
-        "\"devices\":[],\"outputs\":["
-        "{\"index\":0,\"name\":\"Fast\",\"gpio\":3,\"enabled\":true,\"active_low\":false,\"mode\":\"pulse\",\"pulse_ms\":275},"
-        "{\"index\":1,\"name\":\"Slow\",\"gpio\":4,\"enabled\":true,\"active_low\":true,\"mode\":\"pulse\",\"pulse_ms\":1875}],"
-        "\"actions\":["
-        "{\"id\":10,\"name\":\"Fast action\",\"enabled\":true,\"kind\":\"pulse\",\"output\":0,\"topic\":\"\",\"payload\":\"\"},"
-        "{\"id\":11,\"name\":\"Slow action\",\"enabled\":true,\"kind\":\"pulse\",\"output\":1,\"topic\":\"\",\"payload\":\"\"}],\"credentials\":[]}";
-    return schema==1?v1:v2;
-}
-static void test_legacy_json_migration(void)
-{
-    for(unsigned version=1;version<=2;version++) {
-        cJSON *json=cJSON_Parse(legacy_json(version));assert(json);
-        cJSON *old_outputs=cJSON_GetObjectItemCaseSensitive(json,"outputs");
-        cJSON_DeleteItemFromObjectCaseSensitive(cJSON_GetArrayItem(old_outputs,0),"enabled");
-        cJSON_DeleteItemFromObjectCaseSensitive(cJSON_GetArrayItem(old_outputs,1),"enabled");
-        assert(access_settings_restore(json,SKAC_TARGET_ESP32C3,&restored)==SKAC_OK);
-        assert(restored.hardware.output_count==2 && restored.core.policy.action_count==2);
-        assert(!restored.hardware.outputs[0].disabled && !restored.hardware.outputs[1].disabled);
-        assert(restored.core.policy.actions[0].pulse_ms==275);
-        assert(restored.core.policy.actions[1].pulse_ms==1875);
-        assert(restored.hardware.outputs[0].active_low==false && restored.hardware.outputs[1].active_low==true);
-        assert(access_settings_validate(&restored)==SKAC_OK);
-        cJSON_Delete(json);
+    // Only the current JSON profile schema restores (ADR-042).
+    fixture();
+    cJSON *json=access_settings_export(&settings);assert(json);
+    assert(cJSON_GetObjectItemCaseSensitive(json,"schema")->valuedouble==ACCESS_PROFILE_SCHEMA);
+    assert(access_settings_restore(json,SKAC_TARGET_ESP32C3,&restored)==SKAC_OK);
+    access_settings_release(&restored);
+    for(int schema=1;schema<=7;schema++)if(schema!=ACCESS_PROFILE_SCHEMA){
+        cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(json,"schema"),schema);
+        assert(access_settings_restore(json,SKAC_TARGET_ESP32C3,&restored)!=SKAC_OK);
     }
-    cJSON *bad=cJSON_Parse(legacy_json(2));assert(bad);
-    cJSON *output=cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(bad,"outputs"),0);
-    cJSON_ReplaceItemInObjectCaseSensitive(output,"mode",cJSON_CreateString("mystery"));
-    assert(access_settings_restore(bad,SKAC_TARGET_ESP32C3,&restored)==SKAC_CORRUPT);
-    cJSON_Delete(bad);
-    bad=cJSON_Parse(legacy_json(2));assert(bad);
-    output=cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(bad,"outputs"),1);
-    cJSON_ReplaceItemInObjectCaseSensitive(output,"mode",cJSON_CreateString("state"));
-    assert(access_settings_restore(bad,SKAC_TARGET_ESP32C3,&restored)==SKAC_CORRUPT);
-    cJSON_Delete(bad);
+    cJSON_Delete(json);
 }
 static void test_s3_target_roundtrip(void)
 {
@@ -257,8 +203,13 @@ static void test_boot_pairing_generation(void)
     const uint64_t id=settings.devices[0].id;
     assert(access_settings_bind_keypad(&settings,id,6)==SKAC_OK);
     assert(settings.revision==revision+1 && settings.devices[0].generation==6);
-    assert(!settings.devices[0].lock_name[0] && settings.core.policy.credential_count==1);
+    // Reassociation drops the keypad's credentials (its Lock included) and
+    // creates a fresh, unassigned Lock button credential.
+    assert(settings.core.policy.credential_count==2);
     assert(settings.core.policy.credentials[0].key.keypad==settings.devices[1].id);
+    const skac_credential_t *lock=&settings.core.policy.credentials[1];
+    assert(lock->key.keypad==id && lock->key.pairing_generation==6 && lock->key.method==SKAC_METHOD_NONE &&
+           lock->enabled && !strcmp(lock->label,"Lock button"));
     assert(settings.core.policy.rule_count==1 && settings.core.policy.action_count==2);
     assert(settings.hardware.output_count==2 && access_settings_validate(&settings)==SKAC_OK);
     restored=settings;
@@ -273,8 +224,7 @@ int main(void)
     test_board_template_excludes_outputs();
     test_output_lifecycle();
     test_restore_wiring_match();
-    test_schema3_board_outputs_restore();
-    test_legacy_json_migration();
+    test_profile_schema();
     test_s3_target_roundtrip();
     puts("PASS board/output domains, output lifecycle, scoped revoke, dependencies and schema 1-3 migration");
     return 0;

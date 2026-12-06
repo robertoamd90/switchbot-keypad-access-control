@@ -27,6 +27,9 @@ static void fixture(void)
     assert(edit("{\"op\":\"action\",\"id\":0,\"name\":\"Gate open\",\"kind\":\"pulse\",\"output\":\"Gate\",\"pulse_ms\":600}",NULL)==SKAC_OK);
     assert(edit("{\"op\":\"action\",\"id\":0,\"name\":\"Notify\",\"kind\":\"mqtt\",\"topic\":\"access/events\",\"payload\":\"recognized\"}",NULL)==SKAC_OK);
     assert(edit("{\"op\":\"action\",\"id\":0,\"name\":\"Disabled notice\",\"enabled\":false,\"kind\":\"mqtt\",\"topic\":\"access/disabled\",\"payload\":\"fixture\"}",NULL)==SKAC_OK);
+    // Association gives each keypad its Lock button credential.
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0,\"name\":\"Lock button\",\"enabled\":true,\"actions\":[]}",NULL)==SKAC_OK);
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:02\",\"generation\":2,\"method\":\"Lock\",\"reference\":0,\"name\":\"Lock button\",\"enabled\":true,\"actions\":[]}",NULL)==SKAC_OK);
 }
 static void credential(const char *keypad,uint32_t generation,uint32_t reference,
                        const char *name,bool enabled,const char *actions)
@@ -49,37 +52,42 @@ static void test_credential_action_and_lock_lifecycle(void)
     fixture();
     const uint64_t keypad1=settings.devices[0].id,keypad2=settings.devices[1].id;
     credential("C0:00:00:00:00:01",1,4,"Finger one",true,"[1,2]");
-    const uint32_t first_id=settings.core.policy.credentials[0].id;
+    // The fixture's two Lock buttons come first.
+    const uint32_t first_id=settings.core.policy.credentials[2].id;
     credential("C0:00:00:00:00:01",1,4,"Renamed finger",false,"[1]");
-    assert(settings.core.policy.credential_count==1 && settings.core.policy.credentials[0].id==first_id);
-    assert(!strcmp(settings.core.policy.credentials[0].label,"Renamed finger") && !settings.core.policy.credentials[0].enabled);
+    assert(settings.core.policy.credential_count==3 && settings.core.policy.credentials[2].id==first_id);
+    assert(!strcmp(settings.core.policy.credentials[2].label,"Renamed finger") && !settings.core.policy.credentials[2].enabled);
     // The credential flag decides OK versus denied; its rule stays enabled (Phase B).
     assert(settings.core.policy.rule_count==1 && settings.core.policy.rules[0].enabled && settings.core.policy.rules[0].action_ids[0]==1);
     credential("C0:00:00:00:00:01",1,4,"Reenabled finger",true,"[1,2]");
     credential("C0:00:00:00:00:02",2,4,"Other keypad finger",true,"[1]");
-    assert(settings.core.policy.credential_count==2 && credential_index(keypad1,4)!=credential_index(keypad2,4));
+    assert(settings.core.policy.credential_count==4 && credential_index(keypad1,4)!=credential_index(keypad2,4));
 
     assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0,\"name\":\"Front lock\",\"enabled\":true,\"actions\":[1]}",NULL)==SKAC_OK);
-    assert(!strcmp(settings.devices[0].lock_name,"Front lock"));
+    // The Lock button is the keypad's method-NONE credential, with the same
+    // schedule, single-use and condition options as any credential.
+    const size_t lock=credential_index(keypad1,0);
+    assert(lock<settings.core.policy.credential_count && settings.core.policy.credentials[lock].key.method==SKAC_METHOD_NONE &&
+           !strcmp(settings.core.policy.credentials[lock].label,"Front lock"));
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0,\"name\":\"Front lock\",\"enabled\":true,\"single_use\":true,\"actions\":[1,2],\"conditions\":[\"ok\",\"ko\"]}",NULL)==SKAC_OK);
+    assert(credential_index(keypad1,0)==lock && settings.core.policy.credentials[lock].single_use);
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":1,\"name\":\"Front lock\",\"enabled\":true,\"actions\":[]}",NULL)==SKAC_INVALID);
     assert(edit("{\"op\":\"revoke_keypad\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1}",NULL)==SKAC_OK);
     assert(!settings.core.policy.credentials[credential_index(keypad1,4)].enabled);
     assert(settings.core.policy.credentials[credential_index(keypad2,4)].enabled);
-    bool lock_disabled=false;
-    for(size_t i=0;i<settings.core.policy.rule_count;i++)
-        if(settings.core.policy.rules[i].event_kind==SKAC_EVENT_LOCK && settings.core.policy.rules[i].keypad==keypad1)
-            lock_disabled=!settings.core.policy.rules[i].enabled;
-    assert(lock_disabled);
+    assert(!settings.core.policy.credentials[lock].enabled);
 
     assert(edit("{\"op\":\"delete_credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Fingerprint\",\"reference\":4}",NULL)==SKAC_OK);
     assert(credential_index(keypad1,4)==settings.core.policy.credential_count);
     // A discovered reference can be learned again after deletion; another keypad's
     // identical numeric reference remains a separate key.
     credential("C0:00:00:00:00:01",1,4,"Rediscovered finger",true,"[1]");
-    assert(settings.core.policy.credential_count==2 && credential_index(keypad1,4)!=credential_index(keypad2,4));
-    assert(edit("{\"op\":\"delete_credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0}",NULL)==SKAC_OK);
-    assert(settings.devices[0].lock_name[0]==0);
-    for(size_t i=0;i<settings.core.policy.rule_count;i++)
-        assert(!(settings.core.policy.rules[i].event_kind==SKAC_EVENT_LOCK && settings.core.policy.rules[i].keypad==keypad1));
+    assert(settings.core.policy.credential_count==4 && credential_index(keypad1,4)!=credential_index(keypad2,4));
+    // The Lock button can be disabled or emptied, never deleted.
+    const char *lock_error=NULL;
+    assert(edit("{\"op\":\"delete_credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0}",&lock_error)==SKAC_INVALID);
+    assert(strstr(lock_error,"cannot be deleted"));
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0,\"name\":\"Front lock\",\"enabled\":true,\"actions\":[]}",NULL)==SKAC_OK);
 
     const char *error=NULL;
     assert(edit("{\"op\":\"delete_action\",\"id\":1}",&error)==SKAC_CONFLICT);
@@ -162,8 +170,8 @@ static void test_restore_pairing_and_redaction_lifecycle(void)
     assert(copy.revision==before.revision+1 && copy.hardware.generation==before.hardware.generation+1);
     assert(access_settings_edit(&settings,restore,&error)==SKAC_OK);
     assert(!memcmp(&settings,&copy,sizeof(settings)));
-    assert(settings.device_count==2 && settings.core.policy.credential_count==2 && settings.hardware.output_count==1);
-    assert(!settings.core.policy.credentials[1].enabled);
+    assert(settings.device_count==2 && settings.core.policy.credential_count==4 && settings.hardware.output_count==1);
+    assert(!settings.core.policy.credentials[credential_index(settings.devices[1].id,9)].enabled);
     cJSON_Delete(restore);
     assert(access_settings_validate(&settings)==SKAC_OK);
 }
@@ -223,24 +231,31 @@ static void test_phase_b_json(void)
     assert(rejected("{\"op\":\"schedule\",\"slot\":1,\"name\":\"x\",\"holidays\":[],\"windows\":[{\"days\":1,\"start\":0,\"end\":1}]}",NULL)==SKAC_INVALID);
     const char *scheduled="{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"PIN\",\"reference\":7,\"name\":\"Guest\",\"enabled\":true,\"actions\":[1,2],\"conditions\":[\"ok\",\"always\"],\"schedule\":2,\"single_use\":true}";
     assert(edit(scheduled,&error)==SKAC_OK);
-    const skac_credential_t *guest=&settings.core.policy.credentials[0];
-    assert(guest->schedule==2 && guest->single_use && settings.core.policy.rules[0].conditions==(SKAC_CONDITION_ALWAYS<<2));
+    const skac_credential_t *guest=&settings.core.policy.credentials[credential_index(settings.devices[0].id,7)];
+    const skac_rule_t *guest_rule=NULL;
+    for(size_t i=0;i<settings.core.policy.rule_count;i++)
+        if(settings.core.policy.rules[i].credential_id==guest->id)guest_rule=&settings.core.policy.rules[i];
+    assert(guest->schedule==2 && guest->single_use && guest_rule && guest_rule->conditions==(SKAC_CONDITION_ALWAYS<<2));
     // Referenced schedules cannot be deleted; unknown or misplaced members are refused.
     assert(rejected("{\"op\":\"delete_schedule\",\"slot\":2}",&error)==SKAC_CONFLICT && strstr(error,"assigned"));
     assert(rejected("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"PIN\",\"reference\":7,\"name\":\"Guest\",\"enabled\":true,\"actions\":[1],\"valid_until\":0}",NULL)==SKAC_INVALID);
     assert(rejected("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"PIN\",\"reference\":7,\"name\":\"Guest\",\"enabled\":true,\"actions\":[1],\"conditions\":[\"maybe\"]}",NULL)==SKAC_INVALID);
     assert(rejected("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"PIN\",\"reference\":7,\"name\":\"Guest\",\"enabled\":true,\"actions\":[1],\"conditions\":[\"ok\",\"ko\"]}",NULL)==SKAC_INVALID);
     assert(rejected("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"PIN\",\"reference\":7,\"name\":\"Guest\",\"enabled\":true,\"actions\":[1],\"schedule\":3}",&error)==SKAC_INVALID && strstr(error,"existing schedule"));
-    assert(rejected("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0,\"name\":\"Lock\",\"enabled\":true,\"actions\":[1],\"conditions\":[\"ko\"]}",NULL)==SKAC_INVALID);
-    assert(rejected("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0,\"name\":\"Lock\",\"enabled\":true,\"actions\":[1],\"schedule\":2}",NULL)==SKAC_INVALID);
+    // The Lock button takes the same restrictions and conditions.
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0,\"name\":\"Lock\",\"enabled\":true,\"actions\":[1],\"conditions\":[\"ko\"],\"schedule\":2,\"single_use\":true}",NULL)==SKAC_OK);
     assert(guest->schedule==2 && guest->single_use);
 
-    // Round trip through the schema-5 export.
+    // Round trip through the schema-6 export.
     cJSON *json=access_settings_export(&settings);assert(json);
-    assert(cJSON_GetObjectItemCaseSensitive(json,"schema")->valueint==5);
+    assert(cJSON_GetObjectItemCaseSensitive(json,"schema")->valueint==6);
     assert(access_settings_restore(json,SKAC_TARGET_ESP32C3,&copy)==SKAC_OK);
-    assert(copy.core.policy.credentials[0].schedule==2 && copy.core.policy.credentials[0].single_use &&
-           copy.core.policy.rules[0].conditions==settings.core.policy.rules[0].conditions &&
+    const size_t g=(size_t)(guest-settings.core.policy.credentials);
+    uint8_t copied_conditions=0xff;
+    for(size_t i=0;i<copy.core.policy.rule_count;i++)
+        if(copy.core.policy.rules[i].credential_id==copy.core.policy.credentials[g].id)copied_conditions=copy.core.policy.rules[i].conditions;
+    assert(copy.core.policy.credentials[g].schedule==2 && copy.core.policy.credentials[g].single_use &&
+           copied_conditions==guest_rule->conditions &&
            !memcmp(&copy.core.policy.schedules,&settings.core.policy.schedules,sizeof(settings.core.policy.schedules)));
     access_settings_release(&copy);
     char *text=cJSON_PrintUnformatted(json);assert(text);
@@ -249,13 +264,17 @@ static void test_phase_b_json(void)
     snprintf(bad,strlen(text)+64,"{\"holidays\":[],%s",text+1);assert(restore_text(bad)==SKAC_CORRUPT);
     strcpy(bad,text);char *mark=strstr(bad,"\"single_use\":true");assert(mark);memcpy(mark,"\"single_usf\"",12);
     assert(restore_text(bad)==SKAC_CORRUPT);
-    strcpy(bad,text);mark=strstr(bad,"\"schema\":5");assert(mark);mark[9]='4';assert(restore_text(bad)==SKAC_CORRUPT);
-    strcpy(bad,text);mark=strstr(bad,"\"schema\":5");mark[9]='6';assert(restore_text(bad)==SKAC_CORRUPT);
+    strcpy(bad,text);mark=strstr(bad,"\"schema\":6");assert(mark);mark[9]='5';assert(restore_text(bad)!=SKAC_OK);
+    strcpy(bad,text);mark=strstr(bad,"\"schema\":6");mark[9]='7';assert(restore_text(bad)!=SKAC_OK);
     assert(restore_text(text)==SKAC_OK);
     free(bad);free(text);cJSON_Delete(json);
     // Deleting an unreferenced schedule clears its slot.
     assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"PIN\",\"reference\":7,\"name\":\"Guest\",\"enabled\":true,\"actions\":[1]}",NULL)==SKAC_OK);
-    assert(!guest->schedule && !guest->single_use && !settings.core.policy.rules[0].conditions);
+    assert(!guest->schedule && !guest->single_use);
+    for(size_t i=0;i<settings.core.policy.rule_count;i++)
+        if(settings.core.policy.rules[i].credential_id==guest->id)assert(!settings.core.policy.rules[i].conditions);
+    assert(rejected("{\"op\":\"delete_schedule\",\"slot\":2}",NULL)==SKAC_CONFLICT); // still used by the Lock
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0,\"name\":\"Lock\",\"enabled\":true,\"actions\":[]}",NULL)==SKAC_OK);
     assert(edit("{\"op\":\"delete_schedule\",\"slot\":2}",NULL)==SKAC_OK && !settings.core.policy.schedules[1].window_count);
     access_settings_release(&settings);
 }

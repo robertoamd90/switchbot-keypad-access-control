@@ -70,11 +70,13 @@ const char *access_http_method(const access_action_info_t *);
 // Enabled HTTP headers/bodies and MQTT payloads must validate against worst-case
 // metadata limits and escaping rules; disabled actions are checked when enabled.
 bool access_action_template_valid(const skac_action_t *, const access_action_info_t *);
+// The keypad's Lock button is its credential with method NONE (skac_access.h).
 typedef struct {
     uint64_t id;
     uint32_t generation;
-    char lock_name[ACCESS_LABEL_SIZE];
 } access_device_t;
+// JSON profile schema: the only one written and read (ADR-042).
+#define ACCESS_PROFILE_SCHEMA 6
 typedef struct {
     char name[ACCESS_LABEL_SIZE];
     uint64_t gpio, reserved_gpio;

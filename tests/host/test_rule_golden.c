@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Current-format golden (SKAP v6, ADR-042): in-memory records may change, the
+// Current-format golden (SKAP v7, ADR-042): in-memory records may change, the
 // written bytes may not. The digests were recorded from the Phase B encoder and
 // are replaced only on purpose, together with the format.
 #include "maximum_profile.h"
@@ -13,8 +13,8 @@ static uint64_t fnv1a(const uint8_t *data, size_t size)
     return h;
 }
 
-// Nonzero, mixed priorities, disabled rules, a Lock rule at the largest wire
-// generation and JSON-escaped MQTT (v5).
+// Nonzero, mixed priorities, disabled rules, a Lock credential at the largest
+// wire generation and JSON-escaped MQTT.
 static void varied_profile(access_settings_t *s)
 {
     maximum_profile(s, SKAC_TARGET_ESP32);
@@ -28,8 +28,6 @@ static void varied_profile(access_settings_t *s)
         r->enabled = i % 5u != 0;
         r->action_count = (uint8_t)(1u + i % SKAC_RULE_ACTIONS);
         for (size_t j = r->action_count; j < SKAC_RULE_ACTIONS; j++) r->action_ids[j] = 0;
-        if (r->event_kind == SKAC_EVENT_LOCK && r->keypad == s->devices[3].id)
-            r->pairing_generation = UINT32_MAX;
     }
     for (size_t i = 2; i < SKAC_MAX_ACTIONS; i += 3)
         s->core.policy.actions[i].escape_mode = SKAC_ESCAPE_JSON;
@@ -46,7 +44,7 @@ static void http_profile(access_settings_t *s)
 }
 
 // Every Phase B field at its widest: full schedules, scheduled and single-use
-// credentials, all three conditions.
+// credentials (Lock included), all three conditions.
 static void phase_b_profile(access_settings_t *s)
 {
     varied_profile(s);
@@ -66,8 +64,7 @@ static void phase_b_profile(access_settings_t *s)
     for (size_t i = 0; i < p->rule_count; i++) {
         skac_rule_t *rule = &p->rules[i];
         rule->conditions = 0;
-        if (rule->event_kind != SKAC_EVENT_LOCK)
-            for (size_t j = 0; j < rule->action_count; j++)
+        for (size_t j = 0; j < rule->action_count; j++)
                 rule->conditions |= (uint8_t)(((i + j) % 3u) << (2u * j));
     }
 }
@@ -78,9 +75,7 @@ static void same_rules(const skac_access_policy_t *a, const skac_access_policy_t
     for (size_t i = 0; i < a->rule_count; i++) {
         const skac_rule_t *x = &a->rules[i], *y = &b->rules[i];
         assert(x->id == y->id && x->priority == y->priority && x->enabled == y->enabled &&
-               x->event_kind == y->event_kind && x->credential_id == y->credential_id &&
-               x->keypad == y->keypad && x->pairing_generation == y->pairing_generation &&
-               x->action_count == y->action_count && x->conditions == y->conditions);
+               x->credential_id == y->credential_id && x->action_count == y->action_count && x->conditions == y->conditions);
         for (size_t j = 0; j < x->action_count; j++) assert(x->action_ids[j] == y->action_ids[j]);
     }
     assert(a->credential_count == b->credential_count);
@@ -103,9 +98,9 @@ static void check(const char *name, uint64_t expected)
 {
     size_t size = 0, again = 0;
     assert(access_persist_encode(&source, first, sizeof(first), &size));
-    assert(first[4] == 6u);
+    assert(first[4] == 7u);
     const uint64_t digest = fnv1a(first, size);
-    printf("%s v6 %zu B fnv1a=0x%016llx\n", name, size, (unsigned long long)digest);
+    printf("%s v7 %zu B fnv1a=0x%016llx\n", name, size, (unsigned long long)digest);
     assert(digest == expected);
     assert(access_persist_decode(first, size, source.hardware.target, &restored));
     same_rules(&source.core.policy, &restored.core.policy);

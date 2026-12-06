@@ -126,7 +126,7 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
        s->core.policy.rule_count>SKAC_MAX_RULES)return false;
     for(size_t i=0;i<s->core.policy.rule_count;i++)if(s->core.policy.rules[i].action_count>SKAC_RULE_ACTIONS)return false;
     writer_t w={callback,context};
-    if(!literal(&w,"{\"schema\":5,\"target\":") ||
+    if(!literal(&w,"{\"schema\":") || !number(&w,ACCESS_PROFILE_SCHEMA) || !literal(&w,",\"target\":") ||
        !target_text(&w,s->hardware.target) ||
        !literal(&w,",\"revision\":") || !number(&w,s->revision) ||
        !literal(&w,",\"hardware_generation\":") || !number(&w,s->hardware.generation) ||
@@ -136,8 +136,7 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
     for(size_t i=0;i<s->device_count;i++){
         const access_device_t *d=&s->devices[i];char id[18];access_device_text(d->id,id);
         if((i && !literal(&w,",")) || !literal(&w,"{\"id\":") || !string(&w,id,sizeof(id)) ||
-           !literal(&w,",\"generation\":") || !number(&w,d->generation) ||
-           !literal(&w,",\"lock_name\":") || !string(&w,d->lock_name,sizeof(d->lock_name)) || !literal(&w,"}"))return false;
+           !literal(&w,",\"generation\":") || !number(&w,d->generation) || !literal(&w,"}"))return false;
     }
     if(!literal(&w,"],\"actions\":["))return false;
     for(size_t i=0;i<s->core.policy.action_count;i++){
@@ -181,22 +180,10 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
         first=false;
     }
     if(!literal(&w,"],\"credentials\":["))return false;
-    for(size_t i=0;i<s->device_count;i++){
-        const access_device_t *d=&s->devices[i];char id[18];access_device_text(d->id,id);
-        const uint32_t rule_id=UINT32_C(0x80000000)+(uint32_t)i;bool enabled=false;
-        for(size_t j=0;j<s->core.policy.rule_count;j++)if(s->core.policy.rules[j].id==rule_id)enabled=s->core.policy.rules[j].enabled;
-        if((i && !literal(&w,",")) || !literal(&w,"{\"keypad\":") || !string(&w,id,sizeof(id)) ||
-           !literal(&w,",\"generation\":") || !number(&w,d->generation) ||
-           !literal(&w,",\"method\":\"Lock\",\"reference\":0,\"name\":") ||
-           !(d->lock_name[0]?string(&w,d->lock_name,sizeof(d->lock_name)):literal(&w,"\"Lock button\"")) ||
-           !literal(&w,",\"enabled\":") || !boolean(&w,enabled) ||
-           !literal(&w,",\"schedule\":0,\"single_use\":false") ||
-           !actions(&w,s,rule_id) || !literal(&w,"}"))return false;
-    }
     for(size_t i=0;i<s->core.policy.credential_count;i++){
         const skac_credential_t *v=&s->core.policy.credentials[i];char id[18];access_device_text(v->key.keypad,id);
         const char *method=method_text(v->key.method);
-        if(((i || s->device_count) && !literal(&w,",")) || !literal(&w,"{\"keypad\":") || !string(&w,id,sizeof(id)) ||
+        if((i && !literal(&w,",")) || !literal(&w,"{\"keypad\":") || !string(&w,id,sizeof(id)) ||
            !literal(&w,",\"generation\":") || !number(&w,v->key.pairing_generation) ||
            !literal(&w,",\"method\":") || !string(&w,method,strlen(method)+1) ||
            !literal(&w,",\"reference\":") || !number(&w,v->key.device_reference) ||

@@ -35,7 +35,6 @@ static void maximum_profile(access_settings_t *settings, skac_target_t target)
     for (size_t i = 0; i < settings->device_count; i++) {
         settings->devices[i].id = UINT64_C(0xc00000000001) + i;
         settings->devices[i].generation = (uint32_t)i + 1u;
-        fill(settings->devices[i].lock_name, sizeof(settings->devices[i].lock_name), 'L');
     }
 
     settings->core.policy.action_count = SKAC_MAX_ACTIONS;
@@ -58,14 +57,17 @@ static void maximum_profile(access_settings_t *settings, skac_target_t target)
     settings->core.policy.actions[1].mqtt_reference=0;
     settings->core.policy.actions[SKAC_MAX_ACTIONS - 1u].disabled = true;
 
+    // Full personal capacity, then one Lock button credential per keypad.
     settings->core.policy.credential_count = SKAC_MAX_CREDENTIALS;
     for (size_t i = 0; i < SKAC_MAX_CREDENTIALS; i++) {
-        const size_t device = i / (SKAC_MAX_CREDENTIALS / SKAC_MAX_KEYPADS);
-        const uint32_t reference = (uint32_t)(i % SKAC_MAX_ACTIONS);
+        const bool lock = i >= SKAC_CREDENTIAL_CAPACITY;
+        const size_t device = lock ? i - SKAC_CREDENTIAL_CAPACITY
+                                   : i / (SKAC_CREDENTIAL_CAPACITY / SKAC_MAX_KEYPADS);
+        const uint32_t reference = lock ? 0 : (uint32_t)(i % SKAC_MAX_ACTIONS);
         settings->core.policy.credentials[i] = (skac_credential_t){
             .id = (uint32_t)i + 1u,
             .key = {settings->devices[device].id, settings->devices[device].generation,
-                    SKAC_METHOD_PIN, reference},
+                    lock ? SKAC_METHOD_NONE : SKAC_METHOD_PIN, reference},
             .enabled = true,
         };
         fill(settings->core.policy.credentials[i].label,
@@ -78,20 +80,7 @@ static void maximum_profile(access_settings_t *settings, skac_target_t target)
         rule->id = (uint32_t)i + 1u;
         rule->priority = UINT16_MAX;
         rule->enabled = true;
-        rule->event_kind = SKAC_EVENT_CREDENTIAL;
         rule->credential_id = (uint32_t)i + 1u;
-        rule->action_count = SKAC_RULE_ACTIONS;
-        for (size_t j = 0; j < SKAC_RULE_ACTIONS; j++)
-            rule->action_ids[j] = (uint32_t)((i + j) % SKAC_MAX_ACTIONS) + 1u;
-    }
-    for (size_t i = 0; i < SKAC_MAX_KEYPADS; i++) {
-        skac_rule_t *rule = &settings->core.policy.rules[SKAC_MAX_CREDENTIALS + i];
-        rule->id = UINT32_C(0x80000000) + (uint32_t)i;
-        rule->priority = UINT16_MAX;
-        rule->enabled = true;
-        rule->event_kind = SKAC_EVENT_LOCK;
-        rule->keypad = settings->devices[i].id;
-        rule->pairing_generation = settings->devices[i].generation;
         rule->action_count = SKAC_RULE_ACTIONS;
         for (size_t j = 0; j < SKAC_RULE_ACTIONS; j++)
             rule->action_ids[j] = (uint32_t)((i + j) % SKAC_MAX_ACTIONS) + 1u;

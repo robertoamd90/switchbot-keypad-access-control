@@ -30,7 +30,6 @@ size_t access_history_retained(const uint64_t ids[ACCESS_HISTORY_MAX], uint64_t 
                                uint8_t order[ACCESS_HISTORY_MAX]);
 // One circular NVS slot, with the same versioned explicit wire fields and CRC.
 #define ACCESS_HISTORY_RECORD_WIRE_SIZE 248u
-#define ACCESS_HISTORY_RECORD_WIRE_V1_SIZE 232u
 bool access_history_record_encode(const access_history_record_t *, uint8_t *, size_t);
 bool access_history_record_decode(const uint8_t *, size_t, access_history_record_t *);
 #ifdef ESP_PLATFORM

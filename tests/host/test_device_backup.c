@@ -149,7 +149,8 @@ int main(void)
     cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(legacy,"schema"),1);
     cJSON_ReplaceItemInObjectCaseSensitive(legacy,"restore_scopes",cJSON_Parse("[\"access\"]"));
     cJSON_ReplaceItemInObjectCaseSensitive(legacy,"reference_only_scopes",cJSON_Parse("[\"network\",\"mqtt\",\"auth\",\"touch\"]"));
-    assert(device_backup_restore(legacy,&error)==ESP_OK);cJSON_Delete(last_command);last_command=NULL;cJSON_Delete(legacy);
+    // Schema 1 files are refused (ADR-042: one format).
+    assert(device_backup_restore(legacy,&error)==ESP_ERR_INVALID_ARG);cJSON_Delete(legacy);
     cJSON_Delete(backup);
     live_target=SKAC_TARGET_ESP32S3;
     backup=make_backup();
@@ -162,7 +163,7 @@ int main(void)
     cJSON_Delete(last_command);last_command=NULL;
     live_target=SKAC_TARGET_ESP32C3;
     assert(device_backup_restore(backup,&error)==ESP_ERR_INVALID_ARG);
-    assert(access_edits==3);
+    assert(access_edits==2);
     cJSON_Delete(backup);
     puts("PASS reviewed-scope envelope, explicit access selection and legacy compatibility");
     return 0;

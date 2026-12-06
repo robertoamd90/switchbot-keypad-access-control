@@ -342,8 +342,7 @@ static void check_credential_triggered_http(void) {
  policy.actions[0]=(skac_action_t){.id=42,.kind=SKAC_ACTION_HTTP,.http_reference=1,.escape_mode=SKAC_ESCAPE_JSON};
  policy.actions[1]=(skac_action_t){.id=50,.kind=SKAC_ACTION_MQTT,.mqtt_reference=2};
  policy.rule_count=1;
- policy.rules[0]=(skac_rule_t){.id=1,.enabled=true,.event_kind=SKAC_EVENT_CREDENTIAL,
-  .credential_id=11,.action_count=2,.action_ids={50,42}};
+ policy.rules[0]=(skac_rule_t){.id=1,.enabled=true,.credential_id=11,.action_count=2,.action_ids={50,42}};
  assert(skac_access_apply(&s->core,&policy,0)==SKAC_OK);
  s->core.revision=7;
  app.keypad_names[0]=(keypad_name_t){.id=UINT64_C(0xc00000000001),.generation=1,.name="Front \"Door\""};

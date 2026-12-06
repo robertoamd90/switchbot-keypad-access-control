@@ -48,14 +48,3 @@ skac_result_t touch_devices_decode(const uint8_t *data,size_t length,touch_devic
     if(valid(out))return SKAC_OK;
     skac_crypto_zero(out,sizeof(*out));return SKAC_CORRUPT;
 }
-skac_result_t touch_devices_legacy(const uint8_t *data,size_t length,const char *name,touch_devices_t *out)
-{
-    if(!out)return SKAC_INVALID;
-    skac_crypto_zero(out,sizeof(*out));
-    if(!data || length!=28 || data[0]!=1 || data[1]>1 || !get32(data+24))return SKAC_CORRUPT;
-    out->count=1;touch_device_record_t *record=&out->records[0];
-    record->address_type=data[1];memcpy(record->mac,data+2,6);memcpy(record->key,data+8,16);
-    record->generation=get32(data+24);record->battery=-1;
-    snprintf(record->name,sizeof(record->name),"%s",name && name[0] ? name : "Keypad Touch");
-    return SKAC_OK;
-}

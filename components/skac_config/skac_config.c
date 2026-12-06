@@ -155,7 +155,7 @@ skac_result_t skac_config_decode(const uint8_t *p, size_t length,
     if (memcmp(p, "SKCF", 4) || get32(p + length - 4) != skac_crc32(p, length - 4))
         return SKAC_CORRUPT;
     const uint8_t schema = p[4];
-    if ((schema != 1u && schema != SKAC_CONFIG_SCHEMA) || p[5] ||
+    if (schema != SKAC_CONFIG_SCHEMA || p[5] ||
         p[6] != (uint8_t)target || !skac_target_supported(target))
         return SKAC_UNSUPPORTED;
     if (p[7] || p[18] || p[19] || p[25] || p[26] || p[27] ||
@@ -174,12 +174,7 @@ skac_result_t skac_config_decode(const uint8_t *p, size_t length,
     for (size_t i = 0; i < c.output_count; ++i) {
         const uint8_t *entry = p + 28 + i * 40;
         if (entry[0] >= 64 || entry[1] > 1 || entry[3] > 1) return SKAC_CORRUPT;
-        if (schema == 1u) {
-            const uint32_t old_pulse_ms = get32(entry + 4);
-            if ((entry[2] == 1u && (!old_pulse_ms || old_pulse_ms > SKAC_PULSE_MAX_MS)) ||
-                (entry[2] == 2u && old_pulse_ms) ||
-                (entry[2] != 1u && entry[2] != 2u)) return SKAC_CORRUPT;
-        } else if (entry[2] || entry[4] || entry[5] || entry[6] || entry[7]) {
+        if (entry[2] || entry[4] || entry[5] || entry[6] || entry[7]) {
             return SKAC_CORRUPT;
         }
         skac_output_t *o = &c.outputs[i];

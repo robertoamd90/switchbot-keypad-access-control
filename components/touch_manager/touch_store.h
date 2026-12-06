@@ -14,7 +14,5 @@ typedef struct { size_t count; touch_device_record_t records[TOUCH_KEYPADS_MAX];
 // Private settings codec, never a public export. Caller wipes encoded key bytes.
 skac_result_t touch_devices_encode(const touch_devices_t *devices, uint8_t *out,
                                    size_t capacity, size_t *written);
-// Failure clears output; corrupt new-format state must not fall back to legacy.
+// Failure clears output; corrupt state fails closed.
 skac_result_t touch_devices_decode(const uint8_t *data, size_t length, touch_devices_t *out);
-skac_result_t touch_devices_legacy(const uint8_t *data, size_t length, const char *name,
-                                   touch_devices_t *out);

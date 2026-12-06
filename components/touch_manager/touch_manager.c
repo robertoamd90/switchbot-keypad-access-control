@@ -334,13 +334,7 @@ esp_err_t touch_manager_start(void)
         if(counter!=ESP_OK && counter!=ESP_ERR_NVS_NOT_FOUND)state.storage_error=true;
         uint8_t wire[TOUCH_DEVICES_WIRE_MAX]={0};size_t size=sizeof(wire);touch_devices_t records;
         stored=nvs_get_blob(settings,"keypads",wire,&size);
-        if(stored==ESP_ERR_NVS_NOT_FOUND) {
-            uint8_t legacy[28]={0};size_t old_size=sizeof(legacy);char name[64]={0};size_t name_size=sizeof(name);
-            stored=nvs_get_blob(settings,"pair",legacy,&old_size);
-            if(nvs_get_str(settings,"name",name,&name_size)!=ESP_OK)snprintf(name,sizeof(name),"Keypad Touch");
-            if(stored==ESP_OK && touch_devices_legacy(legacy,old_size,name,&records)!=SKAC_OK)stored=ESP_FAIL;
-            skac_crypto_zero(legacy,sizeof(legacy));
-        }else if(stored==ESP_OK && touch_devices_decode(wire,size,&records)!=SKAC_OK)stored=ESP_FAIL;
+        if(stored==ESP_OK && touch_devices_decode(wire,size,&records)!=SKAC_OK)stored=ESP_FAIL;
         if(stored==ESP_OK) {
             state.keypad_count=records.count;
             for(size_t i=0;i<records.count;i++) {
@@ -405,11 +399,9 @@ static esp_err_t save_devices(const touch_devices_t *records)
     if(result==ESP_OK) {
         result=nvs_set_blob(settings,"keypads",wire,length);
         if(result==ESP_OK)result=nvs_set_u32(settings,"generation",state.generation);
-        // New-format state (including an empty table) is authoritative. Drop
-        // obsolete logical key copies; NVS deletion is not flash sanitization.
-        const char *obsolete[]={"pair","name","candidate"};
-        for(size_t i=0;result==ESP_OK && i<3;i++) {
-            const esp_err_t erased=nvs_erase_key(settings,obsolete[i]);
+        // The saved table supersedes a pairing candidate.
+        if(result==ESP_OK) {
+            const esp_err_t erased=nvs_erase_key(settings,"candidate");
             if(erased!=ESP_OK && erased!=ESP_ERR_NVS_NOT_FOUND)result=erased;
         }
         if(result==ESP_OK)result=nvs_commit(settings);

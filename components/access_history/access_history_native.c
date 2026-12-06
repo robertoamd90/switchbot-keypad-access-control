@@ -49,8 +49,7 @@ static bool storage_budget(unsigned retention)
     const esp_err_t opened=nvs_open_from_partition("config","access",NVS_READONLY,&nvs);
     if(opened==ESP_OK){
         // The current access store selects one of two 2048-byte-chunk banks.
-        // A present manifest is authoritative, including when it is corrupt;
-        // never treat a missing legacy "state" key as an empty access profile.
+        // A present manifest is authoritative, including when it is corrupt.
         uint8_t manifest[20];size_t size=sizeof(manifest);
         const esp_err_t found=nvs_get_blob(nvs,"manifest",manifest,&size);
         if(found==ESP_OK){
@@ -67,10 +66,7 @@ static bool storage_budget(unsigned retention)
                 crc==skac_crc32(manifest,16);
             if(!valid){nvs_close(nvs);return false;}
             profile=bytes;
-        }else if(found==ESP_ERR_NVS_NOT_FOUND){
-            const esp_err_t legacy=nvs_get_blob(nvs,"state",NULL,&profile);
-            if(legacy!=ESP_OK && legacy!=ESP_ERR_NVS_NOT_FOUND){nvs_close(nvs);return false;}
-        }else {nvs_close(nvs);return false;}
+        }else if(found!=ESP_ERR_NVS_NOT_FOUND){nvs_close(nvs);return false;}
         nvs_close(nvs);
     }else if(opened!=ESP_ERR_NVS_NOT_FOUND)return false;
     for(unsigned i=0;i<ACCESS_HISTORY_MAX;i++)if(history.slots[i])++occupied;

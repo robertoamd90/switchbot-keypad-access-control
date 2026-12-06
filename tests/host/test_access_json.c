@@ -42,7 +42,6 @@ static void populated(void)
     for(size_t i=0;i<SKAC_MAX_KEYPADS;i++){
         settings.devices[i].id=UINT64_C(0xc00000000001)+i;
         settings.devices[i].generation=(uint32_t)i+1;
-        if(i)snprintf(settings.devices[i].lock_name,sizeof(settings.devices[i].lock_name),"Lock %zu è",i);
     }
     settings.core.policy.action_count=SKAC_MAX_ACTIONS;
     for(size_t i=0;i<SKAC_MAX_ACTIONS;i++){
@@ -54,20 +53,17 @@ static void populated(void)
     settings.core.policy.actions[0].kind=SKAC_ACTION_PULSE;settings.core.policy.actions[0].mqtt_reference=0;settings.core.policy.actions[0].pulse_ms=750;
     settings.core.policy.actions[1].kind=SKAC_ACTION_SET_INACTIVE;settings.core.policy.actions[1].output_index=1;settings.core.policy.actions[1].mqtt_reference=0;
     settings.core.policy.credential_count=SKAC_MAX_CREDENTIALS;
+    // Personal capacity, then each keypad's Lock button (method NONE).
     for(size_t i=0;i<SKAC_MAX_CREDENTIALS;i++){
-        const access_device_t *d=&settings.devices[i%SKAC_MAX_KEYPADS];
+        const bool lock=i>=SKAC_CREDENTIAL_CAPACITY;
+        const access_device_t *d=&settings.devices[lock?i-SKAC_CREDENTIAL_CAPACITY:i%SKAC_MAX_KEYPADS];
         skac_credential_t *c=&settings.core.policy.credentials[i];
         *c=(skac_credential_t){.id=(uint32_t)i+1,.key={.keypad=d->id,.pairing_generation=d->generation,
-            .method=(skac_method_t)(i%3+1),.device_reference=(uint32_t)i+1000},.enabled=i%5!=0};
-        snprintf(c->label,sizeof(c->label),"Credential %zu è \"public\"",i+1);
+            .method=lock?SKAC_METHOD_NONE:(skac_method_t)(i%3+1),.device_reference=lock?0:(uint32_t)i+1000},.enabled=i%5!=0};
+        if(lock)snprintf(c->label,sizeof(c->label),"Lock %zu è",i-SKAC_CREDENTIAL_CAPACITY);
+        else snprintf(c->label,sizeof(c->label),"Credential %zu è \"public\"",i+1);
         settings.core.policy.rules[i]=(skac_rule_t){.id=c->id,.enabled=c->enabled,
-            .event_kind=SKAC_EVENT_CREDENTIAL,.credential_id=c->id,.action_count=4,.action_ids={1,2,3,4}};
-    }
-    for(size_t i=0;i<SKAC_MAX_KEYPADS;i++){
-        const access_device_t *d=&settings.devices[i];
-        settings.core.policy.rules[SKAC_MAX_CREDENTIALS+i]=(skac_rule_t){
-            .id=UINT32_C(0x80000000)+(uint32_t)i,.enabled=i%2==0,.event_kind=SKAC_EVENT_LOCK,
-            .keypad=d->id,.pairing_generation=d->generation,.action_count=2,.action_ids={2,4}};
+            .credential_id=c->id,.action_count=4,.action_ids={1,2,3,4}};
     }
     settings.core.policy.rule_count=SKAC_MAX_RULES;
     assert(access_settings_validate(&settings)==SKAC_OK);

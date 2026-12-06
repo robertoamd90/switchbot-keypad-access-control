@@ -76,7 +76,7 @@ static void crc_write(uint8_t *data,size_t n)
     const uint32_t crc=skac_crc32(data,n-4);
     for(unsigned i=0;i<4;i++)data[n-4+i]=(uint8_t)(crc>>(i*8));
 }
-static void test_v1_compatibility(void)
+static void test_record_versions(void)
 {
     access_history_record_t v=stored(record(1),1);v.action_count=4;
     v.action_ids[1]=200;v.action_ids[2]=300;v.action_ids[3]=400;
@@ -87,15 +87,12 @@ static void test_v1_compatibility(void)
     assert(access_history_record_decode(current,sizeof(current),&v) && v.action_ids[3]==400);
     const uint8_t expected_outcomes[]={2,3,4,6};
     assert(!memcmp(v.action_outcomes,expected_outcomes,sizeof(expected_outcomes)));
-    // A legacy slot uses the same header with count 1 and its own serial.
-    uint8_t slot[ACCESS_HISTORY_RECORD_WIRE_V1_SIZE];
-    memcpy(slot,current,20+208);slot[4]=1;slot[20+59]&=3;memset(slot+20+204,0,4);crc_write(slot,sizeof(slot));
-    assert(access_history_record_decode(slot,sizeof(slot),&v) && !v.action_ids_known && v.action_count==4);
-    assert(!v.action_ids[0] && !v.action_outcomes[0] && !v.action_outcomes[3] && !strcmp(v.actions,"Gate: applied"));
-    assert(access_history_record_encode(&v,current,sizeof(current)) && current[4]==3);
-    assert(access_history_record_decode(current,ACCESS_HISTORY_RECORD_WIRE_SIZE,&v) && !v.action_ids_known);
-    slot[20+204]=1;crc_write(slot,sizeof(slot));
-    assert(!access_history_record_decode(slot,sizeof(slot),&v));
+    // Only the current record version decodes (ADR-042): v1/v2 slots fail closed.
+    for(uint8_t version=1;version<=4;version++)if(version!=3){
+        uint8_t other[ACCESS_HISTORY_RECORD_WIRE_SIZE];memcpy(other,current,sizeof(other));other[4]=version;crc_write(other,sizeof(other));
+        assert(!access_history_record_decode(other,sizeof(other),&v));
+    }
+    assert(!access_history_record_decode(current,232u,&v));
     for(uint8_t outcome=0;outcome<=8;outcome++){
         v=record(3);v.history_id=3;v.action_outcomes[0]=outcome;
         assert(access_history_record_encode(&v,current,sizeof(current)));
@@ -131,26 +128,7 @@ static void test_v1_compatibility(void)
     assert(blocked_decoded && v.manual_test && v.decision==0 && v.failed && v.action_outcomes[0]==0);
     v=manual_record(6);v.decision=0;v.action_outcomes[0]=0;v.failed=false;assert(!encodes(&v));
 }
-static void test_v2_compatibility(void)
-{
-    uint8_t wire[ACCESS_HISTORY_RECORD_WIRE_SIZE];
-    const access_history_record_t credential=stored(record(1),1);access_history_record_t out;
-    // Re-tag the ordinary v3 slot as v2; old readers ignored the new origin bit.
-    assert(access_history_record_encode(&credential,wire,sizeof(wire)));
-    wire[4]=2;wire[20+59]&=(uint8_t)~8u;crc_write(wire,sizeof(wire));
-    assert(access_history_record_decode(wire,sizeof(wire),&out) && !out.manual_test && out.keypad==credential.keypad);
-    wire[20+59]|=8;crc_write(wire,sizeof(wire));assert(!access_history_record_decode(wire,sizeof(wire),&out));
-    wire[20+59]&=(uint8_t)~8u;
-    wire[20+59]|=0x80;crc_write(wire,sizeof(wire));assert(!access_history_record_decode(wire,sizeof(wire),&out));
-    // v1 and v2 always decode without manual origin; the v1 reserved bit is invalid.
-    uint8_t legacy[ACCESS_HISTORY_RECORD_WIRE_V1_SIZE];
-    assert(access_history_record_encode(&credential,wire,sizeof(wire)));
-    memcpy(legacy,wire,sizeof(legacy));legacy[4]=1;legacy[20+59]&=3;legacy[20+59]|=8;memset(legacy+20+204,0,4);crc_write(legacy,sizeof(legacy));
-    assert(!access_history_record_decode(legacy,sizeof(legacy),&out));
-    legacy[20+59]&=(uint8_t)~8u;crc_write(legacy,sizeof(legacy));
-    assert(access_history_record_decode(legacy,sizeof(legacy),&out) && !out.manual_test);
-}
 int main(void)
 {
-    test_retained_window();test_codec();test_v1_compatibility();test_v2_compatibility();puts("PASS history: retained slot window, immutable action IDs, v1/v2 compatibility, manual origin, time validity and corrupt/truncated codecs");return 0;
+    test_retained_window();test_codec();test_record_versions();puts("PASS history: retained slot window, immutable action IDs, single record version, manual origin, time validity and corrupt/truncated codecs");return 0;
 }

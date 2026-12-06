@@ -101,6 +101,16 @@ static void make_single_http_fixture(access_settings_t *settings,size_t content_
     settings->core.policy.action_count=1;
     fill_http_request(settings,0,content_bytes);
 }
+#if SKAC_CREDENTIAL_CAPACITY != 64u
+// Two requests reaching the ESP32 reserve ceiling: 341 B plus second_bytes.
+static void make_two_http_fixture(access_settings_t *settings,size_t second_bytes)
+{
+    access_settings_init(settings,SKAC_TARGET_ESP32);
+    settings->core.policy.action_count=2;
+    fill_http_request(settings,0,341u);
+    fill_http_request(settings,1,second_bytes);
+}
+#endif
 int main(void)
 {
     access_settings_t settings,restored;
@@ -110,9 +120,10 @@ int main(void)
     access_settings_init(&empty_budget,SKAC_TARGET_ESP32);
     const access_persist_budget_t empty_reserve=access_persist_budget(&empty_budget);
 #if SKAC_CREDENTIAL_CAPACITY == 64u
-    assert(empty_reserve.reserved_bytes==15589u); // SKAP v6: +2 B/credential, +1 B/rule, 180 B schedules
+    // SKAP v7: no device Lock names, 32 B rules, one Lock credential per keypad.
+    assert(empty_reserve.reserved_bytes==14817u);
 #else
-    assert(empty_reserve.reserved_bytes==23141u);
+    assert(empty_reserve.reserved_bytes==21537u);
 #endif
     assert(empty_reserve.http_content_bytes==0u);
 
@@ -149,9 +160,13 @@ int main(void)
         maximum_legacy.actions[i].name[sizeof(maximum_legacy.actions[i].name)-1u]=0;
     }
 #else
-    fill_http_request(&maximum_legacy,0,1586u); // ESP32 headroom after SKAP v6
-    memset(maximum_legacy.actions[0].name,'a',sizeof(maximum_legacy.actions[0].name)-1u);
-    maximum_legacy.actions[0].name[sizeof(maximum_legacy.actions[0].name)-1u]=0;
+    // ESP32 headroom after SKAP v7 (3039 B) exceeds one request: use two.
+    fill_http_request(&maximum_legacy,0,341u);
+    fill_http_request(&maximum_legacy,1,3000u);
+    for(size_t i=0;i<2u;i++){
+        memset(maximum_legacy.actions[i].name,'a',sizeof(maximum_legacy.actions[i].name)-1u);
+        maximum_legacy.actions[i].name[sizeof(maximum_legacy.actions[i].name)-1u]=0;
+    }
 #endif
     const char *budget_error=NULL;
     const access_persist_budget_t max_with_http=access_persist_budget(&maximum_legacy);
@@ -193,8 +208,8 @@ int main(void)
     const access_persist_budget_t no_http=access_persist_budget(&empty_budget);
     budget_error=NULL;
     access_settings_t single_http_probe;
-    make_single_http_fixture(&single_http_probe,1586u);
-    assert(access_persist_budget(&single_http_probe).http_content_bytes==1586u);
+    make_single_http_fixture(&single_http_probe,3000u);
+    assert(access_persist_budget(&single_http_probe).http_content_bytes==3000u);
 #if SKAC_CREDENTIAL_CAPACITY == 64u
     assert(exact.reserved_bytes<ACCESS_PERSIST_MAX);
     assert(access_persist_admit(&exact_budget,no_http,&budget_error));
@@ -223,8 +238,8 @@ int main(void)
 
 #if SKAC_CREDENTIAL_CAPACITY != 64u
     access_settings_t exact_reserved_fit,over_reserved_fit;
-    make_single_http_fixture(&exact_reserved_fit,1586u);
-    make_single_http_fixture(&over_reserved_fit,1587u);
+    make_two_http_fixture(&exact_reserved_fit,3000u);
+    make_two_http_fixture(&over_reserved_fit,3001u);
     const access_persist_budget_t exact_reserved=access_persist_budget(&exact_reserved_fit);
     assert(exact_reserved.reserved_bytes==ACCESS_PERSIST_MAX);
     assert(access_persist_admit(&exact_reserved_fit,no_http,&budget_error));
@@ -238,17 +253,17 @@ int main(void)
     access_settings_release(&over_reserved_fit);
 
     access_settings_t reserved_overage,reserved_reduced,reserved_increased;
-    make_budget_fixture(&reserved_overage,1000u,1000u,1000u);
+    make_budget_fixture(&reserved_overage,1500u,1500u,1500u);
     const access_persist_budget_t reserved_before=access_persist_budget(&reserved_overage);
-    assert(reserved_before.http_content_bytes==3000u);
+    assert(reserved_before.http_content_bytes==4500u);
     assert(reserved_before.reserved_bytes>ACCESS_PERSIST_MAX);
     budget_error=NULL;
     assert(!access_persist_admit(&reserved_overage,no_http,&budget_error));
     assert(budget_error&&strstr(budget_error,"24 KiB"));
     assert(access_persist_admit(&reserved_overage,reserved_before,&budget_error));
-    make_budget_fixture(&reserved_reduced,999u,1000u,1000u);
+    make_budget_fixture(&reserved_reduced,1499u,1500u,1500u);
     assert(access_persist_admit(&reserved_reduced,reserved_before,&budget_error));
-    make_budget_fixture(&reserved_increased,1001u,1000u,1000u);
+    make_budget_fixture(&reserved_increased,1501u,1500u,1500u);
     assert(!access_persist_admit(&reserved_increased,reserved_before,&budget_error));
     access_settings_release(&reserved_overage);
     access_settings_release(&reserved_reduced);
@@ -313,9 +328,10 @@ int main(void)
     fill_http_request(&ops,2,2048u);
     const unsigned ceiling_id=3;const size_t ceiling_tail=2048u;
 #else
-    ops.core.policy.action_count=1;
-    fill_http_request(&ops,0,1586u);
-    const unsigned ceiling_id=1;const size_t ceiling_tail=1586u;
+    ops.core.policy.action_count=2;
+    fill_http_request(&ops,0,341u);
+    fill_http_request(&ops,1,3000u);
+    const unsigned ceiling_id=2;const size_t ceiling_tail=3000u;
 #endif
     const access_persist_budget_t at_ceiling=access_persist_budget(&ops);
     assert(access_persist_admit(&ops,no_http,&budget_error));
@@ -368,7 +384,13 @@ int main(void)
     if(ceiling_id>1u) {
         op_edit=cJSON_Parse("{\"op\":\"delete_action\",\"id\":1}");
         assert(op_edit&&access_settings_edit(&ops,op_edit,&budget_error)==SKAC_OK);cJSON_Delete(op_edit);
-        assert(access_persist_budget(&ops).http_content_bytes==3072u);
+        // What remains after deleting action 1 and converting the ceiling action.
+        assert(access_persist_budget(&ops).http_content_bytes==at_ceiling.http_content_bytes-ceiling_tail-
+#if SKAC_CREDENTIAL_CAPACITY == 64u
+               3072u);
+#else
+               341u);
+#endif
     }
     /* JSON restore redacts crafted private HTTP fields and safely replaces an oversized profile. */
     cJSON *over_json=access_settings_export(&over_budget);
@@ -415,7 +437,7 @@ int main(void)
                     .method=SKAC_METHOD_FINGERPRINT,.device_reference=12},.enabled=true,.label="finger"};
     settings.core.policy.rule_count=1;
     settings.core.policy.rules[0]=(skac_rule_t){
-        .id=7,.enabled=true,.event_kind=SKAC_EVENT_CREDENTIAL,.credential_id=7,
+        .id=7,.enabled=true,.credential_id=7,
         .action_count=1,.action_ids={1}};
     assert(access_settings_validate(&settings)==SKAC_OK);
     settings.core.policy.actions[0].http_reference=2;
@@ -555,7 +577,7 @@ int main(void)
        backup and ordinary configuration JSON remain redacted. */
     buffer_t auth_image={0};size_t auth_written=0;
     assert(access_persist_encode_stream(&auth_settings,write_bytes,&auth_image,&auth_written));
-    assert(auth_image.bytes[4]==6&&contains(auth_image.bytes,auth_image.size,"token-two"));
+    assert(auth_image.bytes[4]==7&&contains(auth_image.bytes,auth_image.size,"token-two"));
     access_settings_t auth_restored;
     assert(access_persist_decode(auth_image.bytes,auth_image.size,SKAC_TARGET_ESP32,&auth_restored));
     access_http_unpack(&auth_restored.actions[1],NULL,&auth_headers,NULL);
@@ -612,7 +634,7 @@ int main(void)
     buffer_t borrowed_image={0};size_t borrowed_written=0;borrowed_bytes=0;
     assert(access_persist_encode_borrowed(&long_settings,write_bytes,write_borrowed,
                                           &borrowed_image,&borrowed_written));
-    assert(borrowed_image.bytes[4]==6 && borrowed_written==borrowed_image.size);
+    assert(borrowed_image.bytes[4]==7 && borrowed_written==borrowed_image.size);
     assert(borrowed_bytes==strlen(long_url)+2*strlen(long_headers)+strlen(long_body)+
            strlen("https://second.example/")+strlen(second_body));
     access_settings_t long_restored;
@@ -715,14 +737,14 @@ int main(void)
     strcpy(mqtt.actions[0].name,"template");
     strcpy(mqtt.actions[0].topic,"test/topic");strcpy(mqtt.actions[0].payload,"{\"c\":\"${credential}\"}");
     buffer_t mqtt_image={0};assert(access_persist_encode_stream(&mqtt,write_bytes,&mqtt_image,&written));
-    assert(mqtt_image.bytes[4]==6);
+    assert(mqtt_image.bytes[4]==7);
     access_settings_t mqtt_restored;
     assert(access_persist_decode(mqtt_image.bytes,mqtt_image.size,SKAC_TARGET_ESP32,&mqtt_restored));
     assert(mqtt_restored.core.policy.actions[0].escape_mode==SKAC_ESCAPE_JSON);
     mqtt.core.policy.actions[0].escape_mode=SKAC_ESCAPE_TEXT;
     memset(&mqtt_image,0,sizeof(mqtt_image));
     assert(access_persist_encode_stream(&mqtt,write_bytes,&mqtt_image,&written));
-    assert(mqtt_image.bytes[4]==6);
+    assert(mqtt_image.bytes[4]==7);
     assert(access_persist_decode(mqtt_image.bytes,mqtt_image.size,SKAC_TARGET_ESP32,&mqtt_restored));
     assert(mqtt_restored.core.policy.actions[0].escape_mode==SKAC_ESCAPE_TEXT);
 

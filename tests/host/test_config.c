@@ -56,7 +56,7 @@ int main(void)
         assert(skac_config_encode(&decoded, copy, sizeof(copy), &m) == SKAC_OK);
         assert(m == n && memcmp(wire, copy, n) == 0);
         if (c.outputs[0].disabled) {
-            // Schema-1 rows with the old reserved byte zero remain enabled.
+            // A zero disabled byte decodes as enabled.
             memcpy(copy, wire, n); copy[31] = 0; checksum(copy, n);
             assert(skac_config_decode(copy, n, c.target, &decoded) == SKAC_OK);
             assert(!decoded.outputs[0].disabled);
@@ -80,19 +80,9 @@ int main(void)
             assert(skac_config_decode(copy, n, c.target, &decoded) != SKAC_OK);
             assert(memcmp(&decoded, &before, sizeof(decoded)) == 0);
         }
-        // Schema 1 validates old operational values but migrates only physical
-        // wiring. Pulse duration/mode belong to actions and are discarded.
-        memcpy(copy, wire, n); copy[4] = 1; copy[30] = 1;
-        copy[32] = 250; copy[33] = copy[34] = copy[35] = 0; checksum(copy, n);
-        assert(skac_config_decode(copy, n, c.target, &decoded) == SKAC_OK);
-        assert(decoded.outputs[0].gpio == 4 && decoded.outputs[0].disabled == c.outputs[0].disabled);
-        memcpy(copy, wire, n); copy[4] = 1; copy[30] = 9; checksum(copy, n);
-        assert(skac_config_decode(copy, n, c.target, &decoded) == SKAC_CORRUPT);
-        memcpy(copy, wire, n); copy[4] = 1; copy[30] = 1;
-        copy[32] = 0x61; copy[33] = 0xea; copy[34] = copy[35] = 0; checksum(copy, n);
-        assert(skac_config_decode(copy, n, c.target, &decoded) == SKAC_CORRUPT);
-        memcpy(copy, wire, n); copy[4] = 1; copy[30] = 2; copy[32] = 1; checksum(copy, n);
-        assert(skac_config_decode(copy, n, c.target, &decoded) == SKAC_CORRUPT);
+        // Only the current schema decodes (ADR-042).
+        memcpy(copy, wire, n); copy[4] = 1; checksum(copy, n);
+        assert(skac_config_decode(copy, n, c.target, &decoded) == SKAC_UNSUPPORTED);
         memcpy(copy, wire, n); copy[4] = 3; checksum(copy, n);
         assert(skac_config_decode(copy, n, c.target, &decoded) == SKAC_UNSUPPORTED);
         memcpy(copy, wire, n); copy[7] = 1; checksum(copy, n);

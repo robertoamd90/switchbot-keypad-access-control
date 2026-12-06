@@ -14,8 +14,9 @@
 #define SKAC_CREDENTIAL_CAPACITY 128u
 #endif
 #endif
-#define SKAC_MAX_CREDENTIALS SKAC_CREDENTIAL_CAPACITY
-#define SKAC_MAX_RULES (SKAC_MAX_CREDENTIALS + SKAC_MAX_KEYPADS)
+// Personal credentials plus one Lock button credential per keypad.
+#define SKAC_MAX_CREDENTIALS (SKAC_CREDENTIAL_CAPACITY + SKAC_MAX_KEYPADS)
+#define SKAC_MAX_RULES SKAC_MAX_CREDENTIALS
 #define SKAC_MAX_ACTIONS 32u
 #define SKAC_RULE_ACTIONS 4u
 // Stored selectors do not all match one event. Keep the existing execution
@@ -38,6 +39,8 @@ typedef struct {
     skac_method_t method;
     uint32_t device_reference;
 } skac_credential_key_t;
+// A keypad's Lock button is the credential with method NONE and reference 0:
+// it has the same enable, schedule, single-use and condition semantics.
 typedef struct {
     uint32_t id;
     skac_credential_key_t key;
@@ -82,20 +85,18 @@ typedef struct {
     }; // nonzero provider reference for the selected network action
     uint32_t pulse_ms; // required only for PULSE; otherwise zero
 } skac_action_t;
-// Field order avoids padding: 46 B used, 48 B aligned (B2a). Persistence is
-// field by field, so the layout is not a wire format.
+// The actions of one credential (Lock included). Persistence is field by
+// field, so the layout is not a wire format.
 typedef struct {
-    uint64_t keypad, pairing_generation; // required for Lock; zero for credential rules
     uint32_t id;
-    uint32_t credential_id; // zero for explicit Lock rules
+    uint32_t credential_id;
     uint32_t action_ids[SKAC_RULE_ACTIONS];
     uint16_t priority; // ascending; then ascending stable rule ID
-    uint8_t event_kind; // skac_event_kind_t
     uint8_t action_count;
     bool enabled;
     uint8_t conditions; // SKAC_RULE_CONDITION per action slot; zero is OK only
 } skac_rule_t;
-_Static_assert(sizeof(skac_rule_t) == 48, "rule record layout (B2a)");
+_Static_assert(sizeof(skac_rule_t) == 32, "rule record layout");
 typedef struct {
     uint64_t hardware_generation; // binds logical output indices to one hardware snapshot
     uint16_t credential_count;

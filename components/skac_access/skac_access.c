@@ -8,6 +8,10 @@ static bool method_valid(skac_method_t m)
 {
     return m == SKAC_METHOD_PIN || m == SKAC_METHOD_FINGERPRINT || m == SKAC_METHOD_NFC;
 }
+static bool credential_key_valid(const skac_credential_key_t *k)
+{
+    return method_valid(k->method) || (k->method == SKAC_METHOD_NONE && !k->device_reference);
+}
 static bool key_equal(const skac_credential_key_t *a, const skac_credential_key_t *b)
 {
     return a->keypad == b->keypad && a->pairing_generation == b->pairing_generation &&
@@ -40,11 +44,6 @@ static bool schedule_valid(const skac_schedule_t *s)
     }
     return true;
 }
-static bool same_selector(const skac_rule_t *a, const skac_rule_t *b)
-{
-    return a->event_kind == b->event_kind && a->credential_id == b->credential_id &&
-           a->keypad == b->keypad && a->pairing_generation == b->pairing_generation;
-}
 skac_result_t skac_access_policy_validate(const skac_access_policy_t *p)
 {
     if (!p || p->credential_count > SKAC_MAX_CREDENTIALS || p->rule_count > SKAC_MAX_RULES ||
@@ -53,10 +52,12 @@ skac_result_t skac_access_policy_validate(const skac_access_policy_t *p)
     if (p->output_count && !p->hardware_generation) return SKAC_INVALID;
     for (size_t i = 0; i < SKAC_SCHEDULES; ++i)
         if (!schedule_valid(&p->schedules[i])) return SKAC_INVALID;
+    size_t locks = 0;
     for (size_t i = 0; i < p->credential_count; ++i) {
         const skac_credential_t *c = &p->credentials[i];
+        locks += c->key.method == SKAC_METHOD_NONE;
         if (!c->id || !c->key.keypad || !c->key.pairing_generation ||
-            !method_valid(c->key.method) || !label_valid(c->label, sizeof(c->label)) ||
+            !credential_key_valid(&c->key) || !label_valid(c->label, sizeof(c->label)) ||
             c->schedule > SKAC_SCHEDULES ||
             (c->schedule && !p->schedules[c->schedule - 1u].window_count))
             return SKAC_INVALID;
@@ -64,6 +65,8 @@ skac_result_t skac_access_policy_validate(const skac_access_policy_t *p)
             if (c->id == p->credentials[j].id || key_equal(&c->key, &p->credentials[j].key))
                 return SKAC_CONFLICT;
     }
+    if (locks > SKAC_MAX_KEYPADS || p->credential_count - locks > SKAC_CREDENTIAL_CAPACITY)
+        return SKAC_CAPACITY;
     for (size_t i = 0; i < p->action_count; ++i) {
         const skac_action_t *a = &p->actions[i];
         if (!a->id) return SKAC_INVALID;
@@ -88,16 +91,10 @@ skac_result_t skac_access_policy_validate(const skac_access_policy_t *p)
         if (!r->id || !r->action_count || r->action_count > SKAC_RULE_ACTIONS) return SKAC_INVALID;
         for (size_t a = 0; a < SKAC_RULE_ACTIONS; ++a) {
             const unsigned condition = SKAC_RULE_CONDITION(r, a);
-            // Lock events have no denial outcome, so only OK applies to them.
-            if (condition > SKAC_CONDITION_ALWAYS || (a >= r->action_count && condition) ||
-                (r->event_kind == SKAC_EVENT_LOCK && condition))
+            if (condition > SKAC_CONDITION_ALWAYS || (a >= r->action_count && condition))
                 return SKAC_INVALID;
         }
-        if (r->event_kind == SKAC_EVENT_CREDENTIAL) {
-            if (!credential_by_id(p, r->credential_id) || r->keypad || r->pairing_generation) return SKAC_INVALID;
-        } else if (r->event_kind == SKAC_EVENT_LOCK) {
-            if (r->credential_id || !r->keypad || !r->pairing_generation) return SKAC_INVALID;
-        } else return SKAC_UNSUPPORTED;
+        if (!credential_by_id(p, r->credential_id)) return SKAC_INVALID;
         for (size_t j = 0; j < i; ++j)
             if (r->id == p->rules[j].id) return SKAC_CONFLICT;
         for (size_t a = 0; a < r->action_count; ++a) {
@@ -112,7 +109,7 @@ skac_result_t skac_access_policy_validate(const skac_access_policy_t *p)
         size_t selector_actions = r->action_count;
         for (size_t j = 0; j < i; ++j) {
             const skac_rule_t *prev = &p->rules[j];
-            if (!prev->enabled || !same_selector(r, prev)) continue;
+            if (!prev->enabled || prev->credential_id != r->credential_id) continue;
             selector_actions += prev->action_count;
             if (selector_actions > SKAC_PLAN_ACTIONS) return SKAC_CAPACITY;
         }
@@ -148,8 +145,7 @@ skac_result_t skac_access_bind_keypad(skac_access_t *c,uint64_t keypad,uint64_t 
     for(size_t i=0;i<c->policy.rule_count;) {
         skac_rule_t *r=&c->policy.rules[i];
         const skac_credential_t *credential=credential_by_id(&c->policy,r->credential_id);
-        if((r->event_kind==SKAC_EVENT_LOCK && r->keypad==keypad) ||
-           (credential && credential->key.keypad==keypad)) {
+        if(credential && credential->key.keypad==keypad) {
             memmove(r,r+1,(c->policy.rule_count-i-1)*sizeof(*r));
             memset(&c->policy.rules[--c->policy.rule_count],0,sizeof(*r));
         }else ++i;
@@ -175,9 +171,6 @@ skac_result_t skac_access_apply(skac_access_t *c, const skac_access_policy_t *p,
     for (size_t i = 0; i < p->credential_count; ++i)
         if (!bound(c,p->credentials[i].key.keypad,p->credentials[i].key.pairing_generation))
             return SKAC_CONFLICT;
-    for(size_t i=0;i<p->rule_count;i++)
-        if(p->rules[i].event_kind==SKAC_EVENT_LOCK &&
-           !bound(c,p->rules[i].keypad,p->rules[i].pairing_generation))return SKAC_CONFLICT;
     c->policy = *p;
     ++c->revision;
     return SKAC_OK;
@@ -254,28 +247,26 @@ static skac_decision_t evaluate(skac_access_t *c, const skac_verified_event_t *e
     // policy edit must never turn an old unknown/disabled event into an action.
     c->last_sequence = e->id.sequence;
     c->last_monotonic_ms = e->monotonic_ms;
-    // Known-credential denials still plan their KO/ALWAYS assignments.
+    // The Lock button is the keypad's credential with method NONE. Known
+    // credentials' denials still plan their KO/ALWAYS assignments.
+    const skac_credential_t *credential = NULL;
+    for (size_t i = 0; i < c->policy.credential_count; ++i)
+        if (key_equal(&e->credential, &c->policy.credentials[i].key)) {
+            credential = &c->policy.credentials[i];
+            break;
+        }
+    if (!credential)
+        return deny(out, e->kind == SKAC_EVENT_LOCK ? SKAC_DENY_NO_RULE : SKAC_DENY_UNKNOWN_CREDENTIAL);
+    out->credential_id = credential->id;
     skac_decision_t decision = SKAC_DECISION_ALLOW;
-    if (e->kind == SKAC_EVENT_CREDENTIAL) {
-        const skac_credential_t *credential = NULL;
-        for (size_t i = 0; i < c->policy.credential_count; ++i)
-            if (key_equal(&e->credential, &c->policy.credentials[i].key)) {
-                credential = &c->policy.credentials[i];
-                break;
-            }
-        if (!credential) return deny(out, SKAC_DENY_UNKNOWN_CREDENTIAL);
-        out->credential_id = credential->id;
-        if (!credential->enabled) decision = SKAC_DENY_DISABLED_CREDENTIAL;
-        else if (credential->schedule)
-            decision = schedule_decision(&c->policy.schedules[credential->schedule - 1u], e);
-    }
+    if (!credential->enabled) decision = SKAC_DENY_DISABLED_CREDENTIAL;
+    else if (credential->schedule)
+        decision = schedule_decision(&c->policy.schedules[credential->schedule - 1u], e);
     uint8_t matches[SKAC_MAX_RULES];
     size_t count = 0;
     for (size_t i = 0; i < c->policy.rule_count; ++i) {
         const skac_rule_t *r = &c->policy.rules[i];
-        if (!r->enabled || r->event_kind != e->kind || r->credential_id != out->credential_id) continue;
-        if(r->event_kind==SKAC_EVENT_LOCK && (r->keypad!=e->credential.keypad ||
-           r->pairing_generation!=e->credential.pairing_generation))continue;
+        if (!r->enabled || r->credential_id != out->credential_id) continue;
         size_t place = count;
         while (place) {
             const skac_rule_t *prev = &c->policy.rules[matches[place - 1]];

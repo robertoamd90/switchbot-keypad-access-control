@@ -104,7 +104,7 @@ static struct {
     uint32_t storage_bytes;
     nvs_handle_t used; // single-use consumption markers, cleared by each profile save
     uint32_t consumed; // single-use consumptions since boot; guards credential edits
-    bool ready, storage_error, storage_legacy, updating;
+    bool ready, storage_error, updating;
 } app;
 ESP_EVENT_DEFINE_BASE(SKAC_RECOVERY_EVENTS);
 static bool recovery_event_ready;
@@ -168,15 +168,7 @@ static void resolve_event_metadata_locked(const publication_t *pub,
     credential[0] = 0;
     keypad[0] = 0;
     if (!pub || pub->manual_test) return;
-    if (pub->method == 4) {
-        for (size_t i = 0; i < app.settings.device_count; i++) {
-            if (app.settings.devices[i].id == pub->keypad &&
-                app.settings.devices[i].generation == pub->generation) {
-                snprintf(credential, ACCESS_LABEL_SIZE, "%s", app.settings.devices[i].lock_name);
-                break;
-            }
-        }
-    } else if (pub->credential_id) {
+    if (pub->credential_id) {
         for (size_t i = 0; i < app.settings.core.policy.credential_count; i++) {
             const skac_credential_t *c = &app.settings.core.policy.credentials[i];
             if (c->id == pub->credential_id && c->key.keypad == pub->keypad &&
@@ -817,12 +809,7 @@ static esp_err_t persist_profile(const access_settings_t *settings, const access
         // disabled (consumption and saves both hold app.edits).
         if (app.used && nvs_erase_all(app.used) == ESP_OK)
             (void)nvs_commit(app.used);
-        const esp_err_t legacy = nvs_erase_key(nvs, "state");
-        if (legacy == ESP_OK)
-            (void)nvs_commit(nvs);
-        (void)legacy; // The manifest is authoritative; cleanup only reclaims legacy space.
         __atomic_store_n(&app.storage_bytes, (uint32_t)size, __ATOMIC_RELEASE);
-        __atomic_store_n(&app.storage_legacy, false, __ATOMIC_RELEASE);
     }
 persist_done:
     nvs_close(nvs);
@@ -1086,15 +1073,7 @@ static void process(input_t input)
         .action_count = (uint8_t)(plan.count > UINT8_MAX ? UINT8_MAX : plan.count),
         .failed = failed,
     };
-    if (input.method == 4) {
-        for (size_t i = 0; i < app.settings.device_count; i++)
-            if (app.settings.devices[i].id == input.keypad &&
-                app.settings.devices[i].generation == input.generation) {
-                snprintf(record.label, sizeof(record.label), "%s",
-                         app.settings.devices[i].lock_name);
-                break;
-            }
-    } else {
+    {
         for (size_t i = 0; i < app.settings.core.policy.credential_count; i++) {
             const skac_credential_t *credential = &app.settings.core.policy.credentials[i];
             if (credential->id == plan.credential_id &&
@@ -1366,31 +1345,9 @@ esp_err_t access_manager_start(skac_target_t target)
                 loaded = true;
                 stored = ESP_OK;
                 __atomic_store_n(&app.storage_bytes, manifest.size, __ATOMIC_RELEASE);
-                __atomic_store_n(&app.storage_legacy, false, __ATOMIC_RELEASE);
             }
         } else {
-            size_t size = 0;
-            stored = nvs_get_blob(nvs, "state", NULL, &size);
-            if (stored == ESP_OK && size > 0 && size <= ACCESS_JSON_MAX) {
-                char *body = calloc(1, size + 1);
-                if (!body) {
-                    stored = ESP_ERR_NO_MEM;
-                } else {
-                    stored = nvs_get_blob(nvs, "state", body, &size);
-                    cJSON *json = stored == ESP_OK ? cJSON_Parse(body) : NULL;
-                    if (!json || access_settings_restore(json, target, &app.settings) != SKAC_OK)
-                        stored = ESP_FAIL;
-                    else {
-                        loaded = true;
-                        __atomic_store_n(&app.storage_bytes, (uint32_t)size, __ATOMIC_RELEASE);
-                        __atomic_store_n(&app.storage_legacy, true, __ATOMIC_RELEASE);
-                    }
-                    cJSON_Delete(json);
-                }
-                free(body);
-            } else if (stored == ESP_OK) {
-                stored = ESP_ERR_INVALID_SIZE;
-            }
+            stored = ESP_ERR_NVS_NOT_FOUND;
         }
         nvs_close(nvs);
     }
@@ -1547,13 +1504,12 @@ bool access_manager_status_write(access_json_callback_t write, void *ctx)
         uint8_t rules, actions, outputs;
         size_t keypads;
         access_persist_budget_t budget;
-        bool fault, storage_error, storage_legacy, updating, peripheral_fault;
+        bool fault, storage_error, updating, peripheral_fault;
     } snapshot;
     xSemaphoreTake(app.mutex, portMAX_DELAY);
     snapshot.revision = app.settings.revision;
     snapshot.consumed = app.consumed;
     snapshot.storage_bytes = __atomic_load_n(&app.storage_bytes, __ATOMIC_ACQUIRE);
-    snapshot.storage_legacy = __atomic_load_n(&app.storage_legacy, __ATOMIC_ACQUIRE);
     snapshot.sequence = app.sequence;
     snapshot.boot = app.boot;
     snapshot.mqtt_queued = app.mqtt_queued;
@@ -1567,7 +1523,10 @@ bool access_manager_status_write(access_json_callback_t write, void *ctx)
     snapshot.http_dropped=app.http_dropped;
     snapshot.http_last_event=app.http_last_event;snapshot.http_last_action=app.http_last_action;
     snapshot.http_last_status=app.http_last_status;snapshot.http_last_outcome=app.http_last_outcome;
-    snapshot.credentials = app.settings.core.policy.credential_count;
+    // Lock buttons have their own slots; capacity counts personal credentials.
+    snapshot.credentials = 0;
+    for (size_t i = 0; i < app.settings.core.policy.credential_count; i++)
+        snapshot.credentials += app.settings.core.policy.credentials[i].key.method != SKAC_METHOD_NONE;
     snapshot.rules = app.settings.core.policy.rule_count;
     snapshot.actions = app.settings.core.policy.action_count;
     snapshot.outputs = app.settings.hardware.output_count;
@@ -1599,7 +1558,7 @@ bool access_manager_status_write(access_json_callback_t write, void *ctx)
             "\"peripheral_fault\":%s,\"recovery_ready\":%s,\"storage_error\":%s,\"updating\":%s,\"storage_format\":\"%s\",",
             (unsigned long)snapshot.revision, (unsigned long)snapshot.consumed, (unsigned long long)snapshot.sequence, (unsigned long long)snapshot.boot,
             B(snapshot.fault), B(snapshot.peripheral_fault), B(recovery_event_ready), B(snapshot.storage_error),
-            B(snapshot.updating), snapshot.storage_legacy ? "legacy_json" : snapshot.storage_bytes ? "compact" : "none") &&
+            B(snapshot.updating), snapshot.storage_bytes ? "compact" : "none") &&
         status_printf(write, ctx, "\"storage_used_bytes\":%lu,\"compact_reserved_bytes\":%lu,\"compact_limit_bytes\":%lu,"
             "\"http_content_used_bytes\":%lu,\"http_content_limit_bytes\":%lu,\"storage_limit_bytes\":%lu,"
             "\"configuration_body_limit_bytes\":%lu,\"storage_stats_available\":%s,\"storage_free_entries\":%lu,"
@@ -1607,7 +1566,7 @@ bool access_manager_status_write(access_json_callback_t write, void *ctx)
             (unsigned long)snapshot.storage_bytes, (unsigned long)snapshot.budget.reserved_bytes,
             (unsigned long)ACCESS_PERSIST_MAX, (unsigned long)snapshot.budget.http_content_bytes,
             (unsigned long)ACCESS_HTTP_PROFILE_CONTENT_MAX,
-            (unsigned long)(snapshot.storage_legacy ? ACCESS_JSON_MAX : ACCESS_PERSIST_MAX),
+            (unsigned long)ACCESS_PERSIST_MAX,
             (unsigned long)ACCESS_HTTP_JSON_MAX, B(storage_stats_available),
             (unsigned long)(storage_stats_available ? storage_stats.free_entries : 0),
             (unsigned long)(storage_stats_available ? storage_stats.total_entries : 0)) &&
@@ -1623,7 +1582,7 @@ bool access_manager_status_write(access_json_callback_t write, void *ctx)
             "\"capacity\":{\"credentials\":%u,\"rules\":%u,\"actions\":%u,\"outputs\":%u,\"keypads\":%u},"
             "\"usage\":{\"credentials\":%u,\"rules\":%u,\"actions\":%u,\"outputs\":%u,\"keypads\":%u},",
             (unsigned long long)output_state.sampled_ms, mqtt_status_str(mqtt_get_status()), B(output_state.armed),
-            (unsigned)SKAC_MAX_CREDENTIALS, (unsigned)SKAC_MAX_RULES, (unsigned)SKAC_MAX_ACTIONS,
+            (unsigned)SKAC_CREDENTIAL_CAPACITY, (unsigned)SKAC_MAX_RULES, (unsigned)SKAC_MAX_ACTIONS,
             (unsigned)SKAC_MAX_OUTPUTS, (unsigned)SKAC_MAX_KEYPADS,
             (unsigned)snapshot.credentials, (unsigned)snapshot.rules, (unsigned)snapshot.actions,
             (unsigned)snapshot.outputs, (unsigned)snapshot.keypads) &&

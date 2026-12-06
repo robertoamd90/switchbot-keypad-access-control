@@ -3,7 +3,8 @@
 #include "access_persist.h"
 #include <string.h>
 
-#define ACCESS_PERSIST_VERSION 6u
+// The only version written and read (ADR-042); any other fails closed.
+#define ACCESS_PERSIST_VERSION 7u
 #define ACCESS_PERSIST_HEADER_SIZE 6u
 #define ACCESS_PERSIST_CRC_SIZE 4u
 
@@ -12,24 +13,24 @@ enum {
     PROFILE_FIXED_MAX = ACCESS_PERSIST_HEADER_SIZE + ACCESS_PERSIST_CRC_SIZE +
         4 + 1 + ACCESS_LABEL_SIZE + 8 + 8 + 8 + 4 + 6, // revision, board, roles, counts
     PROFILE_OUTPUT_MAX = 3 + SKAC_OUTPUT_NAME_SIZE,
-    PROFILE_DEVICE_MAX = 8 + 4 + ACCESS_LABEL_SIZE,
+    PROFILE_DEVICE_MAX = 8 + 4,
     PROFILE_ACTION_PREFIX_MAX = 4 + 1 + 1 + 4 + 1 + 2 + ACCESS_LABEL_SIZE,
     PROFILE_MQTT_FIELDS_MAX = ACCESS_TOPIC_SIZE + ACCESS_PAYLOAD_SIZE,
     PROFILE_HTTP_FIELDS_FIXED = 1 + 2 + 3 * 2, // method, timeout, v4 lengths
     PROFILE_CREDENTIAL_MAX = 4 + 8 + 4 + 1 + 4 + 4 + 1 + 1 + 1 + SKAC_CREDENTIAL_LABEL_SIZE,
-    PROFILE_RULE_MAX = 4 + 2 + 1 + 1 + 4 + 8 + 4 + 1 + SKAC_RULE_ACTIONS * 4 + 1,
+    PROFILE_RULE_MAX = 4 + 2 + 1 + 4 + 1 + SKAC_RULE_ACTIONS * 4 + 1,
     PROFILE_SCHEDULES_MAX = SKAC_SCHEDULES * (1 + SKAC_SCHEDULE_NAME_SIZE + SKAC_SCHEDULE_WINDOWS * 5),
-    PROFILE_LEGACY_MAX = PROFILE_FIXED_MAX +
+    PROFILE_MAX = PROFILE_FIXED_MAX +
         SKAC_MAX_OUTPUTS * PROFILE_OUTPUT_MAX + SKAC_MAX_KEYPADS * PROFILE_DEVICE_MAX +
         SKAC_MAX_ACTIONS * (PROFILE_ACTION_PREFIX_MAX + PROFILE_MQTT_FIELDS_MAX) +
         SKAC_MAX_CREDENTIALS * PROFILE_CREDENTIAL_MAX + SKAC_MAX_RULES * PROFILE_RULE_MAX +
         PROFILE_SCHEDULES_MAX,
 };
-_Static_assert(PROFILE_LEGACY_MAX <= ACCESS_PERSIST_MAX, "SKAP must fit the legacy capacities");
+_Static_assert(PROFILE_MAX <= ACCESS_PERSIST_MAX, "SKAP must fit the configured capacities");
 
 access_persist_budget_t access_persist_budget(const access_settings_t *settings)
 {
-    access_persist_budget_t budget = {.reserved_bytes = PROFILE_LEGACY_MAX};
+    access_persist_budget_t budget = {.reserved_bytes = PROFILE_MAX};
     if (!settings)
         return budget;
     for (size_t i = 0; i < settings->core.policy.action_count && i < SKAC_MAX_ACTIONS; i++) {
@@ -72,7 +73,6 @@ typedef struct {
     size_t position;
     uint32_t crc_state;
     bool ok;
-    uint8_t version;
 } writer_t;
 
 typedef struct {
@@ -240,7 +240,7 @@ static void write_action(writer_t *w, const skac_action_t *action,
     if(action->kind==SKAC_ACTION_HTTP) {
         write_u8(w,info->http.method);
         write_u16(w,info->http.timeout_ms);
-        if(w->version >= 4u && !redact) {
+        if (!redact) {
             const char *url, *headers, *body;
             access_http_unpack(info, &url, &headers, &body);
             const size_t lengths[] = {strlen(url), strlen(headers), strlen(body)};
@@ -257,11 +257,8 @@ static void write_action(writer_t *w, const skac_action_t *action,
                 (void)write_bytes(w, headers, lengths[1]);
                 (void)write_bytes(w, body, lengths[2]);
             }
-        } else if(redact) {
-            write_u16(w, 0); write_u16(w, 0); write_u16(w, 0);
         } else {
-            w->ok = false;
-            return;
+            write_u16(w, 0); write_u16(w, 0); write_u16(w, 0);
         }
     } else {
         write_string(w, info->topic, sizeof(info->topic));
@@ -286,9 +283,6 @@ static bool encode_stream(const access_settings_t *settings, access_persist_writ
                   .crc_state = UINT32_MAX, .ok = true};
     const uint8_t magic[] = {'S', 'K', 'A', 'P'};
     (void)write_bytes(&w, magic, sizeof(magic));
-    // One writer version (ADR-042). Older development versions stay readable
-    // only through the existing decoder branches.
-    w.version = ACCESS_PERSIST_VERSION;
     write_u8(&w, ACCESS_PERSIST_VERSION);
     write_u8(&w, (uint8_t)settings->hardware.target);
 
@@ -317,7 +311,6 @@ static bool encode_stream(const access_settings_t *settings, access_persist_writ
         const access_device_t *device = &settings->devices[i];
         write_u64(&w, device->id);
         write_u32(&w, device->generation);
-        write_string(&w, device->lock_name, sizeof(device->lock_name));
     }
 
     write_u8(&w, settings->core.policy.action_count);
@@ -346,17 +339,10 @@ static bool encode_stream(const access_settings_t *settings, access_persist_writ
     write_u8(&w, settings->core.policy.rule_count);
     for (size_t i = 0; i < settings->core.policy.rule_count; i++) {
         const skac_rule_t *rule = &settings->core.policy.rules[i];
-        if (rule->pairing_generation > UINT32_MAX) {
-            w.ok = false;
-            break;
-        }
         write_u32(&w, rule->id);
         write_u16(&w, rule->priority);
         write_bool(&w, rule->enabled);
-        write_u8(&w, rule->event_kind);
         write_u32(&w, rule->credential_id);
-        write_u64(&w, rule->keypad);
-        write_u32(&w, (uint32_t)rule->pairing_generation);
         write_u8(&w, rule->action_count);
         for (size_t j = 0; j < rule->action_count; j++)
             write_u32(&w, rule->action_ids[j]);
@@ -434,7 +420,7 @@ static bool decode_stream_internal(size_t size, skac_target_t target, access_per
     (void)read_bytes(&r, magic, sizeof(magic));
     const uint8_t version = read_u8(&r), encoded_target = read_u8(&r);
     if (!r.ok || memcmp(magic, "SKAP", sizeof(magic)) ||
-        version < 1u || version > ACCESS_PERSIST_VERSION ||
+        version != ACCESS_PERSIST_VERSION ||
         encoded_target != (uint8_t)target ||
         !skac_target_supported(target))
         return false;
@@ -457,20 +443,11 @@ static bool decode_stream_internal(size_t size, skac_target_t target, access_per
     if (!r.ok || settings->hardware.output_count > SKAC_MAX_OUTPUTS)
         return false;
     settings->core.policy.output_count = settings->hardware.output_count;
-    uint8_t legacy_modes[SKAC_MAX_OUTPUTS]={0};
-    uint32_t legacy_durations[SKAC_MAX_OUTPUTS]={0};
     for (size_t i = 0; i < settings->hardware.output_count; i++) {
         skac_output_t *output = &settings->hardware.outputs[i];
         if (!read_pin(&r, &output->gpio) || !read_bool(&r, &output->active_low) ||
             !read_bool(&r, &output->disabled))
             return false;
-        if(version==1u) {
-            legacy_modes[i]=read_u8(&r);
-            legacy_durations[i]=read_u32(&r);
-            if((legacy_modes[i]!=1u && legacy_modes[i]!=2u) ||
-               (legacy_modes[i]==1u && (!legacy_durations[i] || legacy_durations[i]>SKAC_PULSE_MAX_MS)) ||
-               (legacy_modes[i]==2u && legacy_durations[i]))return false;
-        }
         if (!read_string(&r, output->name, sizeof(output->name)))
             return false;
     }
@@ -482,8 +459,6 @@ static bool decode_stream_internal(size_t size, skac_target_t target, access_per
         access_device_t *device = &settings->devices[i];
         device->id = read_u64(&r);
         device->generation = read_u32(&r);
-        if (!read_string(&r, device->lock_name, sizeof(device->lock_name)))
-            return false;
     }
 
     settings->core.policy.action_count = read_u8(&r);
@@ -495,38 +470,16 @@ static bool decode_stream_internal(size_t size, skac_target_t target, access_per
         action->id = read_u32(&r);
         action->kind = (skac_action_kind_t)read_u8(&r);
         action->output_index = read_u8(&r);
-        if (version < 3u && (action->kind == SKAC_ACTION_HTTP ||
-                             (action->kind == SKAC_ACTION_MQTT && action->output_index)))
+        if ((action->kind == SKAC_ACTION_MQTT || action->kind == SKAC_ACTION_HTTP) &&
+            action->escape_mode > SKAC_ESCAPE_JSON)
             return false;
-        if (version < 5u) {
-            if (action->kind == SKAC_ACTION_MQTT) {
-                if (action->output_index > 1u) return false;
-                // Legacy v3/v4 stored the obsolete MQTT expand opt-in here; decode as default Text mode.
-                action->escape_mode = SKAC_ESCAPE_TEXT;
-            } else if (action->kind == SKAC_ACTION_HTTP) {
-                if (action->output_index != 0u) return false;
-                action->escape_mode = SKAC_ESCAPE_TEXT;
-            }
-        } else if ((action->kind == SKAC_ACTION_MQTT || action->kind == SKAC_ACTION_HTTP) &&
-                   action->escape_mode > SKAC_ESCAPE_JSON) {
-            return false;
-        }
-        if(version>=2u)action->pulse_ms=read_u32(&r);
+        action->pulse_ms = read_u32(&r);
         if (!read_bool(&r, &action->disabled))
             return false;
-        if(version==1u && action->kind!=SKAC_ACTION_MQTT) {
-            if(action->output_index>=settings->hardware.output_count)return false;
-            if(action->kind==SKAC_ACTION_PULSE) {
-                if(legacy_modes[action->output_index]!=1u)return false;
-                action->pulse_ms=legacy_durations[action->output_index];
-            } else if(action->kind==SKAC_ACTION_SET_ACTIVE || action->kind==SKAC_ACTION_SET_INACTIVE) {
-                if(legacy_modes[action->output_index]!=2u)return false;
-            } else return false;
-        }
         action->mqtt_reference = read_u16(&r);
         if (!read_string(&r, info->name, sizeof(info->name)))
             return false;
-        if(version>=4u && action->kind==SKAC_ACTION_HTTP) {
+        if (action->kind == SKAC_ACTION_HTTP) {
             info->http.method=read_u8(&r);
             info->http.timeout_ms=read_u16(&r);
             uint16_t lengths[3];
@@ -569,11 +522,6 @@ static bool decode_stream_internal(size_t size, skac_target_t target, access_per
                 }
             }
             if (!lengths[0] && !lengths[1] && !lengths[2]) action->disabled = true;
-        } else if(version==3u && action->kind==SKAC_ACTION_HTTP) {
-            info->http.method=read_u8(&r);
-            info->http.timeout_ms=read_u16(&r);
-            if(!read_bytes(&r,(uint8_t *)info->http.data,sizeof(info->http.data)))return false;
-            if(!info->http.data[0])action->disabled=true;
         } else if(!read_string(&r, info->topic, sizeof(info->topic)) ||
                   !read_string(&r, info->payload, sizeof(info->payload)))return false;
     }
@@ -591,11 +539,9 @@ static bool decode_stream_internal(size_t size, skac_target_t target, access_per
         credential->identity_id = read_u32(&r);
         if (!read_bool(&r, &credential->enabled))
             return false;
-        if (version >= 6u) {
-            credential->schedule = read_u8(&r);
-            if (!read_bool(&r, &credential->single_use))
-                return false;
-        }
+        credential->schedule = read_u8(&r);
+        if (!read_bool(&r, &credential->single_use))
+            return false;
         if (!read_string(&r, credential->label, sizeof(credential->label)))
             return false;
     }
@@ -609,19 +555,15 @@ static bool decode_stream_internal(size_t size, skac_target_t target, access_per
         rule->priority = read_u16(&r);
         if (!read_bool(&r, &rule->enabled))
             return false;
-        rule->event_kind = read_u8(&r);
         rule->credential_id = read_u32(&r);
-        rule->keypad = read_u64(&r);
-        rule->pairing_generation = read_u32(&r);
         rule->action_count = read_u8(&r);
         if (!r.ok || rule->action_count > SKAC_RULE_ACTIONS)
             return false;
         for (size_t j = 0; j < rule->action_count; j++)
             rule->action_ids[j] = read_u32(&r);
-        if (version >= 6u)
-            rule->conditions = read_u8(&r);
+        rule->conditions = read_u8(&r);
     }
-    for (size_t i = 0; version >= 6u && i < SKAC_SCHEDULES; i++) {
+    for (size_t i = 0; i < SKAC_SCHEDULES; i++) {
         skac_schedule_t *schedule = &settings->core.policy.schedules[i];
         schedule->window_count = read_u8(&r);
         if (!r.ok || schedule->window_count > SKAC_SCHEDULE_WINDOWS)

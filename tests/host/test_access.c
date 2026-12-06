@@ -23,10 +23,8 @@ static skac_access_policy_t base_policy(void)
     p.actions[2] = (skac_action_t){.id=30,.kind=SKAC_ACTION_SET_INACTIVE,.output_index=1};
     p.rule_count = 2;
     // Deliberately stored out of priority order.
-    p.rules[0] = (skac_rule_t){.id=2,.priority=20,.enabled=true,
-        .event_kind=SKAC_EVENT_CREDENTIAL,.credential_id=11,.action_count=1,.action_ids={20}};
-    p.rules[1] = (skac_rule_t){.id=3,.priority=10,.enabled=true,
-        .event_kind=SKAC_EVENT_CREDENTIAL,.credential_id=11,.action_count=1,.action_ids={10}};
+    p.rules[0] = (skac_rule_t){.id=2,.priority=20,.enabled=true,.credential_id=11,.action_count=1,.action_ids={20}};
+    p.rules[1] = (skac_rule_t){.id=3,.priority=10,.enabled=true,.credential_id=11,.action_count=1,.action_ids={10}};
     return p;
 }
 static skac_verified_event_t event_at(uint64_t sequence)
@@ -168,8 +166,10 @@ static void test_lock_and_tie_order(void)
     skac_access_policy_t p=base_policy();
     p.rules[0].priority=10; p.rules[1].priority=10;
     p.rule_count=3;
-    p.rules[2]=(skac_rule_t){.id=1,.enabled=true,.event_kind=SKAC_EVENT_LOCK,.keypad=7,.pairing_generation=3,
-        .action_count=1,.action_ids={30}};
+    // The Lock button is the keypad's credential with method NONE, reference 0.
+    p.credentials[p.credential_count++]=(skac_credential_t){.id=50,.key={7,3,SKAC_METHOD_NONE,0},.enabled=true,.label="Lock button"};
+    p.rules[2]=(skac_rule_t){.id=1,.enabled=true,.credential_id=50,
+        .action_count=2,.action_ids={30,20},.conditions=SKAC_CONDITION_OK|SKAC_CONDITION_KO<<2};
     skac_access_t core; setup(&core,&p);
     skac_verified_event_t e=event_at(1);
     skac_planned_action_t plan_e[SKAC_PLAN_ACTIONS];skac_action_plan_t plan={SKAC_PLAN_BUFFER(plan_e)};
@@ -177,12 +177,24 @@ static void test_lock_and_tie_order(void)
     assert(plan.actions[0].rule_id==2 && plan.actions[1].rule_id==3);
     e=event_at(2); e.data.kind=SKAC_EVENT_LOCK; e.data.credential.method=SKAC_METHOD_NONE;
     assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DECISION_ALLOW);
-    assert(plan.count==1 && plan.credential_id==0 && plan.actions[0].action.id==30);
+    assert(plan.count==1 && plan.credential_id==50 && plan.actions[0].action.id==30);
     e=event_at(3); e.data.kind=SKAC_EVENT_LOCK; // malformed credential-bearing Lock
     denied(&core,&e,SKAC_DENY_INVALID);
     e.data.credential.method=SKAC_METHOD_NONE; e.data.credential.device_reference=1;
     denied(&core,&e,SKAC_DENY_INVALID);
-    p.rules[2].credential_id=11;
+    // A disabled Lock runs only its KO/ALWAYS actions, like any credential.
+    p.credentials[1].enabled=false;
+    assert(skac_access_apply(&core,&p,core.revision)==SKAC_OK);
+    e=event_at(4); e.data.kind=SKAC_EVENT_LOCK; e.data.credential.method=SKAC_METHOD_NONE;
+    assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DENY_DISABLED_CREDENTIAL);
+    assert(plan.count==1 && plan.credential_id==50 && plan.actions[0].action.id==20);
+    // Without a Lock credential, a Lock press has no rule.
+    p.credential_count=1;p.rule_count=2;
+    assert(skac_access_apply(&core,&p,core.revision)==SKAC_OK);
+    e=event_at(5); e.data.kind=SKAC_EVENT_LOCK; e.data.credential.method=SKAC_METHOD_NONE;
+    assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DENY_NO_RULE && !plan.count);
+    // A Lock credential has reference 0; credential events never match it.
+    p=base_policy();p.credentials[p.credential_count++]=(skac_credential_t){.id=50,.key={7,3,SKAC_METHOD_NONE,1},.enabled=true,.label="Lock button"};
     assert(skac_access_policy_validate(&p)==SKAC_INVALID);
 }
 static void test_maximum_plan(void)
@@ -192,8 +204,7 @@ static void test_maximum_plan(void)
     for (size_t a=0; a<4; ++a)
         p.actions[a]=(skac_action_t){.id=(uint32_t)(a+1),.kind=SKAC_ACTION_MQTT,.mqtt_reference=(uint16_t)(a+1)};
     for (size_t i=0; i<p.rule_count; ++i)
-        p.rules[i]=(skac_rule_t){.id=(uint32_t)(32-i),.priority=1,.enabled=true,
-            .event_kind=SKAC_EVENT_CREDENTIAL,.credential_id=11,.action_count=4,.action_ids={1,2,3,4}};
+        p.rules[i]=(skac_rule_t){.id=(uint32_t)(32-i),.priority=1,.enabled=true,.credential_id=11,.action_count=4,.action_ids={1,2,3,4}};
     skac_access_t core; setup(&core,&p);
     skac_verified_event_t e=event_at(1);
     skac_planned_action_t plan_e[SKAC_PLAN_ACTIONS];skac_action_plan_t plan={SKAC_PLAN_BUFFER(plan_e)};
@@ -219,23 +230,23 @@ static void test_full_credential_and_lock_capacity(void)
     for (size_t a=0;a<4;++a)
         p.actions[a]=(skac_action_t){.id=(uint32_t)(a+1),.kind=SKAC_ACTION_MQTT,
             .mqtt_reference=(uint16_t)(a+1)};
+    // Full personal capacity plus one Lock credential per keypad.
     for (size_t i=0;i<SKAC_MAX_CREDENTIALS;++i) {
+        const bool lock=i>=SKAC_CREDENTIAL_CAPACITY;
         p.credentials[i]=(skac_credential_t){.id=(uint32_t)(i+1),
-            .key={.keypad=7+i%SKAC_MAX_KEYPADS,.pairing_generation=3,
-                .method=SKAC_METHOD_PIN,.device_reference=(uint32_t)i},.enabled=true};
+            .key={.keypad=7+(lock?i-SKAC_CREDENTIAL_CAPACITY:i%SKAC_MAX_KEYPADS),.pairing_generation=3,
+                .method=lock?SKAC_METHOD_NONE:SKAC_METHOD_PIN,.device_reference=lock?0:(uint32_t)i},.enabled=true};
         snprintf(p.credentials[i].label,sizeof(p.credentials[i].label),"Credential %zu",i+1);
-        p.rules[i]=(skac_rule_t){.id=(uint32_t)(i+1),.enabled=true,
-            .event_kind=SKAC_EVENT_CREDENTIAL,.credential_id=(uint32_t)(i+1),
+        p.rules[i]=(skac_rule_t){.id=(uint32_t)(i+1),.enabled=true,.credential_id=(uint32_t)(i+1),
             .action_count=4,.action_ids={1,2,3,4}};
     }
     p.credential_count=SKAC_MAX_CREDENTIALS;
-    for (size_t i=0;i<SKAC_MAX_KEYPADS;++i)
-        p.rules[SKAC_MAX_CREDENTIALS+i]=(skac_rule_t){
-            .id=(uint32_t)(SKAC_MAX_CREDENTIALS+i+1),.enabled=true,
-            .event_kind=SKAC_EVENT_LOCK,.keypad=7+i,.pairing_generation=3,
-            .action_count=4,.action_ids={1,2,3,4}};
     p.rule_count=SKAC_MAX_RULES;
     assert(skac_access_policy_validate(&p)==SKAC_OK);
+    // Lock slots are not personal capacity, and vice versa.
+    skac_access_policy_t over=p;over.credentials[SKAC_CREDENTIAL_CAPACITY].key.method=SKAC_METHOD_PIN;
+    over.credentials[SKAC_CREDENTIAL_CAPACITY].key.device_reference=UINT32_C(9999);
+    assert(skac_access_policy_validate(&over)==SKAC_CAPACITY);
     skac_access_t core;
     assert(skac_access_init(&core,99,7,3)==SKAC_OK);
     for (size_t i=1;i<SKAC_MAX_KEYPADS;++i)
@@ -244,13 +255,8 @@ static void test_full_credential_and_lock_capacity(void)
     skac_planned_action_t plan_e[SKAC_PLAN_ACTIONS];skac_action_plan_t plan={SKAC_PLAN_BUFFER(plan_e)};
     for (size_t i=0;i<SKAC_MAX_RULES;++i) {
         skac_verified_event_t e=event_at(i+1);
-        if (i<SKAC_MAX_CREDENTIALS)
-            e.data.credential=p.credentials[i].key;
-        else {
-            e.data.kind=SKAC_EVENT_LOCK;
-            e.data.credential=(skac_credential_key_t){.keypad=7+i-SKAC_MAX_CREDENTIALS,
-                .pairing_generation=3,.method=SKAC_METHOD_NONE};
-        }
+        e.data.credential=p.credentials[i].key;
+        if (i>=SKAC_CREDENTIAL_CAPACITY) e.data.kind=SKAC_EVENT_LOCK;
         assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DECISION_ALLOW);
         assert(plan.count==4 && plan.actions[0].rule_id==i+1);
     }
@@ -272,16 +278,18 @@ static void test_multiple_keypads(void)
     assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DECISION_ALLOW&&plan.credential_id==12&&plan.actions[0].action.id==10);
     e=event_at(3);e.data.credential.device_reference=1;
     assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DECISION_ALLOW&&plan.credential_id==13&&plan.actions[0].action.id==10);
-    p.rule_count=6;p.rules[4]=(skac_rule_t){.id=6,.enabled=true,.event_kind=SKAC_EVENT_LOCK,
-        .keypad=7,.pairing_generation=3,.action_count=1,.action_ids={10}};
-    p.rules[5]=p.rules[4];p.rules[5].id=7;p.rules[5].keypad=8;p.rules[5].pairing_generation=1;p.rules[5].action_ids[0]=30;
+    p.credential_count=5;
+    p.credentials[3]=(skac_credential_t){.id=14,.key={7,3,SKAC_METHOD_NONE,0},.enabled=true,.label="Lock button"};
+    p.credentials[4]=(skac_credential_t){.id=15,.key={8,1,SKAC_METHOD_NONE,0},.enabled=true,.label="Lock button"};
+    p.rule_count=6;p.rules[4]=(skac_rule_t){.id=6,.enabled=true,.credential_id=14,.action_count=1,.action_ids={10}};
+    p.rules[5]=p.rules[4];p.rules[5].id=7;p.rules[5].credential_id=15;p.rules[5].action_ids[0]=30;
     assert(skac_access_apply(&core,&p,3)==SKAC_OK);
     e=event_at(4);e.data.kind=SKAC_EVENT_LOCK;e.data.credential.method=SKAC_METHOD_NONE;
     assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DECISION_ALLOW&&plan.count==1&&plan.actions[0].action.id==10);
     e=event_at(5);e.data.kind=SKAC_EVENT_LOCK;e.data.credential.method=SKAC_METHOD_NONE;e.data.credential.keypad=8;e.data.credential.pairing_generation=1;
     assert(skac_access_evaluate(&core,&e,&plan)==SKAC_DECISION_ALLOW&&plan.count==1&&plan.actions[0].action.id==30);
     assert(skac_access_bind_keypad(&core,7,4,4)==SKAC_OK);
-    assert(core.policy.credential_count==1&&core.policy.credentials[0].id==12);
+    assert(core.policy.credential_count==2&&core.policy.credentials[0].id==12&&core.policy.credentials[1].id==15);
     assert(core.policy.rule_count==2&&core.last_sequence==5);
     e=event_at(6);denied(&core,&e,SKAC_DENY_WRONG_DEVICE);
     e.data.credential.keypad=8;e.data.credential.pairing_generation=1;
@@ -344,7 +352,7 @@ static void test_phase_b(void)
     tzset();
     skac_access_policy_t p = base_policy();
     p.rule_count = 1;
-    p.rules[0] = (skac_rule_t){.id = 11, .enabled = true, .event_kind = SKAC_EVENT_CREDENTIAL,
+    p.rules[0] = (skac_rule_t){.id = 11, .enabled = true,
         .credential_id = 11, .action_count = 3, .action_ids = {10, 20, 30},
         .conditions = SKAC_CONDITION_OK | SKAC_CONDITION_KO << 2 | SKAC_CONDITION_ALWAYS << 4};
     skac_schedule_t *s = &p.schedules[0];
@@ -421,12 +429,13 @@ static void test_phase_b(void)
     assert(skac_access_policy_validate(&bad) == SKAC_INVALID);
     bad = p; bad.schedules[0].name[0] = 0;
     assert(skac_access_policy_validate(&bad) == SKAC_INVALID);
-    bad = p; bad.rule_count = 2;                                 // Lock rules have no denial outcome
-    bad.rules[1] = (skac_rule_t){.id = 0x80000000u, .enabled = true, .event_kind = SKAC_EVENT_LOCK,
-        .keypad = 7, .pairing_generation = 3, .action_count = 1, .action_ids = {10},
-        .conditions = SKAC_CONDITION_ALWAYS};
-    assert(skac_access_policy_validate(&bad) == SKAC_INVALID);
-    bad.rules[1].conditions = 0;
+    // Lock credentials carry conditions like any credential.
+    bad = p; bad.credentials[bad.credential_count++] = (skac_credential_t){.id = 50,
+        .key = {7, 3, SKAC_METHOD_NONE, 0}, .enabled = true, .schedule = 1, .single_use = true,
+        .label = "Lock button"};
+    bad.rule_count = 2;
+    bad.rules[1] = (skac_rule_t){.id = 50, .enabled = true, .credential_id = 50, .action_count = 1,
+        .action_ids = {10}, .conditions = SKAC_CONDITION_ALWAYS};
     assert(skac_access_policy_validate(&bad) == SKAC_OK);
     unsetenv("TZ");
     tzset();

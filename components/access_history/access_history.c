@@ -49,17 +49,16 @@ static void encode_record(const access_history_record_t *v,uint8_t *p)
     memcpy(p+204,v->action_outcomes,sizeof(v->action_outcomes));
     for(size_t i=0;i<4;i++)put(p+208u+i*4u,v->action_ids[i],4);
 }
-static bool decode_record(const uint8_t *p,unsigned version,access_history_record_t *v)
+static bool decode_record(const uint8_t *p,access_history_record_t *v)
 {
     memset(v,0,sizeof(*v));
     v->boot_id=get(p,8);v->sequence=get(p+8,8);v->keypad=get(p+16,8);v->uptime_ms=get(p+24,8);
     v->history_id=get(p+32,8);v->wall_time_ms=(int64_t)get(p+40,8);v->generation=(uint32_t)get(p+48,4);v->reference=(uint32_t)get(p+52,4);
     v->method=p[56];v->decision=p[57];v->action_count=p[58];v->failed=(p[59]&1)!=0;v->time_valid=(p[59]&2)!=0;
     memcpy(v->label,p+60,sizeof(v->label));memcpy(v->actions,p+108,sizeof(v->actions));
-    if(version>=2){v->action_ids_known=(p[59]&4)!=0;for(size_t i=0;i<4;i++)v->action_ids[i]=(uint32_t)get(p+208u+i*4u,4);memcpy(v->action_outcomes,p+204,sizeof(v->action_outcomes));}
-    if(version>=3)v->manual_test=(p[59]&8)!=0;
-    const uint8_t allowed=version==1?3u:(version==2?7u:15u);
-    return !(p[59]&~allowed) && (version>=2 || (!p[204] && !p[205] && !p[206] && !p[207])) && record_valid(v) &&
+    v->action_ids_known=(p[59]&4)!=0;for(size_t i=0;i<4;i++)v->action_ids[i]=(uint32_t)get(p+208u+i*4u,4);memcpy(v->action_outcomes,p+204,sizeof(v->action_outcomes));
+    v->manual_test=(p[59]&8)!=0;
+    return !(p[59]&~15u) && record_valid(v) &&
         (v->time_valid || !v->wall_time_ms) && v->history_id;
 }
 bool access_history_record_encode(const access_history_record_t *v,uint8_t *out,size_t n)
@@ -72,9 +71,9 @@ bool access_history_record_decode(const uint8_t *p,size_t n,access_history_recor
 {
     if(!v)return false;
     memset(v,0,sizeof(*v));
-    if(!p || (n!=ACCESS_HISTORY_RECORD_WIRE_SIZE && n!=ACCESS_HISTORY_RECORD_WIRE_V1_SIZE) || memcmp(p,"SKAH",4) ||
-       (p[4]<1 || p[4]>3) || n!=(p[4]==1?ACCESS_HISTORY_RECORD_WIRE_V1_SIZE:ACCESS_HISTORY_RECORD_WIRE_SIZE) || p[5] ||
+    // One record version (ADR-042); any other fails closed.
+    if(!p || n!=ACCESS_HISTORY_RECORD_WIRE_SIZE || memcmp(p,"SKAH",4) || p[4]!=3 || p[5] ||
        p[10] || p[11] || get(p+6,2)!=32 || get(p+8,2)!=1 || get(p+n-4,4)!=skac_crc32(p,n-4) ||
-       !decode_record(p+20,p[4],v) || v->history_id!=get(p+12,8)){memset(v,0,sizeof(*v));return false;}
+       !decode_record(p+20,v) || v->history_id!=get(p+12,8)){memset(v,0,sizeof(*v));return false;}
     return true;
 }

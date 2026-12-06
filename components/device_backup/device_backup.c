@@ -129,8 +129,6 @@ static bool is_scope_list(const cJSON *array, const char *const *expected, size_
 
 esp_err_t device_backup_restore(const cJSON *backup, const char **error)
 {
-    static const char *const old_restorable[] = {"access"};
-    static const char *const old_references[] = {"network", "mqtt", "auth", "touch"};
     static const char *const restorable[] = {"access", "wifi", "ap", "mqtt", "auth"};
     static const char *const references[] = {"touch"};
     if (!error)
@@ -144,17 +142,14 @@ esp_err_t device_backup_restore(const cJSON *backup, const char **error)
                 *layout = member(backup, "layout"), *target = member(backup, "target"),
                 *sections = member(backup, "sections");
     if (!cJSON_IsString(format) || strcmp(format->valuestring, DEVICE_BACKUP_FORMAT) ||
-        !cJSON_IsNumber(schema) || (schema->valuedouble != 1 && schema->valuedouble != DEVICE_BACKUP_SCHEMA) ||
+        !cJSON_IsNumber(schema) || schema->valuedouble != DEVICE_BACKUP_SCHEMA ||
         !cJSON_IsBool(member(backup, "complete")) || cJSON_IsTrue(member(backup, "complete")) ||
         !cJSON_IsString(layout) || strcmp(layout->valuestring, DEVICE_BACKUP_LAYOUT) ||
         !cJSON_IsString(target) ||
-        !(schema->valuedouble == 1 ?
-            (is_scope_list(member(backup, "restore_scopes"), old_restorable, 1) &&
-             is_scope_list(member(backup, "reference_only_scopes"), old_references, 4)) :
-            (is_scope_list(member(backup, "restore_scopes"), restorable, 5) &&
-             is_scope_list(member(backup, "reference_only_scopes"), references, 1) &&
-             cJSON_IsString(member(backup, "restore_scope")) &&
-             !strcmp(member(backup, "restore_scope")->valuestring, "access"))) ||
+        !is_scope_list(member(backup, "restore_scopes"), restorable, 5) ||
+        !is_scope_list(member(backup, "reference_only_scopes"), references, 1) ||
+        !cJSON_IsString(member(backup, "restore_scope")) ||
+        strcmp(member(backup, "restore_scope")->valuestring, "access") ||
         !cJSON_IsObject(sections) || !cJSON_IsObject(member(sections, "access"))) {
         *error = "Unsupported, incomplete or malformed device settings file";
         return ESP_ERR_INVALID_ARG;
