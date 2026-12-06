@@ -2,7 +2,7 @@
 // Runs the actual embedded HTML against public synthetic APIs in isolated Chrome.
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,6 +32,7 @@ async function until(expression){for(let i=0;i<150;i++){if(await evaluate(expres
 
 
 const posts=async()=>(await(await fetch(base+'/test/state')).json()).posts;
+await call('Emulation.setTimezoneOverride',{timezoneId:'Europe/Rome'});
 await navigate(base+'/#hardware');
 await until(`typeof accessSnapshot!=='undefined'&&accessSnapshot?.credentials?.length===2`);await evaluate(`window.confirm=()=>true`);
 // Legacy routes land in System; the main navigation has the five product domains.
@@ -405,14 +406,41 @@ for(const width of [320,390,1280]){await call('Emulation.setDeviceMetricsOverrid
 if(shots){await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});for(const [tab,open] of [['outputs','openOutput(accessSnapshot.outputs[0])'],['actions','openAction(accessSnapshot.actions[0])']]){await evaluate(`showTab('${tab}');${open};document.documentElement.dataset.theme='dark'`);await nextPaint();const image=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:390,height:await evaluate(`document.documentElement.scrollHeight`),scale:1}});await fs.writeFile(path.join(shots,`${tab}-editor-dark-390.png`),Buffer.from(image.data,'base64'));await evaluate(`closeOutput();closeAction();applyTheme(theme)`);}}
 await evaluate(`showTab('system/mqtt');refreshVisible()`);await until(`document.querySelector('#mqtt-delivery').textContent.includes('3 queued')`);assert.match(await evaluate(`document.querySelector('#mqtt-delivery').textContent`),/1 submitted \(unconfirmed\).*1 dropped/);
 // A direct Wi-Fi page reload reads the saved hostname before starting a slow scan.
-await evaluate(`const savedNtp=ntpForm.elements.ntp_server;ntpForm.elements.timezone.value='CET-1CEST,M3.5.0,M10.5.0/3';
- savedNtp.value='time.fixture.test';savedNtp.dispatchEvent(new Event('input',{bubbles:true}));ntpForm.requestSubmit()`);
-await until(`document.querySelector('#toast-ntp').textContent==='NTP server saved.' && ntpForm.elements.ntp_server.value==='time.fixture.test'`);
+// Clock: an unset board suggests the browser zone; the POSIX rule is derived
+// in the browser and checked against the host time-zone database.
+assert.equal(await evaluate(`ntpForm.elements.timezone_name.value`),'Europe/Rome');
+assert.equal(await evaluate(`ntpForm.elements.timezone.value`),'<+01>-1<+02>,M3.5.0/2,M10.5.0/3');
+assert.match(await evaluate(`document.querySelector('#ntp-zone-hint').textContent`),/Detected from this browser/);
+assert.match(await evaluate(`document.querySelector('#clock-status').textContent`),/Board time: 2026-12-06 10:00 \+01 · synchronized 2 min ago/);
+const zones=['Europe/Rome','Europe/London','America/New_York','America/St_Johns','Australia/Sydney','Australia/Lord_Howe','Asia/Kolkata','Asia/Kathmandu','America/Sao_Paulo','Pacific/Chatham','UTC'];
+const rules=JSON.parse(await evaluate(`JSON.stringify(${JSON.stringify(zones)}.map(z=>[z,posixRule(z).rule]))`));
+assert.deepEqual(rules.slice(0,3),[['Europe/Rome','<+01>-1<+02>,M3.5.0/2,M10.5.0/3'],['Europe/London','<+00>0<+01>,M3.5.0/1,M10.5.0/2'],['America/New_York','<-05>5<-04>,M3.2.0/2,M11.1.0/2']]);
+const tzCheck=spawnSync('python3',['-c',`import json,os,sys,time
+from datetime import datetime,timezone
+from zoneinfo import ZoneInfo
+year=datetime.now(timezone.utc).year
+bad=[]
+for zone,rule in json.load(sys.stdin):
+    os.environ['TZ']=rule;time.tzset()
+    for t in range(int(datetime(year,1,1,tzinfo=timezone.utc).timestamp()),int(datetime(year+1,1,1,tzinfo=timezone.utc).timestamp()),900):
+        if time.localtime(t).tm_gmtoff!=datetime.fromtimestamp(t,ZoneInfo(zone)).utcoffset().total_seconds():bad.append((zone,rule,t));break
+print(json.dumps(bad))`],{input:JSON.stringify(rules),encoding:'utf8'});
+assert.equal(tzCheck.status,0,tzCheck.stderr);assert.deepEqual(JSON.parse(tzCheck.stdout),[]);
+await evaluate(`const savedNtp=ntpForm.elements.ntp_server;savedNtp.value='time.fixture.test';savedNtp.dispatchEvent(new Event('input',{bubbles:true}));ntpForm.requestSubmit()`);
+await until(`document.querySelector('#toast-ntp').textContent==='Clock settings saved.' && ntpForm.elements.ntp_server.value==='time.fixture.test' && !ntpForm.querySelector('button').disabled`);
+let clock=await(await fetch(base+'/test/state')).json();
+assert.deepEqual([clock.timezone,clock.timezone_name],['<+01>-1<+02>,M3.5.0/2,M10.5.0/3','Europe/Rome']);
+// A custom rule is the advanced path; it saves without a zone name.
+await evaluate(`{document.querySelector('#toast-ntp').textContent='';const field=ntpForm.elements.timezone;field.value='CET-1CEST,M3.5.0,M10.5.0/3';field.dispatchEvent(new Event('input',{bubbles:true}));ntpForm.requestSubmit()}`);
+await until(`document.querySelector('#toast-ntp').textContent==='Clock settings saved.' && ntpForm.elements.timezone_name.value===''`);
+clock=await(await fetch(base+'/test/state')).json();
+assert.deepEqual([clock.timezone,clock.timezone_name],['CET-1CEST,M3.5.0,M10.5.0/3','']);
 await evaluate(`history.replaceState(null,'','#system/wifi');api('/test/control',{wifi_requests:[],delay_wifi_scan:1.5})`);
 const previousPage=await evaluate(`performance.timeOrigin`);
 await reload();
 await until(`performance.timeOrigin!==${previousPage} && document.querySelector('#ntp-server')?.value==='time.fixture.test'`);
 assert.equal(await evaluate(`document.querySelector('#ntp-timezone').value`),'CET-1CEST,M3.5.0,M10.5.0/3');
+assert.equal(await evaluate(`ntpForm.elements.timezone_name.value+'|'+document.querySelector('#ntp-advanced').open`),'|true');
 await until(`document.querySelector('#wifi-scan')?.textContent==='Scanning…'`);
 const wifiRequests=(await(await fetch(base+'/test/state')).json()).wifi_requests;
 assert.deepEqual(wifiRequests.slice(0,2),['/api/wifi/config','/api/wifi/scan']);
@@ -476,7 +504,7 @@ await evaluate(`refreshAccessLive()`);
 await until(`${finger}.textContent.includes('Disabled · single use')`);
 assert.equal(await evaluate(`accessSnapshot.consumed`),1);
 await evaluate(`$('#credential-cancel').click()`);
-assert.deepEqual(exceptions,[]);console.log('PASS five-domain navigation, legacy routes, board template without outputs, output create/edit/disable/delete with GPIO choices, action table with row Test/Edit/Delete, live commanded SSE state, history paging, stable credential rows, explicit credential authorization on Save, mobile layouts and reviewed restore/password handling, saved NTP and time zone on reload, access schedules, per-action conditions, single use and stale editors after consumption');
+assert.deepEqual(exceptions,[]);console.log('PASS five-domain navigation, legacy routes, board template without outputs, output create/edit/disable/delete with GPIO choices, action table with row Test/Edit/Delete, live commanded SSE state, history paging, stable credential rows, explicit credential authorization on Save, mobile layouts and reviewed restore/password handling, clock card with browser-derived time zones verified against the host database, custom POSIX rule saved and reloaded, access schedules, per-action conditions, single use and stale editors after consumption');
 } catch(error) {
  if(page?.exceptions.length)console.error('Uncaught browser errors:',page.exceptions);
  const stderr=chrome?.stderr();

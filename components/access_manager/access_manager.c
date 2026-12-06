@@ -1339,7 +1339,7 @@ esp_err_t access_manager_start(skac_target_t target)
         return ESP_ERR_NO_MEM;
     access_settings_init(&app.settings, target);
     char timezone[WIFI_TIMEZONE_SIZE];
-    access_manager_set_timezone(wifi_timezone_read(timezone) == ESP_OK ? timezone : "UTC0");
+    access_manager_set_timezone(wifi_timezone_read(timezone, NULL) == ESP_OK ? timezone : "UTC0");
     app.boot = ((uint64_t)esp_random() << 32) | esp_random();
     if (!app.boot)
         app.boot = 1;

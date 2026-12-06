@@ -318,9 +318,12 @@ progress { display: block; width: 100%; margin-top: .75rem; }
 <section class="card"><h2>Clock and time zone</h2>
 <form id="ntp"><label for="ntp-server">NTP server</label><input id="ntp-server" name="ntp_server" type="text" required maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Loading saved server…" disabled>
 <small class="hint">Enter a hostname or IPv4 address, including a server on your local network.</small>
-<label for="ntp-timezone">Time zone</label><input id="ntp-timezone" name="timezone" type="text" required maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9+\-,./:&lt;&gt;]+" value="UTC0">
-<small class="hint">POSIX rule used by access schedules, for example <code>CET-1CEST,M3.5.0,M10.5.0/3</code> (Central Europe), <code>GMT0BST,M3.5.0/1,M10.5.0</code> (UK) or <code>EST5EDT,M3.2.0,M11.1.0</code> (US Eastern).</small>
-<button class="btn btn-primary" disabled>Save NTP server</button></form><div id="toast-ntp" class="toast" role="status"></div></section>
+<label for="ntp-zone">Time zone</label><select id="ntp-zone" name="timezone_name"><option value="">Custom rule</option></select>
+<small class="hint" id="ntp-zone-hint">Access schedules use this local time. Daylight saving time is applied automatically.</small>
+<details class="hint-details" id="ntp-advanced"><summary>Advanced: POSIX rule</summary><label for="ntp-timezone">POSIX time zone rule</label><input id="ntp-timezone" name="timezone" type="text" required maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9+\-,./:&lt;&gt;]+" value="UTC0">
+<small class="hint">Filled in from the selected time zone. Editing it switches to a custom rule, for example <code>CET-1CEST,M3.5.0,M10.5.0/3</code>.</small></details>
+<p id="clock-status" class="muted" role="status"></p>
+<button class="btn btn-primary" disabled>Save clock settings</button></form><div id="toast-ntp" class="toast" role="status"></div></section>
 <section id="sys-ap" class="card"><div class="section-heading"><h2>Configuration access point</h2><div class="row"><button id="ap-start" class="btn btn-secondary btn-sm" type="button">Start AP</button><button id="ap-stop" class="btn btn-secondary btn-sm" type="button">Stop AP</button></div></div><p class="muted">While connected to the AP, open <strong>192.168.4.1</strong>. Keypads keep working while the AP is on.</p>
 <form id="ap"><label class="check"><input name="enabled" type="checkbox">Always on</label><label for="ap-ssid">AP network name</label><input id="ap-ssid" name="ssid" type="text" required maxlength="32">
 <label for="ap-password">New AP password</label><input id="ap-password" name="password" type="password" minlength="8" maxlength="63" placeholder="Leave blank to keep current">
@@ -467,16 +470,45 @@ apForm.onsubmit=async event=>{
 };
 for(const action of ['start','stop'])$('#ap-'+action).onclick=async()=>{try{await api('/api/ap/'+action,{});await refreshStatus();toast('toast-ap',true,action==='start'?'AP started.':'AP stopped.');}catch(error){toast('toast-ap',false,error.message);}};
 async function refreshStatus(){try{const s=await api('/api/status');const label=({'not config':'not configured',up:'connected',error:'connection failed'})[s.wifi]||s.wifi;status.textContent='Wi-Fi: '+label+(s.ip?' · '+s.ip:'');$('#d-wifi').className='dot '+(s.ip?'up':'warn');$('#t-ap').textContent='AP: '+(s.ap?'on':'off');$('#d-ap').className='dot '+(s.ap?'up':'down');}catch(error){status.textContent=error.message;}}
+// Time zones are resolved in the browser: the board stores only the POSIX rule
+// it applies and the chosen name for display (no time-zone database on board).
+const zoneFormats=new Map(),browserZone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+function zoneOffset(zone,t){let f=zoneFormats.get(zone);if(!f){f=new Intl.DateTimeFormat('en-US',{timeZone:zone,hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',second:'numeric'});zoneFormats.set(zone,f);}
+ const p={};for(const part of f.formatToParts(t))p[part.type]=Number(part.value);return Math.round((Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute,p.second)-Math.floor(t/1000)*1000)/60000);}
+// ponytail: rules come from this year's transitions; zones whose rules change
+// every year (or have more than two changes) fall back to their current offset.
+function posixRule(zone){
+ const year=new Date().getUTCFullYear(),day=864e5,changes=[];let previous=zoneOffset(zone,Date.UTC(year,0,1));
+ for(let t=Date.UTC(year,0,2);t<=Date.UTC(year+1,0,1);t+=day){const offset=zoneOffset(zone,t);if(offset===previous)continue;let lo=t-day,hi=t;while(hi-lo>1000){const mid=lo+Math.floor((hi-lo)/2000)*1000;if(zoneOffset(zone,mid)===previous)lo=mid;else hi=mid;}changes.push({at:hi,from:previous,to:offset});previous=offset;}
+ const pad=n=>String(n).padStart(2,'0'),name=m=>'<'+(m<0?'-':'+')+pad(Math.floor(Math.abs(m)/60))+(Math.abs(m)%60?pad(Math.abs(m)%60):'')+'>',offset=m=>(m>0?'-':'')+Math.floor(Math.abs(m)/60)+(Math.abs(m)%60?':'+pad(Math.abs(m)%60):'');
+ if(changes.length!==2||changes[0].to===changes[1].to){const now=zoneOffset(zone,Date.now());return{rule:name(now)+offset(now),fixed:changes.length>0};}
+ const std=Math.min(changes[0].from,changes[0].to),dst=Math.max(changes[0].from,changes[0].to);
+ const when=c=>{const local=new Date(c.at+c.from*6e4),date=local.getUTCDate(),days=new Date(Date.UTC(local.getUTCFullYear(),local.getUTCMonth()+1,0)).getUTCDate(),seconds=local.getUTCHours()*3600+local.getUTCMinutes()*60;
+  return`M${local.getUTCMonth()+1}.${date+7>days?5:Math.ceil(date/7)}.${local.getUTCDay()}/${Math.floor(seconds/3600)}${seconds%3600?':'+pad(seconds%3600/60):''}`;};
+ return{rule:`${name(std)}${offset(std)}${name(dst)}${dst-std===60?'':offset(dst)},${when(changes.find(c=>c.to===dst))},${when(changes.find(c=>c.to===std))}`};
+}
+function zoneOptions(){const select=ntpForm.elements.timezone_name;if(select.options.length>1)return;let zones=[];try{zones=Intl.supportedValuesOf('timeZone');}catch{}
+ if(browserZone&&!zones.includes(browserZone))zones.unshift(browserZone);
+ for(const zone of zones)select.append(new Option(zone.replaceAll('_',' ')+(zone===browserZone?' (this browser)':''),zone));}
+function chooseZone(zone){const select=ntpForm.elements.timezone_name,hint=$('#ntp-zone-hint');zoneOptions();select.value=[...select.options].some(o=>o.value===zone)?zone:'';
+ if(!select.value){hint.textContent='Custom rule: edit it under Advanced.';$('#ntp-advanced').open=true;return;}
+ const derived=posixRule(select.value);ntpForm.elements.timezone.value=derived.rule;
+ hint.textContent=derived.fixed?'This zone changes its offset irregularly; the current offset is used. Check it after each change.':'Access schedules use this local time. Daylight saving time is applied automatically.';}
+ntpForm.elements.timezone_name.onchange=()=>chooseZone(ntpForm.elements.timezone_name.value);
+ntpForm.elements.timezone.oninput=()=>{ntpForm.elements.timezone_name.value='';$('#ntp-zone-hint').textContent='Custom rule: edit it under Advanced.';};
+function clockStatus(wifi){const ago=wifi.synced_ago_s,age=ago<0?'':ago<90?'synchronized just now':ago<5400?'synchronized '+Math.round(ago/60)+' min ago':'synchronized '+Math.round(ago/3600)+' h ago';
+ $('#clock-status').textContent=wifi.local_time?'Board time: '+wifi.local_time+' · '+(age||'not synchronized since restart'):'Board clock not set yet: scheduled credentials are refused until the NTP server answers.';}
 ntpForm.onsubmit=async event=>{
  event.preventDefault();
  const field=ntpForm.elements.ntp_server,button=ntpForm.querySelector('button');
  if(button.disabled)return;
  field.disabled=button.disabled=true;
  try{
-  await api('/api/wifi/config',{ntp_server:field.value.trim(),timezone:ntpForm.elements.timezone.value.trim()});
+  await api('/api/wifi/config',{ntp_server:field.value.trim(),timezone:ntpForm.elements.timezone.value.trim(),timezone_name:ntpForm.elements.timezone_name.value});
   field.value=field.value.trim();
-  finishRestoreScope('ntp');
-  toast('toast-ntp',true,'NTP server saved.');
+  finishRestoreScope('ntp');settingsDirty.delete('ntp');
+  toast('toast-ntp',true,'Clock settings saved.');
+  clockStatus(await api('/api/wifi/config'));
  }catch(error){toast('toast-ntp',false,error.message);}
  finally{field.disabled=button.disabled=false;}
 };
@@ -488,7 +520,12 @@ async function loadSettings(){
   storedSSID=wifi.ssid||'';storedWifiPassword=!!wifi.password_set;$('#wifi-current').textContent=storedSSID?'Saved network: '+storedSSID:'No saved network';
   if(!settingsDirty.has('wifi')&&!restoreDrafts.has('wifi'))wifiForm.elements.ssid.value=storedSSID;wifiFields();
   if(typeof wifi.ntp_server!=='string'||!wifi.ntp_server)throw Error('Saved NTP server unavailable.');
-  if(!settingsDirty.has('ntp')&&!restoreDrafts.has('ntp')){ntp.value=wifi.ntp_server;if(typeof wifi.timezone==='string')ntpForm.elements.timezone.value=wifi.timezone;}
+  if(!settingsDirty.has('ntp')&&!restoreDrafts.has('ntp')){ntp.value=wifi.ntp_server;ntpForm.elements.timezone.value=wifi.timezone;
+   // An unset board (default UTC, no name) suggests this browser's zone; it is applied only on save.
+   if(!wifi.timezone_name&&wifi.timezone==='UTC0'&&browserZone){chooseZone(browserZone);$('#ntp-zone-hint').textContent='Detected from this browser. Save to apply it to the board.';}
+   else if(wifi.timezone_name&&posixRule(wifi.timezone_name).rule!==wifi.timezone){chooseZone('');$('#ntp-zone-hint').textContent='Saved rule for '+wifi.timezone_name.replaceAll('_',' ')+' differs from this browser\'s current rules. Select the zone again to update it.';}
+   else chooseZone(wifi.timezone_name);}
+  clockStatus(wifi);
   if(ntp.hasAttribute('placeholder')){
    ntp.removeAttribute('placeholder');
    ntp.disabled=ntpForm.querySelector('button').disabled=false;
@@ -1093,7 +1130,7 @@ function validateSettingsFile(data){
  const network=data.sections.network,wifi=network?.wifi,ap=network?.ap,mqtt=data.sections.mqtt,auth=data.sections.auth;
  if(wifi&&(!text(wifi.ssid,32)||typeof wifi.password_set!=='boolean'))throw Error('Invalid Wi-Fi settings in the file.');
  if(wifi?.ntp_server!==undefined&&!text(wifi.ntp_server,253,false))throw Error('Invalid NTP server in the file.');
- if(wifi?.timezone!==undefined&&!text(wifi.timezone,63,false))throw Error('Invalid time zone in the file.');
+ if(wifi?.timezone!==undefined&&!text(wifi.timezone,63,false)||wifi?.timezone_name!==undefined&&!text(wifi.timezone_name,47,true))throw Error('Invalid time zone in the file.');
  if(ap&&(!text(ap.ssid,32,false)||typeof ap.enabled!=='boolean'||typeof ap.password_set!=='boolean'))throw Error('Invalid access-point settings in the file.');
  if(mqtt&&(!text(mqtt.host,127)||mqtt.host.includes('://')||!text(mqtt.username,63)||!Number.isInteger(mqtt.port)||mqtt.port<1||mqtt.port>65535||typeof mqtt.enabled!=='boolean'||typeof mqtt.tls!=='boolean'||typeof mqtt.password_set!=='boolean'||(mqtt.enabled&&!mqtt.host)))throw Error('Invalid MQTT settings in the file.');
  if(auth&&(!text(auth.username,32)||auth.username.includes(':')||typeof auth.enabled!=='boolean'||typeof auth.password_set!=='boolean'||(auth.enabled&&(!auth.username||!auth.password_set))))throw Error('Invalid administrator settings in the file.');
@@ -1110,10 +1147,10 @@ function validateSettingsFile(data){
 }
 function renderSettingsReview(){
  if(!reviewedSettings)return;const list=$('#settings-sections');list.replaceChildren();
- const sections=reviewedSettings.sections,entries=[['access','Hardware & access'],['mqtt','MQTT broker'],['auth','Administrator'],['ap','Configuration access point'],['wifi','Wi-Fi network'],['ntp','NTP server']];
+ const sections=reviewedSettings.sections,entries=[['access','Hardware & access'],['mqtt','MQTT broker'],['auth','Administrator'],['ap','Configuration access point'],['wifi','Wi-Fi network'],['ntp','Clock and time zone']];
  for(const [scope,title] of entries){const snapshot=scope==='ntp'?sections.network?.wifi?.ntp_server:scope==='wifi'||scope==='ap'?sections.network?.[scope]:sections[scope];if(scope!=='access'&&!snapshot)continue;
   const row=node('div',undefined,'keypad-card'),button=node('button',scope==='access'?'Restore access configuration':restoreDrafts.has(scope)?'Continue review':'Review & restore','btn btn-secondary');button.type='button';button.dataset.restoreScope=scope;button.onclick=()=>prepareSettingsScope(scope);
-  row.append(node('strong',title),node('p',restoredSections.has(scope)?'Saved on this controller.':restoreDrafts.has(scope)?'Prepared in its form; not saved yet.':scope==='access'?'Validate chip, wiring and current keypad pairings before applying.':scope==='ntp'?'Review and save the time server.':'Review the values, enter excluded passwords where required, then Save.'),button);list.append(row);
+  row.append(node('strong',title),node('p',restoredSections.has(scope)?'Saved on this controller.':restoreDrafts.has(scope)?'Prepared in its form; not saved yet.':scope==='access'?'Validate chip, wiring and current keypad pairings before applying.':scope==='ntp'?'Review and save the clock settings.':'Review the values, enter excluded passwords where required, then Save.'),button);list.append(row);
  }
  $('#settings-review').hidden=false;
 }
@@ -1126,14 +1163,14 @@ async function prepareSettingsScope(scope){
    restoredSections.add(scope);renderSettingsReview();$('#settings-message').textContent='Access configuration restored; other sections were not changed.';return;
   }
   if(scope==='ntp'){
-   if(settingsDirty.has(scope)&&!restoreDrafts.has(scope)&&!confirm('Replace the unsaved NTP server with the value from this file?'))return;
+   if(settingsDirty.has(scope)&&!restoreDrafts.has(scope)&&!confirm('Replace the unsaved clock settings with the values from this file?'))return;
    showTab('system/wifi');
    if(!restoreDrafts.has(scope)){
     settingsDirty.delete(scope);
     restoreDrafts.set(scope,{});
     ntpForm.elements.ntp_server.value=reviewedSettings.sections.network.wifi.ntp_server;
-    if(typeof reviewedSettings.sections.network.wifi.timezone==='string')ntpForm.elements.timezone.value=reviewedSettings.sections.network.wifi.timezone;
-    toast('toast-ntp',true,'Review the NTP server, then save.');
+    if(typeof reviewedSettings.sections.network.wifi.timezone==='string'){ntpForm.elements.timezone.value=reviewedSettings.sections.network.wifi.timezone;chooseZone(reviewedSettings.sections.network.wifi.timezone_name||'');}
+    toast('toast-ntp',true,'Review the clock settings, then save.');
     renderSettingsReview();
    }
    ntpForm.scrollIntoView({behavior:'smooth'});

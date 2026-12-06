@@ -75,12 +75,12 @@ class Handler(BaseHTTPRequestHandler):
    else:
     handoff=state.get('handoff_state')
     status={'wifi':'connecting','ap':True} if handoff=='connecting' else {'wifi':'error','wifi_error_latched':True,'ap':True} if handoff=='failure' else {'wifi':'up','ip':'192.0.2.1','ap':True}
-    data={'/api/status':status,'/api/auth/config':{'enabled':False,'username':'','password_set':False},'/api/wifi/config':{'ssid':'Public test network','password_set':True,'ntp_server':state.get('ntp_server','pool.ntp.org'),'timezone':state.get('timezone','UTC0')},'/api/ap/config':{'ssid':'SKAC-test','enabled':True,'password_set':True}}.get(self.path,{})
+    data={'/api/status':status,'/api/auth/config':{'enabled':False,'username':'','password_set':False},'/api/wifi/config':{'ssid':'Public test network','password_set':True,'ntp_server':state.get('ntp_server','pool.ntp.org'),'timezone':state.get('timezone','UTC0'),'timezone_name':state.get('timezone_name',''),'local_time':'2026-12-06 10:00 +01','synced_ago_s':120},'/api/ap/config':{'ssid':'SKAC-test','enabled':True,'password_set':True}}.get(self.path,{})
    body=json.dumps(data).encode();kind='application/json'
   self.send_response(200);self.send_header('Content-Type',kind);self.end_headers();self.wfile.write(body)
  def do_POST(self):
   data=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0'))) or b'{}');state['posts'].append({'path':self.path,'data':data})
-  if self.path=='/api/wifi/config':state['ntp_server']=data['ntp_server'];state['timezone']=data.get('timezone',state.get('timezone','UTC0'))
+  if self.path=='/api/wifi/config':state['ntp_server']=data['ntp_server'];state['timezone']=data.get('timezone',state.get('timezone','UTC0'));state['timezone_name']=data.get('timezone_name','')
   if self.path=='/test/control':
    if 'event' in data:access['credentials'][0]['last_event']=data['event'];access['credentials'][0]['last_seen_ms']=access['uptime_ms']
    if data.get('consume'):access['credentials'][0]['enabled']=False;data['consumed']=state.get('consumed',0)+1

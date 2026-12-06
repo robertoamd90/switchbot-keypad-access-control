@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include "esp_http_server.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -19,6 +20,7 @@
 #include "access_manager.h"
 #include "access_http_send.h"
 #include "access_view.h"
+#include "access_expand.h"
 #ifndef SKAC_HTTP_HOST_TEST
 #include "access_history.h"
 #include "device_backup.h"
@@ -618,6 +620,15 @@ static esp_err_t handle(httpd_req_t *req)
     if (req->method==HTTP_GET && !strcmp(req->uri,"/api/wifi/config")) {
         cJSON *o=wifi_config_export(WIFI_EXPORT_VIEW_FE);
         if (!o) return send_error(req,"Configuration unavailable");
+        // The board's own local time under the applied rule; only httpd
+        // changes TZ, so this read cannot race a rule update.
+        const time_t now=time(NULL);
+        char local[40]="";struct tm tm;
+        if(now>=ACCESS_WALL_TIME_MIN_SEC && localtime_r(&now,&tm))strftime(local,sizeof(local),"%Y-%m-%d %H:%M %Z",&tm);
+        if(!cJSON_AddStringToObject(o,"local_time",local) ||
+           !cJSON_AddNumberToObject(o,"synced_ago_s",wifi_ntp_synced_ago_s())) {
+            cJSON_Delete(o);return send_error(req,"Configuration unavailable");
+        }
         send_cjson(req,o); return ESP_OK;
     }
     if (req->method==HTTP_GET && !strcmp(req->uri,"/api/wifi/scan"))
@@ -786,19 +797,21 @@ static esp_err_t handle(httpd_req_t *req)
         wifi_stop_ap(); result=ESP_OK;
     } else if (!strcmp(req->uri,"/api/wifi/config")) {
         const cJSON *server=cJSON_GetObjectItemCaseSensitive(o,"ntp_server"),
-                    *timezone=cJSON_GetObjectItemCaseSensitive(o,"timezone");
+                    *timezone=cJSON_GetObjectItemCaseSensitive(o,"timezone"),
+                    *timezone_name=cJSON_GetObjectItemCaseSensitive(o,"timezone_name");
         result=cJSON_IsString(server)?wifi_ntp_save(server->valuestring):ESP_ERR_INVALID_ARG;
         if(result!=ESP_OK) {
             wipe_json(o);
             return send_error(req,result==ESP_ERR_INVALID_ARG?
                 "Enter a valid NTP hostname or IPv4 address":"Could not save the NTP server. Try again.");
         }
-        if(timezone && (result=cJSON_IsString(timezone)?wifi_timezone_save(timezone->valuestring):ESP_ERR_INVALID_ARG)==ESP_OK)
+        if(timezone && (result=cJSON_IsString(timezone) && (!timezone_name || cJSON_IsString(timezone_name))?
+                wifi_timezone_save(timezone->valuestring,timezone_name?timezone_name->valuestring:""):ESP_ERR_INVALID_ARG)==ESP_OK)
             access_manager_set_timezone(timezone->valuestring);
         else if(timezone) {
             wipe_json(o);
             return send_error(req,result==ESP_ERR_INVALID_ARG?
-                "Enter a POSIX time zone rule such as CET-1CEST,M3.5.0,M10.5.0/3":"Could not save the time zone. Try again.");
+                "Choose a time zone, or enter a valid POSIX rule.":"Could not save the time zone. Try again.");
         }
     } else if (!strcmp(req->uri,"/api/wifi/clear")) {
         result=wifi_clean_credentials();

@@ -122,10 +122,14 @@ esp_err_t httpd_req_async_handler_complete(httpd_req_t *req)
     ++async_closed;
     return ESP_OK;
 }
-esp_err_t wifi_timezone_save(const char *timezone)
+static char saved_tz_name[48];
+esp_err_t wifi_timezone_save(const char *timezone,const char *name)
 {
-    return strcmp(timezone,"CET-1CEST,M3.5.0,M10.5.0/3")?ESP_ERR_INVALID_ARG:ESP_OK;
+    if(strcmp(timezone,"CET-1CEST,M3.5.0,M10.5.0/3"))return ESP_ERR_INVALID_ARG;
+    snprintf(saved_tz_name,sizeof(saved_tz_name),"%s",name);
+    return ESP_OK;
 }
+int32_t wifi_ntp_synced_ago_s(void){return -1;}
 void access_manager_set_timezone(const char *timezone){(void)timezone;}
 static unsigned ntp_saves;
 esp_err_t wifi_ntp_save(const char *server)
@@ -210,6 +214,12 @@ int main(void)
     assert(r.status==200 && ntp_saves==1);
     r=request("/api/wifi/config",HTTP_POST,"{\"ntp_server\":42}",false,NULL,"application/json");
     assert(r.status==400 && ntp_saves==1);
+    r=request("/api/wifi/config",HTTP_POST,"{\"ntp_server\":\"192.168.1.5\",\"timezone\":\"CET-1CEST,M3.5.0,M10.5.0/3\",\"timezone_name\":\"Europe/Rome\"}",false,NULL,"application/json");
+    assert(r.status==200 && !strcmp(saved_tz_name,"Europe/Rome"));
+    r=request("/api/wifi/config",HTTP_POST,"{\"ntp_server\":\"192.168.1.5\",\"timezone\":\"CET-1CEST,M3.5.0,M10.5.0/3\",\"timezone_name\":7}",false,NULL,"application/json");
+    assert(r.status==400 && strstr(r.response,"Choose a time zone"));
+    r=request("/api/wifi/config",HTTP_GET,NULL,false,NULL,NULL);
+    assert(r.status==200 && strstr(r.response,"\"local_time\":\"20") && strstr(r.response,"\"synced_ago_s\":-1"));
     r=request("/api/actions/details",HTTP_POST,"{\"id\":7,\"revision\":3}",false,"http://192.168.4.1","application/json");
     assert(r.status==200&&details_reads==1&&details_id==7&&details_revision==3&&strstr(r.response,"token_configured"));
     r=request("/api/actions/details",HTTP_POST,"{\"id\":7,\"revision\":3}",false,"http://attacker","application/json");

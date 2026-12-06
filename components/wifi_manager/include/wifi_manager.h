@@ -116,10 +116,15 @@ struct cJSON *wifi_ap_config_export(void);
 esp_err_t wifi_ntp_save(const char *server);
 // POSIX TZ rule for access schedules (for example "CET-1CEST,M3.5.0,M10.5.0/3").
 // Save only persists it; access_manager_set_timezone() applies it.
+// The optional name is the browser's IANA label (for example "Europe/Rome"),
+// kept only for display: the board needs no time-zone database.
 #define WIFI_TIMEZONE_SIZE 64
-esp_err_t wifi_timezone_save(const char *timezone);
-// Saved rule, or "UTC0" when none is saved.
-esp_err_t wifi_timezone_read(char timezone[WIFI_TIMEZONE_SIZE]);
+#define WIFI_TIMEZONE_NAME_SIZE 48
+esp_err_t wifi_timezone_save(const char *timezone, const char *name);
+// Saved rule, or "UTC0" when none is saved; name may be NULL ("" when custom).
+esp_err_t wifi_timezone_read(char timezone[WIFI_TIMEZONE_SIZE], char *name);
+// Seconds since the last NTP synchronization, -1 when none yet.
+int32_t wifi_ntp_synced_ago_s(void);
 
 // Exports the WiFi scan result array used by the web API.
 // Returns ESP_OK and stores a caller-owned cJSON array in *out on success.

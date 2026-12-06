@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
+#include "esp_timer.h"
 #include "esp_mac.h"
 #include "lwip/sockets.h"
 #include "lwip/apps/sntp.h"
@@ -405,13 +406,27 @@ static bool timezone_valid(const char *tz)
     return len && len < TIMEZONE_SIZE &&
            strspn(tz, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-,./:<>") == len;
 }
-esp_err_t wifi_timezone_read(char tz[WIFI_TIMEZONE_SIZE])
+static bool timezone_name_valid(const char *name)
+{
+    const size_t len = name ? strlen(name) : 0;
+    return len < WIFI_TIMEZONE_NAME_SIZE &&
+           strspn(name ? name : "", "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+-/") == len;
+}
+esp_err_t wifi_timezone_read(char tz[WIFI_TIMEZONE_SIZE], char *name)
 {
     nvs_handle_t nvs;
+    if (name) name[0] = 0;
     esp_err_t err = nvs_open("wifi", NVS_READONLY, &nvs);
     if (err == ESP_OK) {
         size_t size = TIMEZONE_SIZE;
         err = nvs_get_str(nvs, "timezone", tz, &size);
+        size = WIFI_TIMEZONE_NAME_SIZE;
+        if (err == ESP_OK && name) {
+            const esp_err_t named = nvs_get_str(nvs, "tz_name", name, &size);
+            if (named == ESP_ERR_NVS_NOT_FOUND) name[0] = 0;
+            else if (named != ESP_OK) err = named;
+            else if (!timezone_name_valid(name)) err = ESP_ERR_INVALID_STATE;
+        }
         nvs_close(nvs);
     }
     if (err == ESP_ERR_NVS_NOT_FOUND) {
@@ -421,16 +436,29 @@ esp_err_t wifi_timezone_read(char tz[WIFI_TIMEZONE_SIZE])
     if (err == ESP_OK && !timezone_valid(tz)) return ESP_ERR_INVALID_STATE;
     return err;
 }
-esp_err_t wifi_timezone_save(const char *tz)
+esp_err_t wifi_timezone_save(const char *tz, const char *name)
 {
-    if (!timezone_valid(tz)) return ESP_ERR_INVALID_ARG;
+    if (!timezone_valid(tz) || !timezone_name_valid(name)) return ESP_ERR_INVALID_ARG;
     nvs_handle_t nvs;
     esp_err_t err = nvs_open("wifi", NVS_READWRITE, &nvs);
     if (err != ESP_OK) return err;
     err = nvs_set_str(nvs, "timezone", tz);
+    if (err == ESP_OK) err = nvs_set_str(nvs, "tz_name", name ? name : "");
     if (err == ESP_OK) err = nvs_commit(nvs);
     nvs_close(nvs);
     return err;
+}
+
+static uint32_t s_ntp_synced_s;
+static void ntp_synced(struct timeval *tv)
+{
+    (void)tv;
+    __atomic_store_n(&s_ntp_synced_s, (uint32_t)(esp_timer_get_time() / 1000000) + 1u, __ATOMIC_RELAXED);
+}
+int32_t wifi_ntp_synced_ago_s(void)
+{
+    const uint32_t synced = __atomic_load_n(&s_ntp_synced_s, __ATOMIC_RELAXED);
+    return synced ? (int32_t)((uint32_t)(esp_timer_get_time() / 1000000) + 1u - synced) : -1;
 }
 
 static char s_ntp_active[NTP_SERVER_SIZE];
@@ -455,6 +483,7 @@ static void wifi_ntp_update(bool reconnect)
         strcpy(s_ntp_active, server);
         esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG(s_ntp_active);
         config.wait_for_sync = false;
+        config.sync_cb = ntp_synced;
         err = esp_netif_sntp_init(&config);
         initialized = err == ESP_OK;
     } else if (err == ESP_OK) {
@@ -1037,14 +1066,15 @@ struct cJSON *wifi_config_export(wifi_export_view_t view)
     }
 
     (void)view;
-    char server[NTP_SERVER_SIZE], tz[TIMEZONE_SIZE];
+    char server[NTP_SERVER_SIZE], tz[TIMEZONE_SIZE], tz_name[WIFI_TIMEZONE_NAME_SIZE];
     const bool added = cJSON_AddStringToObject(wifi, "ssid", ssid) &&
                        cJSON_AddBoolToObject(wifi, "ssid_set", ssid[0] != '\0') &&
                        cJSON_AddBoolToObject(wifi, "password_set", pass[0] != '\0') &&
                        wifi_ntp_read(server) == ESP_OK &&
                        cJSON_AddStringToObject(wifi, "ntp_server", server) &&
-                       wifi_timezone_read(tz) == ESP_OK &&
-                       cJSON_AddStringToObject(wifi, "timezone", tz);
+                       wifi_timezone_read(tz, tz_name) == ESP_OK &&
+                       cJSON_AddStringToObject(wifi, "timezone", tz) &&
+                       cJSON_AddStringToObject(wifi, "timezone_name", tz_name);
     memset(pass, 0, sizeof(pass));
     if (!added) {
         cJSON_Delete(wifi);
