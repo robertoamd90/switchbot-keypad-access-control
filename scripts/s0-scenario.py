@@ -7,9 +7,10 @@ existing actions. `cleanup` removes every synthetic item by its marker.
 Usage: s0-scenario.py IP populate|run|cleanup [iterations] [per-event access path]
        s0-scenario.py IP prepare|restore|verify|ui [seconds]
 prepare snapshots the original configuration to build/acceptance/ (never overwritten),
-turns three synthetic actions into HTTPS GET, GPIO pulse and MQTT publish, maps the
-original credentials that have actions to them, and enables configured MQTT. restore
-undoes this, removes every synthetic item and runs verify. ui measures read latency
+turns three synthetic actions into HTTPS GET, GPIO pulse and MQTT publish, suspends
+every keypad (real presses are recorded but run nothing, so tests stay isolated from
+ordinary keypad use) and enables configured MQTT. restore undoes this, removes every
+synthetic item and runs verify. ui measures read latency
 under ordinary use (one HTTPS Manual Test every 30 s).
 The default per-event read /api/access models the pre-S1a UI; pass /api/access/live
 to model the S1a UI.
@@ -183,6 +184,7 @@ def run(iterations):
             if it % 10 == 0 or row['errors']: print(json.dumps(row), flush=True)
             time.sleep(PERIOD)
     stop.set()
+    load_end = status()  # contiguous block right at the end of the load, before the idle period
     time.sleep(IDLE)
     end = status(); res_end = resources()
     summary = {'iterations': iterations, 'switches': {'reads': READS, 'test': TEST, 'saves': SAVES, 'period_s': PERIOD, 'idle_s': IDLE}, 'started': start_time, 'ended': time.time(), 'boot_changed': end['boot_id'] != start['boot_id'],
@@ -190,6 +192,7 @@ def run(iterations):
                'idle_free_before': round(sum(i['free_heap'] for i in idle) / len(idle)),
                'idle_free_after': end['free_heap'], 'idle_largest_after': end['largest_free_block'],
                'lowest_sampled_largest': min(r['largest'] or 0 for r in log),
+               'end_of_load': {k: load_end[k] for k in ('free_heap', 'largest_free_block', 'minimum_free_heap')},
                'access_path': ACCESS_PATH,
                'failures_by_request': {k: sum(1 for r in log if r['codes'].get(k, 200) != 200) for k in ('test', ACCESS_PATH, '/api/keypad', '/api/history', 'save', 'save_retry')},
                'save_retry_attempts': [r['retry_attempts'] for r in log if r.get('retry_attempts')],
@@ -241,22 +244,16 @@ def prepare():
     edit({'op': 'action', 'id': s[1]['id'], 'name': f'{MARK} pulse', 'enabled': True, 'kind': 'pulse', 'output': out, 'pulse_ms': 500})
     edit({'op': 'action', 'id': s[2]['id'], 'name': f'{MARK} mqtt', 'enabled': True, 'kind': 'mqtt',
           'topic': 'skac/acceptance/test', 'payload': '${event_id}', 'escape_mode': 'text'})
-    for cr in snap['config']['credentials']:
-        if cr['actions']:
-            edit({'op': 'credential', **{k: cr[k] for k in ('keypad', 'generation', 'method', 'reference', 'name', 'enabled')},
-                  'actions': [s[1]['id'], s[2]['id'], s[0]['id']]})
+    for d in c['devices']:
+        edit({'op': 'suspend_keypad', 'keypad': d['id'], 'generation': d['generation'], 'suspended': True})
     m = mqtt_view()
     if m['configured'] and not m['enabled']: mqtt_set(m, True)
     print('prepared', [a['id'] for a in s[:3]], 'mqtt', req('GET', '/api/mqtt/config')[1]['status'])
 
 def restore():
     snap = json.load(open(SNAP))
-    # Rewrite only what prepare remapped, Lock buttons included, with their
-    # restrictions and conditions.
-    for cr in snap['config']['credentials']:
-        if cr['actions']:
-            edit({'op': 'credential', **{k: cr[k] for k in ('keypad', 'generation', 'method', 'reference', 'name', 'enabled', 'actions',
-                                                          'schedule', 'single_use', 'conditions') if k in cr}})
+    for d in snap['config']['devices']:
+        edit({'op': 'suspend_keypad', 'keypad': d['id'], 'generation': d['generation'], 'suspended': d['suspended']})
     if mqtt_view()['enabled'] != snap['mqtt']['enabled']: mqtt_set(snap['mqtt'], snap['mqtt']['enabled'])
     cleanup(); verify()
 
@@ -326,7 +323,8 @@ def saves(n):
     st = status(); size = st['sizeof_access_settings']; r0 = resources(); rows = []; mark('start', -1, st)
     for i in range(n):
         cr = creds[i % len(creds)]
-        req('POST', '/api/actions/test', {'id': test_id, 'revision': status()['revision'], 'confirm': True})
+        # S0_TEST=0 scopes the measurement to the save path (no TLS session).
+        if TEST: req('POST', '/api/actions/test', {'id': test_id, 'revision': status()['revision'], 'confirm': True})
         for attempt in range(60):
             s = status(); mark('retry', i, s)
             op = {'op': 'credential', 'revision': s['revision'], 'consumed': s.get('consumed', 0), **{k: cr[k] for k in ('keypad', 'generation', 'method', 'reference')},

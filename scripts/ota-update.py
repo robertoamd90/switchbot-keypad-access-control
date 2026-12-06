@@ -4,7 +4,7 @@
 Reads /api/system.running_offset first (AGENTS.md), uploads skac.bin to the
 inactive slot, waits for the new ELF digest and prints a nonsecret settings
 summary for before/after comparison. Never erases NVS or uses flash offsets.
-Usage: ota-update.py IP BUILD_DIR [--same|--format-change]   (BUILD_DIR contains skac.bin and skac.elf)
+Usage: ota-update.py IP BUILD_DIR [--same|--format-change]   (BUILD_DIR contains skac.bin and skac.elf, or a sealed candidate's build.json)
 --same re-installs the running ELF, used only as a settings-preserving reboot.
 --format-change expects the access profile to fail closed (pre-release format
 change, ADR-042) and checks only that the keypad association is unchanged.
@@ -13,8 +13,10 @@ import hashlib, json, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
 ip, build = sys.argv[1], Path(sys.argv[2]); same = '--same' in sys.argv[3:]; format_change = '--format-change' in sys.argv[3:]
-image, elf = (build / 'skac.bin').read_bytes(), (build / 'skac.elf').read_bytes()
-want = hashlib.sha256(elf).hexdigest()
+image = (build / 'skac.bin').read_bytes()
+# A sealed local-CI candidate has no ELF: its build.json records the digest.
+want = (hashlib.sha256((build / 'skac.elf').read_bytes()).hexdigest() if (build / 'skac.elf').exists()
+        else json.loads((build / 'build.json').read_text())['app_elf_sha256'])
 
 def get(path, timeout=5):
     for attempt in range(10):  # heavy reads return 503 while an HTTPS action runs
