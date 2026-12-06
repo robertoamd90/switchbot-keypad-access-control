@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. ADR-033 is the current configuration-domain authority, superseding ADR-032 output ownership while retaining ADR-032 action/reconfiguration semantics and ADR-031 GPIO capability and active-ownership checks. ADR-040 governs the resource model; its 2026-12-05 closure records the residual issues. ADR-041 governs Phase B and the action engine contract. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control applicability. Existing tests do not prove product completion.
+Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. ADR-033 is the current configuration-domain authority, superseding ADR-032 output ownership while retaining ADR-032 action/reconfiguration semantics and ADR-031 GPIO capability and active-ownership checks. ADR-040 governs the resource model; its 2026-12-05 closure records the residual issues. ADR-041 governs Phase B and the action engine contract. ADR-042 governs persistence compatibility until the first public release. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control applicability. Existing tests do not prove product completion.
 
 ## ADR-001 — Native local appliance
 
@@ -478,7 +478,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
      - The HTTP worker acquires the TLS gate before its final revision, deadline, Wi-Fi and health recheck, and transmits while holding it.
      - An HTTP action must start within 10 s of its event; otherwise it is dropped, never sent late.
      - MQTT keeps 2 s.
-  6. **Persistence.**
+  6. **Persistence** (amended by [ADR-042](#adr-042--no-backward-compatibility-before-the-first-public-release) on 2026-12-06: the conditional v6 writer and the downgrade guarantees below are superseded).
      - SKAP v6 is written only when a profile uses schedules or non-OK conditions; otherwise output stays byte-identical.
      - SKAH, the partition layout and the existing NVS keys are unchanged; the timezone uses a new key.
      - Rollback to an older image with a v6 profile fails safe: `storage_error`, inactive outputs, untouched banks.
@@ -487,5 +487,41 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 - **Rationale:** Phase B must change the evaluator, the rule record and the persistence format anyway. Batching the engine compaction with it pays the local-path re-validation once, and the result is RAM-negative. The per-assignment condition reuses the existing rule and action model instead of adding a second rule class.
 - **Consequences:**
   - The executor's ALLOW-only rule is widened to known-credential denials. Responsibility for KO/always assignments lies with the administrator.
-  - Downgrading after using Phase B features requires removing them first, or restoring a backup.
+  - Downgrading after using Phase B features requires removing them first, or restoring a backup. Superseded by ADR-042: a downgrade across a format change is unsupported before the first public release.
   - Physical acceptance is concentrated in one campaign at the end (B6).
+
+## ADR-042 — No backward compatibility before the first public release
+
+- **Status:** Accepted by the maintainer on 2026-12-06. Amends ADR-041 decision 6 and its downgrade consequence. Drops increment B2b and closes the B2b preparation decisions DEC-1 to DEC-4.
+- **Context:**
+  - SKAC is not released or distributed. The only installations are the two bench boards.
+  - Compatibility between development builds already costs code and test effort: v1–v5 readers, a minimum-version writer and legacy JSON readers. The B2b preparation would have added more: a rollback test, a storage lock and a capability gate. None of it protects a user.
+- **Decision:**
+  1. **Until the first public release, persisted formats carry no compatibility obligation between development builds.** This covers SKAP, the JSON backup and NVS keys. The firmware gets:
+     - no automatic migration;
+     - no writer for older versions;
+     - no downgrade mechanism;
+     - no UI for older configurations;
+     - no code ahead of the feature that uses it;
+     - no test campaign dedicated to pre-release compatibility.
+  2. **Unchanged guarantees:**
+     - security and data integrity;
+     - rejection of unsupported configurations;
+     - determinism;
+     - resource sustainability (ADR-040 and the resource-aware increment rules).
+  3. **One format at a time.**
+     - The firmware writes and reads only the current SKAP version.
+     - Anything else fails closed: `storage_error`, empty policy, inactive outputs, untouched banks.
+     - The JSON backup reader refuses unknown members, so no restriction is dropped silently.
+  4. **Fields land with their feature.** New persistent fields are introduced in the increment whose evaluator enforces them, so the format version is the capability gate.
+  5. **Format changes on the bench.**
+     - Reconfigure the boards, or restore a compatible backup.
+     - Every overwrite or erase of stored data still needs the maintainer's explicit authorization.
+  6. **From the first public release, backward compatibility becomes a requirement.** Its policy (reading released formats, migration, downgrade) is designed before that release, for released formats only.
+- **Consequences:**
+  - B2b is dropped. B3 introduces SKAP v6 (schedules) and B4 SKAP v7 (conditions); see the [Phase B design](PHASE_B_DESIGN.md#7-persistence-adr-042-no-compatibility-before-the-first-public-release).
+  - The existing pre-release compatibility code is removed:
+    - with the B3 codec rewrite;
+    - or, for paths outside the codec, after a read-only bench check and maintainer authorization.
+  - Each removal's saving is measured before it is counted.
+  - The anticipatory v6 reference fixture and the compatibility test were removed. The multi-version golden digests stay until the B3 codec replaces them with one current-format golden.

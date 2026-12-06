@@ -346,8 +346,8 @@ assert.equal(await evaluate(`document.querySelectorAll('[data-restore-scope]').l
 for(const version of [1,2,3,4,5])assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${version}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));return validateSettingsFile(value)===value;})()`),true);
 assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v2-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(3,2,0,0,0,0));return validateSettingsFile(value)===value;})()`),true);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,target:'esp32'});return false;}catch{return true;}})()`),true);
-// B2b preparation: this UI predates SKAP v6. A v6 (or later) settings file, or a
-// v6 profile under an older label, is refused before any write.
+// Unsupported SKAP versions, or a label that does not match the profile, are
+// refused before any write.
 for(const [label,version] of [[6,6],[7,7],[5,6]])assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${label}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));try{validateSettingsFile(value);return false;}catch{return true;}})()`),true);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,sections:{...restoreFixture.sections,auth:{...restoreFixture.sections.auth,password:'forbidden'}}});return false;}catch{return true;}})()`),true);
 await evaluate(`prepareSettingsScope('mqtt')`);

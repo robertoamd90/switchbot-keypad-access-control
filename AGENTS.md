@@ -64,6 +64,26 @@ Lesson from Phase A: never implement a whole feature and discover at final accep
 - **Stop conditions:** insufficient resources, a regression, excessively reduced margins, or sustainability that cannot be demonstrated. Stop and present alternatives to the maintainer (recover resources, simplify, reduce scope, defer). Never compensate autonomously by architectural compromises, reduced capacities, SDK parameter changes or relaxed acceptance criteria. The roadmap is not an obligation to implement at any cost.
 - Keep full autonomy for ordinary implementation decisions within demonstrated resources and consolidated guarantees. Each increment needs explicit maintainer authorization to start; this directive authorizes none.
 
+## Pre-release compatibility (maintainer directive 2026-12-06, ADR-042)
+
+SKAC is not released. Until the first public release, the following carry no backward-compatibility obligation between development builds:
+- persisted formats: SKAP, the JSON backup and NVS keys;
+- the API.
+
+Do not add any of the following:
+- migrations;
+- writers for older versions;
+- downgrade mechanisms;
+- UI for older configurations;
+- code ahead of the feature that uses it;
+- test campaigns dedicated to pre-release compatibility.
+
+Introduce new persistent fields in the increment whose feature enforces them. Write and read one format version; anything else fails closed.
+
+When a format changes, reconfigure the bench boards or restore a compatible backup. Overwriting or erasing stored data still needs explicit maintainer authorization.
+
+Security, data integrity, rejection of unsupported configurations, determinism and resource sustainability are unchanged. Backward compatibility becomes a requirement from the first public release.
+
 ## CI resource policy (maintainer directive 2026-12-05, permanent)
 
 GitHub Actions minutes are limited (about 32 billed minutes per full run of `validate.yml`: nine jobs, each rounded up to a minute). Quality of verification is unchanged; only where it runs changes.

@@ -59,7 +59,7 @@ Treat supported limits as software bounds until their populated hardware workloa
 - the `${decision}` and `${reason}` variables;
 - the action-engine contract: caller-sized plan buffers, Manual Test without heap, compact rules and the network deadline fix.
 
-It does not wait for stage 4. Increments B1–B5 are host-tested and installed by OTA. Physical acceptance is one campaign (B6) on both targets.
+It does not wait for stage 4. Increments B1, B2a and B3–B5 are host-tested and installed by OTA (B2b was dropped by ADR-042: new persistent fields land with the feature that uses them). Until the first public release, persisted formats carry no backward-compatibility obligation ([ADR-042](DECISIONS.md#adr-042--no-backward-compatibility-before-the-first-public-release)); from that release on, compatibility is a requirement. Physical acceptance is one campaign (B6) on both targets.
 
 **Budget.** Net static RAM delta ≤ 0 B per target, no heap in the local path. Functional decisions D1–D5 are resolved.
 

@@ -1,6 +1,6 @@
 # Phase B design — Access Schedules & Conditional Actions
 
-**Status:** Official direction, accepted by the maintainer on 2026-12-05 ([ADR-041](DECISIONS.md#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract)). All functional decisions are resolved (section 9).
+**Status:** Official direction, accepted by the maintainer on 2026-12-05 ([ADR-041](DECISIONS.md#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract)). Persistence follows [ADR-042](DECISIONS.md#adr-042--no-backward-compatibility-before-the-first-public-release) (2026-12-06). All functional decisions are resolved (section 9).
 
 **Inputs:**
 - [ROADMAP](ROADMAP.md) stage 5.
@@ -171,25 +171,29 @@ Edit candidates shrink by the same static delta. The stabilization residuals mus
   - Several HTTPS actions of one event can all start, and no request starts more than 10 s after the event.
   - MQTT keeps its 2 s rule: it never waits on the gate.
 
-## 7. Persistence, compatibility, migration and rollback
+## 7. Persistence (ADR-042: no compatibility before the first public release)
 
-- **SKAP v6.**
-  - Adds the schedule table and the per-rule `schedule` and `conditions` bytes.
-  - Readers accept v1–v6.
-  - The writer keeps choosing the **lowest version that represents the profile**. Profiles with no schedule and only `OK` conditions are still written as v5, v4 or v2, byte-identical to the current firmware. Golden-byte tests enforce this.
-- **No forced migration.** Existing profiles load with every assignment `OK` and no schedule, which is today's behavior. The first save rewrites them in the same version unless a Phase B feature is added.
-- **SKAH stays unchanged.**
-  - New decision codes are new values of the existing byte.
-  - Older firmware shows them as unknown outcomes.
-  - Record layout, retention and NVS budget are untouched.
-- **Backups.** The compact backup uses the same codec. A v6 backup is rejected cleanly by older firmware through its version check.
-- **Application rollback** to a pre-Phase B image:
-  - **v5 or lower profile:** loads normally.
-  - **v6 profile:** the older image fails decoding at boot. It reports `storage_error`, keeps outputs inactive, runs with an empty policy and does not touch the stored banks. Re-installing the Phase B image restores everything.
-  - **Warning:** an edit saved on the older image replaces the stored profile. The documented downgrade procedure is to remove schedules and set every condition back to `OK` first, so the profile is written as v5, or to export a backup.
-  - B2 adds a host test that runs the current release decoder against a v6 profile and checks the clean rejection without writes. Done ahead of B2b (`tests/host/test_skap_compat.c`, digest-locked reference bytes).
-  - The B2b preparation found that an older image does not refuse edits while `storage_error` is set: its first edit overwrites a v6 profile. See [PHASE_B_B2B_PREPARATION.md](PHASE_B_B2B_PREPARATION.md) (F1, DEC-2).
-- **Timezone NVS key.** New key; older firmware ignores it. No existing NVS key, partition or wire format changes.
+- **One format at a time.** The firmware writes only the current SKAP version and reads only that version. Any other version, a trailing byte or a bad CRC gives `storage_error`, an empty policy and inactive outputs, and the stored banks stay untouched. This is today's fail-closed path; no migration, no minimum-version writer, no downgrade support.
+- **Fields land with their feature.**
+  - B3 introduces SKAP v6: the schedule table, then one `schedule` byte per rule.
+  - B4 introduces SKAP v7: one `conditions` byte per rule (2 bits per action slot: OK, KO, ALWAYS).
+  - A firmware never stores a field its evaluator does not enforce, so the version check is the whole capability gate.
+- **JSON backup.** It stays at schema 4. The reader refuses unknown members, so a restriction is never dropped silently. New members are optional, and their absence means today's behavior: no schedule, OK only.
+- **Codec cleanup in B3.** The codec is rewritten there anyway. The v1–v4 decode branches, the minimum-version writer, the legacy-wiring decode and the UI's older compact labels are removed with it, and the flash saving is measured. Other legacy readers (JSON `state` storage, JSON schema < 4, Touch `pair` record) are removed only after a read-only bench check shows that no board depends on them. Each removal needs maintainer authorization.
+- **Bench transition at each format change:**
+  1. Export a JSON backup from each board.
+  2. Install the new image by application-only OTA. The boot reports `storage_error` with outputs inactive. This is expected and nothing is erased.
+  3. Restore the backup, which overwrites the old profile. This restore needs the maintainer's explicit authorization for each board.
+  4. Re-enter any secrets the export omits.
+  5. Verify the board.
+  Wi-Fi, MQTT settings and keypad pairing live in separate NVS keys and are not affected.
+- **Downgrade across a format change is unsupported.** An older image shows `storage_error`. An edit saved on it would replace the newer profile, so restore a matching backup instead.
+- **SKAH, the partition layout and the other NVS keys are unchanged.** The timezone gets a new key in B3.
+- **Tests.**
+  - One golden digest per current format, replaced on purpose when the format changes.
+  - Round-trip at full capacity.
+  - Rejection of other versions, trailing bytes and bad CRC.
+  - No cross-version tests.
 
 ## 8. Stabilization residuals carried into Phase B
 
@@ -219,8 +223,8 @@ Each increment is small, host-tested, built for both targets, installed on both 
 | --- | --- | --- |
 | **B1** Engine contract and network deadline | Caller-sized plan/report buffers (128/4/1), Manual Test without heap, plan-path unification, observation cache, HTTP gate-then-recheck with the 10 s deadline | Host: plan/executor equivalence at 128/4/1, overflow rejection, last entry invalid, repeated and ordered actions, pulse on the same output, fault, stale revision, deadline expiry, edit during gate wait. ELF delta. Bench: synthetic Manual Test scenario |
 | **B2a** Rule record (accepted 2026-12-05, tag `phase-b-b2a`) | 48 B rule record, no new fields, no functional change, no SKAP v6 | Golden SKAP bytes equal to B1, round-trip, full host suite. ELF/map delta both targets. Bench: profile `verify` across OTA, dense and fragmented save paths |
-| **B2b** SKAP v6 (not authorized; prepared in [PHASE_B_B2B_PREPARATION.md](PHASE_B_B2B_PREPARATION.md)) | `schedule`/`conditions` in the padding, v6 codec, minimum-version writer, operational rejection of profiles needing unsupported semantics, rollback test | v6 round-trip, old-decoder rejection, cap and +1 B, two-snapshot peak on the C3, B1 → B2 → B1 reboot with banks compared |
-| **B3** Time and schedules | TZ setting, schedule table and edit ops, evaluator check, `outside_schedule`/`no_clock`, UI | Host decision matrix: window edges, overnight, DST both directions, no clock, referenced schedule deletion. Device: no allocation in `localtime_r` |
-| **B4** Conditions | Per-assignment condition, evaluator selection, executor decision invariant, UI selector and non-OK warning, history labels | Host: condition × decision matrix; unknown/unverified events never act; existing profiles behave identically |
+| ~~B2b~~ | Dropped by ADR-042: its fields land with B3 and B4. The superseded preparation is kept in [PHASE_B_B2B_PREPARATION.md](PHASE_B_B2B_PREPARATION.md) | — |
+| **B3** Time and schedules | SKAP v6 (schedule table, rule `schedule` byte) with the codec cleanup of section 7, TZ setting, schedule table and edit ops, evaluator check, `outside_schedule`/`no_clock`, UI | Host decision matrix: window edges, overnight, DST both directions, no clock, referenced schedule deletion. Device: no allocation in `localtime_r` |
+| **B4** Conditions | SKAP v7 (rule `conditions` byte), per-assignment condition, evaluator selection, executor decision invariant, UI selector and non-OK warning, history labels | Host: condition × decision matrix; unknown/unverified events never act; existing profiles behave identically |
 | **B5** Variables | `${decision}`, `${reason}` captured at dispatch, editor help | Host expansion and escaping tests |
 | **B6** Acceptance | One physical campaign on both targets: keypad presses for OK, disabled and outside schedule; condition outcomes; both resource profiles; stack measurement and any resize, then a short re-check | Updated acceptance record |

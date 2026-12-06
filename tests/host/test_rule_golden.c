@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// B2a/B2b guard: in-memory records may change, the SKAP bytes of v2/v4/v5 may not.
+// B2a guard: in-memory records may change, the SKAP bytes of v2/v4/v5 may not.
+// Replaced by one current-format golden at the next format change (ADR-042).
 // The FNV-1a digests were recorded from the B1 encoder (tag phase-b-b1) before
 // the rule layout changed. Rules use the same wire section in every version.
 #include "maximum_profile.h"
@@ -35,7 +36,7 @@ static void varied_profile(access_settings_t *s)
         s->core.policy.actions[i].escape_mode = SKAC_ESCAPE_JSON;
 }
 
-// Text HTTP (v4): the one writer version without a recorded digest before B2b.
+// Text HTTP (v4): completes the digests for every version the writer emits.
 static void http_profile(access_settings_t *s)
 {
     maximum_profile(s, SKAC_TARGET_ESP32);
