@@ -428,7 +428,7 @@ await evaluate(`showTab('system/mqtt');refreshVisible()`);await until(`document.
 // in the browser and checked against the host time-zone database.
 assert.equal(await evaluate(`ntpForm.elements.timezone_name.value`),'Europe/Rome');
 assert.equal(await evaluate(`ntpForm.elements.timezone.value`),'<+01>-1<+02>,M3.5.0/2,M10.5.0/3');
-assert.match(await evaluate(`document.querySelector('#ntp-zone-hint').textContent`),/Detected from this browser/);
+assert.match(await evaluate(`document.querySelector('#ntp-zone-hint').textContent`),/^Not saved: the board still uses UTC/);assert.equal(await evaluate(`document.querySelector('#ntp-zone-hint').dataset.state`),'warn');
 assert.match(await evaluate(`document.querySelector('#clock-status').textContent`),/Board time: 2026-12-06 10:00 \+01 · synchronized 2 min ago/);
 const zones=['Europe/Rome','Europe/London','America/New_York','America/St_Johns','Australia/Sydney','Australia/Lord_Howe','Asia/Kolkata','Asia/Kathmandu','America/Sao_Paulo','Pacific/Chatham','UTC'];
 const rules=JSON.parse(await evaluate(`JSON.stringify(${JSON.stringify(zones)}.map(z=>[z,posixRule(z).rule]))`));

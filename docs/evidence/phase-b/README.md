@@ -434,3 +434,9 @@ Evidence: [physical-acceptance-2026-12-07.log](physical-acceptance-2026-12-07.lo
   - This is the documented pairing reconcile (see [FIRMWARE_STABILITY.md](../../FIRMWARE_STABILITY.md)). An association rebinds the keypad in memory and is not saved by itself. At boot, the stored profile is reconciled again with the stored pairing, so the revision restarts from the saved one plus the rebind.
   - The configuration is unchanged.
   - A settings-preserving reboot (`--same`) then kept revision 226 and every other summary field.
+
+**C3 session, continued.**
+- The association was repeated on `9cfdb98` (generation 15). The maintainer confirmed that the Associate button stays disabled until association is possible and then works on the first click.
+- Lock gave `no_rule`. Fingerprint 12, Fingerprint 11, NFC 1 and **PIN 11** gave `unknown_credential`. Nothing ran.
+- **Finding:** with no saved zone (`UTC0`), the clock card pre-selects the browser zone. The maintainer read this as already configured. The hint ("Detected from this browser. Save to apply it") was plain text.
+- **Fix:** the hint now says "Not saved: the board still uses UTC…" in an amber banner, the same style as the error banner.
