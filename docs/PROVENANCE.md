@@ -83,6 +83,8 @@ Independently authored access_manager/access_settings, native GPIO composition, 
 
 BBB `site/styles.css` and its documented ESP Web Tools integration inform the local installer; the SKAC manifest packager is independently authored. ESP Web Tools package 10.5.2 is pinned after resolving BBB's v10 reference; package metadata declares Apache-2.0. Official manifest documentation: https://esphome.github.io/esp-web-tools/ (chip selection, secure-context/erase behavior, parts/header preparation). Reviewed native bootloader headers already match DIO/4MB and their exact 40/80 MHz build settings; packaging checks this before including separate parts. No firmware board read/backup, public host, release or deployment was performed. Generated binaries remain ignored/private build artifacts. Transitive browser/linked-image notices and real browser USB-flash acceptance remain distribution gates, not a new platform-development research program.
 
+P-029 Pages follow-through (ADR-043): `.github/workflows/pages.yml` adapts the deployment pattern of BBB `.github/workflows/pages.yml` at P-002 (release-published trigger, release asset download, Pages artifact upload and deploy). The site assembly and image verification (`package-installer.py --site`) are independently authored; BBB's board catalog, metadata and OTA mirror are not used. Actions are pinned by commit.
+
 P-028 boot follow-through: the pinned SDK's standard OTA boot confirmation is invoked after healthy auth/access/BLE startup to support the already-enabled rollback bootloader. No network availability, custom ownership protocol or eFuse provisioning is introduced. Actual repeated update and fallback evidence is in IMPLEMENTATION_STATUS.md.
 
 ### P-030 — Keypad removal and text templates

@@ -68,6 +68,6 @@ It does not wait for stage 4. B1 and B2a are accepted; B3–B5 and single use fo
 
 ## 6. Qualify additional SoCs separately
 
-ESP32-S3, ESP32-C6 and ESP32-C5 have build and image checks with the pinned SDK and shared `4m-dev-v2` layout. The [private qualification installer](DEVELOPMENT.md#private-qualification-installer) includes all five targets for bench acceptance. Isolated board and keypad acceptance, including the resource acceptance scenario, is still required before adding S3, C6 or C5 to the two-target beta installer. Board pin maps remain runtime templates. [ESP32-S3](ESP32_S3_QUALIFICATION.md) · [ESP32-C6](ESP32_C6_QUALIFICATION.md) · [ESP32-C5](ESP32_C5_QUALIFICATION.md)
+ESP32-S3, ESP32-C6 and ESP32-C5 have build and image checks with the pinned SDK and shared `4m-dev-v2` layout. The [private qualification installer](DEVELOPMENT.md#private-qualification-installer) includes all five targets for bench acceptance. **Maintainer decision (2026-12-07):** releases ship the five-target installer and OTA images, so volunteers can test S3, C6 and C5. Those chips stay marked build-qualified until isolated board and keypad acceptance, including the resource acceptance scenario, is recorded. Board pin maps remain runtime templates. [ESP32-S3](ESP32_S3_QUALIFICATION.md) · [ESP32-C6](ESP32_C6_QUALIFICATION.md) · [ESP32-C5](ESP32_C5_QUALIFICATION.md)
 
 Home Assistant is deferred. Physical keypad credential management stays in the SwitchBot app under [ADR-034](DECISIONS.md#adr-034--physical-credential-management-stays-in-the-switchbot-app).

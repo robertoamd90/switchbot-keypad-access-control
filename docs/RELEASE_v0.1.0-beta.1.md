@@ -60,6 +60,11 @@ This is a private milestone for the maintainer: the repository is private, and n
   - the S3, C6 and C5 targets.
 - **Unverified scoped check:** the `localtime_r` allocation counter. No allocation failure was seen on either board.
 
+## Assets
+
+- **Installer.** The release ships the five-target Web Serial installer (`installer-all-boards`) and one OTA image per chip, from the same validation run.
+- **Hardware status.** ESP32 and ESP32-C3 are tested on hardware. ESP32-S3, ESP32-C6 and ESP32-C5 are built and image-checked only; they are included so volunteers can test them (maintainer decision 2026-12-07).
+
 ## Install and recover
 
 - **Install and recovery.** Follow the [quickstart](BETA_QUICKSTART.md#install-or-update), and read [recovery](BETA_QUICKSTART.md#recover-after-installation-or-update) before changing an existing device.

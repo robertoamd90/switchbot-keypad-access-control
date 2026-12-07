@@ -40,5 +40,10 @@ if [ "$scope" = full ]; then
   python3 scripts/package-installer.py --qualification
   python3 scripts/package-installer.py --qualification --verify build/installer-qualification
   node tests/browser/test_installer.mjs build/installer-qualification --qualification --offline
+  step "installer site from the ten release images (as Pages builds it)"
+  rm -rf build/release-images && mkdir -p build/release-images
+  cp build/installer-qualification/firmware/*.bin build/installer-qualification/ota/*.bin build/release-images/
+  python3 scripts/package-installer.py --site build/release-images build/pages-site
+  node tests/browser/test_installer.mjs build/pages-site --qualification --offline
 fi
 step "PASS local CI ($scope) at $(git rev-parse --short HEAD)"

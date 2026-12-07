@@ -76,8 +76,12 @@ try{
   assert.ok(expected,`unexpected manifest chip family: ${build.chipFamily}`);
   const [target,[,bootOffset]]=expected;
   assert.equal(build.serialType,undefined,`${target} must allow the default Web Serial selection`);
-  assert.equal(build.parts.length,4,`${target} needs four fresh-install flash parts`);
-  assert.deepEqual(build.parts.map(part=>part.offset),[bootOffset,0x8000,0x30000,0x40000],`${target} flash offsets`);
+  assert.equal(build.parts.length,1,`${target} installs one full image`);
+  assert.equal(build.parts[0].offset,0,`${target} full image starts at 0x0`);
+  assert.equal(build.parts[0].path,metadata.targets[target]?.full_image,`${target} manifest uses the full image`);
+  const full=Buffer.from(await (await fetch(`${base}/${build.parts[0].path}`)).arrayBuffer());
+  assert.equal(full[bootOffset],0xE9,`${target} bootloader at ${bootOffset}`);
+  assert.ok(full.subarray(0x9000,0x30000).every(byte=>byte===0xFF),`${target} full image erases settings`);
   for(const part of build.parts){
    assert.equal(typeof part.path,'string');
    const response=await fetch(`${base}/${part.path}`);
@@ -124,6 +128,8 @@ try{
  }
  assert.match(await evaluate(`document.body.innerText`),/4 MB flash.*4m-dev-v2/s);
  assert.match(await evaluate(`document.body.innerText`),/System → Firmware/);
+ assert.match(await evaluate(`document.body.innerText`),/erases saved settings, including Wi-Fi/);
+ assert.doesNotMatch(await evaluate(`document.body.innerText`),/private|candidate|qualification/i,'installer copy must be product language');
  assert.match(await evaluate(`document.body.innerText`),/edit or copy the schema-4 SKAC JSON board template/);
  assert.equal(await evaluate(`document.querySelectorAll('select').length`),0,'installer must not ask for a board selection');
  assert.equal(await evaluate(`document.querySelectorAll('#ota-downloads a').length`),expectedTargets.size,'every chip-specific OTA image should be linked');
@@ -131,10 +137,9 @@ try{
   Object.values(metadata.targets).map(target=>target.ota_image));
  assert.equal(await evaluate(`document.querySelector('#qualification-notice')?.hidden===false`),qualification);
  if(qualification){
-  assert.match(await evaluate(`document.querySelector('#qualification-notice').innerText`),/ESP32-S3, ESP32-C6 and ESP32-C5 are build-qualified\. Physical acceptance is pending\./);
-  assert.match(await evaluate(`document.title`),/Qualification Installer/);
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('#ota-downloads a')].map(a=>a.textContent).filter(text=>text.endsWith('(build-qualified)'))`),
-   [...qualificationTargets.keys()].map(target=>target+' application-only image (build-qualified)'));
+  assert.match(await evaluate(`document.querySelector('#qualification-notice').innerText`),/ESP32-S3, ESP32-C6 and ESP32-C5 are built and image-checked, but have not run with a keypad yet\./);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('#ota-downloads a')].map(a=>a.textContent).filter(text=>text.endsWith('(not yet tested on hardware)'))`),
+   [...qualificationTargets.keys()].map(target=>target+' application-only image (not yet tested on hardware)'));
  }
  assert.match(await evaluate(`document.querySelector('[slot="not-allowed"]').textContent`),/HTTPS or localhost/);
  assert.match(await evaluate(`document.querySelector('[slot="unsupported"]').textContent`),/Web Serial/);
