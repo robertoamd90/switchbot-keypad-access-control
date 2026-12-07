@@ -1,0 +1,95 @@
+{
+ "esp32": {
+  "baseline": {
+   "Flash Code": 925284,
+   "Flash Data": 306552,
+   "IRAM": 112479,
+   "DRAM": 86383
+  },
+  "b1.1": {
+   "Flash Code": 924924,
+   "Flash Data": 306552,
+   "IRAM": 112479,
+   "DRAM": 86383
+  },
+  "b1.2": {
+   "Flash Code": 924828,
+   "Flash Data": 306552,
+   "IRAM": 112479,
+   "DRAM": 85615
+  },
+  "b1.3": {
+   "Flash Code": 924892,
+   "Flash Data": 306552,
+   "IRAM": 112479,
+   "DRAM": 85615
+  }
+ },
+ "esp32c3": {
+  "baseline": {
+   "Flash Code": 1032930,
+   "Flash Data": 317716,
+   "DRAM": 155305
+  },
+  "b1.1": {
+   "Flash Code": 1032888,
+   "Flash Data": 317716,
+   "DRAM": 155305
+  },
+  "b1.2": {
+   "Flash Code": 1032776,
+   "Flash Data": 317716,
+   "DRAM": 154537
+  },
+  "b1.3": {
+   "Flash Code": 1032854,
+   "Flash Data": 317716,
+   "DRAM": 154537
+  }
+ },
+ "commits": {
+  "baseline": "850f144 (tag phase-b-baseline-pre-b1; firmware identical to af36917)",
+  "b1.1": "6fe573f",
+  "b1.2": "7b0a1c0",
+  "b1.3": "d706f04"
+ },
+ "image_bytes": {
+  "esp32": {
+   "baseline": 1368512,
+   "b1.3": 1368128
+  },
+  "esp32c3": {
+   "baseline": 1454928,
+   "b1.3": 1454864
+  },
+  "ota_slot": 1900544
+ },
+ "stack_frames_bytes": {
+  "note": "function prologue frame sizes from the ELF disassembly (entry a1,N / addi sp); process() is inlined into worker() in B1",
+  "esp32": {
+   "baseline": {
+    "local-access worker+process": 3728,
+    "manual_test": 880,
+    "http_worker": 528
+   },
+   "b1.3": {
+    "local-access worker+process": 656,
+    "manual_test": 448,
+    "http_worker": 528
+   }
+  },
+  "esp32c3": {
+   "baseline": {
+    "local-access worker+process": 3744,
+    "manual_test": 912,
+    "http_worker": 544
+   },
+   "b1.3": {
+    "local-access worker+process": 672,
+    "manual_test": 464,
+    "http_worker": 560
+   }
+  }
+ },
+ "tool": "python -m esp_idf_size --format json2 on each stage map file (ESP-IDF v6.0.3)"
+}

@@ -6,28 +6,38 @@ Open-source standalone access control firmware for SwitchBot Keypad, powered by 
 
 ## Status
 
-**Development prototype: BBB-derived configuration AP and local HTTP setup are implemented. No interoperable access-control release yet.**
+SKAC is a native ESP-IDF development prototype for **SwitchBot Keypad Touch**. It supports guided association, local credential mappings, GPIO ON/OFF/TOGGLE/PULSE, optional MQTT publications and HTTP requests, persistent access history, live diagnostics, scoped backups and application OTA. Use the SwitchBot app to enroll or remove physical credentials. SKAC manages the controller's local mappings and actions.
 
-The native ESP-IDF firmware now reuses BBB Wi-Fi/AP, authentication and HTTP/UI infrastructure. It supports first-use administrator setup, Wi-Fi settings and recovery AP behavior, with stored secrets omitted from exports. Authentication is optional and disabled by default, matching BBB; configuring Wi-Fi does not require an account. Local HTTP requires a trusted network and provides no transport confidentiality.
+Configuration follows [ADR-033](docs/DECISIONS.md#adr-033--four-configuration-domains). The board template describes GPIO exposure, reservations and optional LED/button roles. **Outputs** describes installation wiring. **Actions** defines behavior and pulse duration. **Keypads** assigns authorization. Outputs reports the commanded level and pulse state. Physical relay feedback requires a separate input.
 
-Actual evidence: ESP32/C3 builds and 14 host test cases pass. An authorized ESP32-C3 SuperMini (rev v0.4, 4 MB) has been flashed; serial boot confirms AP/DHCP/server startup, and an isolated real HTTP test passed optional-auth enable/login/reboot/disable/reboot checks. External-client Wi-Fi provisioning/recovery and Touch association remain pending; the maintainer reached the first page from a separate client. This is not a general board-compatibility or production-safety claim.
+The private beta candidate targets **ESP32 and ESP32-C3** on the 4 MB `4m-dev-v2` layout. Bench evidence includes Wi-Fi and keypad association, C3 fingerprint events, live diagnostics and compatible OTA on both controllers. **ESP32-S3, ESP32-C6 and ESP32-C5** are build-validated and await hardware acceptance. [Hardware and limits](docs/HARDWARE.md)
 
-For this lab prototype, connect to `SKAC-<AP MAC suffix>` (the connected device uses `SKAC-C1E085`) with the shared factory AP password `12345678`, then open `http://192.168.4.1`. Wi-Fi setup is immediately available. HTTP authentication can be explicitly enabled in its settings section; new passwords must be entered twice and can be shown before saving. The shared AP default is for trusted isolated setup and is not a per-device secret. AP password editing is not exposed by this first small UI yet.
+Start with the [quickstart](docs/BETA_QUICKSTART.md). The **local Web Serial installer** packages fresh-install images by chip. Use **application OTA** for an existing compatible controller. Firmware, installer and packaging are under private development. The [beta roadmap](docs/ROADMAP.md) covers the candidate bundle, hardware acceptance and distribution authorization.
 
-After provisioning, the intended local credential/rule/relay path must work without Wi-Fi, router, internet, MQTT, HA or web clients. Existing hardware validation, registry/planner/executor and diagnostics are retained for integration after the Touch event prototype. No configured relay is driven by this firmware. Touch protocol, learning/actions, MQTT, history, OTA and installer remain planned. Home Assistant and advanced custom auth/owner/worker/security provisioning remain deferred. No certificate or custom USB ownership is required for V1; cloud-free Touch provisioning is unverified.
+The embedded interface uses local HTTP on a trusted LAN or configuration AP. Local authentication is optional and off by default. Keep the interface off the public internet. The [security boundaries](docs/SECURITY.md) explain credential redaction, manufacturer-native verification limits and OTA integrity checks.
+
+## Network and clock
+
+Set the **NTP server** under **System → Wi-Fi & AP → Clock synchronization**. The default is `pool.ntp.org`. Enter a hostname or a private LAN IPv4 address to use a local server. The controller synchronizes when it joins Wi-Fi and periodically while connected. A custom server is used exclusively. The setting is included in the redacted device settings backup and can be restored without reconnecting Wi-Fi.
+
+For SwitchBot account association, allow the controller to reach these destinations.
+
+| Destination | Transport |
+| --- | --- |
+| `account.api.switchbot.net` | TCP 443 |
+| `wonderlabs.<region>.api.switchbot.net` (region returned by the account profile) | TCP 443 |
+| Configured NTP server | UDP 123 |
+| Configured DNS resolver | TCP/UDP 53 |
+
+SwitchBot HTTPS authentication requires a valid clock for certificate verification. Normal BLE access decisions and GPIO actions work without Internet access or a synchronized wall clock. History uses its existing uptime fallback until wall-clock time is available.
 
 ## Start here
 
-- [Current V1 recovery plan](docs/V1_RECOVERY_PLAN.md): KISS, actual BBB reuse, AP/web then Touch interoperability. HTTPS/certificate installation/custom USB ownership/eFuse provisioning are not mandatory V1.
-
-- [Development and build instructions](docs/DEVELOPMENT.md), [implementation status](docs/IMPLEMENTATION_STATUS.md) and [final-review register](docs/OPEN_QUESTIONS.md).
-- [Historical Phase 0 delivery report](docs/PHASE0_REPORT.md).
-
-- [Project specification](docs/PROJECT_SPEC.md), [architecture](docs/ARCHITECTURE.md) and [decisions](docs/DECISIONS.md).
-- [Pinned reference analysis](docs/REFERENCE_ANALYSIS.md), [provenance](docs/PROVENANCE.md) and [protocol research](docs/PROTOCOL_RESEARCH.md).
-- [Security and release blockers](docs/SECURITY.md), [hardware](docs/HARDWARE.md) and [open questions](docs/OPEN_QUESTIONS.md).
-- [Roadmap and acceptance criteria](docs/ROADMAP.md), [validation](docs/VALIDATION.md), [provisional contracts](docs/API_CONTRACTS.md) and [workflow](docs/WORKFLOW.md).
-- Agents must read [AGENTS.md](AGENTS.md) and [CODEX_START.md](CODEX_START.md).
+- [Builds and local installer packaging](docs/DEVELOPMENT.md)
+- [Beta roadmap](docs/ROADMAP.md), [implementation evidence](docs/IMPLEMENTATION_STATUS.md) and [open items](docs/OPEN_QUESTIONS.md)
+- [Architecture](docs/ARCHITECTURE.md), [API contracts](docs/API_CONTRACTS.md) and [decisions](docs/DECISIONS.md)
+- [Provenance](docs/PROVENANCE.md), [protocol research](docs/PROTOCOL_RESEARCH.md) and [historical Phase 0 report](docs/PHASE0_REPORT.md)
+- [Project agent instructions](AGENTS.md) and [agent entry point](CODEX_START.md)
 
 ## License and contributions
 

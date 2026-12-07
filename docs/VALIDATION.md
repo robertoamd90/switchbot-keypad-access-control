@@ -2,7 +2,7 @@
 
 Current V1 ordering and acceptance: ROADMAP.md/V1_RECOVERY_PLAN.md. Advanced auth/TLS/secure-storage cases below apply only to retained optional components, not AP/web prerequisites. Existing physical safety/verification tests remain relevant. No firmware tests/builds were run for the documentation recovery.
 
-Phase 0 had no firmware. Subsequent platform host tests and ESP32/C3 builds are recorded in IMPLEMENTATION_STATUS.md. Actual crypto/backend and internal authentication host tests have run; no protocol or hardware execution tests have run for SKAC. Reference test source inspection and upstream-reported results must not be presented as this project's passing tests.
+Phase 0 had no firmware. Subsequent platform host tests and ESP32/C3 builds are recorded in IMPLEMENTATION_STATUS.md. Actual crypto/backend, protocol synthetic, internal authentication and authorized C3 AP/web/Wi-Fi/provisioning/event observations have run; see current IMPLEMENTATION_STATUS.md for exact scope. Multi-keypad physical acceptance and GPIO/relay operation remain unvalidated. Reference test source inspection and upstream-reported results must not be presented as this project's passing tests.
 
 ## Layered plan
 
@@ -46,3 +46,18 @@ Native auth-worker control-flow tests build the actual adapter against a minimal
 14 host tests and both native builds pass; read current results in IMPLEMENTATION_STATUS.md. The authorized C3 SuperMini was cleaned/reflashed without a retained backup; serial boot confirms SoftAP/DHCP and successful HTTP start. Old BBB NVS initially produced a correctly closed auth error, resolved by the explicitly authorized full erase, not an automatic firmware reset. No Mac network changes were made. Live browser/admin/STA/reboot/recovery, Touch and GPIO tests remain unrun; startup logs alone do not prove them.
 
 ADR-021 regression: optional/default-off auth, password-confirmation rejection, real UTF-8 Basic login, enabled/disabled persistence across two real software reboots and test-account cleanup passed on the C3. Browser tests independently verified both confirmation/reveal controls, no request on mismatch, disable-after-mismatch and 390px layout. Browser backend was mocked; native device HTTP used loopback rather than changing the Mac network. Initial monitor-induced reset invalidated an earlier run; controlled collection fixed the harness and produced passing software-reset stages. Normal firmware was installed afterward with lab code off.
+
+
+## BBB UX / guided association regression checklist (ADR-023)
+
+Check Wi-Fi opens first, automatic scan yields selectable SSIDs/RSSI, duplicates are collapsed and strongest signal appears first. Selecting a result fills the exact SSID without typing. Empty/busy/failing scans show feedback and re-enable Scan. Hidden SSID entry remains available. Confirm saved passwords are omitted when unchanged, open-network choice is explicit and BBB handoff shows the LAN link. Check AP fields/control, password confirmation and sole-channel stop rejection.
+
+Check independent tabs/status/cards, system/light/dark appearance and 390px mobile width. Optional administration stays off initially; enable/mismatch/reveal/disable retain prior behavior. In Keypad, Add opens Account only; login clears the entered password, then named account-matched nearby devices show family/model and MAC. Select without typing a MAC, observe actual progress/error, and require a recognized event before Finish. Cancel/Finish clear the account session; ten-minute idle expiry does not affect local pairing. Use public synthetic fixture data for browser/HTTP/schema tests and an authorized named Touch for actual account/BLE acceptance. No actual secrets/screenshots/captures enter Git; native scan diagnostics record only count/PASS.
+
+Multi-keypad acceptance must exercise identical method/reference on separate devices, enhanced IDs deliberately sharing an action, isolated per-peer authentication failure/retry, Lock source scope, re-pair one device preserving others, NVS migration/corruption, interleaved physical events and pairing/reconnect under Wi-Fi loss. Synthetic tests and one-device migration are not proof of simultaneous two-device operation.
+
+Current integrated prototype results are recorded at the top of IMPLEMENTATION_STATUS.md: 35 sanitizer cases, both native targets, exact-HTML UI/concurrency/highlight checks, C3 persistence/redaction/restore/SSE and real OTA invalid-image/fallback/confirmation tests. Remaining physical relay/PIN/NFC/Lock/multi-device/outage/power/stability and full-profile memory scenarios are explicit open acceptance, not passing claims. The browser installer was served/tested only on localhost; no USB erase/flash or public distribution was attempted.
+
+## Reproducible embedded browser regression
+
+Run `node tests/browser/lifecycle.mjs` with Node.js 22+, Python 3 and Chrome (`CHROME_BIN` overrides its path). The actual embedded HTML runs against loopback-only public synthetic APIs in a temporary headless profile. It checks streamed state, stable credential rows/unsaved forms, history pagination/outcomes, template drafts, disabled-action requests, MQTT submission feedback and mobile layouts. It makes no controller, USB-flash or system-network changes. See tests/browser/README.md. Backend correctness and physical behavior require their separate suites.

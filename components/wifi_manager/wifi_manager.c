@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Adapted from robertoamd90/blu-button-bridge at
 // bf5822b2f4822e2722da7d9a2818482e5dfdd87b. See THIRD_PARTY_NOTICES.md.
+#include <ctype.h>
 #include <string.h>
 #include <stdbool.h>
 #include "cJSON.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "freertos/timers.h"
 #include "nvs.h"
@@ -16,34 +18,50 @@
 
 #include <stdlib.h>
 #include "esp_netif.h"
+#include "esp_netif_sntp.h"
+#include "esp_timer.h"
 #include "esp_mac.h"
 #include "lwip/sockets.h"
+#include "lwip/apps/sntp.h"
 
 static const char *TAG = "wifi";
 static bool s_setup_only;
 static const TickType_t AP_HANDOFF_TIMEOUT_TICKS = pdMS_TO_TICKS(15000);
 static const uint32_t WIFI_WORK_RECONNECT        = (1U << 0);
 static const uint32_t WIFI_WORK_AP_HANDOFF_CLOSE = (1U << 1);
+static const uint32_t WIFI_WORK_NTP_NETWORK      = (1U << 2);
+static const uint32_t WIFI_WORK_NTP_CONFIG       = (1U << 3);
+static const uint32_t WIFI_WORK_SCAN             = (1U << 4);
+static portMUX_TYPE s_scan_lock = portMUX_INITIALIZER_UNLOCKED;
+static wifi_scan_done_fn s_scan_done;
+static void *s_scan_context;
 
+#define NTP_DEFAULT_SERVER "pool.ntp.org"
+#define NTP_SERVER_SIZE 254
+
+static uint32_t s_station_session; // event loop owns writes; odd values denote a connected station
 static volatile wifi_status_t s_status = WIFI_STATUS_NOT_CONFIG;
 static wifi_status_cb_t     s_status_cb = NULL;
 static wifi_ap_status_cb_t  s_ap_status_cb = NULL;
 static TimerHandle_t        s_reconnect_timer = NULL;
 static TimerHandle_t        s_ap_handoff_timer = NULL;
-static volatile bool        s_ap_active = false;
+static _Atomic bool         s_ap_active = false;
 static volatile bool        s_ap_handoff_armed = false;
 static volatile bool        s_error_latched = false;
 static volatile bool        s_manual_reconfig_in_progress = false;
 static TaskHandle_t         s_worker_task_handle = NULL;
-static TaskHandle_t         s_dns_task_handle = NULL;
+static StaticSemaphore_t    s_ap_lock_storage, s_dns_stopped_storage;
+static SemaphoreHandle_t    s_ap_lock, s_dns_stopped;
 static esp_netif_t         *s_sta_netif = NULL;
 
 static void set_status(wifi_status_t status);
 static void notify_ap_status(void);
 static void clear_ap_handoff(void);
+static void wifi_stop_ap_locked(void);
 static bool ap_handoff_available(void);
 static void queue_wifi_work(uint32_t work_bits);
 static void wifi_worker_task(void *arg);
+static void wifi_ntp_update(bool reconnect);
 static void ap_handoff_timer_cb(TimerHandle_t t);
 static bool wifi_reason_is_config_error(wifi_err_reason_t reason);
 static bool load_credentials(char *ssid, size_t ssid_len, char *pass, size_t pass_len);
@@ -116,6 +134,48 @@ static void queue_wifi_work(uint32_t work_bits)
     xTaskNotify(s_worker_task_handle, work_bits, eSetBits);
 }
 
+bool wifi_scan_pending(void)
+{
+    portENTER_CRITICAL(&s_scan_lock);
+    bool pending = s_scan_done != NULL;
+    portEXIT_CRITICAL(&s_scan_lock);
+    return pending;
+}
+
+esp_err_t wifi_scan_request(wifi_scan_done_fn done, void *context)
+{
+    if (!done) return ESP_ERR_INVALID_ARG;
+    if (!s_worker_task_handle) return ESP_FAIL;
+
+    portENTER_CRITICAL(&s_scan_lock);
+    if (s_scan_done) {
+        portEXIT_CRITICAL(&s_scan_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+    s_scan_done = done;
+    s_scan_context = context;
+    portEXIT_CRITICAL(&s_scan_lock);
+    queue_wifi_work(WIFI_WORK_SCAN);
+    return ESP_OK;
+}
+
+static void run_wifi_scan(void)
+{
+    portENTER_CRITICAL(&s_scan_lock);
+    wifi_scan_done_fn done = s_scan_done;
+    void *context = s_scan_context;
+    portEXIT_CRITICAL(&s_scan_lock);
+
+    cJSON *networks = NULL;
+    esp_err_t error = wifi_scan_export(&networks);
+    done(context, error, networks);
+
+    portENTER_CRITICAL(&s_scan_lock);
+    s_scan_done = NULL;
+    s_scan_context = NULL;
+    portEXIT_CRITICAL(&s_scan_lock);
+}
+
 static void wifi_worker_task(void *arg)
 {
     (void)arg;
@@ -132,6 +192,12 @@ static void wifi_worker_task(void *arg)
                 esp_wifi_connect();
             }
         }
+
+        if (work_bits & (WIFI_WORK_NTP_NETWORK | WIFI_WORK_NTP_CONFIG))
+            wifi_ntp_update((work_bits & WIFI_WORK_NTP_NETWORK) != 0);
+
+        if (work_bits & WIFI_WORK_SCAN)
+            run_wifi_scan();
 
         if (work_bits & WIFI_WORK_AP_HANDOFF_CLOSE) {
             if (!s_ap_handoff_armed) {
@@ -153,22 +219,30 @@ static void on_wifi_got_ip(void *arg, esp_event_base_t base, int32_t id, void *d
     (void)base;
     (void)id;
     ip_event_got_ip_t *event = (ip_event_got_ip_t *)data;
+    if (!wifi_station_session()) __atomic_add_fetch(&s_station_session, 1, __ATOMIC_RELEASE);
     set_status(WIFI_STATUS_UP);
+    queue_wifi_work(WIFI_WORK_NTP_NETWORK);
     xTimerStop(s_reconnect_timer, 0);
     ESP_LOGI(TAG, "IP: " IPSTR, IP2STR(&event->ip_info.ip));
+    bool stopped_ap = false;
+    // A station connection can finish while the AP is starting. Apply the
+    // normal handoff policy once the AP startup has completed.
+    xSemaphoreTake(s_ap_lock, portMAX_DELAY);
     if (s_ap_active && !s_ap_cfg.enabled) {
         if (s_ap_handoff_armed) {
             if (s_ap_handoff_timer && xTimerChangePeriod(s_ap_handoff_timer, AP_HANDOFF_TIMEOUT_TICKS, 0) == pdPASS) {
                 ESP_LOGI(TAG, "keeping AP up briefly for WiFi handoff page");
             } else {
                 ESP_LOGW(TAG, "failed to start AP handoff timer, stopping AP immediately");
-                clear_ap_handoff();
-                wifi_stop_ap();
+                stopped_ap = true;
             }
         } else {
-            wifi_stop_ap();
+            stopped_ap = true;
         }
     }
+    if (stopped_ap) wifi_stop_ap_locked();
+    xSemaphoreGive(s_ap_lock);
+    if (stopped_ap) notify_ap_status();
 }
 
 static void ap_handoff_timer_cb(TimerHandle_t t)
@@ -188,6 +262,7 @@ static void on_wifi_disconnected(void *arg, esp_event_base_t base, int32_t id, v
     (void)arg;
     (void)base;
     (void)id;
+    if (wifi_station_session()) __atomic_add_fetch(&s_station_session, 1, __ATOMIC_RELEASE);
     wifi_event_sta_disconnected_t *event = (wifi_event_sta_disconnected_t *)data;
 
     if (s_manual_reconfig_in_progress) {
@@ -261,6 +336,230 @@ static esp_err_t wifi_credentials_write(const char *ssid, const char *pass)
     if (err == ESP_OK) err = nvs_commit(nvs);
     nvs_close(nvs);
     return err;
+}
+
+static bool ntp_server_valid(const char *server)
+{
+    if (!server) return false;
+    size_t len = strlen(server);
+    if (!len || len >= NTP_SERVER_SIZE) return false;
+
+    // Numeric dotted input must be a complete IPv4 address.
+    if (strchr(server, '.') && strspn(server, "0123456789.") == len) {
+        struct in_addr address;
+        return inet_pton(AF_INET, server, &address) == 1;
+    }
+
+    if (server[len - 1] == '.') --len; // Optional DNS root suffix.
+    size_t label = 0;
+    for (size_t i = 0; i < len; ++i) {
+        const char c = server[i];
+        if (c == '.') {
+            if (!label || server[i - 1] == '-') return false;
+            label = 0;
+        } else {
+            const bool alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                               (c >= '0' && c <= '9');
+            if ((!alnum && (c != '-' || label == 0)) || ++label > 63) return false;
+        }
+    }
+    return label && server[len - 1] != '-';
+}
+
+static esp_err_t wifi_ntp_read(char server[NTP_SERVER_SIZE])
+{
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open("wifi", NVS_READONLY, &nvs);
+    if (err == ESP_OK) {
+        size_t size = NTP_SERVER_SIZE;
+        err = nvs_get_str(nvs, "ntp_server", server, &size);
+        nvs_close(nvs);
+    }
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        memcpy(server, NTP_DEFAULT_SERVER, sizeof(NTP_DEFAULT_SERVER));
+        return ESP_OK;
+    }
+    if (err == ESP_OK && !ntp_server_valid(server)) return ESP_ERR_INVALID_STATE;
+    return err;
+}
+
+esp_err_t wifi_ntp_save(const char *server)
+{
+    if (!ntp_server_valid(server)) return ESP_ERR_INVALID_ARG;
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open("wifi", NVS_READWRITE, &nvs);
+    if (err != ESP_OK) return err;
+    err = nvs_set_str(nvs, "ntp_server", server);
+    if (err == ESP_OK) err = nvs_commit(nvs);
+    nvs_close(nvs);
+    if (err == ESP_OK) queue_wifi_work(WIFI_WORK_NTP_CONFIG);
+    return err;
+}
+
+// Local time zone for access schedules (Phase B): a POSIX TZ rule, so DST
+// needs no database. Stored beside the NTP server; default UTC. The access
+// manager applies it (TZ is read by the evaluator under its mutex).
+#define TIMEZONE_SIZE WIFI_TIMEZONE_SIZE
+#define TIMEZONE_DEFAULT "UTC0"
+// Bounded decimal at *p; false if absent or above max.
+static bool tz_number(const char **p, unsigned max, unsigned *out)
+{
+    unsigned v = 0, digits = 0;
+    while (**p >= '0' && **p <= '9' && digits < 3) v = v * 10u + (unsigned)(*(*p)++ - '0'), ++digits;
+    if (out) *out = v;
+    return digits && v <= max;
+}
+// Zone abbreviation: three or more letters, or <...> of letters, digits and signs.
+static bool tz_name(const char **p)
+{
+    const char *s = *p;
+    if (*s == '<') {
+        const char *end = ++s;
+        while (isalnum((unsigned char)*end) || *end == '+' || *end == '-') ++end;
+        if (*end != '>' || end - s < 3) return false;
+        *p = end + 1;
+        return true;
+    }
+    while (isalpha((unsigned char)*s)) ++s;
+    if (s - *p < 3) return false;
+    *p = s;
+    return true;
+}
+// [+-]hh[:mm[:ss]]; hh up to max (24 for offsets, 167 for rule times).
+static bool tz_time(const char **p, unsigned max)
+{
+    if (**p == '+' || **p == '-') ++*p;
+    if (!tz_number(p, max, NULL)) return false;
+    for (int i = 0; i < 2 && **p == ':'; i++) {
+        ++*p;
+        if (!(**p >= '0' && **p <= '5' && (*p)[1] >= '0' && (*p)[1] <= '9')) return false;
+        *p += 2;
+    }
+    return true;
+}
+// Jn (1-365), n (0-365) or Mm.w.d, then an optional /time.
+static bool tz_date(const char **p)
+{
+    if (**p == 'M') {
+        unsigned m, w, d;
+        ++*p;
+        if (!tz_number(p, 12, &m) || !m || *(*p)++ != '.' || !tz_number(p, 5, &w) || !w ||
+            *(*p)++ != '.' || !tz_number(p, 6, &d))
+            return false;
+    } else {
+        unsigned n;
+        const bool julian = **p == 'J';
+        if (julian) ++*p;
+        if (!tz_number(p, 365, &n) || (julian && !n)) return false;
+    }
+    if (**p == '/') {
+        ++*p;
+        return tz_time(p, 167);
+    }
+    return true;
+}
+// POSIX TZ: std offset [dst [offset] [,date[/time],date[/time]]]. Anything
+// else is refused rather than silently read as UTC by the C library.
+static bool timezone_valid(const char *tz)
+{
+    const size_t len = tz ? strlen(tz) : 0;
+    if (!len || len >= TIMEZONE_SIZE) return false;
+    const char *p = tz;
+    if (!tz_name(&p) || !tz_time(&p, 24)) return false;
+    if (!*p) return true;
+    if (!tz_name(&p)) return false;
+    if (*p != ',' && !tz_time(&p, 24)) return false;
+    // Daylight time needs its own rule: without one the C library picks the dates.
+    if (*p++ != ',' || !tz_date(&p) || *p++ != ',' || !tz_date(&p)) return false;
+    return !*p;
+}
+bool wifi_timezone_valid(const char *tz) { return timezone_valid(tz); }
+static bool timezone_name_valid(const char *name)
+{
+    const size_t len = name ? strlen(name) : 0;
+    return len < WIFI_TIMEZONE_NAME_SIZE &&
+           strspn(name ? name : "", "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+-/") == len;
+}
+esp_err_t wifi_timezone_read(char tz[WIFI_TIMEZONE_SIZE], char *name)
+{
+    nvs_handle_t nvs;
+    if (name) name[0] = 0;
+    esp_err_t err = nvs_open("wifi", NVS_READONLY, &nvs);
+    if (err == ESP_OK) {
+        size_t size = TIMEZONE_SIZE;
+        err = nvs_get_str(nvs, "timezone", tz, &size);
+        size = WIFI_TIMEZONE_NAME_SIZE;
+        if (err == ESP_OK && name) {
+            const esp_err_t named = nvs_get_str(nvs, "tz_name", name, &size);
+            if (named == ESP_ERR_NVS_NOT_FOUND) name[0] = 0;
+            else if (named != ESP_OK) err = named;
+            else if (!timezone_name_valid(name)) err = ESP_ERR_INVALID_STATE;
+        }
+        nvs_close(nvs);
+    }
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        memcpy(tz, TIMEZONE_DEFAULT, sizeof(TIMEZONE_DEFAULT));
+        return ESP_OK;
+    }
+    if (err == ESP_OK && !timezone_valid(tz)) return ESP_ERR_INVALID_STATE;
+    return err;
+}
+esp_err_t wifi_timezone_save(const char *tz, const char *name)
+{
+    if (!timezone_valid(tz) || !timezone_name_valid(name)) return ESP_ERR_INVALID_ARG;
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open("wifi", NVS_READWRITE, &nvs);
+    if (err != ESP_OK) return err;
+    err = nvs_set_str(nvs, "timezone", tz);
+    if (err == ESP_OK) err = nvs_set_str(nvs, "tz_name", name ? name : "");
+    if (err == ESP_OK) err = nvs_commit(nvs);
+    nvs_close(nvs);
+    return err;
+}
+
+static uint32_t s_ntp_synced_s;
+static void ntp_synced(struct timeval *tv)
+{
+    (void)tv;
+    __atomic_store_n(&s_ntp_synced_s, (uint32_t)(esp_timer_get_time() / 1000000) + 1u, __ATOMIC_RELAXED);
+}
+int32_t wifi_ntp_synced_ago_s(void)
+{
+    const uint32_t synced = __atomic_load_n(&s_ntp_synced_s, __ATOMIC_RELAXED);
+    return synced ? (int32_t)((uint32_t)(esp_timer_get_time() / 1000000) + 1u - synced) : -1;
+}
+
+static char s_ntp_active[NTP_SERVER_SIZE];
+
+static esp_err_t ntp_set_server_on_tcpip(void *server)
+{
+    // lwIP borrows the name pointer and reads it on its TCP/IP thread.
+    strcpy(s_ntp_active, server);
+    sntp_setservername(0, s_ntp_active);
+    return ESP_OK;
+}
+
+static void wifi_ntp_update(bool reconnect)
+{
+    // Only the existing Wi-Fi worker owns the service lifecycle.
+    static bool initialized;
+    if (s_status != WIFI_STATUS_UP) return;
+
+    char server[NTP_SERVER_SIZE];
+    esp_err_t err = wifi_ntp_read(server);
+    if (err == ESP_OK && !initialized) {
+        strcpy(s_ntp_active, server);
+        esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG(s_ntp_active);
+        config.wait_for_sync = false;
+        config.sync_cb = ntp_synced;
+        err = esp_netif_sntp_init(&config);
+        initialized = err == ESP_OK;
+    } else if (err == ESP_OK) {
+        const bool changed = strcmp(s_ntp_active, server) != 0;
+        if (changed) err = esp_netif_tcpip_exec(ntp_set_server_on_tcpip, server);
+        if (err == ESP_OK && (changed || reconnect)) err = esp_netif_sntp_start();
+    }
+    if (err != ESP_OK) ESP_LOGW(TAG, "Could not configure NTP: %s", esp_err_to_name(err));
 }
 
 static bool wifi_reason_is_config_error(wifi_err_reason_t reason)
@@ -422,6 +721,12 @@ wifi_status_t wifi_get_status(void)
     return s_status;
 }
 
+uint32_t wifi_station_session(void)
+{
+    uint32_t session = __atomic_load_n(&s_station_session, __ATOMIC_ACQUIRE);
+    return (session & 1u) ? session : 0;
+}
+
 bool wifi_get_sta_ip(char *buf, size_t len)
 {
     if (!buf || len == 0 || !s_sta_netif) {
@@ -499,25 +804,33 @@ void wifi_disconnect(void)
     esp_wifi_disconnect();
 }
 
-void wifi_clean_credentials(void)
+esp_err_t wifi_clean_credentials(void)
 {
-    clear_ap_handoff();
-    s_manual_reconfig_in_progress = false;
-    set_status(WIFI_STATUS_NOT_CONFIG);
-    xTimerStop(s_reconnect_timer, 0);
-    esp_wifi_disconnect();
     nvs_handle_t nvs;
-    if (nvs_open("wifi", NVS_READWRITE, &nvs) == ESP_OK) {
-        nvs_erase_key(nvs, "ssid");
-        nvs_erase_key(nvs, "pass");
-        nvs_commit(nvs);
-        nvs_close(nvs);
+    esp_err_t result=nvs_open("wifi",NVS_READWRITE,&nvs);
+    if (result!=ESP_OK) return result;
+    result=nvs_erase_key(nvs,"ssid");
+    if (result==ESP_ERR_NVS_NOT_FOUND) result=ESP_OK;
+    if (result==ESP_OK) {
+        result=nvs_erase_key(nvs,"pass");
+        if (result==ESP_ERR_NVS_NOT_FOUND) result=ESP_OK;
     }
+    if (result==ESP_OK) result=nvs_commit(nvs);
+    nvs_close(nvs);
+    if (result!=ESP_OK) return result;
+    clear_ap_handoff();
+    s_manual_reconfig_in_progress=false;
+    set_status(WIFI_STATUS_NOT_CONFIG);
+    xTimerStop(s_reconnect_timer,0);
+    esp_wifi_disconnect();
+    return ESP_OK;
 }
 
 void wifi_init(bool setup_only)
 {
     s_setup_only = setup_only;
+    s_ap_lock = xSemaphoreCreateMutexStatic(&s_ap_lock_storage);
+    s_dns_stopped = xSemaphoreCreateBinaryStatic(&s_dns_stopped_storage);
     // Stack init
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -554,29 +867,35 @@ void wifi_init(bool setup_only)
 // Responds to every UDP DNS query with 192.168.4.1, so the OS pops a
 // "sign-in" notification and opens the browser to our config page.
 
-static void dns_server_task(void *arg)
+static int dns_open_socket(void)
 {
     int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (sock < 0) { vTaskDelete(NULL); return; }
+    if (sock < 0) return -1;
 
     int yes = 1;
     setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
 
     // 100 ms receive timeout so the loop reacts quickly to s_ap_active=false
     struct timeval tv = { .tv_sec = 0, .tv_usec = 100000 };
-    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-
     struct sockaddr_in addr = {
         .sin_family      = AF_INET,
         .sin_port        = htons(53),
         .sin_addr.s_addr = htonl(INADDR_ANY),
     };
-    if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+    if (setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) < 0 ||
+        bind(sock, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         close(sock);
-        vTaskDelete(NULL);
-        return;
+        return -1;
     }
+    return sock;
+}
 
+static void dns_server_task(void *arg)
+{
+    const int sock = (int)(intptr_t)arg;
+    // The starter owns the socket until task creation and publishes AP state
+    // before allowing the DNS loop to run.
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     uint8_t buf[512];
     while (s_ap_active) {
         struct sockaddr_in client;
@@ -619,23 +938,32 @@ malformed_dns_query:
         ;
     }
     close(sock);
-    s_dns_task_handle = NULL;
+    xSemaphoreGive(s_dns_stopped);
     vTaskDelete(NULL);
 }
 
 // ── AP lifecycle ───────────────────────────────────────────────────────────────
 
-void wifi_start_ap(void)
+// Caller holds s_ap_lock. Do not reuse the port until the DNS task closes it.
+static void dns_stop_locked(void)
 {
-    if (s_ap_active) {
-        // Restart: signal old DNS task to exit, wait for it to close the socket
-        s_ap_active = false;
-        vTaskDelay(pdMS_TO_TICKS(200)); // DNS task exits within ~100ms
-    }
+    if (!s_ap_active) return;
+    s_ap_active = false;
+    xSemaphoreTake(s_dns_stopped, portMAX_DELAY);
+}
+
+static void wifi_disable_ap_mode(void)
+{
+    esp_err_t err = esp_wifi_set_mode(s_setup_only ? WIFI_MODE_NULL : WIFI_MODE_STA);
+    if (err != ESP_OK) ESP_LOGW(TAG, "could not disable AP mode: %s", esp_err_to_name(err));
+}
+
+esp_err_t wifi_start_ap(void)
+{
+    xSemaphoreTake(s_ap_lock, portMAX_DELAY);
+    const bool was_active = s_ap_active;
     clear_ap_handoff();
-    s_ap_active = true;
-    esp_wifi_set_mode(s_setup_only ? WIFI_MODE_AP : WIFI_MODE_APSTA);
-    notify_ap_status();
+    dns_stop_locked();
 
     wifi_config_t ap_cfg = { 0 };
     size_t ap_ssid_len = strnlen(s_ap_cfg.ssid, sizeof(ap_cfg.ap.ssid));
@@ -649,21 +977,52 @@ void wifi_start_ap(void)
     } else {
         ap_cfg.ap.authmode = WIFI_AUTH_OPEN;
     }
-    esp_wifi_set_config(WIFI_IF_AP, &ap_cfg);
-    xTaskCreate(dns_server_task, "dns_srv", 4096, NULL, 5, &s_dns_task_handle);
-    ESP_LOGI(TAG, "AP '%s' (%s) started at 192.168.4.1",
-             s_ap_cfg.ssid,
-             strlen(s_ap_cfg.password) >= 8 ? "WPA2" : "open");
+    esp_err_t err = esp_wifi_set_mode(s_setup_only ? WIFI_MODE_AP : WIFI_MODE_APSTA);
+    if (err == ESP_OK) err = esp_wifi_set_config(WIFI_IF_AP, &ap_cfg);
+    if (err == ESP_OK) {
+        int sock = dns_open_socket();
+        if (sock < 0) {
+            err = ESP_FAIL;
+        } else {
+            TaskHandle_t dns_task;
+            if (xTaskCreate(dns_server_task, "dns_srv", 4096, (void *)(intptr_t)sock,
+                            5, &dns_task) == pdPASS) {
+                s_ap_active = true;
+                xTaskNotifyGive(dns_task);
+            } else {
+                close(sock);
+                err = ESP_ERR_NO_MEM;
+            }
+        }
+    }
+
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "AP '%s' (%s) started at 192.168.4.1",
+                 s_ap_cfg.ssid, ap_cfg.ap.authmode == WIFI_AUTH_WPA2_PSK ? "WPA2" : "open");
+    } else {
+        wifi_disable_ap_mode();
+        ESP_LOGW(TAG, "could not start AP and captive DNS: %s", esp_err_to_name(err));
+    }
+    xSemaphoreGive(s_ap_lock);
+    if (err == ESP_OK || was_active) notify_ap_status();
+    return err;
+}
+
+static void wifi_stop_ap_locked(void)
+{
+    clear_ap_handoff();
+    dns_stop_locked();
+    wifi_disable_ap_mode();
+    ESP_LOGI(TAG, "AP stopped");
 }
 
 void wifi_stop_ap(void)
 {
-    if (!s_ap_active) return;
-    clear_ap_handoff();
-    s_ap_active = false; // signals DNS task to exit its loop
-    esp_wifi_set_mode(s_setup_only ? WIFI_MODE_AP : WIFI_MODE_STA);
-    notify_ap_status();
-    ESP_LOGI(TAG, "AP stopped");
+    xSemaphoreTake(s_ap_lock, portMAX_DELAY);
+    const bool was_active = s_ap_active;
+    if (was_active) wifi_stop_ap_locked();
+    xSemaphoreGive(s_ap_lock);
+    if (was_active) notify_ap_status();
 }
 
 bool wifi_ap_is_active(void)
@@ -754,7 +1113,9 @@ static esp_err_t wifi_ap_apply_config(const wifi_ap_settings_t *cfg)
 {
     esp_err_t err = wifi_ap_store_config(cfg);
     if (err != ESP_OK) return err;
+    xSemaphoreTake(s_ap_lock, portMAX_DELAY);
     memcpy(&s_ap_cfg, cfg, sizeof(*cfg));
+    xSemaphoreGive(s_ap_lock);
     return ESP_OK;
 }
 
@@ -773,11 +1134,20 @@ struct cJSON *wifi_config_export(wifi_export_view_t view)
     }
 
     (void)view;
-        cJSON_AddStringToObject(wifi, "ssid", ssid);
-        cJSON_AddBoolToObject(wifi, "ssid_set", ssid[0] != '\0');
-        cJSON_AddBoolToObject(wifi, "password_set", pass[0] != '\0');
-
+    char server[NTP_SERVER_SIZE], tz[TIMEZONE_SIZE], tz_name[WIFI_TIMEZONE_NAME_SIZE];
+    const bool added = cJSON_AddStringToObject(wifi, "ssid", ssid) &&
+                       cJSON_AddBoolToObject(wifi, "ssid_set", ssid[0] != '\0') &&
+                       cJSON_AddBoolToObject(wifi, "password_set", pass[0] != '\0') &&
+                       wifi_ntp_read(server) == ESP_OK &&
+                       cJSON_AddStringToObject(wifi, "ntp_server", server) &&
+                       (wifi_timezone_read(tz, tz_name) == ESP_OK || (tz[0] = tz_name[0] = 0, true)) &&
+                       cJSON_AddStringToObject(wifi, "timezone", tz) &&
+                       cJSON_AddStringToObject(wifi, "timezone_name", tz_name);
     memset(pass, 0, sizeof(pass));
+    if (!added) {
+        cJSON_Delete(wifi);
+        return NULL;
+    }
     return wifi;
 }
 
@@ -818,9 +1188,9 @@ esp_err_t wifi_scan_export(struct cJSON **out)
             cJSON_Delete(arr);
             return ESP_ERR_NO_MEM;
         }
-        cJSON_AddStringToObject(item, "ssid", results[i].ssid);
-        cJSON_AddNumberToObject(item, "rssi", results[i].rssi);
-        if (!cJSON_AddItemToArray(arr, item)) {
+        if (!cJSON_AddStringToObject(item, "ssid", results[i].ssid) ||
+            !cJSON_AddNumberToObject(item, "rssi", results[i].rssi) ||
+            !cJSON_AddItemToArray(arr, item)) {
             cJSON_Delete(item);
             cJSON_Delete(arr);
             return ESP_ERR_NO_MEM;
@@ -896,32 +1266,34 @@ esp_err_t wifi_scan_get_results(wifi_scan_entry_t *results, int max_count, int *
         return ESP_ERR_INVALID_ARG;
     }
 
+    *out_count = 0;
     esp_err_t err = esp_wifi_scan_start(NULL, true);
-    if (err != ESP_OK) {
-        if (err == ESP_ERR_WIFI_STATE) {
-            return ESP_ERR_INVALID_STATE;
+    if (err != ESP_OK)
+        return err == ESP_ERR_WIFI_STATE ? ESP_ERR_INVALID_STATE : err;
+
+    uint16_t found = 0;
+    int copied = 0;
+    err = esp_wifi_scan_get_ap_num(&found);
+    while (err == ESP_OK && copied < found && copied < max_count) {
+        wifi_ap_record_t record;
+        err = esp_wifi_scan_get_ap_record(&record);
+        if (err == ESP_OK) {
+            memcpy(results[copied].ssid, record.ssid, sizeof(results[copied].ssid) - 1);
+            results[copied].ssid[sizeof(results[copied].ssid) - 1] = '\0';
+            results[copied].rssi = record.rssi;
+            ++copied;
         }
-        return err;
     }
-
-    uint16_t count = (uint16_t)max_count;
-    wifi_ap_record_t *aps = malloc(sizeof(wifi_ap_record_t) * max_count);
-    if (!aps) return ESP_ERR_NO_MEM;
-
-    err = esp_wifi_scan_get_ap_records(&count, aps);
-    if (err != ESP_OK) {
-        free(aps);
-        return err;
+    // Each successful read releases one driver record. Release the remainder
+    // on truncation or error, including failure to obtain the initial count.
+    if (err != ESP_OK || copied < found) {
+        esp_err_t cleanup = esp_wifi_clear_ap_list();
+        if (err == ESP_OK)
+            err = cleanup;
     }
-
-    for (int i = 0; i < (int)count; i++) {
-        strlcpy(results[i].ssid, (char *)aps[i].ssid, sizeof(results[i].ssid));
-        results[i].rssi = aps[i].rssi;
-    }
-
-    free(aps);
-    *out_count = (int)count;
-    return ESP_OK;
+    if (err == ESP_OK)
+        *out_count = copied;
+    return err;
 }
 
 void wifi_allow_station(void)

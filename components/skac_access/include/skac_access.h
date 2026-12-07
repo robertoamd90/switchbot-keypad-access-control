@@ -3,12 +3,31 @@
 #define SKAC_ACCESS_H
 #include "skac_config.h"
 
-#define SKAC_MAX_CREDENTIALS 128u
-#define SKAC_MAX_RULES 32u
+#define SKAC_MAX_KEYPADS 4u
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
+#ifndef SKAC_CREDENTIAL_CAPACITY
+#if defined(CONFIG_IDF_TARGET_ESP32C3)
+#define SKAC_CREDENTIAL_CAPACITY 64u
+#else
+#define SKAC_CREDENTIAL_CAPACITY 128u
+#endif
+#endif
+// Personal credentials plus one Lock button credential per keypad.
+#define SKAC_MAX_CREDENTIALS (SKAC_CREDENTIAL_CAPACITY + SKAC_MAX_KEYPADS)
+#define SKAC_MAX_RULES SKAC_MAX_CREDENTIALS
 #define SKAC_MAX_ACTIONS 32u
 #define SKAC_RULE_ACTIONS 4u
-#define SKAC_PLAN_ACTIONS (SKAC_MAX_RULES * SKAC_RULE_ACTIONS)
+// Stored selectors do not all match one event. Keep the existing execution
+// budget independent of credential capacity; validation bounds each selector.
+#define SKAC_PLAN_ACTIONS 128u
 #define SKAC_CREDENTIAL_LABEL_SIZE 48u
+// Phase B (ADR-041): fixed schedule slots, referenced by credentials as 1..4.
+#define SKAC_SCHEDULES 4u
+#define SKAC_SCHEDULE_WINDOWS 4u
+#define SKAC_SCHEDULE_NAME_SIZE 24u
+#define SKAC_MINUTES_PER_DAY 1440u
 
 typedef enum { SKAC_METHOD_NONE = 0, SKAC_METHOD_PIN = 1,
     SKAC_METHOD_FINGERPRINT = 2, SKAC_METHOD_NFC = 3 } skac_method_t;
@@ -20,46 +39,86 @@ typedef struct {
     skac_method_t method;
     uint32_t device_reference;
 } skac_credential_key_t;
+// A keypad's Lock button is the credential with method NONE and reference 0:
+// it has the same enable, schedule, single-use and condition semantics.
 typedef struct {
     uint32_t id;
     skac_credential_key_t key;
     uint32_t identity_id; // optional logical grouping, never an authorization key
     bool enabled;
+    uint8_t schedule; // 0: always valid; 1..SKAC_SCHEDULES: schedule slot
+    bool single_use;  // disabled persistently after its first allowed access
     char label[SKAC_CREDENTIAL_LABEL_SIZE];
 } skac_credential_t;
+_Static_assert(sizeof(skac_credential_t) == 88, "Phase B fields use credential padding");
+// Weekly window: days bit 0 Monday .. bit 6 Sunday; minutes of the local day.
+// end < start crosses midnight and belongs to its start day.
+typedef struct { uint8_t days; uint16_t start, end; } skac_window_t;
+typedef struct {
+    uint8_t window_count; // 0: unused slot
+    char name[SKAC_SCHEDULE_NAME_SIZE];
+    skac_window_t windows[SKAC_SCHEDULE_WINDOWS];
+} skac_schedule_t;
+// Per-assignment condition, 2 bits per rule action slot (ADR-041).
+typedef enum { SKAC_CONDITION_OK = 0, SKAC_CONDITION_KO = 1, SKAC_CONDITION_ALWAYS = 2 } skac_condition_t;
+#define SKAC_RULE_CONDITION(rule, slot) ((skac_condition_t)(((rule)->conditions >> (2u * (slot))) & 3u))
 typedef enum {
     SKAC_ACTION_PULSE = 1, SKAC_ACTION_SET_ACTIVE = 2,
-    SKAC_ACTION_SET_INACTIVE = 3, SKAC_ACTION_MQTT = 4
+    SKAC_ACTION_SET_INACTIVE = 3, SKAC_ACTION_MQTT = 4,
+    SKAC_ACTION_TOGGLE = 5, SKAC_ACTION_HTTP = 6
 } skac_action_kind_t;
+typedef enum {
+    SKAC_ESCAPE_TEXT = 0,
+    SKAC_ESCAPE_JSON = 1
+} skac_escape_mode_t;
 typedef struct {
     uint32_t id;
     skac_action_kind_t kind;
-    uint8_t output_index; // logical output handle, never a GPIO number
-    uint16_t mqtt_reference; // nonzero provider reference; zero for GPIO
+    union {
+        uint8_t output_index; // logical output handle, never a GPIO number
+        uint8_t escape_mode;  // SKAC_ESCAPE_TEXT (0) or SKAC_ESCAPE_JSON (1) for HTTP/MQTT
+    };
+    bool disabled; // default false preserves existing active actions
+    union {
+        uint16_t mqtt_reference;
+        uint16_t http_reference;
+    }; // nonzero provider reference for the selected network action
+    uint32_t pulse_ms; // required only for PULSE; otherwise zero
 } skac_action_t;
+// The actions of one credential (Lock included). Persistence is field by
+// field, so the layout is not a wire format.
 typedef struct {
     uint32_t id;
-    uint16_t priority; // ascending; then ascending stable rule ID
-    bool enabled;
-    skac_event_kind_t event_kind;
-    uint32_t credential_id; // zero for explicit Lock rules
-    uint8_t action_count;
+    uint32_t credential_id;
     uint32_t action_ids[SKAC_RULE_ACTIONS];
+    uint16_t priority; // ascending; then ascending stable rule ID
+    uint8_t action_count;
+    bool enabled;
+    uint8_t conditions; // SKAC_RULE_CONDITION per action slot; zero is OK only
 } skac_rule_t;
+_Static_assert(sizeof(skac_rule_t) == 32, "rule record layout");
 typedef struct {
     uint64_t hardware_generation; // binds logical output indices to one hardware snapshot
     uint16_t credential_count;
     uint8_t action_count, rule_count, output_count;
-    skac_output_mode_t output_modes[SKAC_MAX_OUTPUTS];
     skac_credential_t credentials[SKAC_MAX_CREDENTIALS];
     skac_action_t actions[SKAC_MAX_ACTIONS];
     skac_rule_t rules[SKAC_MAX_RULES];
+    skac_schedule_t schedules[SKAC_SCHEDULES];
 } skac_access_policy_t;
 typedef enum {
     SKAC_DENY_INVALID = 0, SKAC_DECISION_ALLOW, SKAC_DENY_UNVERIFIED,
     SKAC_DENY_WRONG_DEVICE, SKAC_DENY_STALE_EVENT, SKAC_DENY_UNKNOWN_CREDENTIAL,
-    SKAC_DENY_DISABLED_CREDENTIAL, SKAC_DENY_NO_RULE
+    SKAC_DENY_DISABLED_CREDENTIAL, SKAC_DENY_NO_RULE,
+    SKAC_DENY_OUTSIDE_SCHEDULE, SKAC_DENY_NO_CLOCK,
+    SKAC_DENY_KEYPAD_SUSPENDED // set by the manager: the event is recorded, nothing runs
 } skac_decision_t;
+// Verified denials of a known credential: only these may carry KO/ALWAYS actions.
+static inline bool skac_decision_known_denial(skac_decision_t d)
+{
+    return d == SKAC_DENY_DISABLED_CREDENTIAL || d == SKAC_DENY_OUTSIDE_SCHEDULE ||
+           d == SKAC_DENY_NO_CLOCK;
+}
 typedef struct { uint32_t rule_id; skac_action_t action; } skac_planned_action_t;
 typedef struct {
     skac_event_id_t event_id;
@@ -68,8 +127,15 @@ typedef struct {
     skac_decision_t decision;
     uint32_t credential_id;
     uint16_t count;
-    skac_planned_action_t actions[SKAC_PLAN_ACTIONS];
+    // Caller-owned entries sized by the caller's contract (ADR-041): generic
+    // core 128, native event SKAC_RULE_ACTIONS, Manual Test 1. A plan that would
+    // exceed capacity is zeroed and denied before any effect.
+    uint16_t capacity;
+    skac_planned_action_t *actions;
 } skac_action_plan_t;
+// Designated-initializer helper: skac_action_plan_t p = {SKAC_PLAN_BUFFER(entries)};
+#define SKAC_PLAN_BUFFER(entries) .capacity = (uint16_t)(sizeof(entries) / sizeof((entries)[0])), \
+    .actions = (entries)
 // Public event data has NO caller-settable validation flag. Verification envelope
 // construction belongs only to the internal protocol security boundary.
 typedef struct {
@@ -85,22 +151,31 @@ typedef struct skac_verified_event skac_verified_event_t;
 typedef struct {
     uint64_t boot_id, keypad, pairing_generation, revision;
     uint64_t last_sequence, last_monotonic_ms;
+    uint8_t keypad_count;
+    struct { uint64_t keypad, generation; } keypads[SKAC_MAX_KEYPADS];
     skac_access_policy_t policy;
 } skac_access_t;
 
 // Caller-owned fixed memory, single task ownership. No allocation, I/O or actions.
-// Keep the ~13 KiB core in static/owned storage, not a small firmware task stack.
+// Keep the core in static/owned storage, not a small firmware task stack.
 skac_result_t skac_access_init(skac_access_t *core, uint64_t boot_id,
                                uint64_t keypad, uint64_t pairing_generation);
 skac_result_t skac_access_policy_validate(const skac_access_policy_t *policy);
 skac_result_t skac_access_apply(skac_access_t *core,
     const skac_access_policy_t *policy, uint64_t expected_revision);
-// Clears all credential/rule mappings on re-pairing, without resetting ingress
+// Add a keypad or advance its generation, invalidating only its credentials and
+// rules. Other keypads and shared actions remain intact. Single owner; bounded.
+skac_result_t skac_access_bind_keypad(skac_access_t *core, uint64_t keypad,
+    uint64_t generation, uint64_t expected_revision);
+// Legacy single-keypad reset: clears all bindings and credential/rule mappings on re-pairing, without resetting ingress
 // high-water marks. A reset must supply a new pairing generation.
 skac_result_t skac_access_rebind(skac_access_t *core, uint64_t keypad,
     uint64_t pairing_generation, uint64_t expected_revision);
-// Every denial returns a zero-action plan, overwriting any old caller plan.
-// This only plans actions; it cannot touch GPIO, MQTT, network or storage.
+// ALLOW plans hold the OK/ALWAYS assignments. Known-credential denials
+// (disabled, outside schedule, no clock) hold only KO/ALWAYS assignments; every
+// other denial returns a zero-action plan. Old entries are always zeroed and
+// out->actions/capacity are kept. Schedules use localtime_r with the process TZ.
+// This only plans actions; it cannot touch GPIO, MQTT, HTTP, network or storage.
 skac_decision_t skac_access_evaluate(skac_access_t *core,
     const skac_verified_event_t *event, skac_action_plan_t *out);
 #endif

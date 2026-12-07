@@ -2,10 +2,10 @@
 #ifndef SKAC_EVENT_INTERNAL_H
 #define SKAC_EVENT_INTERNAL_H
 #include "skac_access.h"
-// Internal evidence contract, NOT a cryptographic primitive. No firmware
-// protocol adapter is currently authorized to mint AUTHENTICATED_FRESH events.
-// The two-byte native GCM tag/nonce-reuse scheme is explicitly insufficient.
-// Host tests construct envelopes only as synthetic policy inputs.
+// Internal evidence contract. Native Touch admission is explicit and accepts only
+// a correctly verified manufacturer's LIMITED_NATIVE envelope; it never labels
+// the two-byte tag/nonce scheme as AUTHENTICATED_FRESH. Intrinsic replay/tag
+// limitations remain documented; this is not production deployment approval.
 typedef enum {
     SKAC_INTERNAL_UNVERIFIED = 0,
     SKAC_INTERNAL_REJECTED = 1,
@@ -16,4 +16,6 @@ struct skac_verified_event {
     skac_event_data_t data;
     skac_internal_assurance_t assurance;
 };
+// V1 native composition only; public strict evaluation still rejects LIMITED_NATIVE.
+skac_decision_t skac_access_evaluate_native(skac_access_t *,const skac_verified_event_t *,skac_action_plan_t *);
 #endif

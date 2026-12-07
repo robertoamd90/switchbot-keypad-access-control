@@ -15,24 +15,8 @@ static skac_result_t pin_check(int pin, bool output,
     const uint64_t bit = PIN((unsigned)pin); // structural validation precedes shifts
     if (!(p->valid_gpio_mask & bit))
         return fail(error, SKAC_PIN_ABSENT, pin, SKAC_INVALID);
-    uint64_t memory, strap, debug, console;
-    if (p->target == SKAC_TARGET_ESP32) {
-        memory = PIN(6)|PIN(7)|PIN(8)|PIN(9)|PIN(10)|PIN(11)|PIN(16)|PIN(17);
-        strap = PIN(0)|PIN(2)|PIN(5)|PIN(12)|PIN(15);
-        debug = PIN(12)|PIN(13)|PIN(14)|PIN(15);
-        console = PIN(1)|PIN(3);
-    } else {
-        // GPIO11 is VDD_SPI; GPIO12..17 are reserved for flash.
-        memory = PIN(11)|PIN(12)|PIN(13)|PIN(14)|PIN(15)|PIN(16)|PIN(17);
-        strap = PIN(2)|PIN(8)|PIN(9);
-        // Protect both pad JTAG and the default USB Serial/JTAG interface.
-        debug = PIN(4)|PIN(5)|PIN(6)|PIN(7)|PIN(18)|PIN(19);
-        console = PIN(20)|PIN(21);
-    }
-    if (memory & bit) return fail(error, SKAC_PIN_MEMORY_RESERVED, pin, SKAC_INVALID);
-    if (strap & bit) return fail(error, SKAC_PIN_STRAPPING, pin, SKAC_INVALID);
-    if (debug & bit) return fail(error, SKAC_PIN_DEBUG_RESERVED, pin, SKAC_INVALID);
-    if (console & bit) return fail(error, SKAC_PIN_CONSOLE_RESERVED, pin, SKAC_INVALID);
+    if (p->platform_reserved_mask & bit)
+        return fail(error, SKAC_PIN_PERIPHERAL_RESERVED, pin, SKAC_INVALID);
     if (p->extra_reserved_mask & bit)
         return fail(error, SKAC_PIN_PERIPHERAL_RESERVED, pin, SKAC_INVALID);
     if (output && !(p->output_gpio_mask & bit))
@@ -47,7 +31,7 @@ skac_result_t skac_hardware_validate(const skac_config_t *c,
     if (error) *error = (skac_pin_error_t){.reason=SKAC_PIN_OK, .gpio=-1};
     skac_result_t r = skac_config_validate(c);
     if (r != SKAC_OK) return fail(error, SKAC_PIN_INVALID_CONFIG, -1, r);
-    if (!p || (p->target != SKAC_TARGET_ESP32 && p->target != SKAC_TARGET_ESP32C3) ||
+    if (!p || !skac_target_supported(p->target) ||
         !p->valid_gpio_mask || (p->output_gpio_mask & ~p->valid_gpio_mask) ||
         (p->module_declared_mask & ~p->valid_gpio_mask))
         return fail(error, SKAC_PIN_INVALID_POLICY, -1, SKAC_INVALID);

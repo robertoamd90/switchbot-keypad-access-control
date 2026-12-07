@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Bounded runtime policy and maximal public synthetic access snapshot.
+#include "access_runtime_policy.h"
+#include "access_persist.h"
+#include "access_settings.h"
+#include "maximum_profile.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef struct {
+    const uint8_t *data;
+    size_t size, position;
+} chunked_reader_t;
+static bool read_chunked(void *context, uint8_t *out, size_t size)
+{
+    chunked_reader_t *reader = context;
+    if (size > reader->size - reader->position)
+        return false;
+    while (size) {
+        const size_t within = reader->position % 2048u;
+        size_t count = 2048u - within;
+        if (count > size)
+            count = size;
+        memcpy(out, reader->data + reader->position, count);
+        reader->position += count;
+        out += count;
+        size -= count;
+    }
+    return true;
+}
+
+static size_t skip_string(const uint8_t *data, size_t offset)
+{
+    return offset + 1u + data[offset];
+}
+
+static void compact_selector_offsets(const uint8_t *data, size_t *credential_id,
+                                     size_t *first_rule_id, size_t *first_lock_rule_id,
+                                     size_t *first_mqtt_reference)
+{
+    size_t offset = 6u + 4u + 1u; // header, revision, board-present
+    offset = skip_string(data, offset);
+    offset += 8u + 8u + 8u + 4u;
+    const size_t outputs = data[offset++];
+    for (size_t i = 0; i < outputs; ++i) {
+        offset += 1u + 1u + 1u;
+        offset = skip_string(data, offset);
+    }
+    const size_t devices = data[offset++];
+    offset += devices * (8u + 4u + 1u); // id, generation, suspended
+    const size_t actions = data[offset++];
+    *first_mqtt_reference = offset + 11u;
+    for (size_t i = 0; i < actions; ++i) {
+        offset += 4u + 1u + 1u + 4u + 1u + 2u;
+        offset = skip_string(data, offset);
+        offset = skip_string(data, offset);
+        offset = skip_string(data, offset);
+    }
+    const size_t credentials = (size_t)data[offset] | ((size_t)data[offset + 1u] << 8);
+    offset += 2u;
+    *credential_id = offset;
+    for (size_t i = 0; i < credentials; ++i) {
+        offset += 4u + 8u + 4u + 1u + 4u + 4u + 1u + 2u; // schedule, single_use
+        offset = skip_string(data, offset);
+    }
+    const size_t rules = data[offset++];
+    *first_rule_id = offset;
+    *first_lock_rule_id = 0;
+    for (size_t i = 0; i < rules; ++i) {
+        if (i == SKAC_CREDENTIAL_CAPACITY) // the maximum profile's first Lock button rule
+            *first_lock_rule_id = offset;
+        const size_t action_count = data[offset + 11u];
+        offset += 12u + action_count * 4u + 1u; // conditions
+    }
+    assert(*credential_id && *first_rule_id && *first_lock_rule_id);
+}
+
+static void refresh_compact_crc(uint8_t *data, size_t size)
+{
+    uint32_t crc = UINT32_MAX;
+    for (size_t i = 0; i < size - 4u; ++i) {
+        crc ^= data[i];
+        for (unsigned bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ (UINT32_C(0xedb88320) & (0u - (crc & 1u)));
+    }
+    crc = ~crc;
+    for (unsigned i = 0; i < 4; ++i)
+        data[size - 4u + i] = (uint8_t)(crc >> (i * 8u));
+}
+
+static void write_u32_le(uint8_t *data, size_t offset, uint32_t value)
+{
+    for (unsigned i = 0; i < 4; ++i)
+        data[offset + i] = (uint8_t)(value >> (i * 8u));
+}
+
+typedef struct {uint8_t bytes[512];size_t used;} compact_v1_writer_t;
+static void v1_u8(compact_v1_writer_t *w,uint8_t value){w->bytes[w->used++]=value;}
+static void v1_u16(compact_v1_writer_t *w,uint16_t value){v1_u8(w,(uint8_t)value);v1_u8(w,(uint8_t)(value>>8));}
+static void v1_u32(compact_v1_writer_t *w,uint32_t value){for(unsigned i=0;i<4;i++)v1_u8(w,(uint8_t)(value>>(i*8u)));}
+static void v1_u64(compact_v1_writer_t *w,uint64_t value){for(unsigned i=0;i<8;i++)v1_u8(w,(uint8_t)(value>>(i*8u)));}
+static void v1_string(compact_v1_writer_t *w,const char *text){const size_t n=strlen(text);assert(n<255);v1_u8(w,(uint8_t)n);memcpy(w->bytes+w->used,text,n);w->used+=n;}
+static size_t make_compact_v1(uint8_t *out)
+{
+    compact_v1_writer_t w={0};memcpy(w.bytes,"SKAP",4);w.used=4;v1_u8(&w,1);v1_u8(&w,SKAC_TARGET_ESP32C3);
+    v1_u32(&w,4);v1_u8(&w,1);v1_string(&w,"Legacy board");
+    v1_u64(&w,(UINT64_C(1)<<3)|(UINT64_C(1)<<4));v1_u64(&w,0);v1_u64(&w,7);
+    v1_u8(&w,UINT8_MAX);v1_u8(&w,0);v1_u8(&w,UINT8_MAX);v1_u8(&w,0);
+    v1_u8(&w,2);
+    v1_u8(&w,3);v1_u8(&w,0);v1_u8(&w,0);v1_u8(&w,1);v1_u32(&w,275);v1_string(&w,"Fast");
+    v1_u8(&w,4);v1_u8(&w,1);v1_u8(&w,0);v1_u8(&w,1);v1_u32(&w,1875);v1_string(&w,"Slow");
+    v1_u8(&w,0);v1_u8(&w,2);
+    v1_u32(&w,10);v1_u8(&w,SKAC_ACTION_PULSE);v1_u8(&w,0);v1_u8(&w,0);v1_u16(&w,0);
+    v1_string(&w,"Fast action");v1_string(&w,"");v1_string(&w,"");
+    v1_u32(&w,11);v1_u8(&w,SKAC_ACTION_PULSE);v1_u8(&w,1);v1_u8(&w,0);v1_u16(&w,0);
+    v1_string(&w,"Slow action");v1_string(&w,"");v1_string(&w,"");
+    v1_u16(&w,0);v1_u8(&w,0);memset(w.bytes+w.used,0,4);w.used+=4;
+    refresh_compact_crc(w.bytes,w.used);memcpy(out,w.bytes,w.used);return w.used;
+}
+
+static void test_compact_v1_refused(void)
+{
+    // Older SKAP versions are not decoded (ADR-042): fail closed, no migration.
+    uint8_t bytes[512];const size_t size=make_compact_v1(bytes);access_settings_t settings;
+    assert(!access_persist_decode(bytes,size,SKAC_TARGET_ESP32C3,&settings));
+    for(uint8_t v=2;v<=6;v++){bytes[4]=v;refresh_compact_crc(bytes,size);
+        assert(!access_persist_decode(bytes,size,SKAC_TARGET_ESP32C3,&settings));}
+}
+static void test_event_age(void)
+{
+    assert(access_event_is_fresh(1000, 1000));
+    assert(access_event_is_fresh(1000, 3000));
+    assert(!access_event_is_fresh(1000, 3001));
+    assert(!access_event_is_fresh(1001, 1000));
+    assert(access_mqtt_publication_is_valid(1000, 3000, 9, 9, true));
+    assert(!access_mqtt_publication_is_valid(1000, 3001, 9, 9, true));
+    assert(!access_mqtt_publication_is_valid(1000, 1001, 8, 9, true));
+    assert(!access_mqtt_publication_is_valid(1000, 1001, 9, 9, false));
+    assert(!access_mqtt_publication_is_valid(1001, 1000, 9, 9, true));
+}
+static void test_s3_persistence_identity(void)
+{
+    access_settings_t source, restored, rejected;
+    access_settings_init(&source,SKAC_TARGET_ESP32S3);
+    source.board.configured=true;
+    strcpy(source.board.name,"S3 persisted board");
+    source.board.gpio=UINT64_C(1)<<40;
+    uint8_t bytes[ACCESS_PERSIST_MAX];
+    size_t size=0;
+    assert(access_persist_encode(&source,bytes,sizeof(bytes),&size));
+    assert(size>6 && bytes[5]==SKAC_TARGET_ESP32S3);
+    assert(access_persist_decode(bytes,size,SKAC_TARGET_ESP32S3,&restored));
+    assert(restored.hardware.target==SKAC_TARGET_ESP32S3 &&
+           restored.board.gpio==(UINT64_C(1)<<40));
+    assert(!access_persist_decode(bytes,size,SKAC_TARGET_ESP32C3,&rejected));
+    assert(!rejected.revision && !rejected.core.policy.action_count);
+    access_settings_release(&restored);
+}
+
+static void test_maximum_access_snapshot(void)
+{
+    access_settings_t settings;
+    maximum_profile(&settings, SKAC_TARGET_ESP32C3);
+
+    assert(access_settings_validate(&settings) == SKAC_OK);
+    // The facade's public selectors are compact: rules (Lock included) use
+    // their credential ID, and MQTT references use the one-based action
+    // table position.
+    access_settings_t malformed = settings;
+    malformed.core.policy.rules[0].id = UINT32_C(0x70000000);
+    assert(access_settings_validate(&malformed) != SKAC_OK);
+    malformed = settings;
+    malformed.core.policy.rules[SKAC_CREDENTIAL_CAPACITY].id = UINT32_C(0x70000001);
+    assert(access_settings_validate(&malformed) != SKAC_OK);
+    malformed = settings; // A Lock button credential has reference 0.
+    malformed.core.policy.credentials[SKAC_CREDENTIAL_CAPACITY].key.device_reference = 1;
+    assert(access_settings_validate(&malformed) != SKAC_OK);
+    malformed = settings;
+    malformed.core.policy.actions[0].mqtt_reference = 2;
+    assert(access_settings_validate(&malformed) != SKAC_OK);
+    malformed = settings;
+    malformed.actions[0].name[0] = (char)0xff;
+    assert(access_settings_validate(&malformed) != SKAC_OK);
+    malformed = settings;
+    malformed.core.policy.credentials[SKAC_CREDENTIAL_CAPACITY].label[0] = (char)0xff;
+    assert(access_settings_validate(&malformed) != SKAC_OK);
+    assert(access_settings_validate(&settings) == SKAC_OK); // The canonical facade shape remains accepted.
+    cJSON *json = access_settings_export(&settings);
+    assert(json);
+    char *wire = cJSON_PrintUnformatted(json);
+    assert(wire);
+    const size_t serialized_bytes = strlen(wire) + 1u;
+    uint8_t compact[ACCESS_PERSIST_MAX];
+    size_t compact_bytes = 0;
+    assert(access_persist_encode(&settings, compact, sizeof(compact), &compact_bytes));
+    assert(compact_bytes < ACCESS_PERSIST_MAX);
+    access_settings_t restored;
+    memset(&restored, 0xa5, sizeof(restored));
+    assert(access_persist_decode(compact, compact_bytes, SKAC_TARGET_ESP32C3, &restored));
+    assert(restored.revision == settings.revision &&
+           restored.core.policy.credential_count == SKAC_MAX_CREDENTIALS &&
+           restored.core.policy.rule_count == SKAC_MAX_RULES &&
+           restored.core.policy.action_count == SKAC_MAX_ACTIONS &&
+           restored.hardware.output_count == SKAC_MAX_OUTPUTS &&
+           restored.hardware.led_gpio == settings.hardware.led_gpio &&
+           restored.hardware.led_active_low == settings.hardware.led_active_low &&
+           restored.hardware.button_gpio == settings.hardware.button_gpio &&
+           restored.hardware.button_active_low == settings.hardware.button_active_low &&
+           restored.hardware.outputs[0].disabled &&
+           restored.device_count == SKAC_MAX_KEYPADS &&
+           restored.core.policy.actions[31].id == settings.core.policy.actions[31].id &&
+           restored.core.policy.actions[31].disabled == settings.core.policy.actions[31].disabled &&
+           restored.core.policy.actions[0].pulse_ms==325 &&
+           restored.core.policy.actions[1].kind==SKAC_ACTION_TOGGLE &&
+           !strcmp(restored.actions[31].payload, settings.actions[31].payload));
+    chunked_reader_t chunked = {.data = compact, .size = compact_bytes};
+    access_settings_t streamed;
+    assert(access_persist_decode_stream(compact_bytes, SKAC_TARGET_ESP32C3,
+                                        read_chunked, &chunked, &streamed));
+    assert(chunked.position == compact_bytes && streamed.revision == settings.revision &&
+           streamed.core.policy.rule_count == SKAC_MAX_RULES);
+    // Correct CRC does not make a profile representable by the native facade.
+    size_t credential_offset, rule_offset, lock_offset, mqtt_offset;
+    compact_selector_offsets(compact, &credential_offset, &rule_offset, &lock_offset, &mqtt_offset);
+    uint8_t malformed_compact[ACCESS_PERSIST_MAX];
+    memcpy(malformed_compact, compact, compact_bytes);
+    write_u32_le(malformed_compact, rule_offset, UINT32_C(0x70000000));
+    refresh_compact_crc(malformed_compact, compact_bytes);
+    assert(!access_persist_decode(malformed_compact, compact_bytes, SKAC_TARGET_ESP32C3, &restored));
+    memcpy(malformed_compact, compact, compact_bytes);
+    write_u32_le(malformed_compact, lock_offset, UINT32_C(0x70000001));
+    refresh_compact_crc(malformed_compact, compact_bytes);
+    assert(!access_persist_decode(malformed_compact, compact_bytes, SKAC_TARGET_ESP32C3, &restored));
+    memcpy(malformed_compact, compact, compact_bytes);
+    malformed_compact[4] = 6; // only the current SKAP version decodes (ADR-042)
+    refresh_compact_crc(malformed_compact, compact_bytes);
+    assert(!access_persist_decode(malformed_compact, compact_bytes, SKAC_TARGET_ESP32C3, &restored));
+    memcpy(malformed_compact, compact, compact_bytes);
+    malformed_compact[mqtt_offset] = 2u; malformed_compact[mqtt_offset + 1u] = 0;
+    refresh_compact_crc(malformed_compact, compact_bytes);
+    assert(!access_persist_decode(malformed_compact, compact_bytes, SKAC_TARGET_ESP32C3, &restored));
+    assert(!access_persist_decode(compact, compact_bytes, SKAC_TARGET_ESP32, &restored));
+    compact[compact_bytes - 1] ^= 1;
+    assert(!access_persist_decode(compact, compact_bytes, SKAC_TARGET_ESP32C3, &restored));
+    compact[compact_bytes - 1] ^= 1;
+    assert(!access_persist_decode(compact, compact_bytes - 1, SKAC_TARGET_ESP32C3, &restored));
+    printf("maximum synthetic access settings: %zu serialized bytes (limit %u); %u credentials, %u rules, %u actions, %u outputs, %u keypads\n",
+           serialized_bytes, (unsigned)ACCESS_STATE_MAX, (unsigned)SKAC_MAX_CREDENTIALS,
+           (unsigned)SKAC_MAX_RULES, (unsigned)SKAC_MAX_ACTIONS, (unsigned)SKAC_MAX_OUTPUTS,
+           (unsigned)SKAC_MAX_KEYPADS);
+    printf("maximum compact access profile: %zu bytes (limit %u)\n",
+           compact_bytes, (unsigned)ACCESS_PERSIST_MAX);
+    cJSON_free(wire);
+    cJSON_Delete(json);
+}
+
+int main(void)
+{
+    test_event_age();
+    test_s3_persistence_identity();
+    test_compact_v1_refused();
+    test_maximum_access_snapshot();
+    return 0;
+}

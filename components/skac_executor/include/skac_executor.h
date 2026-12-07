@@ -12,18 +12,25 @@ typedef struct {
     // Enqueue ONLY; false means dropped/disabled/full, never retry GPIO.
     bool (*enqueue_mqtt)(void *, uint16_t reference, skac_event_id_t event,
                          uint64_t policy_revision);
+    // Enqueue-only optional provider. Must not perform network I/O in caller.
+    bool (*enqueue_http)(void *, uint16_t reference, skac_event_id_t event,
+                         uint64_t policy_revision);
 } skac_action_providers_t;
 typedef enum {
     SKAC_ACTION_NOT_RUN = 0, SKAC_ACTION_APPLIED, SKAC_ACTION_PULSE_IGNORED,
     SKAC_ACTION_MQTT_QUEUED, SKAC_ACTION_MQTT_DROPPED,
-    SKAC_ACTION_PROVIDER_FAILED, SKAC_ACTION_SKIPPED_FAULT
+    SKAC_ACTION_PROVIDER_FAILED, SKAC_ACTION_SKIPPED_FAULT,
+    SKAC_ACTION_HTTP_QUEUED, SKAC_ACTION_HTTP_DROPPED
 } skac_action_outcome_t;
 typedef struct {
     skac_event_id_t event_id;
     uint16_t count;
+    uint16_t capacity; // caller-owned outcomes; must cover plan->count
     bool fault_latched;
-    skac_action_outcome_t outcomes[SKAC_PLAN_ACTIONS];
+    skac_action_outcome_t *outcomes;
 } skac_execution_report_t;
+#define SKAC_REPORT_BUFFER(outcomes_) .capacity = (uint16_t)(sizeof(outcomes_) / sizeof((outcomes_)[0])), \
+    .outcomes = (outcomes_)
 typedef struct {
     bool active, uncertain;
     uint64_t pulse_deadline_ms; // zero means no pulse timer
@@ -43,6 +50,14 @@ skac_result_t skac_executor_init(skac_executor_t *executor, uint64_t boot_id);
 // calling providers, then initializes every new output inactive. On provider
 // failure retains the new mapping for bounded recovery ticks, with fault latched.
 skac_result_t skac_executor_configure(skac_executor_t *executor,
+    const skac_config_t *config, const skac_hardware_policy_t *hardware,
+    uint64_t policy_revision, const skac_action_providers_t *providers);
+// Apply a validated snapshot while retaining states and pulse deadlines for
+// outputs whose name (or renamed GPIO), GPIO, polarity, and enabled state match.
+// Changed/removed outputs are made inactive with the old provider/map before
+// switching to the new map; changed/new outputs are initialized inactive after.
+// Event high-water marks are never reset. A healthy armed executor stays armed.
+skac_result_t skac_executor_reconfigure(skac_executor_t *executor,
     const skac_config_t *config, const skac_hardware_policy_t *hardware,
     uint64_t policy_revision, const skac_action_providers_t *providers);
 skac_result_t skac_executor_arm(skac_executor_t *executor);

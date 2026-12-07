@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SKAC_CONFIG_SCHEMA 1u
+#define SKAC_CONFIG_SCHEMA 2u
 #define SKAC_MAX_OUTPUTS 8u
 #define SKAC_OUTPUT_NAME_SIZE 32u
 #define SKAC_CONFIG_WIRE_MAX 352u
@@ -16,13 +16,20 @@ typedef enum {
     SKAC_OK = 0, SKAC_INVALID, SKAC_UNSUPPORTED, SKAC_CORRUPT,
     SKAC_NOT_FOUND, SKAC_STORAGE_ERROR, SKAC_CONFLICT, SKAC_CAPACITY, SKAC_PROVIDER_ERROR, SKAC_DENIED
 } skac_result_t;
-typedef enum { SKAC_TARGET_ESP32 = 1, SKAC_TARGET_ESP32C3 = 2 } skac_target_t;
-typedef enum { SKAC_OUTPUT_PULSE = 1, SKAC_OUTPUT_STATE = 2 } skac_output_mode_t;
+typedef enum {
+    SKAC_TARGET_ESP32 = 1,
+    SKAC_TARGET_ESP32C3 = 2,
+    SKAC_TARGET_ESP32S3 = 3,
+    SKAC_TARGET_ESP32C6 = 4,
+    SKAC_TARGET_ESP32C5 = 5
+} skac_target_t;
+bool skac_target_supported(skac_target_t target);
+const char *skac_target_name(skac_target_t target);
+bool skac_target_parse(const char *name, skac_target_t *target);
 typedef struct {
     int8_t gpio;
     bool active_low;
-    skac_output_mode_t mode;
-    uint32_t pulse_ms;
+    bool disabled; // Keep the entity configured, but do not initialize or actuate its GPIO.
     char name[SKAC_OUTPUT_NAME_SIZE];
 } skac_output_t;
 typedef struct {
@@ -36,6 +43,8 @@ typedef struct {
     skac_output_t outputs[SKAC_MAX_OUTPUTS];
 } skac_config_t;
 
+// Bounded printable UTF-8 labels; rejects controls, malformed encodings and empty text.
+bool skac_label_valid(const char *text,size_t capacity);
 // Structural validation only: target/module capability checks are separate.
 void skac_config_defaults(skac_target_t target, skac_config_t *out);
 skac_result_t skac_config_validate(const skac_config_t *config);

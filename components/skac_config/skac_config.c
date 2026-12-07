@@ -2,9 +2,32 @@
 #include "skac_config.h"
 #include <string.h>
 
-static bool valid_target(skac_target_t t)
+bool skac_target_supported(skac_target_t target)
 {
-    return t == SKAC_TARGET_ESP32 || t == SKAC_TARGET_ESP32C3;
+    return skac_target_name(target) != NULL;
+}
+const char *skac_target_name(skac_target_t target)
+{
+    switch (target) {
+    case SKAC_TARGET_ESP32: return "esp32";
+    case SKAC_TARGET_ESP32C3: return "esp32c3";
+    case SKAC_TARGET_ESP32S3: return "esp32s3";
+    case SKAC_TARGET_ESP32C6: return "esp32c6";
+    case SKAC_TARGET_ESP32C5: return "esp32c5";
+    default: return NULL;
+    }
+}
+bool skac_target_parse(const char *name, skac_target_t *target)
+{
+    if (!name || !target) return false;
+    for (skac_target_t candidate = SKAC_TARGET_ESP32;
+         candidate <= SKAC_TARGET_ESP32C5; candidate++) {
+        if (strcmp(name, skac_target_name(candidate)) == 0) {
+            *target = candidate;
+            return true;
+        }
+    }
+    return false;
 }
 static bool valid_pin(int pin) { return pin >= -1 && pin < 64; }
 static void put32(uint8_t *p, uint32_t v)
@@ -46,10 +69,28 @@ void skac_config_defaults(skac_target_t target, skac_config_t *out)
     out->led_gpio = SKAC_GPIO_UNUSED;
     out->button_gpio = SKAC_GPIO_UNUSED;
 }
+bool skac_label_valid(const char *text,size_t capacity)
+{
+    if(!text)return false;
+    const unsigned char *p=(const unsigned char *)text,*end=memchr(text,0,capacity);
+    if(!end||p==end)return false;
+    while(p<end){
+        unsigned value=*p++,count=0,minimum=0;
+        if(value<0x80){if(value<32||value==127)return false;continue;}
+        if(value>=0xc2&&value<=0xdf){count=1;value&=31;minimum=0x80;}
+        else if(value>=0xe0&&value<=0xef){count=2;value&=15;minimum=0x800;}
+        else if(value>=0xf0&&value<=0xf4){count=3;value&=7;minimum=0x10000;}
+        else return false;
+        if((size_t)(end-p)<count)return false;
+        for(unsigned i=0;i<count;i++){if((*p&0xc0)!=0x80)return false;value=(value<<6)|(*p++&63);}
+        if(value<minimum||value>0x10ffff||(value>=0xd800&&value<=0xdfff)||(value>=0x80&&value<0xa0))return false;
+    }
+    return true;
+}
 skac_result_t skac_config_validate(const skac_config_t *c)
 {
     if (!c) return SKAC_INVALID;
-    if (!valid_target(c->target)) return SKAC_UNSUPPORTED;
+    if (!skac_target_supported(c->target)) return SKAC_UNSUPPORTED;
     if (!valid_pin(c->led_gpio) || !valid_pin(c->button_gpio) ||
         c->output_count > SKAC_MAX_OUTPUTS) return SKAC_INVALID;
     uint64_t used = 0;
@@ -66,14 +107,7 @@ skac_result_t skac_config_validate(const skac_config_t *c)
         const uint64_t mask = UINT64_C(1) << (unsigned)o->gpio;
         if (used & mask) return SKAC_CONFLICT;
         used |= mask;
-        if (o->mode != SKAC_OUTPUT_PULSE && o->mode != SKAC_OUTPUT_STATE)
-            return SKAC_UNSUPPORTED;
-        if ((o->mode == SKAC_OUTPUT_PULSE && (!o->pulse_ms || o->pulse_ms > SKAC_PULSE_MAX_MS)) ||
-            (o->mode == SKAC_OUTPUT_STATE && o->pulse_ms)) return SKAC_INVALID;
-        const char *end = memchr(o->name, 0, sizeof(o->name));
-        if (!end || end == o->name) return SKAC_INVALID;
-        for (const char *p = o->name; p < end; ++p)
-            if ((unsigned char)*p < 32 || (unsigned char)*p > 126) return SKAC_INVALID;
+        if(!skac_label_valid(o->name,sizeof(o->name)))return SKAC_INVALID;
         for (size_t j = 0; j < i; ++j)
             if (strcmp(o->name, c->outputs[j].name) == 0) return SKAC_CONFLICT;
     }
@@ -105,8 +139,8 @@ skac_result_t skac_config_encode(const skac_config_t *c, uint8_t *out,
         const skac_output_t *o = &c->outputs[i];
         p[0] = (uint8_t)o->gpio;
         p[1] = o->active_low;
-        p[2] = (uint8_t)o->mode;
-        put32(p + 4, o->pulse_ms);
+        p[2] = 0;
+        p[3] = o->disabled ? 1u : 0u;
         memcpy(p + 8, o->name, strlen(o->name));
     }
     put32(out + length - 4, skac_crc32(out, length - 4));
@@ -120,7 +154,9 @@ skac_result_t skac_config_decode(const uint8_t *p, size_t length,
     if (length < 32 || length > SKAC_CONFIG_WIRE_MAX) return SKAC_CORRUPT;
     if (memcmp(p, "SKCF", 4) || get32(p + length - 4) != skac_crc32(p, length - 4))
         return SKAC_CORRUPT;
-    if (p[4] != SKAC_CONFIG_SCHEMA || p[5] || p[6] != (uint8_t)target || !valid_target(target))
+    const uint8_t schema = p[4];
+    if (schema != SKAC_CONFIG_SCHEMA || p[5] ||
+        p[6] != (uint8_t)target || !skac_target_supported(target))
         return SKAC_UNSUPPORTED;
     if (p[7] || p[18] || p[19] || p[25] || p[26] || p[27] ||
         ((size_t)p[16] | ((size_t)p[17] << 8)) != length ||
@@ -137,12 +173,14 @@ skac_result_t skac_config_decode(const uint8_t *p, size_t length,
     c.output_count = p[24];
     for (size_t i = 0; i < c.output_count; ++i) {
         const uint8_t *entry = p + 28 + i * 40;
-        if (entry[0] >= 64 || entry[1] > 1 || entry[3]) return SKAC_CORRUPT;
+        if (entry[0] >= 64 || entry[1] > 1 || entry[3] > 1) return SKAC_CORRUPT;
+        if (entry[2] || entry[4] || entry[5] || entry[6] || entry[7]) {
+            return SKAC_CORRUPT;
+        }
         skac_output_t *o = &c.outputs[i];
         o->gpio = (int8_t)entry[0];
         o->active_low = entry[1] != 0;
-        o->mode = (skac_output_mode_t)entry[2];
-        o->pulse_ms = get32(entry + 4);
+        o->disabled = entry[3] != 0;
         memcpy(o->name, entry + 8, sizeof(o->name));
         const char *end = memchr(o->name, 0, sizeof(o->name));
         if (!end) return SKAC_CORRUPT;

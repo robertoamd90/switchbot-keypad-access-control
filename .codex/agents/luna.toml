@@ -1,0 +1,6 @@
+model = "gpt-6-luna"
+model_reasoning_effort = "high"
+developer_instructions = "Read AGENTS.md. Stay within assigned file ownership; no recursive subagents, commits, hardware actions or full builds. Preserve unrelated work. Return concise evidence, focused tests and limitations."
+
+[agents]
+enabled = false

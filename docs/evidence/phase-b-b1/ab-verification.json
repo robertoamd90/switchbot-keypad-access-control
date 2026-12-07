@@ -1,0 +1,1973 @@
+{
+ "note": "Per-run summaries from scripts/ab-heap.py (1 Hz series omitted; kept locally under build/acceptance/runs/b1). Labels: B baseline, N B1 (B1.3), P1 B1.1, P2 B1.2.",
+ "esp32_balanced": [
+  {
+   "run": 1,
+   "label": "B",
+   "elf": "c257dd6c6616",
+   "running_offset": 2162688,
+   "idle": {
+    "free_heap": 46436,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 39652
+   },
+   "min_since_boot": 10428,
+   "lowest_sampled_free": 17404,
+   "lowest_sampled_largest": 15360,
+   "median_sampled_largest": 29696,
+   "samples": 263,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5512,
+    "mqtt-output": 2432,
+    "http-actions": 1796,
+    "access-history": 1716,
+    "console_sse": 2436,
+    "wifi_work": 2932,
+    "httpd": 2808,
+    "tcpip": 1880,
+    "wifi": 4144,
+    "mqtt_task": 4796,
+    "nimble_host": 2408,
+    "btController": 2052,
+    "sys_evt": 1684,
+    "esp_timer": 2876,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 484,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 2,
+   "label": "N",
+   "elf": "8b946833e12f",
+   "running_offset": 262144,
+   "idle": {
+    "free_heap": 47224,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 40720
+   },
+   "min_since_boot": 6352,
+   "lowest_sampled_free": 16632,
+   "lowest_sampled_largest": 12800,
+   "median_sampled_largest": 23552.0,
+   "samples": 264,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5016,
+    "mqtt-output": 2432,
+    "http-actions": 1796,
+    "access-history": 1716,
+    "console_sse": 2436,
+    "wifi_work": 2932,
+    "httpd": 2808,
+    "tcpip": 1880,
+    "wifi": 4144,
+    "mqtt_task": 4780,
+    "nimble_host": 2408,
+    "btController": 2048,
+    "sys_evt": 1684,
+    "esp_timer": 2876,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 500,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 3,
+   "label": "N",
+   "elf": "8b946833e12f",
+   "running_offset": 2162688,
+   "idle": {
+    "free_heap": 47392,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 40668
+   },
+   "min_since_boot": 3732,
+   "lowest_sampled_free": 11972,
+   "lowest_sampled_largest": 9216,
+   "median_sampled_largest": 29696.0,
+   "samples": 264,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5016,
+    "mqtt-output": 2440,
+    "http-actions": 1796,
+    "access-history": 1640,
+    "console_sse": 2436,
+    "wifi_work": 2936,
+    "httpd": 2800,
+    "tcpip": 1884,
+    "wifi": 4148,
+    "mqtt_task": 4772,
+    "nimble_host": 2400,
+    "btController": 2048,
+    "sys_evt": 1688,
+    "esp_timer": 2876,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 484,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 4,
+   "label": "B",
+   "elf": "c257dd6c6616",
+   "running_offset": 262144,
+   "idle": {
+    "free_heap": 46468,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 39748
+   },
+   "min_since_boot": 10152,
+   "lowest_sampled_free": 18132,
+   "lowest_sampled_largest": 16384,
+   "median_sampled_largest": 28672.0,
+   "samples": 262,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5512,
+    "mqtt-output": 2288,
+    "http-actions": 1780,
+    "access-history": 1668,
+    "console_sse": 2440,
+    "wifi_work": 2932,
+    "httpd": 2808,
+    "tcpip": 1880,
+    "wifi": 4144,
+    "mqtt_task": 4796,
+    "nimble_host": 2408,
+    "btController": 2052,
+    "sys_evt": 1684,
+    "esp_timer": 2876,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 500,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 5,
+   "label": "B",
+   "elf": "c257dd6c6616",
+   "running_offset": 2162688,
+   "idle": {
+    "free_heap": 46476,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 39728
+   },
+   "min_since_boot": 10180,
+   "lowest_sampled_free": 17532,
+   "lowest_sampled_largest": 16384,
+   "median_sampled_largest": 29696.0,
+   "samples": 262,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5512,
+    "mqtt-output": 2444,
+    "http-actions": 1796,
+    "access-history": 1540,
+    "console_sse": 2444,
+    "wifi_work": 2932,
+    "httpd": 2804,
+    "tcpip": 1880,
+    "wifi": 4144,
+    "mqtt_task": 4784,
+    "nimble_host": 2404,
+    "btController": 2052,
+    "sys_evt": 1684,
+    "esp_timer": 2876,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 452,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 6,
+   "label": "N",
+   "elf": "8b946833e12f",
+   "running_offset": 262144,
+   "idle": {
+    "free_heap": 47260,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 40580
+   },
+   "min_since_boot": 11012,
+   "lowest_sampled_free": 18796,
+   "lowest_sampled_largest": 17408,
+   "median_sampled_largest": 31744.0,
+   "samples": 264,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5016,
+    "mqtt-output": 2432,
+    "http-actions": 1780,
+    "access-history": 1716,
+    "console_sse": 2432,
+    "wifi_work": 2932,
+    "httpd": 2808,
+    "tcpip": 1880,
+    "wifi": 4144,
+    "mqtt_task": 4796,
+    "nimble_host": 2408,
+    "btController": 2048,
+    "sys_evt": 1652,
+    "esp_timer": 2956,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 500,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 7,
+   "label": "N",
+   "elf": "8b946833e12f",
+   "running_offset": 2162688,
+   "idle": {
+    "free_heap": 47248,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 40724
+   },
+   "min_since_boot": 10436,
+   "lowest_sampled_free": 19516,
+   "lowest_sampled_largest": 11776,
+   "median_sampled_largest": 27648,
+   "samples": 265,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 781,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5016,
+    "mqtt-output": 2432,
+    "http-actions": 1796,
+    "access-history": 1700,
+    "console_sse": 2432,
+    "wifi_work": 2932,
+    "httpd": 2808,
+    "tcpip": 1880,
+    "wifi": 4144,
+    "mqtt_task": 4796,
+    "nimble_host": 2408,
+    "btController": 2048,
+    "sys_evt": 1684,
+    "esp_timer": 2876,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 500,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 8,
+   "label": "B",
+   "elf": "c257dd6c6616",
+   "running_offset": 262144,
+   "idle": {
+    "free_heap": 46468,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 40024
+   },
+   "min_since_boot": 10924,
+   "lowest_sampled_free": 17580,
+   "lowest_sampled_largest": 16384,
+   "median_sampled_largest": 36864.0,
+   "samples": 262,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5512,
+    "mqtt-output": 2432,
+    "http-actions": 1796,
+    "access-history": 1684,
+    "console_sse": 2436,
+    "wifi_work": 2932,
+    "httpd": 2808,
+    "tcpip": 1880,
+    "wifi": 4144,
+    "mqtt_task": 4796,
+    "nimble_host": 2408,
+    "btController": 2052,
+    "sys_evt": 1684,
+    "esp_timer": 2876,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 500,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  }
+ ],
+ "c3_balanced": [
+  {
+   "run": 1,
+   "label": "B",
+   "elf": "22298d58dbe0",
+   "running_offset": 262144,
+   "idle": {
+    "free_heap": 48000,
+    "largest_free_block": 38912,
+    "minimum_free_heap": 42192
+   },
+   "min_since_boot": 236,
+   "lowest_sampled_free": 19112,
+   "lowest_sampled_largest": 10752,
+   "median_sampled_largest": 27648.0,
+   "samples": 256,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 14,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 9,
+     "failed": 1,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 2,
+     "submitted": 2,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 54,
+    "sse_bytes": 1247,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 9,
+     "failed": 1,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 7,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5632,
+    "mqtt-output": 2316,
+    "http-actions": 2664,
+    "access-history": 1980,
+    "console_sse": 2656,
+    "wifi_work": 2980,
+    "httpd": 3144,
+    "tcpip": 2628,
+    "wifi": 4652,
+    "mqtt_task": 5176,
+    "nimble_host": 2968,
+    "btController": 3260,
+    "sys_evt": 2132,
+    "esp_timer": 3288,
+    "Tmr Svc": 1716,
+    "IDLE": 1196
+   }
+  },
+  {
+   "run": 2,
+   "label": "N",
+   "elf": "6ee8ab5d3c8f",
+   "running_offset": 2162688,
+   "idle": {
+    "free_heap": 48864,
+    "largest_free_block": 38912,
+    "minimum_free_heap": 44348
+   },
+   "min_since_boot": 8960,
+   "lowest_sampled_free": 19324,
+   "lowest_sampled_largest": 7936,
+   "median_sampled_largest": 22528,
+   "samples": 257,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 14,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 2,
+     "submitted": 2,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 1247,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5108,
+    "mqtt-output": 2320,
+    "http-actions": 2636,
+    "access-history": 1984,
+    "console_sse": 2648,
+    "wifi_work": 2984,
+    "httpd": 3164,
+    "tcpip": 2632,
+    "wifi": 4656,
+    "mqtt_task": 5164,
+    "nimble_host": 2972,
+    "btController": 3268,
+    "sys_evt": 2136,
+    "esp_timer": 3288,
+    "Tmr Svc": 1716,
+    "IDLE": 1196
+   }
+  },
+  {
+   "run": 3,
+   "label": "N",
+   "elf": "6ee8ab5d3c8f",
+   "running_offset": 262144,
+   "idle": {
+    "free_heap": 48852,
+    "largest_free_block": 38912,
+    "minimum_free_heap": 43220
+   },
+   "min_since_boot": 5316,
+   "lowest_sampled_free": 20000,
+   "lowest_sampled_largest": 8192,
+   "median_sampled_largest": 11776,
+   "samples": 257,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 14,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 2,
+     "submitted": 2,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 57,
+    "sse_bytes": 1247,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5124,
+    "mqtt-output": 2320,
+    "http-actions": 2592,
+    "access-history": 1984,
+    "console_sse": 2652,
+    "wifi_work": 2984,
+    "httpd": 3116,
+    "tcpip": 2648,
+    "wifi": 4656,
+    "mqtt_task": 5144,
+    "nimble_host": 2972,
+    "btController": 3268,
+    "sys_evt": 2136,
+    "esp_timer": 3288,
+    "Tmr Svc": 1716,
+    "IDLE": 1196
+   }
+  },
+  {
+   "run": 4,
+   "label": "B",
+   "elf": "22298d58dbe0",
+   "running_offset": 2162688,
+   "idle": {
+    "free_heap": 48260,
+    "largest_free_block": 38912,
+    "minimum_free_heap": 42436
+   },
+   "min_since_boot": 6344,
+   "lowest_sampled_free": 19680,
+   "lowest_sampled_largest": 7680,
+   "median_sampled_largest": 12288,
+   "samples": 257,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 14,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 2,
+     "submitted": 2,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 57,
+    "sse_bytes": 1247,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5656,
+    "mqtt-output": 2308,
+    "http-actions": 2532,
+    "access-history": 1972,
+    "console_sse": 2652,
+    "wifi_work": 2988,
+    "httpd": 3152,
+    "tcpip": 2636,
+    "wifi": 4660,
+    "mqtt_task": 5168,
+    "nimble_host": 2960,
+    "btController": 3224,
+    "sys_evt": 2140,
+    "esp_timer": 3288,
+    "Tmr Svc": 1716,
+    "IDLE": 1196
+   }
+  },
+  {
+   "run": 5,
+   "label": "B",
+   "elf": "22298d58dbe0",
+   "running_offset": 262144,
+   "idle": {
+    "free_heap": 48128,
+    "largest_free_block": 38912,
+    "minimum_free_heap": 44196
+   },
+   "min_since_boot": 7640,
+   "lowest_sampled_free": 19900,
+   "lowest_sampled_largest": 7680,
+   "median_sampled_largest": 16384,
+   "samples": 257,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 14,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 2,
+     "submitted": 2,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 1247,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5652,
+    "mqtt-output": 2320,
+    "http-actions": 2608,
+    "access-history": 1984,
+    "console_sse": 2656,
+    "wifi_work": 2984,
+    "httpd": 3196,
+    "tcpip": 2632,
+    "wifi": 4656,
+    "mqtt_task": 5180,
+    "nimble_host": 2972,
+    "btController": 3272,
+    "sys_evt": 2136,
+    "esp_timer": 3288,
+    "Tmr Svc": 1716,
+    "IDLE": 1196
+   }
+  },
+  {
+   "run": 6,
+   "label": "N",
+   "elf": "6ee8ab5d3c8f",
+   "running_offset": 2162688,
+   "idle": {
+    "free_heap": 48884,
+    "largest_free_block": 38912,
+    "minimum_free_heap": 44444
+   },
+   "min_since_boot": 10560,
+   "lowest_sampled_free": 20588,
+   "lowest_sampled_largest": 9216,
+   "median_sampled_largest": 21504,
+   "samples": 259,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 14,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 2,
+     "submitted": 2,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 1247,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5108,
+    "mqtt-output": 2320,
+    "http-actions": 2636,
+    "access-history": 1984,
+    "console_sse": 2660,
+    "wifi_work": 2984,
+    "httpd": 3164,
+    "tcpip": 2632,
+    "wifi": 4656,
+    "mqtt_task": 5164,
+    "nimble_host": 2972,
+    "btController": 3268,
+    "sys_evt": 2136,
+    "esp_timer": 3288,
+    "Tmr Svc": 1716,
+    "IDLE": 1196
+   }
+  },
+  {
+   "run": 7,
+   "label": "N",
+   "elf": "6ee8ab5d3c8f",
+   "running_offset": 262144,
+   "idle": {
+    "free_heap": 48988,
+    "largest_free_block": 38912,
+    "minimum_free_heap": 43184
+   },
+   "min_since_boot": 8192,
+   "lowest_sampled_free": 20608,
+   "lowest_sampled_largest": 7680,
+   "median_sampled_largest": 15872.0,
+   "samples": 258,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 14,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 2,
+     "submitted": 2,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 1247,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 1,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5128,
+    "mqtt-output": 2308,
+    "http-actions": 2580,
+    "access-history": 1972,
+    "console_sse": 2648,
+    "wifi_work": 2988,
+    "httpd": 3136,
+    "tcpip": 2636,
+    "wifi": 4660,
+    "mqtt_task": 5168,
+    "nimble_host": 2960,
+    "btController": 3224,
+    "sys_evt": 2140,
+    "esp_timer": 3288,
+    "Tmr Svc": 1716,
+    "IDLE": 1180
+   }
+  },
+  {
+   "run": 8,
+   "label": "B",
+   "elf": "22298d58dbe0",
+   "running_offset": 2162688,
+   "idle": {
+    "free_heap": 48120,
+    "largest_free_block": 38912,
+    "minimum_free_heap": 42300
+   },
+   "min_since_boot": 6600,
+   "lowest_sampled_free": 18968,
+   "lowest_sampled_largest": 8192,
+   "median_sampled_largest": 18432,
+   "samples": 257,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 14,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 2,
+     "submitted": 2,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 1247,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5652,
+    "mqtt-output": 2320,
+    "http-actions": 2592,
+    "access-history": 1984,
+    "console_sse": 2648,
+    "wifi_work": 2984,
+    "httpd": 3164,
+    "tcpip": 2632,
+    "wifi": 4656,
+    "mqtt_task": 5148,
+    "nimble_host": 2972,
+    "btController": 3272,
+    "sys_evt": 2136,
+    "esp_timer": 3288,
+    "Tmr Svc": 1716,
+    "IDLE": 1180
+   }
+  }
+ ],
+ "esp32_bisect": [
+  {
+   "run": 1,
+   "label": "P1",
+   "elf": "bc4e4ad1393e",
+   "running_offset": 2162688,
+   "idle": {
+    "free_heap": 46436,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 39744
+   },
+   "min_since_boot": 9304,
+   "lowest_sampled_free": 15948,
+   "lowest_sampled_largest": 15360,
+   "median_sampled_largest": 30720.0,
+   "samples": 264,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 4968,
+    "mqtt-output": 2336,
+    "http-actions": 1796,
+    "access-history": 1684,
+    "console_sse": 2432,
+    "wifi_work": 2932,
+    "httpd": 2808,
+    "tcpip": 1880,
+    "wifi": 4144,
+    "mqtt_task": 4820,
+    "nimble_host": 2408,
+    "btController": 2052,
+    "sys_evt": 1684,
+    "esp_timer": 2876,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 484,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 2,
+   "label": "P2",
+   "elf": "bf96ea20f3b2",
+   "running_offset": 262144,
+   "idle": {
+    "free_heap": 47276,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 40744
+   },
+   "min_since_boot": 10276,
+   "lowest_sampled_free": 16468,
+   "lowest_sampled_largest": 13312,
+   "median_sampled_largest": 36864,
+   "samples": 265,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5016,
+    "mqtt-output": 2312,
+    "http-actions": 1780,
+    "access-history": 1572,
+    "console_sse": 2436,
+    "wifi_work": 2932,
+    "httpd": 2800,
+    "tcpip": 1736,
+    "wifi": 4144,
+    "mqtt_task": 4828,
+    "nimble_host": 2400,
+    "btController": 2048,
+    "sys_evt": 1684,
+    "esp_timer": 2876,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 500,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 3,
+   "label": "B",
+   "elf": "c257dd6c6616",
+   "running_offset": 2162688,
+   "idle": {
+    "free_heap": 46444,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 39744
+   },
+   "min_since_boot": 7048,
+   "lowest_sampled_free": 17504,
+   "lowest_sampled_largest": 15360,
+   "median_sampled_largest": 24576,
+   "samples": 263,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5512,
+    "mqtt-output": 2432,
+    "http-actions": 1780,
+    "access-history": 1652,
+    "console_sse": 2432,
+    "wifi_work": 2932,
+    "httpd": 2808,
+    "tcpip": 1880,
+    "wifi": 4144,
+    "mqtt_task": 4796,
+    "nimble_host": 2408,
+    "btController": 2052,
+    "sys_evt": 1684,
+    "esp_timer": 2876,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 500,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 4,
+   "label": "N",
+   "elf": "8b946833e12f",
+   "running_offset": 262144,
+   "idle": {
+    "free_heap": 47396,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 40664
+   },
+   "min_since_boot": 7512,
+   "lowest_sampled_free": 18388,
+   "lowest_sampled_largest": 17408,
+   "median_sampled_largest": 25600.0,
+   "samples": 264,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5016,
+    "mqtt-output": 2376,
+    "http-actions": 1796,
+    "access-history": 1720,
+    "console_sse": 2440,
+    "wifi_work": 2936,
+    "httpd": 2800,
+    "tcpip": 1868,
+    "wifi": 4148,
+    "mqtt_task": 4796,
+    "nimble_host": 2400,
+    "btController": 2048,
+    "sys_evt": 1688,
+    "esp_timer": 2876,
+    "Tmr Svc": 1592,
+    "ipc0": 372,
+    "ipc1": 500,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 5,
+   "label": "N",
+   "elf": "8b946833e12f",
+   "running_offset": 2162688,
+   "idle": {
+    "free_heap": 47224,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 40708
+   },
+   "min_since_boot": 9924,
+   "lowest_sampled_free": 16600,
+   "lowest_sampled_largest": 14848,
+   "median_sampled_largest": 30720,
+   "samples": 263,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5016,
+    "mqtt-output": 2432,
+    "http-actions": 1796,
+    "access-history": 1700,
+    "console_sse": 2396,
+    "wifi_work": 2932,
+    "httpd": 2808,
+    "tcpip": 1880,
+    "wifi": 4144,
+    "mqtt_task": 4772,
+    "nimble_host": 2248,
+    "btController": 2048,
+    "sys_evt": 1604,
+    "esp_timer": 2876,
+    "Tmr Svc": 1592,
+    "ipc0": 372,
+    "ipc1": 500,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 6,
+   "label": "B",
+   "elf": "c257dd6c6616",
+   "running_offset": 262144,
+   "idle": {
+    "free_heap": 46476,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 40028
+   },
+   "min_since_boot": 7904,
+   "lowest_sampled_free": 18752,
+   "lowest_sampled_largest": 16384,
+   "median_sampled_largest": 22528.0,
+   "samples": 262,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5512,
+    "mqtt-output": 2348,
+    "http-actions": 1796,
+    "access-history": 1668,
+    "console_sse": 2440,
+    "wifi_work": 2932,
+    "httpd": 2804,
+    "tcpip": 1880,
+    "wifi": 4144,
+    "mqtt_task": 4776,
+    "nimble_host": 2404,
+    "btController": 2052,
+    "sys_evt": 1684,
+    "esp_timer": 2876,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 484,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 7,
+   "label": "P2",
+   "elf": "bf96ea20f3b2",
+   "running_offset": 2162688,
+   "idle": {
+    "free_heap": 47256,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 40532
+   },
+   "min_since_boot": 10928,
+   "lowest_sampled_free": 19008,
+   "lowest_sampled_largest": 11264,
+   "median_sampled_largest": 29696.0,
+   "samples": 264,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5016,
+    "mqtt-output": 2432,
+    "http-actions": 1796,
+    "access-history": 1716,
+    "console_sse": 2432,
+    "wifi_work": 2932,
+    "httpd": 2808,
+    "tcpip": 1880,
+    "wifi": 4144,
+    "mqtt_task": 4796,
+    "nimble_host": 2408,
+    "btController": 2048,
+    "sys_evt": 1684,
+    "esp_timer": 2876,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 500,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 8,
+   "label": "P1",
+   "elf": "bc4e4ad1393e",
+   "running_offset": 262144,
+   "idle": {
+    "free_heap": 46452,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 39496
+   },
+   "min_since_boot": 6528,
+   "lowest_sampled_free": 13308,
+   "lowest_sampled_largest": 11776,
+   "median_sampled_largest": 23552,
+   "samples": 263,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 4968,
+    "mqtt-output": 2336,
+    "http-actions": 1796,
+    "access-history": 1668,
+    "console_sse": 2432,
+    "wifi_work": 2932,
+    "httpd": 2808,
+    "tcpip": 1880,
+    "wifi": 4144,
+    "mqtt_task": 4788,
+    "nimble_host": 2408,
+    "btController": 2052,
+    "sys_evt": 1684,
+    "esp_timer": 2876,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 484,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 9,
+   "label": "P1",
+   "elf": "bc4e4ad1393e",
+   "running_offset": 2162688,
+   "idle": {
+    "free_heap": 46464,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 39796
+   },
+   "min_since_boot": 9832,
+   "lowest_sampled_free": 18648,
+   "lowest_sampled_largest": 14848,
+   "median_sampled_largest": 32768.0,
+   "samples": 266,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 4968,
+    "mqtt-output": 2432,
+    "http-actions": 1796,
+    "access-history": 1540,
+    "console_sse": 2444,
+    "wifi_work": 2932,
+    "httpd": 2808,
+    "tcpip": 1880,
+    "wifi": 4144,
+    "mqtt_task": 4772,
+    "nimble_host": 2408,
+    "btController": 2052,
+    "sys_evt": 1684,
+    "esp_timer": 2876,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 484,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 10,
+   "label": "P2",
+   "elf": "bf96ea20f3b2",
+   "running_offset": 262144,
+   "idle": {
+    "free_heap": 47248,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 40488
+   },
+   "min_since_boot": 7940,
+   "lowest_sampled_free": 16576,
+   "lowest_sampled_largest": 14848,
+   "median_sampled_largest": 24576.0,
+   "samples": 264,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5016,
+    "mqtt-output": 2320,
+    "http-actions": 1796,
+    "access-history": 1716,
+    "console_sse": 2436,
+    "wifi_work": 2932,
+    "httpd": 2808,
+    "tcpip": 1880,
+    "wifi": 4160,
+    "mqtt_task": 4796,
+    "nimble_host": 2408,
+    "btController": 2080,
+    "sys_evt": 1684,
+    "esp_timer": 2876,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 532,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 11,
+   "label": "B",
+   "elf": "c257dd6c6616",
+   "running_offset": 2162688,
+   "idle": {
+    "free_heap": 46456,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 39732
+   },
+   "min_since_boot": 10216,
+   "lowest_sampled_free": 18044,
+   "lowest_sampled_largest": 13312,
+   "median_sampled_largest": 28672,
+   "samples": 263,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5512,
+    "mqtt-output": 2372,
+    "http-actions": 1796,
+    "access-history": 1716,
+    "console_sse": 2432,
+    "wifi_work": 2932,
+    "httpd": 2812,
+    "tcpip": 1880,
+    "wifi": 4144,
+    "mqtt_task": 4768,
+    "nimble_host": 2412,
+    "btController": 2052,
+    "sys_evt": 1684,
+    "esp_timer": 2876,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 500,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  },
+  {
+   "run": 12,
+   "label": "N",
+   "elf": "8b946833e12f",
+   "running_offset": 262144,
+   "idle": {
+    "free_heap": 47364,
+    "largest_free_block": 45056,
+    "minimum_free_heap": 40672
+   },
+   "min_since_boot": 9700,
+   "lowest_sampled_free": 17812,
+   "lowest_sampled_largest": 16384,
+   "median_sampled_largest": 29696.0,
+   "samples": 264,
+   "sample_errors": 0,
+   "work": {
+    "sequence": 10,
+    "http": {
+     "queued": 10,
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    },
+    "mqtt": {
+     "queued": 0,
+     "submitted": 0,
+     "dropped": 0
+    },
+    "failures_by_request": {
+     "test": 0,
+     "/api/access": 0,
+     "/api/keypad": 0,
+     "/api/history": 0,
+     "save": 1,
+     "save_retry": 0
+    },
+    "read_refusals_retried": 60,
+    "sse_bytes": 780,
+    "https_scenario": {
+     "submitted": 10,
+     "responses": 10,
+     "failed": 0,
+     "dropped": 0
+    }
+   },
+   "alloc_failures": 0,
+   "alloc_failures_local": 0,
+   "stack_unused_min": {
+    "local-access": 5016,
+    "mqtt-output": 2432,
+    "http-actions": 1796,
+    "access-history": 1720,
+    "console_sse": 2440,
+    "wifi_work": 2936,
+    "httpd": 2808,
+    "tcpip": 1740,
+    "wifi": 4148,
+    "mqtt_task": 4772,
+    "nimble_host": 2408,
+    "btController": 2048,
+    "sys_evt": 1688,
+    "esp_timer": 2876,
+    "Tmr Svc": 1640,
+    "ipc0": 372,
+    "ipc1": 452,
+    "IDLE0": 972,
+    "IDLE1": 964
+   }
+  }
+ ]
+}

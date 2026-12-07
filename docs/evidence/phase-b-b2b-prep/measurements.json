@@ -1,0 +1,99 @@
+{
+ "note": "Host-computed with the production codec (scratch measure.c including access_persist.c) and the reference v6 builder (tests/host/skap_v6_reference.h). Target struct sizes checked with xtensa-esp32-elf-gcc and riscv32-esp-elf-gcc. Snapshot heap = payload + 20 B per block (12 B header + allocator overhead estimate).",
+ "baseline": "phase-b-b2a (de28749)",
+ "static_measured": {
+  "sizeof_access_settings_t": {
+   "esp32": 25552,
+   "esp32c3": 16848
+  },
+  "savings_vs_af36917": {
+   "esp32": -1824,
+   "esp32c3": -1312
+  }
+ },
+ "wire": {
+  "esp32": {
+   "rules": 132,
+   "profile_legacy_max": 22573,
+   "persist_max": 24576,
+   "v6_extension_max": 545,
+   "v6_max": 23118,
+   "margin_v6": 1458,
+   "http_headroom_v5": 2003,
+   "http_headroom_if_v6_reserved": 1458
+  },
+  "esp32c3": {
+   "rules": 68,
+   "profile_legacy_max": 15213,
+   "persist_max": 24576,
+   "v6_extension_max": 417,
+   "v6_max": 15630,
+   "margin_v6": 8946
+  }
+ },
+ "reference_v6_fixture": {
+  "profile": "maximum_profile(ESP32) v5 + 4 full schedules + 132 rule extensions",
+  "bytes": 23118,
+  "fnv1a": "0xdde613a7f9540454"
+ },
+ "proposed_memory": {
+  "rule_record": "48 B unchanged (schedule, conditions in padding: 47 of 48 B)",
+  "schedule_core": "4 x 26 B = 104 B",
+  "schedule_names": "4 x 48 B = 192 B",
+  "total_static_when_schedules_stored": 296
+ },
+ "snapshot_path": {
+  "esp32": {
+   "v5": {
+    "bytes": 22573,
+    "blocks": 45,
+    "heap_estimate": 23473
+   },
+   "v6": {
+    "bytes": 23118,
+    "blocks": 46,
+    "heap_estimate": 24038
+   },
+   "two_snapshots_plus_chunk_v5": 48994,
+   "two_snapshots_plus_chunk_v6": 50124,
+   "delta": 1130
+  },
+  "esp32c3": {
+   "v5": {
+    "bytes": 15213,
+    "blocks": 30,
+    "heap_estimate": 15813
+   },
+   "v6": {
+    "bytes": 15630,
+    "blocks": 31,
+    "heap_estimate": 16250
+   },
+   "two_snapshots_plus_chunk_v5": 33674,
+   "two_snapshots_plus_chunk_v6": 34548,
+   "delta": 874
+  }
+ },
+ "nvs": {
+  "esp32": {
+   "v5_max": 22573,
+   "v6_max": 23118,
+   "chunks_v5": 12,
+   "chunks_v6": 12,
+   "entries_per_bank_v5": 733,
+   "entries_per_bank_v6": 750,
+   "history_gate_delta_entries": 34,
+   "history_records_equivalent": 3.4
+  },
+  "esp32c3": {
+   "v5_max": 15213,
+   "v6_max": 15630,
+   "chunks_v5": 8,
+   "chunks_v6": 8,
+   "entries_per_bank_v5": 495,
+   "entries_per_bank_v6": 508,
+   "history_gate_delta_entries": 26,
+   "history_records_equivalent": 2.6
+  }
+ }
+}

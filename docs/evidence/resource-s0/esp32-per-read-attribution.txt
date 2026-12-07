@@ -1,0 +1,11 @@
+none before(free,min)=47520 38796 after=47508 38796
+/api/history before(free,min)=47520 40092 after=47528 35412
+/api/access before(free,min)=47596 39376 after=47596 33068
+/api/access/config before(free,min)=47588 39676 after=47588 35772
+/api/access/status before(free,min)=47596 39248 after=47596 39248
+/api/keypad before(free,min)=47588 39668 after=47588 39616
+/api/access/live before(free,min)=47580 39668 after=47580 36616
+192.168.10.115 before 46564 39896
+192.168.10.115 after-live 46560 39896
+192.168.10.106 before 58472 51172
+192.168.10.106 after-live 58468 51108

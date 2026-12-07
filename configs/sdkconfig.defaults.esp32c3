@@ -1,0 +1,12 @@
+# Chip-level console policy, shared by every ESP32-C3 board build.
+# Native USB carries diagnostics; UART0 pads remain available to the template.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=n
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=n
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# ADR-040 resource plan: during a TLS handshake the single core cannot drain
+# received packets, and up to 32 dynamic RX buffers (~51 KB) took the bench
+# C3's minimum heap to ~1.3 KB. 12 buffers (~20 KB) still exceed one
+# connection's 4-segment TCP window several times over.
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=12

@@ -1,0 +1,215 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only; adapted from BBB bf5822b2f4822e2722da7d9a2818482e5dfdd87b; THIRD_PARTY_NOTICES.md -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Wi-Fi setup · SwitchBot Keypad Access Control</title>
+  <script>
+    (function () {
+      try {
+        const saved = localStorage.getItem('skac-ui-theme') || 'system';
+        const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        const resolved = saved === 'system' ? (prefersDark ? 'dark' : 'light') : saved;
+        document.documentElement.setAttribute('data-theme', resolved);
+        document.documentElement.style.colorScheme = resolved;
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f0f2f5;
+      --surface: #fff;
+      --border: #e0e0e0;
+      --text: #222;
+      --muted: #606975;
+      --primary: #1a1a2e;
+      --on-primary: #fff;
+      --pending: #2563eb;
+      --pending-soft: #eff6ff;
+      --ok: #15803d;
+      --ok-soft: #ecfdf3;
+      --err: #bb3434;
+      --err-soft: #fdecec;
+      --focus: #285ec1;
+      --shadow: 0 1px 4px rgba(0,0,0,.08);
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #111827;
+      --surface: #1f2937;
+      --border: #374151;
+      --text: #e5e7eb;
+      --muted: #afbaca;
+      --primary: #93c5fd;
+      --on-primary: #111827;
+      --pending: #93c5fd;
+      --pending-soft: #172554;
+      --ok: #86efac;
+      --ok-soft: #12301f;
+      --err: #f99b9b;
+      --err-soft: #3b1518;
+      --focus: #9bc9ff;
+      --shadow: 0 1px 4px rgba(0,0,0,.45);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: grid;
+      place-items: center;
+      padding: 1rem;
+    }
+    main {
+      width: min(100%, 26rem);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem;
+      box-shadow: var(--shadow);
+    }
+    h1 { margin: 0; font-size: 1.15rem; }
+    .product { margin: .15rem 0 0; color: var(--muted); font-size: .85rem; }
+    p { margin: 0; line-height: 1.45; }
+    .status {
+      margin-top: 1rem;
+      padding: .8rem .9rem;
+      border-left: 3px solid var(--pending);
+      border-radius: 6px;
+      background: var(--pending-soft);
+    }
+    .status strong { display: flex; align-items: center; gap: .5rem; font-size: .95rem; }
+    .status strong::before { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: var(--pending); flex: none; }
+    .status.is-pending strong::before { animation: pulse 1.2s ease-in-out infinite; }
+    .status.is-ok { border-color: var(--ok); background: var(--ok-soft); }
+    .status.is-ok strong::before { background: var(--ok); }
+    .status.is-error { border-color: var(--err); background: var(--err-soft); }
+    .status.is-error strong::before { background: var(--err); }
+    .status .muted { margin-top: .25rem; }
+    @keyframes pulse { 50% { opacity: .3; } }
+    @media (prefers-reduced-motion: reduce) { .status.is-pending strong::before { animation: none; } }
+    .ready, .error { display: none; margin-top: 1rem; }
+    .ip-label { color: var(--muted); font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+    .ip { margin-top: .15rem; font: 600 1.15rem ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+    .actions { margin-top: .9rem; }
+    .actions a {
+      display: block;
+      text-align: center;
+      background: var(--primary);
+      color: var(--on-primary);
+      text-decoration: none;
+      padding: .7rem 1rem;
+      border-radius: 6px;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+    .muted { color: var(--muted); font-size: .875rem; }
+    .ready > .muted { margin-top: .75rem; }
+    a:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Wi-Fi setup</h1>
+    <p class="product">SwitchBot Keypad Access Control</p>
+
+    <div class="status is-pending" id="status-box" role="status">
+      <strong id="status-title">Connecting to your Wi-Fi…</strong>
+      <p id="status-copy" class="muted">Waiting for a network address.</p>
+    </div>
+
+    <div class="ready" id="ready-box">
+      <div class="ip-label">Controller address</div>
+      <div class="ip" id="ip-text">...</div>
+      <div class="actions">
+        <a id="ip-link" href="/">Open controller</a>
+      </div>
+      <p class="muted">Join the same Wi-Fi network, then open the controller.</p>
+    </div>
+
+    <div class="error" id="error-box">
+      <p class="muted">Setup is still available on this network.</p>
+      <div class="actions">
+        <a class="retry" href="/">Return to setup</a>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const statusBox = document.getElementById('status-box');
+    const statusTitle = document.getElementById('status-title');
+    const statusCopy = document.getElementById('status-copy');
+    const readyBox = document.getElementById('ready-box');
+    const errorBox = document.getElementById('error-box');
+    const ipText = document.getElementById('ip-text');
+    const ipLink = document.getElementById('ip-link');
+    let handoffCompleteSent = false;
+    let terminalState = false;
+
+    async function completeHandoff() {
+      if (handoffCompleteSent) return;
+      handoffCompleteSent = true;
+      try {
+        await fetch('/api/ap/handoff/complete', { method: 'POST', cache: 'no-store', headers: {'Content-Type':'application/json'}, body: '{}' });
+      } catch (e) {}
+    }
+
+    function showReady(ip) {
+      terminalState = true;
+      statusBox.className = 'status is-ok';
+      statusTitle.textContent = 'Wi-Fi connected';
+      statusCopy.textContent = 'The setup AP will close automatically in a few seconds.';
+      readyBox.style.display = 'block';
+      ipText.textContent = ip;
+      ipLink.href = 'http://' + ip + '/';
+      ipLink.textContent = 'Open controller';
+      completeHandoff();
+    }
+
+    function showError(message) {
+      terminalState = true;
+      statusBox.className = 'status is-error';
+      statusTitle.textContent = 'Could not connect';
+      statusCopy.textContent = message;
+      errorBox.style.display = 'block';
+    }
+
+    async function pollStatus() {
+      if (terminalState) return;
+
+      try {
+        const res = await fetch('/api/status', { cache: 'no-store' });
+        const data = await res.json();
+
+        if (data.ip) {
+          showReady(data.ip);
+          return;
+        }
+
+        if (data.wifi_error_latched || data.wifi === 'error') {
+          showError('Check the network name and password, then try again.');
+          return;
+        }
+
+        if (data.wifi === 'connecting') {
+          statusTitle.textContent = 'Connecting to your Wi-Fi…';
+          statusCopy.textContent = 'Waiting for a network address.';
+        } else {
+          statusTitle.textContent = 'Joining your network…';
+          statusCopy.textContent = 'Keep this page open.';
+        }
+      } catch (e) {
+        statusCopy.textContent = 'Waiting for the controller…';
+      }
+
+      setTimeout(pollStatus, 700);
+    }
+
+    pollStatus();
+  </script>
+</body>
+</html>

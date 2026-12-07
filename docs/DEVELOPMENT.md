@@ -1,20 +1,66 @@
-# Development foundation
+# Development, builds and local packaging
 
-Current scope/next task: V1_RECOVERY_PLAN.md and ADR-019. Current capabilities and historical evidence are in IMPLEMENTATION_STATUS.md. Advanced auth/owner/worker below describes existing research code, not a mandatory V1 startup design. This firmware does not implement keypad interoperability or access control. Do not flash it onto a production system. The explicitly authorized C3 SuperMini has now been flashed for lab boot/AP tests; see IMPLEMENTATION_STATUS.md. Other hardware/protocol results remain unverified.
+Use the [beta roadmap](ROADMAP.md) for priorities and [implementation status](IMPLEMENTATION_STATUS.md) for current firmware and bench evidence. Use authorized isolated devices for any physical validation.
 
 ## SDK and isolated builds
 
-Use the official recursive ESP-IDF v6.0.3 checkout at `76f5dedd9950a3012fee8fb7d5586df21fc67802`. Install its ESP32/ESP32-C3 tools and Python environment using the SDK's documented installation process, then activate it:
+Use the official recursive ESP-IDF v6.0.3 checkout at `76f5dedd9950a3012fee8fb7d5586df21fc67802`. Install its tools for the [configured targets](../config/toolchain.json) and the Python environment using the SDK's documented installation process, then activate it:
 
 ```sh
 . /path/to/esp-idf-v6.0.3/export.sh
 scripts/build.sh esp32
 scripts/build.sh esp32c3
+scripts/build.sh esp32s3
+scripts/build.sh esp32c6
+scripts/build.sh esp32c5
 ```
 
 config/toolchain.json pins the SDK source, target set, profile and official CI image digest. scripts/check-idf.py rejects a wrong source SHA or tracked SDK modifications. scripts/build.sh takes an isolated snapshot of the required sources under the system temporary directory, one directory/lock per repository/profile/target. This handles ESP-IDF's prohibition on whitespace in source paths, including this project's current workspace path. Build/artifact paths are printed. Override SKAC_BUILD_ROOT with an absolute whitespace-free directory if needed. No generated binary/sdkconfig is committed. Build commands default to compilation, not flashing.
 
-The current `4m-dev-v2` layout separates nonsecret config, protected owner NVS and its key partition, with dual OTA slots of 0x1d0000 bytes. It is incompatible with v1; no OTA migration is supported (see PROTECTED_STORAGE.md). Build caches are isolated by profile and SoC. It enables no security-fuse or key provisioning. It is an explicit **development** profile, not a final production minimum/security/history design. Rollback is configured, but no update workflow/rollback hardware validation is implemented yet. There are no compiled board pin profiles or initial GPIO assignments. The runtime configuration is not applied to physical outputs in this increment.
+The current `4m-dev-v2` layout has two 1,900,544 B application slots and separate configuration and secret partitions. Normal builds enable no key or eFuse provisioning. Use application-only OTA for a compatible configured controller. Upgrading from a different partition layout has no supported OTA migration. See [Hardware](HARDWARE.md) and [Quickstart](BETA_QUICKSTART.md).
+
+## Private beta candidate
+
+Activate the pinned SDK as above, then run these commands from a clean Git checkout. Candidate builds compile a fresh snapshot of the commit with the pinned dependency lock for each chip and turn off the development fixtures. The plain development build does not produce candidate inputs.
+
+```sh
+scripts/build.sh esp32 --candidate
+scripts/build.sh esp32c3 --candidate
+python3 scripts/package-installer.py
+python3 scripts/package-installer.py --verify build/installer
+python3 -m http.server 8080 --bind 127.0.0.1 --directory build/installer
+```
+
+Candidate inputs go to `build/candidate-inputs/<target>/`. Set `SKAC_CANDIDATE_DIR` consistently for both builds and packaging to use a different input directory. A successful package replaces the entire ignored `build/installer/` tree.
+
+| Entry | Purpose |
+|---|---|
+| `index.html`, `app.js`, `styles.css`, `manifest.json` | Web Serial installer and chip-specific flash map |
+| `firmware/<target>/` | Bootloader, partition table, initial OTA data and application for fresh installation |
+| `ota/skac-<target>-<version>-<short-commit>-ota.bin` | Application-only image for a compatible configured controller |
+| `build-metadata.json`, `sha256.json` | Full source commit, SDK and dependency pins, per-target ELF digests and SHA-256 for each delivered file |
+| `RELEASE_NOTES.md` and license documents | Candidate scope, acceptance limits and notices |
+
+Open `http://localhost:8080` in a desktop browser with Web Serial. The installer uses a pinned CDN component. Use the matching application-only image for OTA and confirm the target and layout before uploading.
+
+The private validation run keeps `installer-candidate-<commit>` under **Artifacts** for seven days. Extract it and, from the matching Git revision, run `python3 scripts/package-installer.py --verify <extracted-directory>`. The verifier checks the file inventory, hashes, chip/flash headers, partition layout, offsets and OTA identity. Compare the full source commit in the metadata with the CI run and the expected ELF digest with the running firmware identity during hardware acceptance.
+
+Run `python3 -m unittest discover -s tests/packaging` for the package regression suite. With Node.js 22+ and Chrome available, `node tests/browser/test_installer.mjs build/installer --offline` checks asset URLs and fallback behavior with the CDN blocked. Omit `--offline` to check the pinned component with network access. Set `CHROME_BIN` if Chrome is installed at a custom path. Browser tests leave physical USB installation for [hardware acceptance](ROADMAP.md#3-accept-that-same-candidate-on-isolated-hardware).
+
+## Private qualification installer
+
+The `package-qualification` CI job downloads the five sealed build inputs from the same run and assembles `installer-qualification-<commit>` without rebuilding firmware. This private artifact contains ESP32, ESP32-C3, ESP32-S3, ESP32-C6 and ESP32-C5. The installer, OTA links and release notes mark S3, C6 and C5 as build-qualified with physical acceptance pending. The separate beta job still produces the two-target candidate.
+
+To repackage locally, extract the sealed inputs under `build/qualification-inputs/<target>/` for the matching clean checkout. Set `SKAC_CANDIDATE_DIR` to use another input directory. The output is `build/installer-qualification/`.
+
+```sh
+python3 scripts/package-installer.py --qualification
+python3 scripts/package-installer.py --qualification --verify build/installer-qualification
+node tests/browser/test_installer.mjs build/installer-qualification --qualification --offline
+python3 -m http.server 8080 --bind 127.0.0.1 --directory build/installer-qualification
+```
+
+ESP Web Tools 10.5.2 compares the detected `CHIP_NAME` with the manifest's `chipFamily` and uses the matching build without a `serialType` restriction. Its pinned esptool-js 0.7.0 recognizes all five manifest identifiers. The published component keeps image flash settings during installation. The sealed builds match its bootloader offsets of `0x1000` for ESP32, `0x0` for C3/S3/C6 and `0x2000` for C5. The packager validates and checksums all parts, including the partition table at `0x8000`, initial OTA data at `0x30000` and initial application in `ota_0` at `0x40000`. Browser tests verify manifest and download behavior. USB detection and flashing on the qualification targets remain pending physical acceptance. [Pinned ESP Web Tools release](https://github.com/esphome/esp-web-tools/releases/tag/10.5.2) · [Pinned loader dependency](https://github.com/esphome/esp-web-tools/blob/5925f9e20ed1d9a2c3f40760b5cb7879854d1736/package-lock.json) · [esptool-js target source](https://github.com/espressif/esptool-js/tree/v0.7.0/src/targets)
 
 ## Host validation
 
@@ -24,26 +70,10 @@ scripts/test-host.sh
 
 Requires CMake, Git, Python 3 and a C11 Clang/GCC toolchain. The script verifies IDF_PATH/SKAC_MBEDTLS_SOURCE or fetches the exact SDK crypto submodule into an external temporary cache; first use therefore needs network access unless a verified source is supplied. The tests use strict warnings, ASan and UBSan; CTest reports configuration, storage, hardware, policy, executor, console, real-crypto, internal authentication and protected-owner suites. Authentication includes real 600000-iteration derivations, so sanitizer runs take longer than pure state tests. Neither links IDF nor uses hardware. Assertions remain enabled even in optimized builds. Storage tests use an explicit atomic-per-key fake backend with injected failures; they do not establish physical NVS behavior.
 
-## Nonsecret configuration format v1
-
-Independent explicit little-endian encoding, maximum 352 bytes: 20-byte header (`SKCF`, uint16 schema, target byte, zero flags, uint64 generation, uint16 total length, zero reserved bytes), 8-byte hardware prefix (optional LED pin/polarity, optional button pin/polarity, count and three zero reserved bytes), zero to eight 40-byte named output entries, then CRC32/IEEE. Each output has pin, boolean polarity, mode, zero reserved byte, uint32 pulse milliseconds and a zero-padded 32-byte name. Unassigned optional pins encode as 255; other pins must be <64 structurally. Target/module electrical validation is a separate required layer. Names are initially 1–31 printable ASCII bytes; Unicode label support is a later schema/UI decision. Pulses are 1–60000 ms; state mode has no pulse duration. No arbitrary start-active field exists.
-
-Decoder rejects malformed lengths, checksum, target/schema, reserved fields, booleans, duplicate pins/names and invalid mode/duration. It leaves its output unchanged on failure. CRC detects damage, not forgery. This format contains **no secrets**; it must not be extended with pairing/admin/network secrets without a reviewed protected-store design and schema migration. Unknown schema versions are rejected; migration is not yet implemented.
-
-Store namespace `skac` in partition `config` contains `bank0`, `bank1` and `active`. The commit marker identifies the sole authoritative bank/generation. Save validates/stages/commits/readbacks before marker replacement. Load never revives an old bank when committed data is damaged. Generation compare-and-save detects stale edits; the store API has one configuration owner and must never run on the access/BLE path. A write error can occur after durable commit, so reload before retry/application. NVS startup error never triggers erase. Factory recovery and live application remain future work. Hardware capability validation and initial protected-owner persistence now exist separately; see HARDWARE.md and PROTECTED_STORAGE.md.
-
 ## CI and provenance
 
-Private validation runs host sanitizer tests and ESP32/C3 builds. Checkout is pinned by commit, SDK image by digest, permissions are read-only, credential persistence disabled, and no release/deployment/upload job exists. External SDK components remain upstream-licensed build dependencies; review actual linked licenses/notices before distributing binaries. SKAC-authored code/tests are independent; authorized BBB adaptations are explicitly attributed in THIRD_PARTY_NOTICES.md and P-012/P-019. No unlicensed bridge code or fixtures have been imported.
+Private validation runs host sanitizer tests, both candidate builds and bundle/browser checks, plus [ESP32-S3](ESP32_S3_QUALIFICATION.md), [ESP32-C6](ESP32_C6_QUALIFICATION.md) and [ESP32-C5](ESP32_C5_QUALIFICATION.md) build and image checks and the separate five-target qualification installer. Checkout is pinned by commit, the SDK image by digest and permissions are read-only. The workflow performs no deployment or release. Host tests use verified pinned cJSON and crypto sources. Native dependency locks live in `config/locks`. For browser tests with synthetic APIs see [the browser test instructions](../tests/browser/README.md).
 
-Crypto wrapper/startup evidence and host/native differences are documented in CRYPTO_BACKEND.md. The lightweight startup check does not generate owner credentials or expose a listener. Preserve its sole-owner entropy/peripheral ordering when adding radios.
+The firmware and installer license inventory is tracked in [PROVENANCE.md](PROVENANCE.md) and [third-party notices](../THIRD_PARTY_NOTICES.md). The optional owner storage and advanced auth worker are historical research outside V1 startup. For the older foundation layout and its implementation record, see `7827276:docs/DEVELOPMENT.md` in Git and the [historical checkpoint records](IMPLEMENTATION_STATUS.md#historical-checkpoint-records). Current configuration, storage and migration are described in [API contracts](API_CONTRACTS.md#configuration-history-and-recovery).
 
-The native auth worker is created statically at boot but starts blocked without jobs or a live account/service. Host worker tests use the actual adapter with a pthread shim and actual public-fixture derivations, adding runtime to the sanitizer suite. AUTH_WORKER.md distinguishes this from native scheduling and hardware validation.
-
-## Current V1-A prototype
-
-The running composition uses adapted BBB wifi_manager/auth_manager and six setup/status/Wi-Fi HTTP routes, not the advanced auth worker/owner store. On the lab C3, AP SKAC-C1E085 starts at 192.168.4.1; the documented shared factory AP password is for isolated setup only. Use a separate client while the maintainer's Mac network remains unchanged. Existing malformed auth settings require explicit lab cleanup/recovery; firmware never auto-erases them. No backup of board flash is to be made under the maintainer's instruction.
-
-Host tests verify the exact external cJSON registry source with config/json-source.json; native dependency locks live in config/locks. scripts/test-host.sh fetches/caches missing external inputs or accepts SKAC_CJSON_SOURCE after hash verification. These are required build inputs, not generated firmware committed to source. Native SDK pin/layout remain unchanged.
-
-For the isolated device HTTP regression only, use a separate build root and scripts/build.sh esp32c3 -DSKAC_DEVICE_HTTP_TEST=ON build. The test image uses public synthetic credentials and reboots to check actual optional-auth persistence, then removes its account. It is for an explicitly authorized clean lab board, not a configured deployment. Normal builds default OFF; confirm SKAC_DEVICE_HTTP_TEST:BOOL=OFF and install normal firmware after testing. Do not reuse a lab build directory for a normal image. The maintainer explicitly forbids flash backups and changes to the Mac's Wi-Fi/VPN.
+Development-only HTTP and BLE fixtures run only on explicitly authorized lab images and devices. Keep both options off in a normal package. Use a separate build root for fixture images. Preserve saved configuration on configured devices.

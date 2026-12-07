@@ -1,0 +1,9 @@
+{
+  "schema": 4,
+  "target": "esp32",
+  "name": "ESP32 Relay AC X2 (303E32AC210)",
+  "gpio": [0, 16, 17, 23],
+  "reserved_gpio": [],
+  "led": {"gpio": 23, "active_low": false},
+  "button": {"gpio": 0, "active_low": true}
+}

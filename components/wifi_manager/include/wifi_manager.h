@@ -4,6 +4,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 #include <stdbool.h>
 #include "esp_err.h"
 
@@ -36,6 +37,8 @@ void wifi_allow_station(void);
 wifi_status_t wifi_get_status(void);
 
 // Returns the current STA IPv4 address when one is assigned.
+// Nonzero while online. Changes across station reconnects. Lock-free read.
+uint32_t wifi_station_session(void);
 bool wifi_get_sta_ip(char *buf, size_t len);
 
 // Returns true when the most recent join attempt failed with a config-related error.
@@ -61,7 +64,7 @@ void wifi_set_ap_status_callback(wifi_ap_status_cb_t cb);
 void wifi_disconnect(void);
 
 // Erases WiFi credentials from NVS.
-void wifi_clean_credentials(void);
+esp_err_t wifi_clean_credentials(void);
 
 // Saves credentials to NVS and starts connecting in the background (for programmatic use, e.g. web API).
 // If password_provided is false, preserves the password already stored in NVS when possible.
@@ -92,11 +95,10 @@ void wifi_ap_load_config(wifi_ap_settings_t *cfg);
 // Saves AP configuration to NVS and updates the in-memory copy.
 esp_err_t wifi_ap_save_config(const wifi_ap_settings_t *cfg);
 
-// Starts the configured SoftAP in APSTA mode.
-// Also starts the DNS server for the captive portal.
-void wifi_start_ap(void);
+// Starts the configured SoftAP and its captive-portal DNS server.
+esp_err_t wifi_start_ap(void);
 
-// Stops the AP and switches back to STA mode.
+// Stops the AP and leaves the station available outside setup-only mode.
 void wifi_stop_ap(void);
 
 // Returns true if the AP is active.
@@ -110,9 +112,31 @@ struct cJSON *wifi_config_export(wifi_export_view_t view);
 // Exports the AP config payload used by the web API and backup payloads.
 struct cJSON *wifi_ap_config_export(void);
 
+// Persist a hostname or IPv4 address and notify the network worker.
+esp_err_t wifi_ntp_save(const char *server);
+// POSIX TZ rule for access schedules (for example "CET-1CEST,M3.5.0,M10.5.0/3").
+// Save only persists it; access_manager_set_timezone() applies it.
+// The optional name is the browser's IANA label (for example "Europe/Rome"),
+// kept only for display: the board needs no time-zone database.
+#define WIFI_TIMEZONE_SIZE 64
+#define WIFI_TIMEZONE_NAME_SIZE 48
+esp_err_t wifi_timezone_save(const char *timezone, const char *name);
+// Strict POSIX TZ syntax check (the rule save applies).
+bool wifi_timezone_valid(const char *timezone);
+// Saved rule, or "UTC0" when none is saved; name may be NULL ("" when custom).
+esp_err_t wifi_timezone_read(char timezone[WIFI_TIMEZONE_SIZE], char *name);
+// Seconds since the last NTP synchronization, -1 when none yet.
+int32_t wifi_ntp_synced_ago_s(void);
+
 // Exports the WiFi scan result array used by the web API.
 // Returns ESP_OK and stores a caller-owned cJSON array in *out on success.
 esp_err_t wifi_scan_export(struct cJSON **out);
+
+// Schedule one scan on the Wi-Fi worker. The callback owns the result and runs
+// once on that worker. ESP_ERR_INVALID_STATE means another request owns the scan.
+typedef void (*wifi_scan_done_fn)(void *context, esp_err_t error, struct cJSON *networks);
+bool wifi_scan_pending(void);
+esp_err_t wifi_scan_request(wifi_scan_done_fn done, void *context);
 
 // Appends the redacted WiFi module backup payload (`wifi` and `ap`) to root.
 // Returns false on JSON allocation/ownership failure.
