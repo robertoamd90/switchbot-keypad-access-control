@@ -52,7 +52,7 @@
 
   [Evidence](evidence/phase-b/README.md#adr-040-realistic-profile-on-the-closure-image).
 
-  **Physical acceptance (B6, 2026-12-07):** passed on the ESP32 with `0cdae8c`; the three findings are fixed in `96d0757`. **Current candidate:** `dc07556` on both boards (ESP32 ELF `a4d46af7ca44`, C3 `db031667052e`, `ota_0`, confirmed), installed by application-only OTA with settings verified. Local CI core PASS. Not verified: C3 real keypad path (R5), an enrolled unmapped credential, the scoped `localtime_r` counter.
+  **Physical acceptance (B6, 2026-12-07):** passed on the ESP32 with `0cdae8c`; the three findings are fixed in `96d0757`. **Current candidate:** `9cfdb98` on both boards (ESP32 ELF `28b8e3b2c3df` on `ota_1`, C3 `339cc2c3e8c0` on `ota_0` after a settings-preserving reboot, confirmed), installed by application-only OTA with settings verified. Local CI core PASS. Not verified: C3 real keypad path (R5), an enrolled unmapped credential, the scoped `localtime_r` counter.
 
   **Open:** B6 physical acceptance with the maintainer, including the extreme-stress profile and the C3 real keypad path (R5).
 - **Phase B commits:** `6247665`, `9a61789`, `34949e9`, `2b92def`, `592ef06`, `80a827b`, `94105cf`, `67a5646`, `d6a2651`, `81d0c0c`, `6a9e8f4`, `39210b9`, `c4c3bc8`, `82ab5d0`.

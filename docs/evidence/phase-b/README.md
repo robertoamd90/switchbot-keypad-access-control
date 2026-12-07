@@ -426,3 +426,11 @@ Evidence: [physical-acceptance-2026-12-07.log](physical-acceptance-2026-12-07.lo
 - The firmware refuses an association while a search runs, so the first click returns an error and the second one works.
 - The maintainer could not read the message, so the cause was inferred from the code.
 - Fix: the button stays disabled and reads "Searching…" until the search ends. "Search again" already behaved this way.
+
+**Candidate `9cfdb98`.**
+- Local CI core: PASS.
+- Installed by an application-only OTA on both boards. The state comparison is identical, Bearer tokens included.
+- On the C3, `ota-update.py` reported "settings summary changed": the access revision went from the pre-OTA value to 226.
+  - This is the documented pairing reconcile (see [FIRMWARE_STABILITY.md](../../FIRMWARE_STABILITY.md)). An association rebinds the keypad in memory and is not saved by itself. At boot, the stored profile is reconciled again with the stored pairing, so the revision restarts from the saved one plus the rebind.
+  - The configuration is unchanged.
+  - A settings-preserving reboot (`--same`) then kept revision 226 and every other summary field.
