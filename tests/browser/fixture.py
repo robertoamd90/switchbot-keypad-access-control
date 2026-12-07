@@ -66,7 +66,7 @@ class Handler(BaseHTTPRequestHandler):
     if self.path=='/api/keypad/progress' and (loading or state['pair']):
      data={'progress_only':True,**progress}
     else:
-     data={'ready':True,'keypads':[dict(k,suspended=state.get('suspended',{}).get(k['id'],False)) for k in keypads],'paired':bool(keypads),'connected':False,'scanning':False,'account_ready':state['account'],'pair_failed':state.get('pair_failed',False),'event_seen':state.get('pair_event_seen',False),'nearby':[{'id':k['id'],'address':k['address'],'name':k['name'],'battery':k['battery']} for k in keypads],'events':public_events,**progress}
+     data={'ready':True,'keypads':[dict(k,suspended=state.get('suspended',{}).get(k['id'],False)) for k in keypads],'paired':bool(keypads),'connected':False,'scanning':state.get('scanning',False),'account_ready':state['account'],'pair_failed':state.get('pair_failed',False),'event_seen':state.get('pair_event_seen',False),'nearby':[{'id':k['id'],'address':k['address'],'name':k['name'],'battery':k['battery']} for k in keypads],'events':public_events,**progress}
    elif self.path=='/api/wifi/scan':
     time.sleep(state.get('delay_wifi_scan',0));data=[{'ssid':'Public test network','rssi':-45}]
    elif self.path=='/api/system':data={'version':'0.1.0+4m-dev-v2','layout':'4m-dev-v2','ota_capacity':1900544,'running_offset':262144}

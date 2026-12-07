@@ -471,7 +471,13 @@ assert.equal(await evaluate(`$('#pair-status').textContent`),'Loading your devic
 assert.equal(await evaluate(`keypadSnapshot.keypads.length`),2);
 await evaluate(`api('/test/control',{login_hold:false,login_at:1}).then(refreshKeypad)`);
 await until(`wizardStep===2&&!!document.querySelector('[name=keypad-choice]')`);
-await evaluate(`document.querySelector('[name=keypad-choice]').click();$('#pair-button').click()`);
+// The firmware refuses association while the BLE search runs: the button waits for it instead of failing the first click.
+await evaluate(`api('/test/control',{scanning:true}).then(refreshKeypad)`);
+await evaluate(`document.querySelector('[name=keypad-choice]').click()`);
+assert.deepEqual(await evaluate(`[$('#pair-button').disabled,$('#pair-button').textContent]`),[true,'Searching…']);
+await evaluate(`api('/test/control',{scanning:false}).then(refreshKeypad)`);
+await until(`!$('#pair-button').disabled&&$('#pair-button').textContent==='Associate this keypad'`);
+await evaluate(`$('#pair-button').click()`);
 await until(`pairStarted&&wizardStep===3`);
 await evaluate(`refreshKeypad()`);
 assert.equal(await evaluate(`$('#pair-status').textContent`),'Discovering keypad services');

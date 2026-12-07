@@ -403,3 +403,26 @@ Evidence: [physical-acceptance-2026-12-07.log](physical-acceptance-2026-12-07.lo
 - Local CI core: PASS.
 - Installed by an application-only OTA. Both boards now run from `ota_0` with the image confirmed: ESP32 ELF `a4d46af7ca44`, C3 ELF `db031667052e`.
 - The state comparison is identical.
+
+## C3 real keypad session (2026-12-07)
+
+**Setup.**
+- The keypad was associated with the C3 (`dc07556`). The maintainer then enabled MQTT and associated it again, with MQTT up during the login and the association. The C3 is now at generation 14.
+- The ESP32 credential mappings are saved in `build/acceptance/runs/physical-2026-12-07/esp32-before-c3-session.json` (not committed). They are restored after the keypad goes back to the ESP32.
+
+**Events** ([events log](physical-acceptance-2026-12-07.log) is the ESP32 session; this session is in `events-c3.log`, not committed).
+- Lock: `no_rule`, nothing ran.
+- Fingerprint 12, Fingerprint 10 and NFC 1 (enrolled on the keypad, not mapped on the C3): `unknown_credential`, nothing ran.
+- Every event was verified natively; the keypad reported 0 rejected events.
+
+**Resources (C3 with MQTT up).** Measured after a cloud login, an association, the maintainer's MQTT and HTTPS Manual Tests and the events above:
+- minimum free heap since boot: 14,332 B;
+- largest free block: 24,576 B;
+- 0 allocation failures.
+- **R5:** `local-access` keeps 5,116 B of stack unused with real keypad events. The lowest application task is `access-history` with 1,980 B.
+
+**Finding: the first click on "Associate this keypad" often fails.**
+- The device list fills while the post-login BLE search still runs, which enables the button.
+- The firmware refuses an association while a search runs, so the first click returns an error and the second one works.
+- The maintainer could not read the message, so the cause was inferred from the code.
+- Fix: the button stays disabled and reads "Searching…" until the search ends. "Search again" already behaved this way.

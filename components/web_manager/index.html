@@ -557,23 +557,26 @@ $('#account-login').onsubmit=async event=>{
  try{await api('/api/keypad/account',data);data.password='';}catch(error){fail($('#pair-status'),error);setAccountBusy(false);setCloudQuiet(false);}finally{data.password='';accountSubmitting=false;}
 };
 $('#scan-keypads').onclick=async()=>{try{await api('/api/keypad/scan',{});lastDevices='';await refreshKeypad();}catch(error){fail($('#pair-status'),error);}};
+function pairButtonState(searching=!!keypadSnapshot?.scanning){$('#pair-button').disabled=!selectedDevice||searching;$('#pair-button').textContent=searching&&selectedDevice?'Searching…':'Associate this keypad';}
 function renderDevices(keypad){
+ pairButtonState(!!keypad.scanning);
  const signature=JSON.stringify((keypad.nearby||[]).map(d=>[d.id,d.name,d.model,d.family,d.battery]));if(signature===lastDevices)return;lastDevices=signature;
  const container=$('#keypad-devices');container.replaceChildren();
  if(!(keypad.nearby||[]).length){selectedDevice=null;$('#pair-button').disabled=true;$('#selected-name').hidden=true;const empty=document.createElement('p');empty.textContent=keypad.scanning?'Searching for your devices…':'No supported account keypad is nearby. Wake your Keypad Touch and search again.';container.append(empty);return;}
  for(const device of keypad.nearby){
   const card=document.createElement('label');card.className='device-choice';const choice=document.createElement('input');choice.type='radio';choice.name='keypad-choice';choice.value=device.id;choice.checked=selectedDevice?.id===device.id;
   const text=document.createElement('span'),name=document.createElement('strong'),detail=document.createElement('small'),mac=document.createElement('small');name.textContent=device.name;detail.textContent=(device.model||device.family||'Keypad Touch')+' · nearby'+(device.battery>=0?' · '+device.battery+'% battery':'');mac.textContent='MAC: '+(device.address||device.id);mac.style.display='block';mac.style.fontFamily='monospace';text.append(name,detail,mac);card.append(choice,text);container.append(card);
-  choice.onchange=()=>{if(choice.checked){selectedDevice=device;$('#selected-name').hidden=false;$('#selected-name').textContent='Selected: '+device.name;$('#pair-button').disabled=false;}};
+  choice.onchange=()=>{if(choice.checked){selectedDevice=device;$('#selected-name').hidden=false;$('#selected-name').textContent='Selected: '+device.name;pairButtonState();}};
  }
- if(selectedDevice&&!(keypad.nearby||[]).some(d=>d.id===selectedDevice.id)){selectedDevice=null;$('#selected-name').hidden=true;$('#pair-button').disabled=true;}
+ if(selectedDevice&&!(keypad.nearby||[]).some(d=>d.id===selectedDevice.id)){selectedDevice=null;$('#selected-name').hidden=true;}
+ pairButtonState(!!keypad.scanning);
 }
 $('#pair-button').onclick=async()=>{
  if(!selectedDevice)return;
  $('#pair-button').disabled=true;$('#pair-status').textContent='Starting association…';
  try{setCloudQuiet(true);await api('/api/keypad/pair',{device_id:selectedDevice.id});pairStarted=true;setWizard(3);$('#association-title').textContent='Associating '+selectedDevice.name;await refreshKeypad();}catch(error){setCloudQuiet(false);fail($('#pair-status'),error);$('#pair-button').disabled=false;}
 };
-$('#pair-retry').onclick=()=>{pairStarted=false;$('#pair-button').disabled=!selectedDevice;$('#scan-keypads').disabled=false;$('#account-back').disabled=false;setWizard(2);};
+$('#pair-retry').onclick=()=>{pairStarted=false;pairButtonState();$('#scan-keypads').disabled=false;$('#account-back').disabled=false;setWizard(2);};
 async function closeWizard(){try{await api('/api/keypad/logout',{});wizardOpen=false;wasAccountReady=false;$('#wizard').hidden=true;setAccountBusy(false);const associated=selectedDevice&&(keypadSnapshot?.keypads||[]).some(k=>(k.id||k.address)===(selectedDevice.address||selectedDevice.id));showTab(associated?'keypad/'+encodeURIComponent(selectedDevice.address||selectedDevice.id):'ble');}catch(error){fail($('#pair-status'),error);}}
 $('#wizard-done').onclick=closeWizard;$('#wizard-cancel').onclick=closeWizard;$('#association-back').onclick=closeWizard;$('#keypad-back').onclick=()=>showTab('ble');
 let cloudQuiet=false,cloudQuietSince=0;
