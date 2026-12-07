@@ -492,9 +492,13 @@ function posixRule(zone,year=new Date().getUTCFullYear()){
  return{rule:`${name(std)}${offset(std)}${name(dst)}${dst-std===60?'':offset(dst)},${when(changes.find(c=>c.to===dst))},${when(changes.find(c=>c.to===std))}`};
 }
 function zoneOptions(){const select=ntpForm.elements.timezone_name;if(select.options.length>1)return;let zones=[];try{zones=Intl.supportedValuesOf('timeZone');}catch{}
- if(!zones.includes('UTC'))zones.push('UTC');
- if(browserZone)select.append(new Option(browserZone.replaceAll('_',' ')+' (this browser)',browserZone));
- for(const zone of zones)select.append(new Option(zone.replaceAll('_',' '),zone));}
+ // UTC, then this browser's zone, then every zone; each with its current UTC offset. Custom rule goes last.
+ const now=Date.now(),label=(zone,note)=>zone.replaceAll('_',' ')+' ('+[offsetText(zoneOffset(zone,now)),note].filter(Boolean).join(', ')+')';
+ select.append(new Option('UTC','UTC'));
+ if(browserZone&&browserZone!=='UTC')select.append(new Option(label(browserZone,'this browser'),browserZone));
+ for(const zone of zones)if(zone!=='UTC')select.append(new Option(label(zone),zone));
+ select.append(select.options[0]);}
+function offsetText(minutes){const m=Math.abs(minutes);return 'UTC'+(minutes?(minutes>0?'+':'-')+Math.floor(m/60)+(m%60?':'+String(m%60).padStart(2,'0'):''):'');}
 function chooseZone(zone){const select=ntpForm.elements.timezone_name,hint=$('#ntp-zone-hint');zoneOptions();select.value=[...select.options].some(o=>o.value===zone)?zone:'';
  if(!select.value){hint.textContent='Custom rule: edit it under Advanced.';$('#ntp-advanced').open=true;return;}
  const derived=posixRule(select.value);ntpForm.elements.timezone.value=derived.rule;

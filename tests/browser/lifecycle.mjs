@@ -428,7 +428,9 @@ await evaluate(`showTab('system/mqtt');refreshVisible()`);await until(`document.
 // suggestion in the list. The POSIX rule is derived in the browser and checked against
 // the host time-zone database.
 assert.deepEqual(await evaluate(`[ntpForm.elements.timezone_name.value,ntpForm.elements.timezone.value,$('#ntp-zone-hint').textContent]`),['UTC','UTC0','']);
-assert.deepEqual(await evaluate(`[...ntpForm.elements.timezone_name.options].slice(0,2).map(o=>[o.value,o.textContent])`),[['','Custom rule'],['Europe/Rome','Europe/Rome (this browser)']]);
+const zoneList=JSON.parse(await evaluate(`JSON.stringify([...ntpForm.elements.timezone_name.options].map(o=>[o.value,o.textContent]))`));
+assert.deepEqual(zoneList[0],['UTC','UTC']);assert.equal(zoneList[1][0],'Europe/Rome');assert.match(zoneList[1][1],/^Europe\/Rome \(UTC\+[12], this browser\)$/);
+assert.deepEqual(zoneList.at(-1),['','Custom rule']);assert.ok(zoneList.some(([value,text])=>value==='Asia/Calcutta'&&text==='Asia/Calcutta (UTC+5:30)'));
 await evaluate(`ntpForm.elements.timezone_name.value='Europe/Rome';ntpForm.elements.timezone_name.onchange()`);
 assert.equal(await evaluate(`ntpForm.elements.timezone.value`),'<+01>-1<+02>,M3.5.0/2,M10.5.0/3');
 assert.match(await evaluate(`document.querySelector('#clock-status').textContent`),/Board time: 2026-12-06 10:00 \+01 · synchronized 2 min ago/);

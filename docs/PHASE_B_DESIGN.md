@@ -272,7 +272,7 @@ Maintainer requests before the final Phase B acceptance.
 
 **Clock and time zone.**
 - The administrator picks a geographic zone (IANA name). The browser derives its POSIX rule, DST included, from the platform time zone data: daily offset scan plus binary search for transitions. No time zone database is in the firmware.
-- On a board without a zone, UTC is shown selected because that is what the board uses. The browser's own zone is the first entry of the list, marked "(this browser)", followed by the full list.
+- On a board without a zone, UTC is shown selected because that is what the board uses. The list starts with UTC, then the browser's own zone marked "this browser", then every zone. Each entry shows its current UTC offset, for example "Europe/Rome (UTC+1)". "Custom rule" is last.
 - The POSIX rule stays available under "Advanced" as a custom rule.
 - The board stores the rule (`wifi/timezone`) and the zone name (`wifi/tz_name`, at most 47 characters).
 - The clock card shows:

@@ -440,3 +440,7 @@ Evidence: [physical-acceptance-2026-12-07.log](physical-acceptance-2026-12-07.lo
 - Lock gave `no_rule`. Fingerprint 12, Fingerprint 11, NFC 1 and **PIN 11** gave `unknown_credential`. Nothing ran.
 - **Finding:** with no saved zone (`UTC0`), the clock card pre-selects the browser zone. The maintainer read this as already configured. The hint ("Detected from this browser. Save to apply it") was plain text.
 - **Fix** (as asked by the maintainer): an unset board shows UTC selected, which is what it uses. The browser zone is the first entry of the list, marked "(this browser)", followed by the full list. Nothing is pre-selected that is not saved.
+
+**Zone list order** (maintainer request): UTC, then the browser zone, then every zone with its current UTC offset; "Custom rule" last.
+
+**ESP32 outage 16:38–17:16.** The ESP32 was unreachable, and then reported a fresh boot. The maintainer confirmed that its power had been removed by mistake. It is not a firmware event. Configuration, association and MQTT came back on their own.
