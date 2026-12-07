@@ -381,3 +381,8 @@ Evidence: [physical-acceptance-2026-12-07.log](physical-acceptance-2026-12-07.lo
   - Wi-Fi, time zone and MQTT;
   - history.
 - On the C3, `CET-1CEST` is refused with HTTP 400 and the stored zone is unchanged.
+
+**Candidate `ad4e08b`** (immediate list redraw on Suspend/Resume).
+- Local CI core: PASS. Flash: +16 B on the ESP32 (1,382,704 B) and +32 B on the C3 (1,469,680 B).
+- Installed by an application-only OTA on both boards. Both now run from `ota_0` with the image confirmed: ESP32 ELF `b468e370a222`, C3 ELF `4232805bab8e`.
+- The state comparison is identical, Bearer tokens included.
