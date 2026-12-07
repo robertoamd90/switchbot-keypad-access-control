@@ -424,11 +424,13 @@ for(const width of [320,390,1280]){await call('Emulation.setDeviceMetricsOverrid
 if(shots){await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});for(const [tab,open] of [['outputs','openOutput(accessSnapshot.outputs[0])'],['actions','openAction(accessSnapshot.actions[0])']]){await evaluate(`showTab('${tab}');${open};document.documentElement.dataset.theme='dark'`);await nextPaint();const image=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:390,height:await evaluate(`document.documentElement.scrollHeight`),scale:1}});await fs.writeFile(path.join(shots,`${tab}-editor-dark-390.png`),Buffer.from(image.data,'base64'));await evaluate(`closeOutput();closeAction();applyTheme(theme)`);}}
 await evaluate(`showTab('system/mqtt');refreshVisible()`);await until(`document.querySelector('#mqtt-delivery').textContent.includes('3 queued')`);assert.match(await evaluate(`document.querySelector('#mqtt-delivery').textContent`),/1 submitted \(unconfirmed\).*1 dropped/);
 // A direct Wi-Fi page reload reads the saved hostname before starting a slow scan.
-// Clock: an unset board suggests the browser zone; the POSIX rule is derived
-// in the browser and checked against the host time-zone database.
-assert.equal(await evaluate(`ntpForm.elements.timezone_name.value`),'Europe/Rome');
+// Clock: an unset board shows UTC, what it really uses; the browser zone is the first
+// suggestion in the list. The POSIX rule is derived in the browser and checked against
+// the host time-zone database.
+assert.deepEqual(await evaluate(`[ntpForm.elements.timezone_name.value,ntpForm.elements.timezone.value,$('#ntp-zone-hint').textContent]`),['UTC','UTC0','']);
+assert.deepEqual(await evaluate(`[...ntpForm.elements.timezone_name.options].slice(0,2).map(o=>[o.value,o.textContent])`),[['','Custom rule'],['Europe/Rome','Europe/Rome (this browser)']]);
+await evaluate(`ntpForm.elements.timezone_name.value='Europe/Rome';ntpForm.elements.timezone_name.onchange()`);
 assert.equal(await evaluate(`ntpForm.elements.timezone.value`),'<+01>-1<+02>,M3.5.0/2,M10.5.0/3');
-assert.match(await evaluate(`document.querySelector('#ntp-zone-hint').textContent`),/^Not saved: the board still uses UTC/);assert.equal(await evaluate(`document.querySelector('#ntp-zone-hint').dataset.state`),'warn');
 assert.match(await evaluate(`document.querySelector('#clock-status').textContent`),/Board time: 2026-12-06 10:00 \+01 · synchronized 2 min ago/);
 const zones=['Europe/Rome','Europe/London','America/New_York','America/St_Johns','Australia/Sydney','Australia/Lord_Howe','Asia/Kolkata','Asia/Kathmandu','America/Sao_Paulo','Pacific/Chatham','UTC'];
 const rules=JSON.parse(await evaluate(`JSON.stringify(${JSON.stringify(zones)}.map(z=>[z,posixRule(z).rule]))`));

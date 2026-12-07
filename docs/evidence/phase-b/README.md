@@ -439,4 +439,4 @@ Evidence: [physical-acceptance-2026-12-07.log](physical-acceptance-2026-12-07.lo
 - The association was repeated on `9cfdb98` (generation 15). The maintainer confirmed that the Associate button stays disabled until association is possible and then works on the first click.
 - Lock gave `no_rule`. Fingerprint 12, Fingerprint 11, NFC 1 and **PIN 11** gave `unknown_credential`. Nothing ran.
 - **Finding:** with no saved zone (`UTC0`), the clock card pre-selects the browser zone. The maintainer read this as already configured. The hint ("Detected from this browser. Save to apply it") was plain text.
-- **Fix:** the hint now says "Not saved: the board still uses UTC…" in an amber banner, the same style as the error banner.
+- **Fix** (as asked by the maintainer): an unset board shows UTC selected, which is what it uses. The browser zone is the first entry of the list, marked "(this browser)", followed by the full list. Nothing is pre-selected that is not saved.
