@@ -312,3 +312,56 @@ A save takes the candidate plus a persistence chunk and parse buffers, all relea
 - The extreme-stress profile, which needs a SwitchBot login and a broker restart.
 - The C3 `local-access` stack with real keypad events (R5).
 - Pulse timing while MQTT holds the mutex.
+
+## Physical acceptance B6 (2026-12-07)
+
+Evidence: [physical-acceptance-2026-12-07.log](physical-acceptance-2026-12-07.log), written by a read-only history watcher. It lists every keypad event with its decision and per-action outcome.
+
+**Setup.**
+- Candidate `0cdae8c` on both boards, `ota_0`, image confirmed. ESP32 ELF `0639c2c96d08`.
+- The keypad is associated with and operated by the ESP32. The C3 keeps an old association with the same keypad address, which the maintainer declared not relevant, so the C3 received no keypad event.
+- Real actions: Relay 1/2 pulses, MQTT, and an HTTPS notification (ntfy, Bearer token re-entered by the maintainer).
+- Presses by the maintainer.
+
+| Item | Events | Result |
+| --- | --- | --- |
+| Allowed (Lock, Fingerprint 12) | #2455–#2457 | ALLOW; relays, MQTT and HTTP 200 |
+| Disabled credential with an ALWAYS notification | #2458 | `disabled`; only the notification ran; payload `denied` / `disabled` |
+| Outside schedule (08:00–12:15 at 14:13) | #2459 | `outside_schedule`; only the notification ran |
+| Single use: first use, second use | #2460, #2461 | ALLOW then `disabled` |
+| Stale editor save after the consumption | — | refused ("Configuration changed") |
+| Single use across a reboot; manual re-enable | #2462, #2463 | still `disabled`; ALLOW after the re-enable |
+| Suspended keypad (Lock, credential with ALWAYS) | #2464, #2465 | `keypad_suspended`; nothing ran |
+| Suspension across a reboot | #2466 | `keypad_suspended` |
+| Resume: single use not consumed while suspended | #2467 | ALLOW |
+| Lock with no actions | #2468 | `no_rule`; nothing ran |
+| Lock with only a KO action | #2469 | ALLOW; nothing ran |
+
+**Extreme stress (ESP32).**
+- During a SwitchBot account login: #2470–#2472 ALLOW, with the relay pulse and HTTP 200.
+- During a broker restart: #2473 ALLOW, relays run, MQTT `dropped`. After the restart: #2474 ALLOW, MQTT queued. MQTT reconnected on its own.
+- After these runs:
+  - no reset (boot ID unchanged);
+  - `fault` false;
+  - 0 allocation failures, local path included;
+  - HTTP 6/6 with a 200 response;
+  - MQTT 5 submitted, 1 dropped while the broker was down.
+- **Minimum free heap since boot: 6,776 B (R2 observation).** The largest block afterwards was 40,960 B.
+- **Stack unused minimum.**
+  - Application tasks: `local-access` 4,296 B (real keypad events). The lowest is `access-history` at 1,720 B.
+  - SDK tasks: unchanged at `ipc0` 372, `ipc1` 484, `IDLE0` 972 and `IDLE1` 964.
+
+**Time zone.**
+- The stored zone was `CET-1CEST`: daylight time with no rule. POSIX leaves the transition dates to the C library.
+- The maintainer re-selected Europe/Rome, which stores `<+01>-1<+02>,M3.5.0/2,M10.5.0/3`.
+- Schedule decisions used the correct local time.
+
+**Findings.**
+1. The firmware accepts a daylight-time name without transition rules (`CET-1CEST`). Its transition dates are then implementation-defined, not the zone's own.
+2. The keypad list shows the "Suspended" badge late. The list refreshes only the BLE status, not the access configuration.
+3. A save refused for a stale editor shows "Configuration changed. Refresh and try again.", which does not make clear that nothing was saved.
+
+**Not verified.**
+- The C3 real keypad path (R5): the keypad is not associated with the C3.
+- An enrolled but unmapped credential (`unknown_credential`): no such credential was presented.
+- The `localtime_r` allocation counter around a scheduled event. Schedule decisions were correct and recorded no allocation failure, but the scoped counter was not read.
