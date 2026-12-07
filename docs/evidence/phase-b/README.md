@@ -410,7 +410,7 @@ Evidence: [physical-acceptance-2026-12-07.log](physical-acceptance-2026-12-07.lo
 - The keypad was associated with the C3 (`dc07556`). The maintainer then enabled MQTT and associated it again, with MQTT up during the login and the association. The C3 is now at generation 14.
 - The ESP32 credential mappings are saved in `build/acceptance/runs/physical-2026-12-07/esp32-before-c3-session.json` (not committed). They are restored after the keypad goes back to the ESP32.
 
-**Events** ([events log](physical-acceptance-2026-12-07.log) is the ESP32 session; this session is in `events-c3.log`, not committed).
+**Events** ([events log](physical-acceptance-2026-12-07.log) is the ESP32 session; this session is in [physical-acceptance-c3-2026-12-07.log](physical-acceptance-c3-2026-12-07.log)).
 - Lock: `no_rule`, nothing ran.
 - Fingerprint 12, Fingerprint 10 and NFC 1 (enrolled on the keypad, not mapped on the C3): `unknown_credential`, nothing ran.
 - Every event was verified natively; the keypad reported 0 rejected events.
@@ -444,3 +444,24 @@ Evidence: [physical-acceptance-2026-12-07.log](physical-acceptance-2026-12-07.lo
 **Zone list order** (maintainer request): UTC, then the browser zone, then every zone with its current UTC offset; "Custom rule" last.
 
 **ESP32 outage 16:38–17:16.** The ESP32 was unreachable, and then reported a fresh boot. The maintainer confirmed that its power had been removed by mistake. It is not a firmware event. Configuration, association and MQTT came back on their own.
+
+**C3 session, mapped credentials (`f108e44`, MQTT up, Europe/Rome saved).**
+- Fingerprint 12 (#3304): ALLOW. Relay 1 pin, MQTT queued, HTTP 200.
+- NFC 1 (#3305), outside the Mon–Fri 08:00–13:00 schedule: `outside_schedule`. Only the ALWAYS HTTP action ran.
+- The Lock with the same schedule (#3301): `outside_schedule`, HTTP only.
+- Counters: HTTP 4/4 with a 200 response; MQTT 1 submitted, 0 dropped; 0 allocation failures.
+- C3 resources on this boot (logins, associations, Manual Tests and events, MQTT up):
+
+| Measure | Value | Criterion | Result |
+| --- | ---: | --- | --- |
+| Minimum free heap since boot | 12,396 B | criterion 3: ≥ 8,192 B | pass |
+| Largest free block after 11 min idle | 14,336 B | criterion 4: ≥ 20,480 B | **fails (R1)** |
+| Free heap after 11 min idle | 49,700 B | — | — |
+| `local-access` unused stack | 4,736 B | ≥ 1 KiB | pass (R5 closed) |
+
+The heap is recovered, but it stays fragmented after the cloud TLS session. This is the R1 criterion-4 failure already recorded for the C3 with MQTT on, so it is not a regression.
+
+**Keypad back to the ESP32.**
+- The keypad was associated with the ESP32 again (generation 11). The maintainer confirmed that the Associate button waited for the search.
+- The four ESP32 mappings were recreated through the admin API from the saved copy, and they compare equal field by field.
+- Fingerprint 12 (#2479): ALLOW. Relay 1, MQTT queued, HTTP 200.

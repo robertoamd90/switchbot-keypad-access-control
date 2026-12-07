@@ -1,0 +1,25 @@
+watching from {'C3': 3283, 'ESP32': 2477}
+16:18:31 C3    #3284 credential Lock ref=0 'Lock button' -> no_rule [no action] event_time=16:18:30
+16:18:50 C3    #3285 credential Fingerprint ref=12 '' -> unknown_credential [no action] event_time=16:18:49
+16:18:57 C3    #3286 credential NFC ref=1 '' -> unknown_credential [no action] event_time=16:18:57
+16:19:47 C3    #3287 manual_test Unknown ref=0 'Manual action test' -> ALLOW [7:dropped] event_time=16:19:46
+16:21:14 C3    #3288 manual_test Unknown ref=0 'Manual action test' -> ALLOW [7:MQTT queued] event_time=16:21:13
+16:21:14 C3    #3289 manual_test Unknown ref=0 'Manual action test' -> ALLOW [7:MQTT queued] event_time=16:21:14
+16:21:27 C3    #3290 manual_test Unknown ref=0 'Manual action test' -> ALLOW [8:HTTP queued] event_time=16:21:23
+16:23:22 C3    #3291 credential Lock ref=0 'Lock button' -> no_rule [no action] event_time=16:23:21
+16:23:32 C3    #3292 credential Fingerprint ref=12 '' -> unknown_credential [no action] event_time=16:23:31
+16:23:38 C3    #3293 credential Fingerprint ref=10 '' -> unknown_credential [no action] event_time=16:23:37
+16:23:44 C3    #3294 credential NFC ref=1 '' -> unknown_credential [no action] event_time=16:23:43
+16:39:57 C3    #3295 credential Lock ref=0 'Lock button' -> no_rule [no action] event_time=16:39:52
+16:40:03 C3    #3296 credential Fingerprint ref=12 '' -> unknown_credential [no action] event_time=16:39:59
+16:40:09 C3    #3297 credential NFC ref=1 '' -> unknown_credential [no action] event_time=16:40:05
+16:40:15 C3    #3298 credential Fingerprint ref=11 '' -> unknown_credential [no action] event_time=16:40:12
+16:40:27 C3    #3299 credential PIN ref=11 '' -> unknown_credential [no action] event_time=16:40:22
+17:41:08 C3    #3300 manual_test Unknown ref=0 'Manual action test' -> ALLOW [8:HTTP queued] event_time=17:41:05
+17:42:13 C3    #3301 credential Lock ref=0 'Lock button' -> outside_schedule [8:HTTP queued] event_time=17:42:10
+17:43:05 C3    #3302 credential NFC ref=1 '' -> unknown_credential [no action] event_time=17:43:04
+17:43:10 C3    #3303 credential Fingerprint ref=12 '' -> unknown_credential [no action] event_time=17:43:10
+17:43:41 C3    #3304 credential Fingerprint ref=12 'Fingerprint 12' -> ALLOW [1:sent, 7:MQTT queued, 8:HTTP queued] event_time=17:43:38
+17:43:47 C3    #3305 credential NFC ref=1 'NFC 1' -> outside_schedule [8:HTTP queued] event_time=17:43:44
+17:46:08 ESP32 #2478 credential Fingerprint ref=12 '' -> unknown_credential [no action] event_time=17:46:08
+17:48:49 ESP32 #2479 credential Fingerprint ref=12 'Fingerprint 12' -> ALLOW [1:sent, 3:MQTT queued, 4:HTTP queued] event_time=17:48:45

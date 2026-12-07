@@ -160,7 +160,7 @@ Criterion 2 is defined on the local path. Allocation failures elsewhere are reco
 | R2 | Extreme stress: ESP32 minimum 3,160 B with 3 `httpd` allocation failures; C3 164 B with 45 `wifi` failures. Network actions: 1 dropped of 435 (ESP32), 3 failed of 470 (C3) | `*-assisted-acceptance-load.json` | Recorded observation; required items pass |
 | R3 | MQTT over TLS cannot be verified on the bench: the broker uses a private CA, firmware trusts only the public bundle, and the MQTT TLS handshake is not serialized by the TLS gate | Session notes | Open; custom CA or verification opt-out is a future product decision |
 | R4 | HTTP freshness is checked before a TLS-gate wait of up to 30 s, so the second HTTPS action of one event usually expires | Code review (both reports) | Fixed in B1 (`d706f04`): HTTPS pairs 20/20 instead of 10/20 on both boards ([evidence](evidence/phase-b-b1/README.md)) |
-| R5 | The C3 receives no keypad events (stale association), so its `local-access` stack high-water is unmeasured | Session notes | Needs a keypad associated to the C3 in B6, otherwise its stack is not resized |
+| R5 | The C3 receives no keypad events (stale association), so its `local-access` stack high-water is unmeasured | Session notes | **Closed 2026-12-07 (B6):** with the keypad associated with the C3 and MQTT up, real events left 4,736 B unused (5,116 B in the first series). No resize is needed. |
 | R6 | The bench network blocks public hosts, so the HTTPS tests use the maintainer's ntfy health endpoint | Session notes | Environment limitation |
 
 ## Phase B entry conditions
