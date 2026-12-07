@@ -465,3 +465,23 @@ The heap is recovered, but it stays fragmented after the cloud TLS session. This
 - The keypad was associated with the ESP32 again (generation 11). The maintainer confirmed that the Associate button waited for the search.
 - The four ESP32 mappings were recreated through the admin API from the saved copy, and they compare equal field by field.
 - Fingerprint 12 (#2479): ALLOW. Relay 1, MQTT queued, HTTP 200.
+
+**C3 cloud-login fragmentation test** (`f108e44`, MQTT up, settings-preserving reboot first, no association).
+
+| Step | Free heap | Largest free block | Minimum since boot |
+| --- | ---: | ---: | ---: |
+| Idle after boot | 42,308 | 32,768 | 38,488 |
+| After login 1 (wizard closed) | 49,336 | 31,744 | 16,576 |
+| After login 2 (same boot) | 48,724 | 23,552 | 16,576 |
+| After an HTTPS Manual Test (200) | 41,388 | 25,600 | 16,576 |
+
+- 0 allocation failures throughout.
+- One login barely fragments the heap. A second login in the same boot lowers the largest block to about 23 KiB.
+- HTTPS still works afterwards.
+- The 14,336 B largest block seen earlier came after several logins and associations in one boot.
+
+**Assessment.**
+- The access path and saves do not depend on a large contiguous block. Saves fall back to small allocations.
+- HTTPS actions need a block as large as the server's largest TLS record (at most about 16 KiB). They kept working in every case.
+- The residual risk is an HTTPS action failing after many cloud logins in one boot. It has not been observed.
+- The MQTT-off comparison was skipped. It would only identify the source, which matters only if the fragmentation is to be fixed.
