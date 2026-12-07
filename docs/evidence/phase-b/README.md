@@ -370,3 +370,14 @@ Evidence: [physical-acceptance-2026-12-07.log](physical-acceptance-2026-12-07.lo
 1. A daylight-time zone needs its transition rule; `CET-1CEST` alone is refused. The C3 stores `UTC0`. The ESP32 stores the derived Europe/Rome rule. Neither board is affected.
 2. The keypad list also polls the access status, so a suspension shows at the next refresh.
 3. Every failure written by an operation uses one error style: red background, bold. The style stays until the element shows other text. Stale-revision refusals of a save start with "Not saved:".
+
+**Candidate `96d0757`.**
+- Local CI core: PASS. Flash: +256 B on each target (ESP32 1,382,688 B, C3 1,469,648 B). Static RAM: unchanged.
+- Installed on both boards by an application-only OTA. Both now run from `ota_1` (2162688), image confirmed. ESP32 ELF `b68338c588dd`, C3 ELF `6b14df00e182`.
+- Unchanged by the update:
+  - access configuration;
+  - HTTP details (compared by digest), with the Bearer tokens still configured;
+  - association;
+  - Wi-Fi, time zone and MQTT;
+  - history.
+- On the C3, `CET-1CEST` is refused with HTTP 400 and the stored zone is unchanged.
