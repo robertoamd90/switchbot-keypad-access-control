@@ -539,6 +539,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
      - Reconfigure the boards, or restore a compatible backup.
      - Every overwrite or erase of stored data still needs the maintainer's explicit authorization.
   6. **From the first public release, backward compatibility becomes a requirement.** Its policy (reading released formats, migration, downgrade) is designed before that release, for released formats only.
+     - **Precision (maintainer, 2026-12-07).** The private release `v0.1.0-beta.1` does not start this obligation. It starts with the first release to external users.
 - **Consequences:**
   - B2b is dropped. B3 introduces SKAP v6 (schedules) and B4 SKAP v7 (conditions); see the [Phase B design](PHASE_B_DESIGN.md#7-persistence-adr-042-no-compatibility-before-the-first-public-release).
   - The existing pre-release compatibility code is removed:
