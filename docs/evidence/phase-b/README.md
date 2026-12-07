@@ -392,3 +392,8 @@ Evidence: [physical-acceptance-2026-12-07.log](physical-acceptance-2026-12-07.lo
 - **Fix.** `/api/keypad` reports `suspended` for each keypad, so the card and its state always arrive together. The access configuration is no longer involved, and the extra list polling added in `ad4e08b` is removed.
 - **Display.** A suspended keypad shows one amber "Suspended" state badge in place of "Ready"/"Connected", on the list and on the keypad page. Before, a red badge was placed next to "Ready".
 - **Schedule editor.** The Name field had no `type`, so it missed the standard field style. The time fields had no style either. Both now use the standard style.
+
+**Candidate `fbc109a`.**
+- Local CI core: PASS. Flash relative to `ad4e08b`: ESP32 +144 B (1,382,848 B), C3 +144 B (1,469,824 B).
+- Installed by an application-only OTA. Both boards now run from `ota_1` with the image confirmed: ESP32 ELF `176c9b8ddae9`, C3 ELF `ef5a59c1b742`.
+- The state comparison is identical. `/api/keypad` reports the suspension that the maintainer had set on the ESP32 keypad.
