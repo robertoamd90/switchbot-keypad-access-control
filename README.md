@@ -12,7 +12,7 @@ Configuration follows [ADR-033](docs/DECISIONS.md#adr-033--four-configuration-do
 
 The private beta candidate targets **ESP32 and ESP32-C3** on the 4 MB `4m-dev-v2` layout. Bench evidence includes Wi-Fi and keypad association, C3 fingerprint events, live diagnostics and compatible OTA on both controllers. **ESP32-S3, ESP32-C6 and ESP32-C5** are build-validated and await hardware acceptance. [Hardware and limits](docs/HARDWARE.md)
 
-Start with the [quickstart](docs/BETA_QUICKSTART.md). The **local Web Serial installer** packages fresh-install images by chip. Use **application OTA** for an existing compatible controller. Firmware, installer and packaging are under private development. The [beta roadmap](docs/ROADMAP.md) covers the candidate bundle, hardware acceptance and distribution authorization.
+Start with the [quickstart](docs/BETA_QUICKSTART.md). Install from the **[web installer](https://robertoamd90.github.io/switchbot-keypad-access-control/)** in desktop Chrome or Edge: it detects the chip and writes the full firmware. The [releases](https://github.com/robertoamd90/switchbot-keypad-access-control/releases) also provide one full image and one OTA image per chip. Use **application OTA** for an existing compatible controller. Firmware, installer and packaging are under private development. The [beta roadmap](docs/ROADMAP.md) covers the candidate bundle, hardware acceptance and distribution authorization.
 
 The embedded interface uses local HTTP on a trusted LAN or configuration AP. Local authentication is optional and off by default. Keep the interface off the public internet. The [security boundaries](docs/SECURITY.md) explain credential redaction, manufacturer-native verification limits and OTA integrity checks.
 

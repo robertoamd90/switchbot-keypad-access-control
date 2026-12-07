@@ -36,7 +36,7 @@ Candidate inputs go to `build/candidate-inputs/<target>/`. Set `SKAC_CANDIDATE_D
 | Entry | Purpose |
 |---|---|
 | `index.html`, `app.js`, `styles.css`, `manifest.json` | Web Serial installer and chip-specific flash map |
-| `firmware/<target>/` | Bootloader, partition table, initial OTA data and application for fresh installation |
+| `firmware/skac-<target>-<version>-<short-commit>-full.bin` | Full image written from `0x0`: bootloader, partition table, initial OTA data and application at their offsets, erased flash elsewhere (settings and Wi-Fi are erased) |
 | `ota/skac-<target>-<version>-<short-commit>-ota.bin` | Application-only image for a compatible configured controller |
 | `build-metadata.json`, `sha256.json` | Full source commit, SDK and dependency pins, per-target ELF digests and SHA-256 for each delivered file |
 | `RELEASE_NOTES.md` and license documents | Candidate scope, acceptance limits and notices |
@@ -60,7 +60,13 @@ node tests/browser/test_installer.mjs build/installer-qualification --qualificat
 python3 -m http.server 8080 --bind 127.0.0.1 --directory build/installer-qualification
 ```
 
-ESP Web Tools 10.5.2 compares the detected `CHIP_NAME` with the manifest's `chipFamily` and uses the matching build without a `serialType` restriction. Its pinned esptool-js 0.7.0 recognizes all five manifest identifiers. The published component keeps image flash settings during installation. The sealed builds match its bootloader offsets of `0x1000` for ESP32, `0x0` for C3/S3/C6 and `0x2000` for C5. The packager validates and checksums all parts, including the partition table at `0x8000`, initial OTA data at `0x30000` and initial application in `ota_0` at `0x40000`. Browser tests verify manifest and download behavior. USB detection and flashing on the qualification targets remain pending physical acceptance. [Pinned ESP Web Tools release](https://github.com/esphome/esp-web-tools/releases/tag/10.5.2) · [Pinned loader dependency](https://github.com/esphome/esp-web-tools/blob/5925f9e20ed1d9a2c3f40760b5cb7879854d1736/package-lock.json) · [esptool-js target source](https://github.com/espressif/esptool-js/tree/v0.7.0/src/targets)
+ESP Web Tools 10.5.2 compares the detected `CHIP_NAME` with the manifest's `chipFamily` and uses the matching build without a `serialType` restriction. Its pinned esptool-js 0.7.0 recognizes all five manifest identifiers. The published component keeps image flash settings during installation. The sealed builds match its bootloader offsets of `0x1000` for ESP32, `0x0` for C3/S3/C6 and `0x2000` for C5. The packager merges the parts into the full image and validates each of them inside it: bootloader at its offset, partition table at `0x8000`, initial OTA data at `0x30000`, application in `ota_0` at `0x40000`, erased flash everywhere else. Browser tests verify manifest and download behavior. USB detection and flashing on the qualification targets remain pending physical acceptance. [Pinned ESP Web Tools release](https://github.com/esphome/esp-web-tools/releases/tag/10.5.2) · [Pinned loader dependency](https://github.com/esphome/esp-web-tools/blob/5925f9e20ed1d9a2c3f40760b5cb7879854d1736/package-lock.json) · [esptool-js target source](https://github.com/espressif/esptool-js/tree/v0.7.0/src/targets)
+
+## Release and web installer
+
+A release carries ten files: `skac-<chip>-<version>-<short-commit>-full.bin` and `…-ota.bin` for each of the five chips. Take them from the `firmware/` and `ota/` folders of the CI artifact `installer-qualification-<commit>` for the tagged commit; the firmware version in `CMakeLists.txt` must match the tag.
+
+Publishing the release runs `.github/workflows/pages.yml`. It checks out the tag, downloads the ten images and runs `python3 scripts/package-installer.py --site <images> <output>`, which rebuilds the five-target installer and rejects any image that does not match the tag's version, commit, partition layout or chip. The result is deployed to https://robertoamd90.github.io/switchbot-keypad-access-control/. To republish an existing release, run the workflow manually with its tag. `scripts/local-ci.sh full` and the CI qualification job run the same `--site` step and browser test.
 
 ## Host validation
 

@@ -16,7 +16,6 @@ try{
  const names=Object.keys(targets);
  const qualificationOnly=metadata.qualification_only||[];
  if(qualificationOnly.length){
-  document.title='SwitchBot Keypad Access Control — Qualification Installer';
   document.querySelector('#qualification-notice').hidden=false;
   document.querySelector('#beta-target-note').hidden=true;
  }
@@ -27,7 +26,7 @@ try{
   const item=document.createElement('li');
   const link=document.createElement('a');
   link.href=image;link.download='';link.textContent=target+' application-only image'+
-    (qualificationOnly.includes(target)?' (build-qualified)':'');
+    (qualificationOnly.includes(target)?' (not yet tested on hardware)':'');
   item.append(link);otaDownloads.append(item);
  }
  if(!names.length||!otaDownloads.children.length)throw Error('Candidate metadata does not list application-only OTA images.');

@@ -101,23 +101,22 @@ class CandidateTest(unittest.TestCase):
                 self.assertEqual([build["chipFamily"] for build in manifest["builds"]],
                                  [profile[0] for profile in profiles.values()])
                 for build, target in zip(manifest["builds"], profiles):
-                    parts = {part["offset"]: part["path"] for part in build["parts"]}
-                    self.assertEqual(parts, {offset: pkg.part_path(target, name)
-                                             for offset, name in pkg.flash_map(target, self.regions).items()})
-                    for path in parts.values():
-                        self.assertTrue((self.output / path).is_file())
-                    if target == "esp32c5":
-                        self.assertEqual(parts[0x2000], pkg.part_path(target, pkg.BOOTLOADER))
+                    full_image = pkg.full_path(target, self.version, COMMIT)
+                    self.assertEqual(build["parts"], [{"path": full_image, "offset": 0}])
+                    full = (self.output / full_image).read_bytes()
+                    for offset, name in pkg.flash_map(target, self.regions).items():
+                        data = (self.inputs / target / name).read_bytes()
+                        self.assertEqual(full[offset:offset + len(data)], data)
+                    self.assertEqual(full[0x9000:0x30000], b"\xff" * 0x27000)
                     self.assertEqual((self.output / metadata["targets"][target]["ota_image"]).read_bytes(),
                                      (self.inputs / target / pkg.APPLICATION).read_bytes())
+                self.assertEqual(manifest["name"], "SwitchBot Keypad Access Control")
                 if qualification:
-                    self.assertIn("Qualification", manifest["name"])
                     self.assertEqual(metadata["qualification_only"], list(pkg.QUALIFICATION_TARGETS))
                     notes = (self.output / "RELEASE_NOTES.md").read_text(encoding="utf-8")
                     self.assertIn("ESP32-S3, ESP32-C6 and ESP32-C5 are build-qualified", notes)
                     self.assertIn("Physical acceptance is pending", notes)
                 else:
-                    self.assertEqual(manifest["name"], "SwitchBot Keypad Access Control")
                     self.assertNotIn("qualification_only", metadata)
 
     def write_qualification_fixture(self, target):
@@ -141,7 +140,7 @@ class CandidateTest(unittest.TestCase):
                     self.assertEqual(pkg.flash_map(target, self.regions)[0x2000], pkg.BOOTLOADER)
                 self.assertNotIn(target, pkg.TARGETS)
                 release_families = {
-                    build["chipFamily"] for build in pkg.manifest_for(self.version, self.regions)["builds"]
+                    build["chipFamily"] for build in pkg.manifest_for(self.version, COMMIT)["builds"]
                 }
                 self.assertEqual(release_families,
                                  {pkg.TARGETS[name][0] for name in pkg.TARGETS})
@@ -279,6 +278,53 @@ class CandidateTest(unittest.TestCase):
         self.update_json(self.output / "sha256.json", ota, pkg.sha((self.output / ota).read_bytes()))
         with self.assertRaisesRegex(ValueError, "OTA differs"):
             pkg.verify_bundle(self.output, commit=COMMIT)
+
+    def release_images(self):
+        # The ten files a release publishes: one full and one OTA image per chip.
+        self.write_fixtures(pkg.BUILD_PROFILES)
+        pkg.assemble(ROOT, self.inputs, self.output, qualification=True)
+        images = self.output.parent / "release"
+        shutil.rmtree(images, ignore_errors=True)
+        images.mkdir()
+        for path in (*self.output.glob("firmware/*.bin"), *self.output.glob("ota/*.bin")):
+            shutil.copy(path, images / path.name)
+        return images
+
+    def site(self, images):
+        return pkg.site_from_release(ROOT, images, self.output.parent / "site")
+
+    def test_site_from_release_images_matches_the_installer(self):
+        images = self.release_images()
+        self.assertEqual(len(list(images.iterdir())), 10)
+        metadata = self.site(images)
+        site = self.output.parent / "site"
+        self.assertEqual(metadata, pkg.verify_bundle(site, commit=COMMIT, qualification=True))
+        self.assertEqual(pkg.read_json(site / "sha256.json"), pkg.read_json(self.output / "sha256.json"))
+
+    def test_site_rejects_extra_missing_or_altered_release_images(self):
+        full = pkg.full_path("esp32c3", self.version, COMMIT).split("/")[1]
+        ota = pkg.ota_path("esp32s3", self.version, COMMIT).split("/")[1]
+        for change, reason in (
+            (lambda images: (images / "extra.bin").touch(), "do not match"),
+            (lambda images: (images / ota).unlink(), "do not match"),
+            (lambda images: (images / ota).write_bytes(b"\0" + (images / ota).read_bytes()[1:]), "OTA differs"),
+            (lambda images: (images / full).write_bytes(
+                (images / full).read_bytes()[:0x9000] + b"\0" + (images / full).read_bytes()[0x9001:]), "not erased"),
+        ):
+            with self.subTest(reason=reason):
+                images = self.release_images()
+                change(images)
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.site(images)
+
+    def test_full_image_round_trips_to_its_parts(self):
+        self.write_fixtures(pkg.BUILD_PROFILES)
+        for target in pkg.BUILD_PROFILES:
+            with self.subTest(target=target):
+                parts = {name: (self.inputs / target / name).read_bytes()
+                         for name in (pkg.BOOTLOADER, pkg.PART_TABLE, pkg.OTA_DATA, pkg.APPLICATION)}
+                self.assertEqual(pkg.split_full(pkg.merge_full(parts, target, self.regions), target, self.regions),
+                                 parts)
 
     def test_failed_assembly_preserves_previous_candidate(self):
         metadata = self.assemble()

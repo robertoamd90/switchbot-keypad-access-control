@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. ADR-033 is the current configuration-domain authority, superseding ADR-032 output ownership while retaining ADR-032 action/reconfiguration semantics and ADR-031 GPIO capability and active-ownership checks. ADR-040 governs the resource model; its 2026-12-05 closure records the residual issues. ADR-041 governs Phase B and the action engine contract. ADR-042 governs persistence compatibility until the first public release. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control applicability. Existing tests do not prove product completion.
+Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. ADR-033 is the current configuration-domain authority, superseding ADR-032 output ownership while retaining ADR-032 action/reconfiguration semantics and ADR-031 GPIO capability and active-ownership checks. ADR-040 governs the resource model; its 2026-12-05 closure records the residual issues. ADR-041 governs Phase B and the action engine contract. ADR-042 governs persistence compatibility until the first public release. ADR-043 governs installer delivery. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control applicability. Existing tests do not prove product completion.
 
 ## ADR-001 — Native local appliance
 
@@ -578,3 +578,18 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 - **Phase B closure format (2026-12-06).** SKAP v8 and JSON profile schema 7 (keypad `suspended`, credential `rule_enabled`) replace v7/schema 6, under the same one-format rule. The bench boards are reconfigured with the same procedure.
 
     This is not a migration: it is the recovery path decision 5 needs.
+
+## ADR-043 — The web installer is a GitHub Pages site built from each release
+
+- **Status:** Accepted by the maintainer on 2026-12-07.
+- **Context:** BBB, the project baseline, publishes its browser installer on GitHub Pages and links it from the README. SKAC copied the installer page but delivered it as an archive to serve on localhost, a development workaround that was never agreed as the product. The first private release also left the S3, C6 and C5 images out.
+- **Decision:**
+  1. The web installer is a GitHub Pages site linked from the README: https://robertoamd90.github.io/switchbot-keypad-access-control/. It installs all five compiled chips; ESP32-S3, ESP32-C6 and ESP32-C5 are marked as not yet tested on hardware.
+  2. Each release carries ten files: one full image (written from `0x0`) and one application-only OTA image per chip.
+  3. Publishing a release rebuilds the site from those ten files after checking them against the tagged source (`pages.yml`, deployment pattern from BBB). The installer writes the same full image the release offers.
+  4. A full image covers the settings partitions with erased flash, so the installer always erases saved settings, including Wi-Fi. Updates use the OTA image from **System → Firmware**.
+- **Consequences:**
+  - Pages must be enabled for the repository; with a private repository this depends on the GitHub plan, and the site is reachable by anyone with the link.
+  - `v0.1.0-beta.1` predates this tooling and keeps its assets. `v0.1.0-beta.2` is the first release in this format, with the same firmware code.
+  - Device-side update from the release (BBB's OTA mirror) is not part of this decision; it is a separate firmware feature with a resource cost to measure.
+

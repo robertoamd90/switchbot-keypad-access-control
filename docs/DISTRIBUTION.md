@@ -6,7 +6,7 @@ This review covers the immutable [private CI candidate](https://github.com/rober
 
 For an invited beta, offer the verified installer archive, its two chip-specific application-only OTA files, the release notes and notices through an approved private download channel. The existing CI artifact is suitable for internal acceptance and expires after seven days. For onward delivery, use a channel that keeps the matching source and notices available with the binaries for as long as needed. Verify archive access with a recipient account. The selected audience, channel and duration require maintainer approval.
 
-Serve the extracted installer on localhost for private testing. The browser loads ESP Web Tools from its pinned HTTPS CDN entry point. Desktop Chrome or Edge with Web Serial is required for fresh USB installation. OTA is a separate download followed by upload to the controller's local web page. See the [installation and recovery guide](BETA_QUICKSTART.md). No public hosting has been selected or exercised.
+The installer is a GitHub Pages site ([ADR-043](DECISIONS.md#adr-043--the-web-installer-is-a-github-pages-site-built-from-each-release)): https://robertoamd90.github.io/switchbot-keypad-access-control/. Publishing a release rebuilds it from that release's ten images. The browser loads ESP Web Tools from its pinned HTTPS CDN entry point. Desktop Chrome or Edge with Web Serial is required for fresh USB installation. OTA is a separate download followed by upload to the controller's local web page. See the [installation and recovery guide](BETA_QUICKSTART.md). Serving a bundle on localhost remains a development check only.
 
 ## Corresponding source and notices
 

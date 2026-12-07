@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Assemble or verify a private SKAC installer from sealed ESP-IDF build inputs."""
+"""Assemble or verify the SKAC installer from sealed ESP-IDF build inputs or release images."""
 import argparse
 import csv
 from functools import reduce
@@ -21,7 +21,8 @@ TARGETS = {
     "esp32": ("ESP32", 0, 0x1000, "40m", 0),
     "esp32c3": ("ESP32-C3", 5, 0x0, "80m", 15),
 }
-# Additional targets belong only in the private qualification installer.
+# Built and image-checked targets awaiting physical acceptance; the five-target
+# installer marks them as build-qualified.
 QUALIFICATION_TARGETS = {
     "esp32s3": ("ESP32-S3", 9, 0x0, "80m", 15),
     # ESP32-C6 uses the ROM-compatible 80 MHz header encoding from the pinned
@@ -140,6 +141,42 @@ def image_header(data, target, label):
     return struct.unpack_from("<I", data, 28)[0]
 
 
+def image_size(data, target, label):
+    """Length of a padded ESP image followed by its SHA-256, read from its segment headers."""
+    require(len(data) >= 24 and data[0] == 0xE9 and 1 <= data[1] <= 16,
+            f"{target}: {label} image header does not match chip or DIO/4 MB profile")
+    cursor = 24
+    for _ in range(data[1]):
+        require(cursor + 8 <= len(data), f"{target}: incomplete {label} segment header")
+        cursor += 8 + struct.unpack_from("<I", data, cursor + 4)[0]
+    return ((cursor + 16) & ~15) + 32
+
+
+def merge_full(parts, target, regions):
+    """One flash image from 0x0: the four parts at their offsets, 0xFF elsewhere (erases settings)."""
+    layout = flash_map(target, regions)
+    full = bytearray(b"\xff" * (regions["ota_0"][0] + len(parts[APPLICATION])))
+    for offset, name in layout.items():
+        full[offset:offset + len(parts[name])] = parts[name]
+    return bytes(full)
+
+
+def split_full(full, target, regions):
+    """Recover the four parts of a full image and require erased flash everywhere else."""
+    boot = BUILD_PROFILES[target][2]
+    app = regions["ota_0"][0]
+    otadata, otadata_size = regions["otadata"]
+    require(len(full) > app, f"{target}: full image has no application")
+    bootloader = full[boot:boot + image_size(full[boot:0x8000], target, "bootloader")]
+    parts = {BOOTLOADER: bootloader, PART_TABLE: full[0x8000:0x8C00],
+             OTA_DATA: full[otadata:otadata + otadata_size], APPLICATION: full[app:]}
+    for start, end in ((0, boot), (boot + len(bootloader), 0x8000), (0x8C00, otadata),
+                       (otadata + otadata_size, app)):
+        require(full[start:end] == b"\xff" * (end - start),
+                f"{target}: full image is not erased at {start:#x}-{end:#x}")
+    return parts
+
+
 def validate_images(parts, target, version, sdk_version, elf, regions, partition_bytes):
     require(parts[PART_TABLE] == partition_bytes, f"{target}: partition table differs from {LAYOUT}")
     require(len(parts[PART_TABLE]) <= regions["nvs"][0] - 0x8000,
@@ -222,25 +259,24 @@ def verify_qualification_build(target, input_dir, root=ROOT, commit=None):
     }
 
 
-def part_path(target, name):
-    return f"firmware/{target}/{Path(name).name}"
+def full_path(target, version, commit):
+    return f"firmware/skac-{target}-{version}-{commit[:12]}-full.bin"
 
 
 def ota_path(target, version, commit):
     return f"ota/skac-{target}-{version}-{commit[:12]}-ota.bin"
 
 
-def manifest_for(version, regions, *, qualification=False):
+def manifest_for(version, commit, *, qualification=False):
     profiles = BUILD_PROFILES if qualification else TARGETS
     return {
-        "name": "SwitchBot Keypad Access Control" + (" — Qualification" if qualification else ""),
+        "name": "SwitchBot Keypad Access Control",
         "version": version,
         "new_install_prompt_erase": True,
         "new_install_improv_wait_time": 0,
         "builds": [
             {"chipFamily": info[0], "improv": False,
-             "parts": [{"path": part_path(target, name), "offset": offset}
-                       for offset, name in sorted(flash_map(target, regions).items())]}
+             "parts": [{"path": full_path(target, version, commit), "offset": 0}]}
             for target, info in profiles.items()
         ],
     }
@@ -267,30 +303,62 @@ def verify_bundle(bundle, root=ROOT, commit=None, *, qualification=False):
             (list(QUALIFICATION_TARGETS) if qualification else []), "Invalid build metadata")
     require(source_commit == (commit or git(root, "rev-parse", "HEAD")),
             "Candidate source commit differs from the verification checkout")
-    require(read_json(bundle / "manifest.json") == manifest_for(version, regions, qualification=qualification),
+    require(read_json(bundle / "manifest.json") == manifest_for(version, source_commit, qualification=qualification),
             "Installer manifest paths, targets or offsets do not match the candidate layout")
     expected = set(SITE_FILES + DOC_FILES + ("manifest.json", "sha256.json", "build-metadata.json", "RELEASE_NOTES.md"))
     for target, target_metadata in metadata["targets"].items():
-        paths = {name: part_path(target, name) for name in (BOOTLOADER, PART_TABLE, OTA_DATA, APPLICATION)}
-        ota = ota_path(target, version, source_commit)
-        expected.update((*paths.values(), ota))
-        require(target_metadata["ota_image"] == ota and target_metadata["flash_frequency"] == profiles[target][3]
+        full, ota = full_path(target, version, source_commit), ota_path(target, version, source_commit)
+        expected.update((full, ota))
+        require(target_metadata["full_image"] == full and target_metadata["ota_image"] == ota
+                and target_metadata["flash_frequency"] == profiles[target][3]
                 and target_metadata["dependency_lock_sha256"] ==
                 sha((root / "config/locks" / f"{target}.lock").read_bytes()),
                 f"{target}: invalid target metadata")
-        parts = {name: (bundle / path).read_bytes() for name, path in paths.items()}
+        parts = split_full((bundle / full).read_bytes(), target, regions)
         validate_images(parts, target, version, pin["version"], target_metadata["app_elf_sha256"],
                         regions, partition_bytes)
-        require((bundle / ota).read_bytes() == parts[APPLICATION], f"{target}: OTA differs from installer application")
+        require((bundle / ota).read_bytes() == parts[APPLICATION], f"{target}: OTA differs from full image application")
     require(inventory == expected, "Candidate contains missing or unexpected files")
     return metadata
 
 
 def assemble(root, inputs, output, *, qualification=False):
+    """Build the installer from sealed per-target build inputs."""
     profiles = BUILD_PROFILES if qualification else TARGETS
     commit = clean_commit(root)
     pin, version = package_policy(root)
     regions, partition_bytes = partition_layout(root)
+    images = {}
+    for target in profiles:
+        record, parts = read_target(inputs / target, root, target, commit, version, pin, regions, partition_bytes)
+        images[target] = (merge_full(parts, target, regions), parts[APPLICATION], record["app_elf_sha256"])
+    return write_bundle(root, output, commit, images, qualification=qualification)
+
+
+def site_from_release(root, images_dir, output):
+    """Rebuild the five-target installer site from the ten published release images."""
+    commit = clean_commit(root)
+    pin, version = package_policy(root)
+    regions, partition_bytes = partition_layout(root)
+    names = {}
+    for target in BUILD_PROFILES:
+        names[target] = (Path(full_path(target, version, commit)).name, Path(ota_path(target, version, commit)).name)
+    require(not images_dir.is_symlink() and images_dir.is_dir()
+            and file_inventory(images_dir) == {name for pair in names.values() for name in pair},
+            "Release images do not match the five targets, version and commit of this checkout")
+    images = {}
+    for target, (full_name, ota_name) in names.items():
+        full, ota = (images_dir / full_name).read_bytes(), (images_dir / ota_name).read_bytes()
+        parts = split_full(full, target, regions)
+        elf = parts[APPLICATION][176:208].hex()
+        validate_images(parts, target, version, pin["version"], elf, regions, partition_bytes)
+        require(ota == parts[APPLICATION], f"{target}: OTA differs from full image application")
+        images[target] = (full, ota, elf)
+    return write_bundle(root, output, commit, images, qualification=True)
+
+
+def write_bundle(root, output, commit, images, *, qualification):
+    pin, version = package_policy(root)
     output.parent.mkdir(parents=True, exist_ok=True)
     require(not output.is_symlink() and (not output.exists() or output.is_dir()),
             "Installer output must be a directory")
@@ -307,45 +375,42 @@ def assemble(root, inputs, output, *, qualification=False):
                     "sdk_commit": pin["commit"], "sdk_version": pin["version"], "targets": {}}
         if qualification:
             metadata["qualification_only"] = list(QUALIFICATION_TARGETS)
-        for target, profile in profiles.items():
-            record, parts = read_target(inputs / target, root, target, commit, version, pin, regions, partition_bytes)
-            for name in flash_map(target, regions).values():
-                write(part_path(target, name), parts[name])
-            ota = ota_path(target, version, commit)
-            write(ota, parts[APPLICATION])
+        for target, (full, application, elf) in images.items():
+            full_image, ota = full_path(target, version, commit), ota_path(target, version, commit)
+            write(full_image, full)
+            write(ota, application)
             metadata["targets"][target] = {
-                "ota_image": ota, "app_elf_sha256": record["app_elf_sha256"],
-                "dependency_lock_sha256": record["dependency_lock_sha256"], "flash_frequency": profile[3],
+                "full_image": full_image, "ota_image": ota, "app_elf_sha256": elf,
+                "dependency_lock_sha256": sha((root / "config/locks" / f"{target}.lock").read_bytes()),
+                "flash_frequency": BUILD_PROFILES[target][3],
             }
         for name in SITE_FILES:
             write(name, (root / "site" / name).read_bytes())
         for name in DOC_FILES:
             write(name, (root / name).read_bytes())
-        write_json(bundle / "manifest.json", manifest_for(version, regions, qualification=qualification))
+        write_json(bundle / "manifest.json", manifest_for(version, commit, qualification=qualification))
         write_json(bundle / "build-metadata.json", metadata)
         if qualification:
             scope = [
                 "This installer includes ESP32, ESP32-C3, ESP32-S3, ESP32-C6 and ESP32-C5.",
                 "ESP32-S3, ESP32-C6 and ESP32-C5 are build-qualified. Physical acceptance is pending.",
-                "Use a spare bench device with at least 4 MB flash.",
             ]
         else:
-            scope = ["Use the installer for a fresh ESP32 or ESP32-C3 setup on a spare device with at least 4 MB flash."]
+            scope = ["This installer includes ESP32 and ESP32-C3."]
         lines = [
-            "# SKAC private qualification installer" if qualification else "# SKAC private beta candidate",
+            "# SwitchBot Keypad Access Control installer",
             "",
             f"Firmware `{version}` from source commit `{commit}`.",
-            f"ESP-IDF `{pin['version']}` at `{pin['commit']}`. Flash layout `{LAYOUT}`.",
+            f"ESP-IDF `{pin['version']}` at `{pin['commit']}`. Flash layout `{LAYOUT}`, at least 4 MB flash.",
             "",
             *scope,
-            "For an existing compatible controller, select its application-only file from `ota/`.",
-            "The bundle includes the manual MQTT Test fix and the recent RAM and service stability corrections.",
-            "GPIO and board templates are configured on the controller.",
+            "`firmware/` holds one full image per chip, written from 0x0. It replaces the bootloader,",
+            "partition table and application and erases saved settings, including Wi-Fi.",
+            "`ota/` holds the application-only image per chip, for System → Firmware on a configured controller.",
             "",
             "Check `sha256.json` before using the images. See `build-metadata.json` for the expected running ELF digests.",
-            "Fresh USB flash, isolated outputs and complete keypad/outage coverage remain beta acceptance work.",
             "Use a trusted local network for HTTP administration. OTA verifies integrity and compatibility.",
-            "This bundle is for private acceptance on authorized bench hardware.",
+            "Do not use unvalidated firmware on a production access system.",
             "",
         ]
         write("RELEASE_NOTES.md", "\n".join(lines).encode())
@@ -371,16 +436,22 @@ def main():
     mode.add_argument("--verify", type=Path, metavar="BUNDLE", help="verify an extracted installer")
     mode.add_argument("--verify-build", nargs=2, metavar=("TARGET", "SEALED_BUILD"),
                       help="verify one qualification-only sealed target build")
+    mode.add_argument("--site", nargs=2, type=Path, metavar=("RELEASE_IMAGES", "OUTPUT"),
+                      help="build the five-target installer site from the ten release images")
     parser.add_argument("--qualification", action="store_true", help="assemble or verify the five-target installer")
     args = parser.parse_args()
-    if args.qualification and args.verify_build:
-        parser.error("--qualification applies to installer bundles")
+    if args.qualification and (args.verify_build or args.site):
+        parser.error("--qualification applies to installer bundles built from sealed inputs")
     description = "qualification installer" if args.qualification else "candidate"
     try:
         if args.verify_build:
             target, path = args.verify_build
             report = verify_qualification_build(target, Path(path))
             print(json.dumps(report, indent=2, sort_keys=True))
+        elif args.site:
+            images, output = args.site
+            metadata = site_from_release(ROOT, images, output.resolve())
+            print(f"Installer site {metadata['source_commit']} generated at {output}")
         elif args.verify:
             metadata = verify_bundle(args.verify, qualification=args.qualification)
             print(f"Verified private {description} {metadata['source_commit']} at {args.verify}")
