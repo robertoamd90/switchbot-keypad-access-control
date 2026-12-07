@@ -1726,7 +1726,7 @@ esp_err_t access_manager_restore_stream(access_persist_read_fn read, void *conte
     if (app.updating || app.settings.revision != expected_revision) {
         xSemaphoreGive(app.mutex);
         *error = app.updating ? "Firmware update in progress; outputs are paused."
-                              : "Configuration changed. Refresh and try again.";
+                              : "Not saved: the configuration changed. Refresh and try again.";
         result = ESP_ERR_INVALID_STATE;
         goto restore_done;
     }
@@ -1868,7 +1868,7 @@ static esp_err_t commit_candidate(access_settings_t *candidate, uint32_t expecte
     xSemaphoreTake(app.mutex, portMAX_DELAY);
     if (app.settings.revision != expected || app.updating) {
         result = ESP_ERR_INVALID_STATE;
-        *error = "Configuration changed during save. Refresh and try again.";
+        *error = "Not saved: the configuration changed during save. Refresh and try again.";
     } else if (apply_settings(candidate) != SKAC_OK) {
         result = ESP_FAIL;
         *error = "Output initialization failed; check wiring and device fault status.";
@@ -1965,7 +1965,7 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
     if (!forgotten && (!cJSON_IsNumber(revision) || revision->valuedouble != expected ||
                        (credential_edit && (!cJSON_IsNumber(consumed) || consumed->valuedouble != app.consumed)))) {
         xSemaphoreGive(app.mutex);
-        *error = "Configuration changed. Refresh and try again.";
+        *error = "Not saved: the configuration changed. Refresh and try again.";
         goto done;
     }
     const bool restore = cJSON_IsString(operation) && !strcmp(operation->valuestring, "restore");
@@ -2058,7 +2058,7 @@ static esp_err_t change_settings(const cJSON *command, const char **error, uint6
     // events and output deadline ticks continued using the restored old policy.
     if (app.settings.revision != expected || app.updating) {
         result = ESP_ERR_INVALID_STATE;
-        *error = "Configuration changed during save. Refresh and try again.";
+        *error = "Not saved: the configuration changed during save. Refresh and try again.";
     } else {
         memcpy(runtime, &app.settings.core, sizeof(runtime));
         if (!access_snapshot_restore(&after, target, &app.settings))

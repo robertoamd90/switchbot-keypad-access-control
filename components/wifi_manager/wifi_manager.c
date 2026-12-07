@@ -468,11 +468,9 @@ static bool timezone_valid(const char *tz)
     if (!tz_name(&p) || !tz_time(&p, 24)) return false;
     if (!*p) return true;
     if (!tz_name(&p)) return false;
-    if (*p && *p != ',' && !tz_time(&p, 24)) return false;
-    if (*p == ',') {
-        ++p;
-        if (!tz_date(&p) || *p++ != ',' || !tz_date(&p)) return false;
-    }
+    if (*p != ',' && !tz_time(&p, 24)) return false;
+    // Daylight time needs its own rule: without one the C library picks the dates.
+    if (*p++ != ',' || !tz_date(&p) || *p++ != ',' || !tz_date(&p)) return false;
     return !*p;
 }
 bool wifi_timezone_valid(const char *tz) { return timezone_valid(tz); }

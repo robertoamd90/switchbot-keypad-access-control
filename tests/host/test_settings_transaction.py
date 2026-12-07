@@ -167,7 +167,7 @@ static void test_every_allocation_and_invalid_edit(void){
  // A credential editor opened before a single-use consumption (or without the token) is stale.
  for(int stale=0;stale<2;stale++){
   setup();app.consumed=1;value=cJSON_Parse(stale?"{\"op\":\"credential\",\"revision\":1,\"consumed\":0}":"{\"op\":\"credential\",\"revision\":1}");assert(value);
-  assert(change_settings(value,&error,0)==ESP_ERR_INVALID_STATE&&!strcmp(error,"Configuration changed. Refresh and try again."));cJSON_Delete(value);assert_released();
+  assert(change_settings(value,&error,0)==ESP_ERR_INVALID_STATE&&!strcmp(error,"Not saved: the configuration changed. Refresh and try again."));cJSON_Delete(value);assert_released();
   assert(!memcmp(&app.settings,&expected,sizeof(expected)) && !persistence_calls);app.consumed=0;
  }
  setup();value=command();cJSON_ReplaceItemInObject(value,"revision",cJSON_CreateNumber(0));

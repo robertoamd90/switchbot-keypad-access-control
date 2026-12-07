@@ -508,11 +508,13 @@ await evaluate(`$('#credential-cancel').click();${finger}.querySelector('button'
 await evaluate(`api('/test/control',{consume:true})`);
 const consumedWrites=(await credentialPosts()).length;
 await evaluate(`$('#credential-form').requestSubmit()`);
-await until(`document.querySelector('#credential-save').textContent==='Configuration changed. Refresh and try again.'`);
+await until(`document.querySelector('#credential-save').textContent==='Not saved: the configuration changed. Refresh and try again.'&&document.querySelector('#credential-save').dataset.state==='error'`);
 assert.equal((await credentialPosts()).length,consumedWrites+1);
 await evaluate(`refreshAccessLive()`);
 await until(`${finger}.textContent.includes('Disabled · single use')`);
 assert.equal(await evaluate(`accessSnapshot.consumed`),1);
+await evaluate(`$('#credential-save').textContent='Saving…'`);
+await until(`!('state' in $('#credential-save').dataset)`);
 await evaluate(`$('#credential-cancel').click()`);
 assert.deepEqual(exceptions,[]);console.log('PASS five-domain navigation, legacy routes, board template without outputs, output create/edit/disable/delete with GPIO choices, action table with row Test/Edit/Delete, live commanded SSE state, history paging, stable credential rows, explicit credential authorization on Save, mobile layouts and reviewed restore/password handling, clock card with browser-derived time zones verified against the host database, custom POSIX rule saved and reloaded, access schedules, per-action conditions, single use and stale editors after consumption');
 } catch(error) {

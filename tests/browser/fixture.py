@@ -122,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
    action=next((a for a in access['actions'] if a['id']==data.get('id')),None)
    if action is None and data.get('id')==9:action={'id':9,'name':'Restored webhook','kind':'http','enabled':False,'url':'','headers':'','body':'','method':'POST','timeout_ms':3000,'token':''}
    if action is None or data.get('revision')!=access['revision']:
-    self.send_response(409);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Configuration changed. Refresh and try again."}');return
+    self.send_response(409);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Not saved: the configuration changed. Refresh and try again."}');return
    headers=action.get('headers','');auth_mode=action.get('auth_mode','none');token=action.get('token','');lines=headers.splitlines();auth_lines=[i for i,line in enumerate(lines) if line.lstrip().lower().startswith('authorization:')]
    if auth_mode=='none' and auth_lines:
     bearer=[i for i in auth_lines if lines[i].strip().lower().startswith('authorization: bearer ')]
@@ -136,9 +136,9 @@ class Handler(BaseHTTPRequestHandler):
    body=json.dumps(result).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(body);return
   if self.path=='/api/access':
    if data['revision']!=access['revision']:
-    self.send_response(400);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Configuration changed. Refresh and try again."}');return
+    self.send_response(400);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Not saved: the configuration changed. Refresh and try again."}');return
    if data['op']=='credential' and data.get('consumed')!=state.get('consumed',0):
-    self.send_response(400);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Configuration changed. Refresh and try again."}');return
+    self.send_response(400);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ok":false,"error":"Not saved: the configuration changed. Refresh and try again."}');return
    access['revision']+=1
    if data['op']=='suspend_keypad':state.setdefault('suspended',{})[data['keypad']]=data['suspended']
    if data['op']=='schedule':access['schedules']=sorted([v for v in access['schedules'] if v['slot']!=data['slot']]+[{k:data[k] for k in ['slot','name','windows']}],key=lambda v:v['slot'])

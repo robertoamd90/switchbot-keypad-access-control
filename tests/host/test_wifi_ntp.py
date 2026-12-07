@@ -152,7 +152,7 @@ int main(void)
     // Structurally invalid rules are refused, not silently read as UTC.
     const char *bad_tz[] = {"", "CET-1;rm", "Europe/Rome rule", "CET-1CEST,M3.5.0,M10.5.0/3 ",
         "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-        "CET", "UTC", "+1", "1CET", "CE-1", "CET-25", "CET-1:60", "CET-1CEST,M3.5.0",
+        "CET", "UTC", "+1", "1CET", "CE-1", "CET-25", "CET-1:60", "CET-1CEST,M3.5.0", "CET-1CEST", "EST5EDT4",
         "CET-1CEST,M13.5.0,M10.5.0/3", "CET-1CEST,M3.6.0,M10.5.0/3", "CET-1CEST,M3.5.7,M10.5.0/3",
         "CET-1CEST,M3.0.0,M10.5.0/3", "CET-1CEST,J0,J365", "CET-1CEST,366,10", "CET-1CEST,M3.5.0/168,M10.5.0",
         "<+0>-1", "<+01-1", "CET-1CEST,,", "CET-1CEST,M3.5.0,M10.5.0,M1.1.1", "Europe/Rome"};
@@ -162,7 +162,7 @@ int main(void)
         "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"};
     for (size_t i = 0; i < sizeof(bad_name)/sizeof(*bad_name); ++i)
         assert(wifi_timezone_save("UTC0", bad_name[i]) == ESP_ERR_INVALID_ARG);
-    const char *good_tz[] = {"UTC0", "CET-1CEST", "CET-1CEST,M3.5.0,M10.5.0/3", "EST5EDT4,M3.2.0/2:00,M11.1.0/2:00:00",
+    const char *good_tz[] = {"UTC0", "CET-1CEST,M3.5.0,M10.5.0/3", "EST5EDT4,M3.2.0/2:00,M11.1.0/2:00:00",
         "<-03>3", "<+0545>-5:45", "IST-2IDT,M3.4.4/26,M10.5.0", "<+01>-1<+00>,J1/0,J365/25", "WGT3WGST,0/-1,365/-2",
         "<-01>1<+00>,M3.5.0/0,M10.5.0/1", "NZST-12NZDT,M9.5.0,M4.1.0/3"};
     for (size_t i = 0; i < sizeof(good_tz)/sizeof(*good_tz); ++i)

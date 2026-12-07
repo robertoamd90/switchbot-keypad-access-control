@@ -356,7 +356,7 @@ Evidence: [physical-acceptance-2026-12-07.log](physical-acceptance-2026-12-07.lo
 - The maintainer re-selected Europe/Rome, which stores `<+01>-1<+02>,M3.5.0/2,M10.5.0/3`.
 - Schedule decisions used the correct local time.
 
-**Findings.**
+**Findings** (all three fixed after the session, see below).
 1. The firmware accepts a daylight-time name without transition rules (`CET-1CEST`). Its transition dates are then implementation-defined, not the zone's own.
 2. The keypad list shows the "Suspended" badge late. The list refreshes only the BLE status, not the access configuration.
 3. A save refused for a stale editor shows "Configuration changed. Refresh and try again.", which does not make clear that nothing was saved.
@@ -365,3 +365,8 @@ Evidence: [physical-acceptance-2026-12-07.log](physical-acceptance-2026-12-07.lo
 - The C3 real keypad path (R5): the keypad is not associated with the C3.
 - An enrolled but unmapped credential (`unknown_credential`): no such credential was presented.
 - The `localtime_r` allocation counter around a scheduled event. Schedule decisions were correct and recorded no allocation failure, but the scoped counter was not read.
+
+**Fixes after the session.**
+1. A daylight-time zone needs its transition rule; `CET-1CEST` alone is refused. The C3 stores `UTC0`. The ESP32 stores the derived Europe/Rome rule. Neither board is affected.
+2. The keypad list also polls the access status, so a suspension shows at the next refresh.
+3. Every failure written by an operation uses one error style: red background, bold. The style stays until the element shows other text. Stale-revision refusals of a save start with "Not saved:".
