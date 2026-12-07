@@ -86,7 +86,7 @@
     .card { background: var(--surface); border-radius: 10px; padding: 1.25rem; margin-bottom: 1rem; box-shadow: var(--shadow); }
     .card h2 { font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--text-soft); margin-bottom: 1rem; }
     label { display: block; font-size: .82rem; font-weight: 500; margin-bottom: .25rem; color: var(--text-muted); }
-    input[type=text], input[type=url], input[type=password], input[type=number], select, textarea { width: 100%; padding: .45rem .65rem; border: 1px solid var(--border-strong); border-radius: 6px; font-size: .9rem; outline: none; transition: border-color .15s; margin-bottom: .75rem; background: var(--surface); color: var(--text); }
+    input[type=text], input[type=url], input[type=password], input[type=number], input[type=time], select, textarea { width: 100%; padding: .45rem .65rem; border: 1px solid var(--border-strong); border-radius: 6px; font-size: .9rem; outline: none; transition: border-color .15s; margin-bottom: .75rem; background: var(--surface); color: var(--text); }
     input:focus, textarea:focus, select:focus { border-color: var(--primary); }
     textarea { resize: none; font-family: monospace; }
     .row { display: flex; gap: .5rem; flex-wrap: wrap; }
@@ -136,7 +136,7 @@ header h1{min-width:0;line-height:1.3;overflow-wrap:break-word}header svg{flex-s
 .keypad-management{margin-top:1rem;border-top:1px solid var(--border);padding-top:.75rem}.keypad-management summary{cursor:pointer;color:var(--text-muted);font-size:.82rem}.keypad-management .row{margin-top:.75rem}.credential-table .credential-identity strong,.credential-table .credential-identity small{display:block}.credential-table .credential-identity small{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.credential-table .detected-badge:empty{display:none}.credential-table tr.detected td{background:var(--scan-hover)}.credential-table tr.detected td:first-child{box-shadow:inset 3px 0 var(--primary)}
 .data-table{width:100%;border-collapse:collapse;font-size:.88rem;margin-bottom:.75rem}.data-table th{text-align:left;font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text-soft);padding:.45rem .5rem;border-bottom:1px solid var(--border-strong);white-space:nowrap}.data-table td{padding:.5rem;border-bottom:1px solid var(--border);vertical-align:middle;overflow-wrap:anywhere}.data-table tbody tr:last-child td{border-bottom:0}.data-table td.primary strong{display:block}.data-table td.primary small{display:block}.data-table .controls{text-align:right;white-space:nowrap}.data-table .controls .btn+.btn{margin-left:.3rem}.data-table .feedback-row td{padding:0 .5rem .55rem;border-bottom:1px solid var(--border);font-size:.8rem;color:var(--text-muted)}.data-table tr:has(+.feedback-row:not([hidden])) td{border-bottom:0}
 .btn.btn-sm{min-height:34px;padding:.3rem .75rem;font-size:.8rem}.btn:disabled{opacity:.45;cursor:not-allowed}.feedback.ok{color:#15803d}.feedback.err,#action-http-fields small.err{color:var(--danger);font-weight:600}:root[data-theme=dark] .feedback.ok{color:#86efac}
-.badge{display:inline-block;min-width:3.2rem;text-align:center;padding:.15rem .55rem;border-radius:999px;font-size:.74rem;font-weight:700;letter-spacing:.02em;white-space:nowrap;background:var(--btn-secondary-bg);color:var(--btn-secondary-text)}.badge.on{background:#dcfce7;color:#166534}.badge.pulse{background:#fef3c7;color:#92400e}.badge.fault{background:#fee2e2;color:#991b1b}.badge.disabled{background:transparent;border:1px solid var(--border-strong);color:var(--text-soft);font-weight:600}:root[data-theme=dark] .badge.on{background:#14532d;color:#bbf7d0}:root[data-theme=dark] .badge.pulse{background:#78350f;color:#fde68a}:root[data-theme=dark] .badge.fault{background:#7f1d1d;color:#fecaca}
+.badge{display:inline-block;min-width:3.2rem;text-align:center;padding:.15rem .55rem;border-radius:999px;font-size:.74rem;font-weight:700;letter-spacing:.02em;white-space:nowrap;background:var(--btn-secondary-bg);color:var(--btn-secondary-text)}.badge.on{background:#dcfce7;color:#166534}.badge.pulse,.badge.warn{background:#fef3c7;color:#92400e}.badge.fault{background:#fee2e2;color:#991b1b}.badge.disabled{background:transparent;border:1px solid var(--border-strong);color:var(--text-soft);font-weight:600}:root[data-theme=dark] .badge.on{background:#14532d;color:#bbf7d0}:root[data-theme=dark] .badge.pulse,:root[data-theme=dark] .badge.warn{background:#78350f;color:#fde68a}:root[data-theme=dark] .badge.fault{background:#7f1d1d;color:#fecaca}
 a{color:var(--primary)}.section-footer{text-align:center}
 
 @media(max-width:640px){.data-table thead{display:none}.data-table,.data-table tbody{display:block}.data-table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.35rem .75rem;padding:.7rem 0;border-bottom:1px solid var(--border)}.data-table tbody tr:last-child{border-bottom:0}.data-table td{padding:0;border:0}.data-table td[data-label]:not(.primary)::before{content:attr(data-label);display:block;font-size:.66rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text-soft);margin-bottom:.1rem;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}.data-table td.primary,.data-table td.controls{grid-column:1/-1}.data-table td.controls{text-align:left;display:flex;gap:.4rem}.data-table td.controls .btn{flex:1;min-height:40px}.data-table .controls .btn+.btn{margin-left:0}.data-table tr.feedback-row{display:block;padding:0 0 .7rem;margin-top:-.35rem}.data-table .feedback-row td{padding:0;border:0}.data-table tr:has(+.feedback-row:not([hidden])){border-bottom:0}}
@@ -260,7 +260,7 @@ progress { display: block; width: 100%; margin-top: .75rem; }
 .schedule-window .days .check { margin: 0; }
 .schedule-window .times { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
 .schedule-window .times label { margin: .4rem 0 0; }
-.schedule-window .times input { width: auto; }
+.schedule-window .times input { width: auto; margin-bottom: 0; }
 .hint-details { margin-top: .75rem; font-size: .85rem; color: var(--text-soft); }
 .hint-details summary { cursor: pointer; }
 .hint-details p { margin-top: .35rem; }
@@ -286,7 +286,7 @@ progress { display: block; width: 100%; margin-top: .75rem; }
 <main>
 <div id="tab-ble" class="tab"><section class="card"><div class="section-heading"><h2>Keypads</h2><button class="btn btn-primary" id="add-keypad" type="button">Add keypad</button></div><p id="keypad-state" role="status">Loading your keypads…</p><div id="registered-keypads"></div></section>
 <section class="card" id="schedules-card"><div class="section-heading"><h2>Access schedules</h2><button class="btn btn-primary" id="schedule-new" type="button" disabled>Add schedule</button></div><p class="muted card-intro">Assign a schedule to a credential to accept it only at these times, in the controller time zone (<a href="#system/wifi">System → Wi-Fi &amp; AP</a>). Up to four schedules.</p><div id="schedule-list"></div><p id="schedule-message" role="status"></p>
-<form id="schedule-form" hidden><h3 id="schedule-title">New schedule</h3><label for="schedule-name">Name</label><input id="schedule-name" name="name" maxlength="23" required autocomplete="off" placeholder="For example: Working hours"><div id="schedule-windows"></div><button class="btn btn-secondary btn-sm" id="schedule-add-window" type="button">Add time window</button><small class="hint">Up to four windows. An end time earlier than the start continues past midnight.</small><div class="row"><button class="btn btn-primary">Save schedule</button><button class="btn btn-secondary" id="schedule-cancel" type="button">Cancel</button></div><p id="schedule-save" role="status" aria-live="polite"></p></form></section></div>
+<form id="schedule-form" hidden><h3 id="schedule-title">New schedule</h3><label for="schedule-name">Name</label><input type="text" id="schedule-name" name="name" maxlength="23" required autocomplete="off" placeholder="For example: Working hours"><div id="schedule-windows"></div><button class="btn btn-secondary btn-sm" id="schedule-add-window" type="button">Add time window</button><small class="hint">Up to four windows. An end time earlier than the start continues past midnight.</small><div class="row"><button class="btn btn-primary">Save schedule</button><button class="btn btn-secondary" id="schedule-cancel" type="button">Cancel</button></div><p id="schedule-save" role="status" aria-live="polite"></p></form></section></div>
 <div id="tab-associate" class="tab"><button class="back-link" id="association-back" type="button">← Keypads</button>
 <section id="wizard" class="card" hidden><div class="section-heading"><h2>Associate a Keypad Touch</h2><button id="wizard-cancel" type="button" class="btn btn-secondary btn-sm">Cancel setup</button></div><ol class="steps" aria-label="Association steps"><li data-step="1">1 · Account</li><li data-step="2">2 · Keypad</li><li data-step="3">3 · Associate</li><li data-step="4">4 · Test</li></ol>
 <div id="wizard-account"><div id="account-busy" role="status" aria-live="polite" hidden><span class="spinner" aria-hidden="true"></span><h3>Connecting to your SwitchBot account…</h3><p>Keep this page open while your account and devices are loaded.</p></div><div id="account-form"><h3>Connect your SwitchBot account</h3><p>Sign in with the account that contains your keypad.</p><form id="account-login"><label for="account-email">Email</label><input id="account-email" name="email" type="email" maxlength="128" autocomplete="section-switchbot username" required><label for="account-password">Password</label><input id="account-password" name="password" type="password" maxlength="128" autocomplete="section-switchbot current-password" required><label class="check"><input type="checkbox" data-show="account-login">Show password</label><button class="btn btn-primary" id="account-login-button">Continue</button></form><p class="notice" style="margin-top:1rem">Use a trusted network. This HTTP connection does not encrypt your password.</p></div></div>
@@ -609,8 +609,8 @@ async function loadKeypad(){
    for(const keypad of registered){
     const key=keypad.id||keypad.address,row=node('article',undefined,'keypad-row'),ready=!!k.ready,known=Number.isInteger(keypad.battery)&&keypad.battery>=0,age=keypad.battery_age_ms,last=(k.events||[]).filter(e=>e.keypad_id===key).at(-1);
     const identity=node('div',undefined,'keypad-row-id');identity.append(node('h3',keypad.name||'Keypad Touch'),node('small',keypad.model||'SwitchBot Keypad Touch'),node('small',keypad.address,'mono'));
-    const state=node('div',undefined,'keypad-row-state');state.append(node('span',!ready?'BLE unavailable':keypad.connected?'Connected':'Ready','badge '+(!ready?'fault':keypad.connected?'on':'')));
-    const battery=node('span',known?'Battery '+keypad.battery+'%':'Battery —','badge');battery.title=known?'Battery reading '+(age==null?'saved previously':age<60000?'updated recently':Math.floor(age/60000)+' min ago'):'Battery level not received yet';state.append(battery);if(deviceSuspended(key))state.prepend(node('span','Suspended','badge fault'));
+    const state=node('div',undefined,'keypad-row-state');state.append(keypadStateBadge(keypad,ready));
+    const battery=node('span',known?'Battery '+keypad.battery+'%':'Battery —','badge');battery.title=known?'Battery reading '+(age==null?'saved previously':age<60000?'updated recently':Math.floor(age/60000)+' min ago'):'Battery level not received yet';state.append(battery);
     const lastCell=node('div',undefined,'keypad-row-last');lastCell.append(node('small','Last detected'),node('span',last?defaultCredentialName(last):'No events yet',last?undefined:'muted'));
     const controls=node('div',undefined,'keypad-row-actions'),refresh=node('button',k.scanning?'Refreshing…':'Refresh battery','btn btn-secondary btn-sm'),open=node('button','Open','btn btn-primary btn-sm');
     refresh.type=open.type='button';refresh.dataset.keypadFocus='battery';open.dataset.keypadFocus='open';refresh.dataset.keypadId=open.dataset.keypadId=key;refresh.disabled=!!k.scanning||!!k.pairing||!!k.connected;open.setAttribute('aria-label','Open '+(keypad.name||'keypad'));open.onclick=()=>showTab('keypad/'+encodeURIComponent(key));
@@ -656,15 +656,16 @@ function renderKeypadEvents(container,events){
  if(!events.length){const row=document.createElement('tr'),empty=node('td','No keypad events yet.');empty.colSpan=4;row.append(empty);body.append(row);}container.append(table);
 }
 function credentialKey(item){return [item.keypad,item.generation,item.method,item.reference].join('|');}
-function deviceSuspended(key){return !!accessSnapshot?.devices?.some(d=>d.id===key&&d.suspended);}
+function keypadStateBadge(keypad,ready){const badge=!ready?['BLE unavailable','fault']:keypad.suspended?['Suspended','warn']:keypad.connected?['Connected','on']:['Ready',''];return node('span',badge[0],('badge '+badge[1]).trim());}
+function deviceSuspended(key){return !!keypadSnapshot?.keypads?.some(k=>(k.id||k.address)===key&&k.suspended);}
 function renderDeviceSummary(container,keypad){
  container.replaceChildren();const summary=node('div',undefined,'keypad-detail-summary'),meta=node('div',undefined,'keypad-summary-meta'),badges=node('div',undefined,'keypad-summary-badges');
  const last=(keypadSnapshot?.events||[]).filter(e=>e.keypad_id===(keypad.id||keypad.address)).at(-1);
  meta.append(node('small',keypad.model||'SwitchBot Keypad Touch'),node('small',keypad.address,'mono'),node('small','Last detected: '+(last?defaultCredentialName(last):'no events yet')));
  const ready=!!keypadSnapshot?.ready,age=keypad.battery_age_ms,known=Number.isInteger(keypad.battery)&&keypad.battery>=0;
- badges.append(node('span',!ready?'BLE unavailable':keypad.connected?'Connected':'Ready','badge '+(!ready?'fault':keypad.connected?'on':'')));
+ badges.append(keypadStateBadge(keypad,ready));
  const battery=node('span',known?'Battery '+keypad.battery+'%':'Battery —','badge');battery.title=known?'Battery reading '+(age==null?'saved previously':age<60000?'updated recently':Math.floor(age/60000)+' min ago'):'Battery level not received yet';badges.append(battery);
- if(deviceSuspended(keypad.id||keypad.address)){badges.prepend(node('span','Suspended','badge fault'));meta.append(node('small','Suspended: credentials are still recognized and recorded in History, but no action runs.'));}
+ if(keypad.suspended){meta.append(node('small','Suspended: credentials are still recognized and recorded in History, but no action runs.'));}
  summary.append(meta,badges);container.append(summary);
 }
 function renderKeypadPage(){
@@ -1112,7 +1113,7 @@ $('#template-apply').onclick=async()=>{
 };
 $('#keypad-suspend').onclick=async()=>{const k=keypadSnapshot?.keypads?.find(k=>(k.id||k.address)===activeKeypad);if(!k)return;const suspend=!deviceSuspended(activeKeypad),name=k.name||'this keypad';
  if(!confirm(suspend?'Suspend '+name+'? Its credentials are still recognized and recorded in History, but no action runs (including When denied and Always) and single-use credentials are not consumed. Credentials, schedules and assignments are not changed.':'Resume '+name+'? Its credentials and actions apply again exactly as configured. If credentials were changed on the keypad itself, check every mapping before resuming.'))return;
- try{await api('/api/access',{op:'suspend_keypad',revision:accessSnapshot.revision,keypad:activeKeypad,generation:k.generation,suspended:suspend});await refreshAccess();await refreshKeypad();$('#keypad-remove-status').textContent=suspend?'Keypad suspended.':'Keypad resumed.';}catch(error){fail($('#keypad-remove-status'),error);}};
+ try{await api('/api/access',{op:'suspend_keypad',revision:accessSnapshot.revision,keypad:activeKeypad,generation:k.generation,suspended:suspend});await refreshKeypad();await refreshAccess();$('#keypad-remove-status').textContent=suspend?'Keypad suspended.':'Keypad resumed.';}catch(error){fail($('#keypad-remove-status'),error);}};
 $('#keypad-remove').onclick=async()=>{
  const keypad=keypadSnapshot?.keypads?.find(k=>(k.id||k.address)===activeKeypad);if(!keypad)return;
  if(!confirm('Remove '+(keypad.name||'this keypad')+' ('+keypad.address+') from this controller? Its local credential names, assignments and history will be removed. Active relay outputs will stop. Shared actions, other keypads and Wi-Fi are kept. Credentials stored in the physical keypad and your SwitchBot account are not deleted.'))return;
@@ -1232,7 +1233,7 @@ async function refreshVisible(){
   if(tab==='outputs'&&outputStreamFresh()&&outputStatusSnapshot&&accessSnapshot){if(outputStatusSnapshot.revision!==accessSnapshot.revision)await refreshAccess();return;}
   if(['ble','keypad','associate','history'].includes(tab)||(tab==='system'&&systemSection==='diagnostics'))await refreshKeypad();
   if(['keypad','history'].includes(tab))await refreshHistory();
-  if(['ble','keypad','outputs','actions','system'].includes(tab)){
+  if(['keypad','outputs','actions','system'].includes(tab)){
    const status=await api('/api/access/status');renderOutputStatus(status);const signature=JSON.stringify([status.revision,status.boot_id,status.fault,status.updating]);
    if(status.peripheral_fault)$('#template-message').textContent='LED/button service fault. Check the template wiring and restart.';
    if(status.mqtt){$('#mqtt-status').textContent=status.mqtt_status||'not configured';$('#mqtt-delivery').textContent='This boot: '+status.mqtt.queued+' queued · '+status.mqtt.submitted+' submitted (unconfirmed) · '+status.mqtt.dropped+' dropped';}
@@ -1245,8 +1246,8 @@ async function refreshVisible(){
 }
 addEventListener('visibilitychange',()=>{if(document.hidden){consoleSource?.close();consoleSource=null;invalidateOutputReport();}else{if(LIVE_TABS.includes(document.documentElement.dataset.activeTab))startConsole();scheduleLiveRefresh();}});
 setInterval(()=>{if(!document.hidden&&!cloudQuiet)refreshStatus();},15000);
-setInterval(()=>{if(['ble','keypad'].includes(document.documentElement.dataset.activeTab))scheduleLiveRefresh();},4000);
-setInterval(()=>{if(!['ble','keypad'].includes(document.documentElement.dataset.activeTab))scheduleLiveRefresh();},10000);
+setInterval(()=>{if(document.documentElement.dataset.activeTab==='keypad')scheduleLiveRefresh();},4000);
+setInterval(()=>{if(document.documentElement.dataset.activeTab!=='keypad')scheduleLiveRefresh();},10000);
 setInterval(()=>{if(!document.hidden&&document.documentElement.dataset.activeTab==='associate')refreshKeypad();},2000);
 setInterval(()=>{updateHighlights();if(['outputs','actions'].includes(document.documentElement.dataset.activeTab))paintOutputStates();},250);
 </script></body></html>

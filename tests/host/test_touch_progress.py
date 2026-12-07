@@ -36,6 +36,8 @@ static void xSemaphoreTake(SemaphoreHandle_t mutex, int timeout)
 static void xSemaphoreGive(SemaphoreHandle_t mutex)
 { assert(mutex && locked); locked=false; }
 static uint64_t now_ms(void) { return 60000; }
+// Called after the Touch lock is released, like any access-manager call.
+static bool access_manager_keypad_suspended(const uint8_t mac[6]) { assert(mac && !locked); return mac[0] & 1; }
 '''
 
 test = r'''

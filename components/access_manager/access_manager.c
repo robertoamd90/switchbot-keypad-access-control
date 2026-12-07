@@ -886,6 +886,20 @@ static skac_result_t bind_keypad_locked(uint64_t id, uint32_t generation)
     return result;
 }
 
+bool access_manager_keypad_suspended(const uint8_t mac[6])
+{
+    if (!mac || !app.ready)
+        return false;
+    const uint64_t id = keypad_id(mac);
+    bool suspended = false;
+    xSemaphoreTake(app.mutex, portMAX_DELAY);
+    for (size_t i = 0; i < app.settings.device_count; i++)
+        if (app.settings.devices[i].id == id)
+            suspended = app.settings.devices[i].suspended;
+    xSemaphoreGive(app.mutex);
+    return suspended;
+}
+
 esp_err_t access_manager_reconcile_keypad(const uint8_t mac[6], uint32_t generation, const char *name)
 {
     if (!mac || !app.ready)

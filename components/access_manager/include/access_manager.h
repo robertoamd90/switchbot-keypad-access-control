@@ -19,6 +19,8 @@ void access_manager_start_mqtt(void);
 // leaves local time unknown. Returns whether the rule is in effect.
 bool access_manager_set_timezone(const char *timezone);
 bool access_manager_timezone_applied(void);
+// Whether the keypad with this address is suspended (false when unknown).
+bool access_manager_keypad_suspended(const uint8_t mac[6]);
 // Called only by the native transport after successful supported verification.
 // Copies to a fixed queue without waiting. No caller-controlled assurance flag.
 void access_manager_event(const uint8_t mac[6], uint32_t generation, unsigned method,

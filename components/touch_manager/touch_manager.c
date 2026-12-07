@@ -779,7 +779,7 @@ cJSON *touch_manager_export(void)
         cJSON_AddStringToObject(item,"id",text);cJSON_AddStringToObject(item,"address",text);cJSON_AddStringToObject(item,"name",keypad->name);
         cJSON_AddStringToObject(item,"model","SwitchBot Keypad Touch");cJSON_AddBoolToObject(item,"connected",keypad->connected);
         cJSON_AddNumberToObject(item,"generation",keypad->generation);cJSON_AddNumberToObject(item,"battery",keypad->battery);
-        cJSON_AddBoolToObject(item,"event_seen",keypad->event_seen);cJSON_AddNumberToObject(item,"rejected",keypad->rejected);
+        cJSON_AddBoolToObject(item,"event_seen",keypad->event_seen);cJSON_AddBoolToObject(item,"suspended",access_manager_keypad_suspended(keypad->mac));cJSON_AddNumberToObject(item,"rejected",keypad->rejected);
         if(keypad->battery_seen_ms)cJSON_AddNumberToObject(item,"battery_age_ms",(double)(snapshot_ms-keypad->battery_seen_ms));
         else cJSON_AddNullToObject(item,"battery_age_ms");
     }

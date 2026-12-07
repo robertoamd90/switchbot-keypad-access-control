@@ -386,3 +386,9 @@ Evidence: [physical-acceptance-2026-12-07.log](physical-acceptance-2026-12-07.lo
 - Local CI core: PASS. Flash: +16 B on the ESP32 (1,382,704 B) and +32 B on the C3 (1,469,680 B).
 - Installed by an application-only OTA on both boards. Both now run from `ota_0` with the image confirmed: ESP32 ELF `b468e370a222`, C3 ELF `4232805bab8e`.
 - The state comparison is identical, Bearer tokens included.
+
+**Suspended badge, second correction** (the maintainer found `ad4e08b` still slow and erratic).
+- **Cause.** The keypad cards come from `/api/keypad`, but the suspension came from the access configuration. That is a separate and much heavier request, which can be deferred or refused while the controller is busy. So the badge depended on which of the two requests arrived last.
+- **Fix.** `/api/keypad` reports `suspended` for each keypad, so the card and its state always arrive together. The access configuration is no longer involved, and the extra list polling added in `ad4e08b` is removed.
+- **Display.** A suspended keypad shows one amber "Suspended" state badge in place of "Ready"/"Connected", on the list and on the keypad page. Before, a red badge was placed next to "Ready".
+- **Schedule editor.** The Name field had no `type`, so it missed the standard field style. The time fields had no style either. Both now use the standard style.
