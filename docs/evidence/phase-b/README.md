@@ -397,3 +397,9 @@ Evidence: [physical-acceptance-2026-12-07.log](physical-acceptance-2026-12-07.lo
 - Local CI core: PASS. Flash relative to `ad4e08b`: ESP32 +144 B (1,382,848 B), C3 +144 B (1,469,824 B).
 - Installed by an application-only OTA. Both boards now run from `ota_1` with the image confirmed: ESP32 ELF `176c9b8ddae9`, C3 ELF `ef5a59c1b742`.
 - The state comparison is identical. `/api/keypad` reports the suspension that the maintainer had set on the ESP32 keypad.
+
+**Candidate `dc07556`.**
+- The four name fields now opt out of password-manager autofill. The schedule form, with one text field and a submit button, was being offered stored logins.
+- Local CI core: PASS.
+- Installed by an application-only OTA. Both boards now run from `ota_0` with the image confirmed: ESP32 ELF `a4d46af7ca44`, C3 ELF `db031667052e`.
+- The state comparison is identical.
