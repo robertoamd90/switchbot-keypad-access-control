@@ -368,7 +368,7 @@ Evidence: [physical-acceptance-2026-12-07.log](physical-acceptance-2026-12-07.lo
 
 **Fixes after the session.**
 1. A daylight-time zone needs its transition rule; `CET-1CEST` alone is refused. The C3 stores `UTC0`. The ESP32 stores the derived Europe/Rome rule. Neither board is affected.
-2. The keypad list also polls the access status, so a suspension shows at the next refresh.
+2. Suspend and Resume redraw the keypad list at once. The list also polls the access status every 4 s, like the keypad page, so a change made from another browser shows within one poll. A refresh asked for while another is still running starts when that one ends; before, it was skipped until the next poll. The first fix (`96d0757`) only polled every 10 s, and the maintainer found it too slow.
 3. Every failure written by an operation uses one error style: red background, bold. The style stays until the element shows other text. Stale-revision refusals of a save start with "Not saved:".
 
 **Candidate `96d0757`.**

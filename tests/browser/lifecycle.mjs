@@ -61,8 +61,16 @@ await evaluate(`window.confirm=()=>true;$('#keypad-suspend').click()`);
 await until(`$('#keypad-suspend').textContent==='Resume keypad'&&$('#device-summary').textContent.includes('Suspended')`);
 assert.deepEqual(await evaluate(`(async()=>(await fetch('/test/state').then(r=>r.json())).posts.filter(p=>p.data.op==='suspend_keypad').map(p=>[p.data.keypad,p.data.generation,p.data.suspended]))()`),[['C0:00:00:00:00:01',1,true]]);
 assert.equal(await evaluate(`JSON.stringify(accessSnapshot.credentials)`),credentialsBeforeSuspend);
+// The keypad list is already redrawn when the suspension is saved, before the user goes back to it.
+await until(`$('#keypad-remove-status').textContent==='Keypad suspended.'`);
+assert.ok(await evaluate(`[...$('#registered-keypads').querySelectorAll('.badge')].some(b=>b.textContent==='Suspended')`),'keypad list not redrawn on suspend');
+await evaluate(`$('#keypad-back').click()`);
+await evaluate(`showTab('keypad/C0%3A00%3A00%3A00%3A00%3A01')`);await until(`$('#keypad-suspend').textContent==='Resume keypad'`);
 await evaluate(`$('#keypad-suspend').click()`);
 await until(`$('#keypad-suspend').textContent==='Suspend keypad'&&!$('#device-summary').textContent.includes('Suspended')`);
+await until(`$('#keypad-remove-status').textContent==='Keypad resumed.'`);
+assert.ok(!await evaluate(`[...$('#registered-keypads').querySelectorAll('.badge')].some(b=>b.textContent==='Suspended')`),'keypad list not redrawn on resume');
+await evaluate(`showTab('keypad/C0%3A00%3A00%3A00%3A00%3A01')`);await until(`document.querySelectorAll('#credential-rows [data-credential]').length===1`);
 // A failed first access load must be retried by the live poll even when the access status signature is unchanged.
 await evaluate(`(async()=>{
  while(liveBusy||accessRefreshPromise)await new Promise(requestAnimationFrame);

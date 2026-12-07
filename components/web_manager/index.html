@@ -1112,7 +1112,7 @@ $('#template-apply').onclick=async()=>{
 };
 $('#keypad-suspend').onclick=async()=>{const k=keypadSnapshot?.keypads?.find(k=>(k.id||k.address)===activeKeypad);if(!k)return;const suspend=!deviceSuspended(activeKeypad),name=k.name||'this keypad';
  if(!confirm(suspend?'Suspend '+name+'? Its credentials are still recognized and recorded in History, but no action runs (including When denied and Always) and single-use credentials are not consumed. Credentials, schedules and assignments are not changed.':'Resume '+name+'? Its credentials and actions apply again exactly as configured. If credentials were changed on the keypad itself, check every mapping before resuming.'))return;
- try{await api('/api/access',{op:'suspend_keypad',revision:accessSnapshot.revision,keypad:activeKeypad,generation:k.generation,suspended:suspend});await refreshAccess();$('#keypad-remove-status').textContent=suspend?'Keypad suspended.':'Keypad resumed.';}catch(error){fail($('#keypad-remove-status'),error);}};
+ try{await api('/api/access',{op:'suspend_keypad',revision:accessSnapshot.revision,keypad:activeKeypad,generation:k.generation,suspended:suspend});await refreshAccess();await refreshKeypad();$('#keypad-remove-status').textContent=suspend?'Keypad suspended.':'Keypad resumed.';}catch(error){fail($('#keypad-remove-status'),error);}};
 $('#keypad-remove').onclick=async()=>{
  const keypad=keypadSnapshot?.keypads?.find(k=>(k.id||k.address)===activeKeypad);if(!keypad)return;
  if(!confirm('Remove '+(keypad.name||'this keypad')+' ('+keypad.address+') from this controller? Its local credential names, assignments and history will be removed. Active relay outputs will stop. Shared actions, other keypads and Wi-Fi are kept. Credentials stored in the physical keypad and your SwitchBot account are not deleted.'))return;
@@ -1210,7 +1210,7 @@ $('#access-reset').onclick=async()=>{if(!confirm('Remove all local credential na
 let firmwareInfo=null;
 async function loadFirmware(){try{firmwareInfo=await api('/api/system');$('#firmware-info').textContent='Version '+firmwareInfo.version+' · '+firmwareInfo.layout;}catch(error){fail($('#firmware-info'),error);}}
 $('#firmware-form').onsubmit=event=>{event.preventDefault();const file=$('#firmware-file').files[0];if(!file||!firmwareInfo)return;if(file.size>firmwareInfo.ota_capacity){$('#firmware-status').textContent='Image is too large for this device.';return;}if(!confirm('Update firmware and restart this controller? Outputs stop during the update and restart.'))return;const button=event.target.querySelector('button'),progress=$('#firmware-progress');button.disabled=true;progress.hidden=false;progress.value=0;$('#firmware-status').textContent='Uploading firmware…';const request=new XMLHttpRequest();request.open('POST','/api/system/update');request.setRequestHeader('Content-Type','application/octet-stream');request.timeout=120000;request.upload.onprogress=event=>{if(event.lengthComputable)progress.value=100*event.loaded/event.total;};request.onload=()=>{let result;try{result=JSON.parse(request.responseText);}catch{}if(request.status===200&&result?.ok){$('#firmware-status').textContent=result.restarting?'Update accepted. Restarting…':'Update staged. Restart the controller to activate it.';if(result.restarting)setTimeout(()=>location.reload(),8000);}else{$('#firmware-status').textContent=result?.error||'Update failed. Current firmware remains selected.';button.disabled=false;}};request.onerror=request.ontimeout=()=>{$('#firmware-status').textContent='Connection interrupted. Check the controller before retrying.';button.disabled=false;};request.send(file);};
-let liveTimer=null,liveBusy=false,lastLiveState='',lastLiveSequence=null,accessEnvelope=null;
+let liveTimer=null,liveBusy=false,liveAgain=false,lastLiveState='',lastLiveSequence=null,accessEnvelope=null;
 const initialRoute=location.hash.slice(1);showTab(initialRoute);
 (async()=>{
  let settingsLoaded=false;
@@ -1224,7 +1224,7 @@ const initialRoute=location.hash.slice(1);showTab(initialRoute);
 })();
 function scheduleLiveRefresh(){if(document.hidden||liveTimer)return;liveTimer=setTimeout(()=>{liveTimer=null;refreshVisible();},350);}
 async function refreshVisible(){
- if(document.hidden||liveBusy)return;liveBusy=true;
+ if(document.hidden)return;if(liveBusy){liveAgain=true;return;}liveBusy=true;
  try{
   if(cloudQuiet&&Date.now()-cloudQuietSince>120000)setCloudQuiet(false);
   if(cloudQuiet){await refreshKeypad();return;}
@@ -1241,12 +1241,12 @@ async function refreshVisible(){
    if(signature!==lastLiveState||!accessLoaded){if(await refreshAccess()){lastLiveState=signature;lastLiveSequence=status.sequence;}}
    else if(status.sequence!==lastLiveSequence&&await refreshAccessLive())lastLiveSequence=status.sequence;
   }
- }catch(error){if(!outputStreamFresh())invalidateOutputReport();showAccessError(error);}finally{liveBusy=false;}
+ }catch(error){if(!outputStreamFresh())invalidateOutputReport();showAccessError(error);}finally{liveBusy=false;if(liveAgain){liveAgain=false;scheduleLiveRefresh();}}
 }
 addEventListener('visibilitychange',()=>{if(document.hidden){consoleSource?.close();consoleSource=null;invalidateOutputReport();}else{if(LIVE_TABS.includes(document.documentElement.dataset.activeTab))startConsole();scheduleLiveRefresh();}});
 setInterval(()=>{if(!document.hidden&&!cloudQuiet)refreshStatus();},15000);
-setInterval(()=>{if(document.documentElement.dataset.activeTab==='keypad')scheduleLiveRefresh();},4000);
-setInterval(()=>{if(document.documentElement.dataset.activeTab!=='keypad')scheduleLiveRefresh();},10000);
+setInterval(()=>{if(['ble','keypad'].includes(document.documentElement.dataset.activeTab))scheduleLiveRefresh();},4000);
+setInterval(()=>{if(!['ble','keypad'].includes(document.documentElement.dataset.activeTab))scheduleLiveRefresh();},10000);
 setInterval(()=>{if(!document.hidden&&document.documentElement.dataset.activeTab==='associate')refreshKeypad();},2000);
 setInterval(()=>{updateHighlights();if(['outputs','actions'].includes(document.documentElement.dataset.activeTab))paintOutputStates();},250);
 </script></body></html>
