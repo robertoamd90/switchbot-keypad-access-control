@@ -20,20 +20,30 @@ Fingerprint, PIN or NFC in. Relay, MQTT or HTTP out. No hub, no cloud, no lock r
 The SwitchBot Keypad Touch is a well-built outdoor keypad with a fingerprint reader, PIN pad and NFC reader, but on its own it only talks to a SwitchBot Lock. **SKAC** lets an ESP32 pair with the keypad over Bluetooth and make the access decision itself: who is at the door, whether they are allowed right now, and what should happen next.
 
 ```mermaid
-flowchart LR
-    K["🔢 SwitchBot Keypad Touch<br/>fingerprint · PIN · NFC · Lock button"]
-    subgraph SKAC["📡 ESP32 running SKAC"]
-        direction TB
-        V["Verify the event<br/>and identify the credential"]
-        R{"Access rules<br/>schedule · single use · enabled"}
-        A["Up to 4 actions per credential<br/>on granted, denied or always"]
-        V --> R --> A
+%%{init: {"theme": "base", "themeVariables": {"actorBkg": "#ddf4ff", "actorBorder": "#54aeff", "actorTextColor": "#0a3069", "actorLineColor": "#8c959f", "signalColor": "#57606a", "signalTextColor": "#24292f", "noteBkgColor": "#fff8c5", "noteBorderColor": "#d4a72c", "noteTextColor": "#24292f", "labelBoxBkgColor": "#f6f8fa", "labelBoxBorderColor": "#8c959f", "labelTextColor": "#24292f", "loopTextColor": "#24292f", "sequenceNumberColor": "#ffffff"}, "sequence": {"mirrorActors": false}}}%%
+sequenceDiagram
+    autonumber
+    actor A as 🧑 Anna
+    participant K as 🔢 Keypad Touch
+    participant S as 📡 SKAC · ESP32
+    participant G as 🚪 Gate
+    participant P as 📱 Phone · Home Assistant
+
+    A->>K: fingerprint, PIN or NFC card
+    K->>S: encrypted Bluetooth event
+    Note over S: verify · identify Anna<br/>check her schedule
+    alt ✅ access granted
+        rect rgba(46, 164, 79, 0.15)
+            S->>G: relay pulse, 1 s
+            G-->>A: the gate opens
+            S-)P: "Anna opened the front gate"
+        end
+    else ⛔ access denied, e.g. outside her schedule
+        rect rgba(207, 34, 46, 0.12)
+            S-)P: "Anna refused: outside schedule"
+        end
     end
-    K -- "encrypted Bluetooth event" --> V
-    A --> G["🔌 Relay / GPIO<br/>gate, door strike, light"]
-    A --> M["🏠 MQTT<br/>Home Assistant, Node-RED"]
-    A --> H["🔔 HTTP request<br/>ntfy, webhooks"]
-    C["☁️ SwitchBot account"] -. "pairing only" .-> SKAC
+    Note over K,P: after pairing, every decision is made on the ESP32 · no SwitchBot cloud
 ```
 
 Once set up, every decision is made on the controller, which is designed to keep granting access without internet, without the router and without any app open.
