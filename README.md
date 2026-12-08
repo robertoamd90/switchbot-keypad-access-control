@@ -20,30 +20,25 @@ Fingerprint, PIN or NFC in. Relay, MQTT or HTTP out. No hub, no cloud, no lock r
 The SwitchBot Keypad Touch is a well-built outdoor keypad with a fingerprint reader, PIN pad and NFC reader, but on its own it only talks to a SwitchBot Lock. **SKAC** lets an ESP32 pair with the keypad over Bluetooth and make the access decision itself: who is at the door, whether they are allowed right now, and what should happen next.
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"actorBkg": "#ddf4ff", "actorBorder": "#54aeff", "actorTextColor": "#0a3069", "actorLineColor": "#8c959f", "signalColor": "#57606a", "signalTextColor": "#24292f", "noteBkgColor": "#fff8c5", "noteBorderColor": "#d4a72c", "noteTextColor": "#24292f", "labelBoxBkgColor": "#f6f8fa", "labelBoxBorderColor": "#8c959f", "labelTextColor": "#24292f", "loopTextColor": "#24292f", "sequenceNumberColor": "#ffffff"}, "sequence": {"mirrorActors": false}}}%%
-sequenceDiagram
-    autonumber
-    actor A as 🧑 Anna
-    participant K as 🔢 Keypad Touch
-    participant S as 📡 SKAC · ESP32
-    participant G as 🚪 Gate
-    participant P as 📱 Phone · Home Assistant
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Helvetica, Arial, sans-serif", "fontSize": "16px", "edgeLabelBackground": "#ffffff", "lineColor": "#6e7781", "primaryTextColor": "#1f2328"}, "flowchart": {"curve": "basis", "wrappingWidth": 400, "nodeSpacing": 30, "rankSpacing": 70, "padding": 18}, "markdownAutoWrap": false}}%%
+flowchart LR
+    KP["🔢<br/><b>SwitchBot Keypad Touch</b><br/>fingerprint · PIN · NFC"]
+    SK["📡<br/><b>SKAC</b> · ESP32<br/>local access decisions"]
+    GP["🔌<br/><b>GPIO</b><br/>relays"]
+    MQ["📨<br/><b>MQTT</b><br/>publish"]
+    HT["🌐<br/><b>HTTP</b><br/>requests"]
 
-    A->>K: fingerprint, PIN or NFC card
-    K->>S: encrypted Bluetooth event
-    Note over S: verify · identify Anna<br/>check her schedule
-    alt ✅ access granted
-        rect rgba(46, 164, 79, 0.15)
-            S->>G: relay pulse, 1 s
-            G-->>A: the gate opens
-            S-)P: "Anna opened the front gate"
-        end
-    else ⛔ access denied, e.g. outside her schedule
-        rect rgba(207, 34, 46, 0.12)
-            S-)P: "Anna refused: outside schedule"
-        end
-    end
-    Note over K,P: after pairing, every decision is made on the ESP32 · no SwitchBot cloud
+    KP == "Bluetooth LE" ==> SK
+    SK ==> GP
+    SK ==> MQ
+    SK ==> HT
+
+    classDef keypad fill:#24292f,stroke:#24292f,color:#ffffff
+    classDef core fill:#1f6feb,stroke:#1f6feb,color:#ffffff
+    classDef out fill:#dafbe1,stroke:#4ac26b,color:#116329
+    class KP keypad
+    class SK core
+    class GP,MQ,HT out
 ```
 
 Once set up, every decision is made on the controller, which is designed to keep granting access without internet, without the router and without any app open.
@@ -74,6 +69,75 @@ Once set up, every decision is made on the controller, which is designed to keep
 - **Live diagnostics** console in the browser.
 - **Backup and restore** of your configuration.
 - **Firmware updates** from the browser, with automatic rollback if the new version fails to start.
+
+## How it works
+
+**Pairing and every credential.** The SwitchBot account is used once, to pair each keypad. After that, the keypad and the controller talk directly over Bluetooth with their own shared key.
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Helvetica, Arial, sans-serif", "actorBkg": "#ddf4ff", "actorBorder": "#54aeff", "actorTextColor": "#0a3069", "actorLineColor": "#8c959f", "signalColor": "#57606a", "signalTextColor": "#24292f", "noteBkgColor": "#fff8c5", "noteBorderColor": "#d4a72c", "noteTextColor": "#24292f", "labelBoxBkgColor": "#f6f8fa", "labelBoxBorderColor": "#8c959f", "labelTextColor": "#24292f", "loopTextColor": "#24292f", "sequenceNumberColor": "#ffffff"}, "sequence": {"mirrorActors": false}}}%%
+sequenceDiagram
+    autonumber
+    actor U as 🧑 Installer
+    participant S as 📡 SKAC · ESP32
+    participant C as ☁️ SwitchBot cloud
+    participant K as 🔢 Keypad Touch
+
+    rect rgba(84, 174, 255, 0.10)
+        Note over U,K: PAIRING — once per keypad
+        U->>S: sign in to the SwitchBot account, pick the keypad
+        S->>C: login over HTTPS, certificate verified
+        C-->>S: the keypad's communication key
+        S->>K: provisioning over Bluetooth, encrypted with that key
+        Note over S,K: installs a fresh random shared key<br/>and the controller's Bluetooth address
+        Note over S: account password and token are not stored
+    end
+
+    rect rgba(74, 194, 107, 0.10)
+        Note over U,K: EVERY CREDENTIAL — local, no cloud
+        K->>S: connect and open a session
+        S-->>K: fresh 12-byte nonce
+        K->>S: credential event, AES-128-GCM with the shared key
+        S->>S: check the tag, drop the event on mismatch
+        S-->>K: encrypted reply
+        S->>S: access decision and actions
+    end
+```
+
+**What happens when someone presents a credential.** Every check runs on the controller, in this order. Each outcome is recorded in the access history.
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Helvetica, Arial, sans-serif", "fontSize": "14px", "edgeLabelBackground": "#ffffff", "lineColor": "#6e7781", "primaryTextColor": "#1f2328"}, "flowchart": {"curve": "basis", "wrappingWidth": 400, "nodeSpacing": 22, "rankSpacing": 32}, "markdownAutoWrap": false}}%%
+flowchart TD
+    E(["🔢 Credential presented on the keypad"]) --> V("Authentic, from a paired keypad, not a replay?")
+    V -- no --> X1["⛔ dropped · nothing runs"]
+    V -- yes --> C("Known credential?")
+    C -- no --> X3["⛔ unknown credential · nothing runs"]
+    C -- yes --> S("Keypad suspended?")
+    S -- yes --> X4["⏸️ suspended · nothing runs"]
+    S -- no --> EN("Credential enabled?")
+    EN -- no --> KO
+    EN -- yes --> SC("Schedule allows it now?")
+    SC -- "outside the window<br/>or clock not synced" --> KO
+    SC -- "yes, or no schedule" --> R("Actions assigned?")
+    R -- no --> X5["⚪ no rule · nothing runs"]
+    R -- yes --> SU("Single use?")
+    SU -- "yes: marked as used in flash first<br/>(denied if the write fails)" --> OK
+    SU -- no --> OK["✅ GRANTED<br/>actions set to Granted or Always"]
+    KO["🟠 DENIED<br/>actions set to Denied or Always"]
+    OK & KO & X3 & X4 & X5 --> H[("📜 Access history")]
+
+    classDef q fill:#ddf4ff,stroke:#54aeff,color:#0a3069
+    classDef stop fill:#ffebe9,stroke:#ff8182,color:#82071e
+    classDef deny fill:#fff1e5,stroke:#fb8f44,color:#762c00
+    classDef ok fill:#dafbe1,stroke:#4ac26b,color:#116329
+    classDef neutral fill:#f6f8fa,stroke:#afb8c1,color:#24292f
+    class V,C,S,EN,SC,R,SU q
+    class X1,X3,X4 stop
+    class KO deny
+    class OK ok
+    class E,X5,H neutral
+```
 
 ## Get started
 
