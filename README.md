@@ -1,45 +1,98 @@
-# SwitchBot Keypad Access Control (SKAC)
+<div align="center">
 
-**Your keypad. Your rules.**
+# SwitchBot Keypad Access Control
 
-Open-source standalone access control firmware for SwitchBot Keypad, powered by ESP32. Local credentials, GPIO relays, MQTT and web configuration.
+### Your keypad. Your rules.
 
-> **Beta.** SKAC is under active development and has been tested on two bench boards. Do not use it on a production access system yet. There is no settings compatibility between beta versions: an update may require reconfiguring the controller.
+Turn a **SwitchBot Keypad Touch** and an **ESP32** into a standalone access controller.<br>
+Fingerprint, PIN or NFC in. Relay, MQTT or HTTP out. No hub, no cloud, no lock required.
 
-## What it does
+[![Install in your browser](https://img.shields.io/badge/Install_in_your_browser-ESP32_·_C3_·_S3_·_C6_·_C5-2ea44f?style=for-the-badge&logo=googlechrome&logoColor=white)](https://robertoamd90.github.io/switchbot-keypad-access-control/)
 
-- Pairs with a **SwitchBot Keypad Touch** through a guided setup and identifies fingerprints, PINs, NFC cards and the Lock button locally.
-- Decides access on the controller: each credential triggers up to four actions, with optional schedules, single use and conditions on allowed or denied attempts.
-- Drives **GPIO relays** (on, off, toggle, pulse), publishes **MQTT** messages and sends **HTTP requests**.
-- Is designed to keep deciding access and driving relays without internet, Wi-Fi router, MQTT broker or open web page once set up.
-- Has an embedded web interface for setup, access history, live diagnostics, backups and firmware updates.
+[![Latest release](https://img.shields.io/github/v/release/robertoamd90/switchbot-keypad-access-control?include_prereleases&label=release)](https://github.com/robertoamd90/switchbot-keypad-access-control/releases)
+[![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
+[![ESP-IDF v6.0.3](https://img.shields.io/badge/ESP--IDF-v6.0.3-e7352c)](https://github.com/espressif/esp-idf)
 
-Physical credentials are enrolled and removed in the SwitchBot app. SKAC manages what each credential does.
+</div>
 
-## Supported chips
+---
+
+The SwitchBot Keypad Touch is a well-built outdoor keypad with a fingerprint reader, PIN pad and NFC reader, but on its own it only talks to a SwitchBot Lock. **SKAC** lets an ESP32 pair with the keypad over Bluetooth and make the access decision itself: who is at the door, whether they are allowed right now, and what should happen next.
+
+```
+ Keypad Touch  ──Bluetooth──▶  ESP32 running SKAC  ──▶  relay · gate · door strike
+ fingerprint · PIN · NFC         local rules              MQTT · HTTP notification
+```
+
+Once set up, every decision is made on the controller, which is designed to keep granting access without internet, without the router and without any app open.
+
+## Features
+
+**Keypads and credentials**
+- Guided pairing: sign in to your SwitchBot account once, pick your keypad by name from the nearby ones, done.
+- Recognises fingerprints, PINs, NFC cards and the keypad's Lock button. Present a credential and it lights up on the keypad page, ready to name.
+- Up to four keypads per controller, each with its own credentials (tested so far with one). Suspend or remove a keypad from its page.
+
+**Access rules**
+- Assign up to four actions to each credential: one fingerprint can open the gate *and* send a notification.
+- **Schedules**: weekly time windows per credential, in your time zone with automatic daylight saving.
+- **Single-use credentials** for guests and deliveries: the code works once, then disables itself.
+- **Conditions**: run an action when access is granted, when it is denied, or always. Get notified when a known credential is refused, for example outside its schedule.
+
+**Actions**
+- **Relays and GPIO**: on, off, toggle or pulse (1 ms to 60 s), with configurable polarity, on any pin your board exposes.
+- **MQTT**: publish to your broker and drive Home Assistant, Node-RED or any MQTT automation.
+- **HTTP requests**: GET, POST, PUT, PATCH or DELETE with custom headers and Bearer tokens. Push a phone notification through ntfy or call any webhook.
+- Variables such as `${credential}`, `${keypad}`, `${method}`, `${decision}` and `${timestamp}` fill in the message for you.
+- **Test** any saved action from the web page before trusting it.
+
+**Built-in web interface**
+- Setup access point with Wi-Fi scan, light and dark theme, optional password.
+- **Access history** per keypad and global, with export.
+- **Live diagnostics** console in the browser.
+- **Backup and restore** of your configuration.
+- **Firmware updates** from the browser, with automatic rollback if the new version fails to start.
+
+## Get started
+
+1. **Flash.** Open the **[web installer](https://robertoamd90.github.io/switchbot-keypad-access-control/)** in Chrome or Edge on a computer, plug in the ESP32 over USB and press **Connect device & install**. The chip is detected automatically.
+2. **Connect.** Join the Wi-Fi network `SKAC-xxxx` (password `12345678`), open `http://192.168.4.1` and choose your home Wi-Fi.
+3. **Pair and configure.** In **Keypads → Add keypad**, pair the Touch. Add your relay in **Outputs**, create what it should do in **Actions**, then assign actions to credentials on the keypad page.
+
+The **[quickstart](docs/BETA_QUICKSTART.md)** walks through every step, including network requirements and recovery.
+
+**Updating** a configured controller: download the chip's `-ota.bin` from the [latest release](https://github.com/robertoamd90/switchbot-keypad-access-control/releases) and upload it in **System → Firmware**. Settings and pairings are kept.
+
+## Hardware
 
 | Chip | Status |
 | --- | --- |
-| ESP32, ESP32-C3 | Tested on hardware |
-| ESP32-S3, ESP32-C6, ESP32-C5 | Built and image-checked, not yet tested on hardware: feedback welcome |
+| ESP32 | ✅ Tested (Relay AC X2 board) |
+| ESP32-C3 | ✅ Tested (SuperMini) |
+| ESP32-S3 · ESP32-C6 · ESP32-C5 | 🧪 Built and checked, waiting for hardware testers: [tell us how it goes](https://github.com/robertoamd90/switchbot-keypad-access-control/issues) |
 
-All builds need at least 4 MB of flash. Board wiring is configured at runtime, so one image per chip serves every board. [Hardware and limits](docs/HARDWARE.md)
+Any board with one of these chips and at least 4 MB of flash. There are no per-board builds: you describe your board's pins in the web interface (**System → Hardware**) and add outputs where your relays are. [Hardware guide](docs/HARDWARE.md)
 
-## Install
+You also need a **SwitchBot Keypad Touch** and, for pairing only, a SwitchBot account.
 
-- **New board:** open the **[web installer](https://robertoamd90.github.io/switchbot-keypad-access-control/)** in desktop Chrome or Edge and connect the board over USB. It detects the chip and writes the complete firmware, **erasing any saved settings, including Wi-Fi**.
-- **Update a configured controller:** download the chip's `-ota.bin` from the [releases](https://github.com/robertoamd90/switchbot-keypad-access-control/releases) and upload it in **System → Firmware**. Settings and keypad associations are kept.
-- **Manual flashing:** each release also has a `-full.bin` per chip, to write at `0x0` with esptool.
+## Good to know
 
-Then follow the [quickstart](docs/BETA_QUICKSTART.md): Wi-Fi setup, keypad association, outputs and actions.
-
-## Security
-
-The web interface uses plain HTTP and is meant for a trusted local network or the setup access point. Local authentication is optional and off by default. Never expose the controller to the internet. See [security boundaries](docs/SECURITY.md) and report vulnerabilities privately as described there.
+- **Beta software.** Tested on two bench boards. Try it on a gate or a lamp before trusting it with your front door.
+- **Updates between beta versions may reset the configuration.** Keep a backup; compatibility will be guaranteed from the first stable release.
+- **Fingerprints, PINs and cards are enrolled in the SwitchBot app.** SKAC decides what each of them does.
+- **Keep it on your local network.** The web interface uses plain HTTP; never expose it to the internet. See [security](docs/SECURITY.md), and report vulnerabilities privately as described there.
 
 ## Documentation
 
-Start from the [documentation map](docs/README.md). Contributors and AI agents: read [AGENTS.md](AGENTS.md) first.
+| | |
+| --- | --- |
+| [Quickstart](docs/BETA_QUICKSTART.md) | Installation, setup, maintenance and recovery |
+| [Hardware](docs/HARDWARE.md) | Chips, board templates, GPIO rules |
+| [Security](docs/SECURITY.md) | Trust boundaries and vulnerability reporting |
+| [Release notes](docs/releases/) | What changed in each version |
+| [Documentation map](docs/README.md) | Everything else: architecture, API, development, decisions |
+
+Contributors and AI agents: start from [AGENTS.md](AGENTS.md).
 
 ## License and contributions
 
