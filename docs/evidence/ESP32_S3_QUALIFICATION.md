@@ -1,6 +1,6 @@
 # ESP32-S3 build qualification
 
-ESP32-S3 is build-validated with the existing ESP-IDF v6.0.3 pin at `76f5dedd9950a3012fee8fb7d5586df21fc67802` and the target's [dependency lock](../config/locks/esp32s3.lock). The two-target private beta installer remains ESP32 and ESP32-C3. Physical ESP32-S3 acceptance is pending.
+ESP32-S3 is build-validated with the existing ESP-IDF v6.0.3 pin at `76f5dedd9950a3012fee8fb7d5586df21fc67802` and the target's [dependency lock](../../config/locks/esp32s3.lock). The two-target private beta installer remains ESP32 and ESP32-C3. Physical ESP32-S3 acceptance is pending.
 
 ## Configuration and assumptions
 
@@ -30,7 +30,7 @@ The remaining linker-reported memory is a static budget. Free heap, largest bloc
 
 ## Reproduce the build and image checks
 
-Activate the pinned SDK as described in [Development](DEVELOPMENT.md#sdk-and-isolated-builds). `scripts/build.sh esp32s3` prints the native build directory containing `skac.map` and `skac.bin`. For packaging compatibility, use a separate sealed build from a clean checkout:
+Activate the pinned SDK as described in [Development](../DEVELOPMENT.md#sdk-and-isolated-builds). `scripts/build.sh esp32s3` prints the native build directory containing `skac.map` and `skac.bin`. For packaging compatibility, use a separate sealed build from a clean checkout:
 
 ```sh
 export SKAC_CANDIDATE_DIR=/tmp/skac-s3-qualification

@@ -1,6 +1,6 @@
 # Third-party notices and incorporated source
 
-For private candidate `7bc077c`, see [firmware link and license evidence](docs/FIRMWARE_NOTICES.md), [installer assets and CDN dependencies](docs/INSTALLER_NOTICES.md) and [selected upstream license texts](docs/distribution/licenses/README.md). These supplement the file-level BBB provenance below. The [distribution review](docs/DISTRIBUTION.md) records the remaining Corresponding Source and delivery gates.
+For the distribution review of candidate `7bc077c`, see [firmware link and license evidence](docs/FIRMWARE_NOTICES.md), [installer assets and CDN dependencies](docs/INSTALLER_NOTICES.md) and [selected upstream license texts](docs/distribution/licenses/README.md). These supplement the file-level BBB provenance below. The [distribution review](docs/DISTRIBUTION.md) records the remaining Corresponding Source and delivery gates.
 
 ## BluButtonBridge diagnostic console
 

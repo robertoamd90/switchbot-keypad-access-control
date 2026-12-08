@@ -8,4 +8,4 @@ The owner-authorized read-only experiment ran on a paired SwitchBot Keypad Touch
 
 ## Reference evidence
 
-SKAC's stored slot `0x88` shared key is distinct from the transient account-derived provisioning key. The [pinned opensb reference](https://github.com/MyrikLD/opensb/tree/82febe1d71b8aaf646337a823bc46e7c07b6a7c0) describes a maintenance flow using the account-derived key and skips GCM reply-tag verification. Its source provides interoperability context. No opensb implementation was imported. See [provenance P-034](PROVENANCE.md#p-034--credential-maintenance-source-facts).
+SKAC's stored slot `0x88` shared key is distinct from the transient account-derived provisioning key. The [pinned opensb reference](https://github.com/MyrikLD/opensb/tree/82febe1d71b8aaf646337a823bc46e7c07b6a7c0) describes a maintenance flow using the account-derived key and skips GCM reply-tag verification. Its source provides interoperability context. No opensb implementation was imported. See [provenance P-034](../PROVENANCE.md#p-034--credential-maintenance-source-facts).

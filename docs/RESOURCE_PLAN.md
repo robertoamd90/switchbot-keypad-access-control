@@ -9,11 +9,11 @@
 | Fact | Source |
 | --- | --- |
 | `access_settings_t` is 26,608 B on ESP32 and 17,392 B on C3. Its size comes from the declared capacities: 128/64 credentials, 132/68 rules, 32 actions and 4 associations. ADR-040 keeps them. | ELF/DWARF, independent review of `97e4715` |
-| The lowest measured minimum heap on the Relay was 6,384 B. It occurred with an HTTPS action and three parallel API requests. | [Touch stability investigation](TOUCH_STABILITY_INVESTIGATION.md#concurrent-heap-exhaustion-tls--web-ui) |
+| The lowest measured minimum heap on the Relay was 6,384 B. It occurred with an HTTPS action and three parallel API requests. | [Touch stability investigation](evidence/TOUCH_STABILITY_INVESTIGATION.md#concurrent-heap-exhaustion-tls--web-ui) |
 | The UI re-reads the full `/api/access` view on every keypad event. Its refresh signature includes `sequence` because the view carries per-event observations. Each read captures the whole configuration into 504 B heap blocks. | `index.html` `refreshVisible`, `access_view.c` |
 | Local authorization keeps its action plan on the `local-access` stack and uses no heap. | `access_manager.c` `process()` |
 | SKAP and SKAH are wire formats independent of in-memory layout. Resource work therefore needs no NVS migration, and application-only OTA rollback remains possible. | `access_persist.c`, ADR-039 |
-| Login session and account list staging are static by design. This avoids heap allocations during TLS. | [Firmware stability](FIRMWARE_STABILITY.md#switchbot-login-account-staging) |
+| Login session and account list staging are static by design. This avoids heap allocations during TLS. | [Firmware stability](evidence/FIRMWARE_STABILITY.md#switchbot-login-account-staging) |
 | `/api/system` already reports free heap, largest free block and boot minimum. Task stack high-water marks are not exposed. | `access_manager.c` status export |
 
 ## Rules for every increment
@@ -51,7 +51,7 @@ No functional change.
 
 **Order change (2026-12-05, technical lead).** S1b runs after S2a. S0 showed that one configuration read at full capacity needs about 34 KB on the ESP32, more than idle heap minus one TLS reserve. An admission check before S2a would therefore refuse the Actions page even at idle. S2a first bounds each operation's peak, so that S1b's thresholds can be fixed. S1a and S1c are done.
 
-**Status.** S1a: `407dc15`, measured in [implementation status](IMPLEMENTATION_STATUS.md#closed--resource-stabilization-adr-040). S1c: removed the registry and the dead inbound dispatch, which saves 960 B of `.dram0.bss` on each chip against `97e4715`, net of the S0 diagnostics. MQTT reconnected on the Relay after OTA.
+**Status.** S1a: `407dc15`, measured in [implementation status](history/IMPLEMENTATION_LOG.md#closed--resource-stabilization-adr-040). S1c: removed the registry and the dead inbound dispatch, which saves 960 B of `.dram0.bss` on each chip against `97e4715`, net of the S0 diagnostics. MQTT reconnected on the Relay after OTA.
 
 ## S2 — Size-proportional responses without full captures
 
@@ -142,7 +142,7 @@ Criterion 2 is defined on the local path. Allocation failures elsewhere are reco
 
 ## Closure and residual issues
 
-**Results.** Evidence is in the [implementation status](IMPLEMENTATION_STATUS.md#closed--resource-stabilization-adr-040).
+**Results.** Evidence is in the [implementation status](history/IMPLEMENTATION_LOG.md#closed--resource-stabilization-adr-040).
 
 - **Firmware.** The realistic ESP32 and C3-MQTT-off runs used commit `ab07682` (ELF `efdd3b617cd6` / `452e0e73951e`); their HTTPS target answered with an HTTP error after a complete TLS exchange. The other runs used `c257dd6c6616` / `22298d58dbe0`, which differ only by the UI retry window (`c5c1d16`) and use a working HTTPS endpoint.
 

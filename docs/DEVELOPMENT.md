@@ -1,6 +1,21 @@
-# Development, builds and local packaging
+# Development, builds and releases
 
-Use the [beta roadmap](ROADMAP.md) for priorities and [implementation status](IMPLEMENTATION_STATUS.md) for current firmware and bench evidence. Use authorized isolated devices for any physical validation.
+Priorities: [roadmap](ROADMAP.md). Current state: [implementation status](IMPLEMENTATION_STATUS.md). Rules, including the CI minute policy: [AGENTS.md](../AGENTS.md). Physical validation uses authorized isolated devices only.
+
+## Everyday commands
+
+Activate the SDK first: `. ~/esp/esp-idf-v6.0.3/export.sh` (or your checkout of the pinned SDK, see below).
+
+| Command | What it does |
+| --- | --- |
+| `scripts/local-ci.sh core` | Local equivalent of the CI core scope: host tests, ESP32/C3 candidates, installer and browser checks. Needs a clean, committed worktree |
+| `scripts/local-ci.sh full` | Adds the S3/C6/C5 builds, the five-target installer and the release-sourced site check |
+| `scripts/test-host.sh` | Host unit tests only (ASan/UBSan) |
+| `scripts/build.sh <target>` | Development build for one chip |
+| `gh workflow run validate.yml --ref <branch> -f scope=core\|full` | GitHub validation, only at checkpoints, never for documentation-only changes |
+| `python3 scripts/ota-update.py <ip> <build-dir>` | Application-only OTA of a bench board; reads `running_offset` first and keeps settings |
+| `python3 scripts/soak.py <ip> <hours>` | Long-duration soak with one synthetic HTTPS action, sampled every minute |
+| `python3 scripts/s0-scenario.py`, `ab-heap.py`, `measure-stability.py` | Resource acceptance scenario, A/B heap comparison and read-only stability sampling (see each script's header) |
 
 ## SDK and isolated builds
 
@@ -19,7 +34,7 @@ config/toolchain.json pins the SDK source, target set, profile and official CI i
 
 The current `4m-dev-v2` layout has two 1,900,544 B application slots and separate configuration and secret partitions. Normal builds enable no key or eFuse provisioning. Use application-only OTA for a compatible configured controller. Upgrading from a different partition layout has no supported OTA migration. See [Hardware](HARDWARE.md) and [Quickstart](BETA_QUICKSTART.md).
 
-## Private beta candidate
+## Candidate build and local installer
 
 Activate the pinned SDK as above, then run these commands from a clean Git checkout. Candidate builds compile a fresh snapshot of the commit with the pinned dependency lock for each chip and turn off the development fixtures. The plain development build does not produce candidate inputs.
 
@@ -43,13 +58,13 @@ Candidate inputs go to `build/candidate-inputs/<target>/`. Set `SKAC_CANDIDATE_D
 
 Open `http://localhost:8080` in a desktop browser with Web Serial. The installer uses a pinned CDN component. Use the matching application-only image for OTA and confirm the target and layout before uploading.
 
-The private validation run keeps `installer-candidate-<commit>` under **Artifacts** for seven days. Extract it and, from the matching Git revision, run `python3 scripts/package-installer.py --verify <extracted-directory>`. The verifier checks the file inventory, hashes, chip/flash headers, partition layout, offsets and OTA identity. Compare the full source commit in the metadata with the CI run and the expected ELF digest with the running firmware identity during hardware acceptance.
+The validation run keeps `installer-candidate-<commit>` under **Artifacts** for seven days. Extract it and, from the matching Git revision, run `python3 scripts/package-installer.py --verify <extracted-directory>`. The verifier checks the file inventory, hashes, chip/flash headers, partition layout, offsets and OTA identity. Compare the full source commit in the metadata with the CI run and the expected ELF digest with the running firmware identity during hardware acceptance.
 
 Run `python3 -m unittest discover -s tests/packaging` for the package regression suite. With Node.js 22+ and Chrome available, `node tests/browser/test_installer.mjs build/installer --offline` checks asset URLs and fallback behavior with the CDN blocked. Omit `--offline` to check the pinned component with network access. Set `CHROME_BIN` if Chrome is installed at a custom path. Browser tests leave physical USB installation for [hardware acceptance](ROADMAP.md#3-accept-that-same-candidate-on-isolated-hardware).
 
-## Private qualification installer
+## Five-target qualification installer
 
-The `package-qualification` CI job downloads the five sealed build inputs from the same run and assembles `installer-qualification-<commit>` without rebuilding firmware. This private artifact contains ESP32, ESP32-C3, ESP32-S3, ESP32-C6 and ESP32-C5. The installer, OTA links and release notes mark S3, C6 and C5 as build-qualified with physical acceptance pending. The separate beta job still produces the two-target candidate.
+The `package-qualification` CI job downloads the five sealed build inputs from the same run and assembles `installer-qualification-<commit>` without rebuilding firmware. This artifact contains ESP32, ESP32-C3, ESP32-S3, ESP32-C6 and ESP32-C5. The installer, OTA links and release notes mark S3, C6 and C5 as build-qualified with physical acceptance pending. The separate beta job still produces the two-target candidate.
 
 To repackage locally, extract the sealed inputs under `build/qualification-inputs/<target>/` for the matching clean checkout. Set `SKAC_CANDIDATE_DIR` to use another input directory. The output is `build/installer-qualification/`.
 
@@ -64,9 +79,9 @@ ESP Web Tools 10.5.2 compares the detected `CHIP_NAME` with the manifest's `chip
 
 ## Release and web installer
 
-A release carries ten files: `skac-<chip>-<version>-<short-commit>-full.bin` and `…-ota.bin` for each of the five chips. Take them from the `firmware/` and `ota/` folders of the CI artifact `installer-qualification-<commit>` for the tagged commit; the firmware version in `CMakeLists.txt` must match the tag.
+A release carries ten files: `skac-<chip>-<version>-<short-commit>-full.bin` and `…-ota.bin` for each of the five chips. Take them from the `firmware/` and `ota/` folders of the CI artifact `installer-qualification-<commit>` for the tagged commit; the firmware version in `CMakeLists.txt` must match the tag. Write the release notes in `docs/releases/<tag>.md` and use them as the release body.
 
-Publishing the release runs `.github/workflows/pages.yml`. It checks out the tag, downloads the ten images and runs `python3 scripts/package-installer.py --site <images> <output>`, which rebuilds the five-target installer and rejects any image that does not match the tag's version, commit, partition layout or chip. The result is deployed to https://robertoamd90.github.io/switchbot-keypad-access-control/. To republish an existing release, run the workflow manually with its tag. `scripts/local-ci.sh full` and the CI qualification job run the same `--site` step and browser test.
+Publishing the release runs `.github/workflows/pages.yml`. It checks out the tag, downloads the ten images and runs `python3 scripts/package-installer.py --site <images> <output>`, which rebuilds the five-target installer and rejects any image that does not match the tag's version, commit, partition layout or chip. The result is deployed to https://robertoamd90.github.io/switchbot-keypad-access-control/. To republish an existing release, run the workflow manually with its tag. The `github-pages` environment accepts deployments from `main` and from `v*` tags. `scripts/local-ci.sh full` and the CI qualification job run the same `--site` step and browser test.
 
 ## Host validation
 
@@ -78,8 +93,8 @@ Requires CMake, Git, Python 3 and a C11 Clang/GCC toolchain. The script verifies
 
 ## CI and provenance
 
-Private validation runs host sanitizer tests, both candidate builds and bundle/browser checks, plus [ESP32-S3](ESP32_S3_QUALIFICATION.md), [ESP32-C6](ESP32_C6_QUALIFICATION.md) and [ESP32-C5](ESP32_C5_QUALIFICATION.md) build and image checks and the separate five-target qualification installer. Checkout is pinned by commit, the SDK image by digest and permissions are read-only. The workflow performs no deployment or release. Host tests use verified pinned cJSON and crypto sources. Native dependency locks live in `config/locks`. For browser tests with synthetic APIs see [the browser test instructions](../tests/browser/README.md).
+Validation runs host sanitizer tests, both candidate builds and bundle/browser checks, plus [ESP32-S3](evidence/ESP32_S3_QUALIFICATION.md), [ESP32-C6](evidence/ESP32_C6_QUALIFICATION.md) and [ESP32-C5](evidence/ESP32_C5_QUALIFICATION.md) build and image checks and the separate five-target qualification installer. Checkout is pinned by commit, the SDK image by digest and permissions are read-only. The workflow performs no deployment or release. Host tests use verified pinned cJSON and crypto sources. Native dependency locks live in `config/locks`. For browser tests with synthetic APIs see [the browser test instructions](../tests/browser/README.md).
 
-The firmware and installer license inventory is tracked in [PROVENANCE.md](PROVENANCE.md) and [third-party notices](../THIRD_PARTY_NOTICES.md). The optional owner storage and advanced auth worker are historical research outside V1 startup. For the older foundation layout and its implementation record, see `7827276:docs/DEVELOPMENT.md` in Git and the [historical checkpoint records](IMPLEMENTATION_STATUS.md#historical-checkpoint-records). Current configuration, storage and migration are described in [API contracts](API_CONTRACTS.md#configuration-history-and-recovery).
+The firmware and installer license inventory is tracked in [PROVENANCE.md](PROVENANCE.md) and [third-party notices](../THIRD_PARTY_NOTICES.md). The optional owner storage and advanced auth worker are historical research outside V1 startup. For the older foundation layout and its implementation record, see `7827276:docs/DEVELOPMENT.md` in Git and the [historical checkpoint records](history/IMPLEMENTATION_LOG.md#historical-checkpoint-records). Current configuration, storage and migration are described in [API contracts](API_CONTRACTS.md#configuration-history-and-recovery).
 
 Development-only HTTP and BLE fixtures run only on explicitly authorized lab images and devices. Keep both options off in a normal package. Use a separate build root for fixture images. Preserve saved configuration on configured devices.

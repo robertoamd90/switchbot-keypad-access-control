@@ -6,7 +6,7 @@
 - [ROADMAP](ROADMAP.md) stage 5.
 - [ADR-040](DECISIONS.md#adr-040--deterministic-resource-model-and-stabilization-before-phase-b) with its 2026-12-05 closure.
 - [ADR-038](DECISIONS.md#adr-038--optional-http-request-actions).
-- The two independent action-engine reports: [ACTION_ENGINE_EVOLUTION.md](ACTION_ENGINE_EVOLUTION.md) and the maintainer-supplied review by Astra. Their conclusions are merged here.
+- The two independent action-engine reports: [ACTION_ENGINE_EVOLUTION.md](history/ACTION_ENGINE_EVOLUTION.md) and the maintainer-supplied review by Astra. Their conclusions are merged here.
 
 **Fixed:**
 - Deterministic static memory and declared capacities.
@@ -226,7 +226,7 @@ Each increment is small, host-tested, built for both targets, installed on both 
 | --- | --- | --- |
 | **B1** Engine contract and network deadline | Caller-sized plan/report buffers (128/4/1), Manual Test without heap, plan-path unification, observation cache, HTTP gate-then-recheck with the 10 s deadline | Host: plan/executor equivalence at 128/4/1, overflow rejection, last entry invalid, repeated and ordered actions, pulse on the same output, fault, stale revision, deadline expiry, edit during gate wait. ELF delta. Bench: synthetic Manual Test scenario |
 | **B2a** Rule record (accepted 2026-12-05, tag `phase-b-b2a`) | 48 B rule record, no new fields, no functional change, no SKAP v6 | Golden SKAP bytes equal to B1, round-trip, full host suite. ELF/map delta both targets. Bench: profile `verify` across OTA, dense and fragmented save paths |
-| ~~B2b~~ | Dropped by ADR-042: its fields land with B3 and B4. The superseded preparation is kept in [PHASE_B_B2B_PREPARATION.md](PHASE_B_B2B_PREPARATION.md) | — |
+| ~~B2b~~ | Dropped by ADR-042: its fields land with B3 and B4. The superseded preparation is kept in [PHASE_B_B2B_PREPARATION.md](history/PHASE_B_B2B_PREPARATION.md) | — |
 | **B3** Time and schedules | SKAP v6 (schedule table, rule `schedule` byte) with the codec cleanup of section 7, TZ setting, schedule table and edit ops, evaluator check, `outside_schedule`/`no_clock`, UI | Host decision matrix: window edges, overnight, DST both directions, no clock, referenced schedule deletion. Device: no allocation in `localtime_r` |
 | **B4** Conditions | SKAP v7 (rule `conditions` byte), per-assignment condition, evaluator selection, executor decision invariant, UI selector and non-OK warning, history labels | Host: condition × decision matrix; unknown/unverified events never act; existing profiles behave identically |
 | **B5** Variables | `${decision}`, `${reason}` captured at dispatch, editor help | Host expansion and escaping tests |

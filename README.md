@@ -4,44 +4,46 @@
 
 Open-source standalone access control firmware for SwitchBot Keypad, powered by ESP32. Local credentials, GPIO relays, MQTT and web configuration.
 
-## Status
+> **Beta.** SKAC is under active development and has been tested on two bench boards. Do not use it on a production access system yet. There is no settings compatibility between beta versions: an update may require reconfiguring the controller.
 
-SKAC is a native ESP-IDF development prototype for **SwitchBot Keypad Touch**. It supports guided association, local credential mappings, GPIO ON/OFF/TOGGLE/PULSE, optional MQTT publications and HTTP requests, persistent access history, live diagnostics, scoped backups and application OTA. Use the SwitchBot app to enroll or remove physical credentials. SKAC manages the controller's local mappings and actions.
+## What it does
 
-Configuration follows [ADR-033](docs/DECISIONS.md#adr-033--four-configuration-domains). The board template describes GPIO exposure, reservations and optional LED/button roles. **Outputs** describes installation wiring. **Actions** defines behavior and pulse duration. **Keypads** assigns authorization. Outputs reports the commanded level and pulse state. Physical relay feedback requires a separate input.
+- Pairs with a **SwitchBot Keypad Touch** through a guided setup and identifies fingerprints, PINs, NFC cards and the Lock button locally.
+- Decides access on the controller: each credential triggers up to four actions, with optional schedules, single use and conditions on allowed or denied attempts.
+- Drives **GPIO relays** (on, off, toggle, pulse), publishes **MQTT** messages and sends **HTTP requests**.
+- Is designed to keep deciding access and driving relays without internet, Wi-Fi router, MQTT broker or open web page once set up.
+- Has an embedded web interface for setup, access history, live diagnostics, backups and firmware updates.
 
-The private beta candidate targets **ESP32 and ESP32-C3** on the 4 MB `4m-dev-v2` layout. Bench evidence includes Wi-Fi and keypad association, C3 fingerprint events, live diagnostics and compatible OTA on both controllers. **ESP32-S3, ESP32-C6 and ESP32-C5** are build-validated and await hardware acceptance. [Hardware and limits](docs/HARDWARE.md)
+Physical credentials are enrolled and removed in the SwitchBot app. SKAC manages what each credential does.
 
-Start with the [quickstart](docs/BETA_QUICKSTART.md). Install from the **[web installer](https://robertoamd90.github.io/switchbot-keypad-access-control/)** in desktop Chrome or Edge: it detects the chip and writes the full firmware. The [releases](https://github.com/robertoamd90/switchbot-keypad-access-control/releases) also provide one full image and one OTA image per chip. Use **application OTA** for an existing compatible controller. Firmware, installer and packaging are under private development. The [beta roadmap](docs/ROADMAP.md) covers the candidate bundle, hardware acceptance and distribution authorization.
+## Supported chips
 
-The embedded interface uses local HTTP on a trusted LAN or configuration AP. Local authentication is optional and off by default. Keep the interface off the public internet. The [security boundaries](docs/SECURITY.md) explain credential redaction, manufacturer-native verification limits and OTA integrity checks.
-
-## Network and clock
-
-Set the **NTP server** under **System → Wi-Fi & AP → Clock synchronization**. The default is `pool.ntp.org`. Enter a hostname or a private LAN IPv4 address to use a local server. The controller synchronizes when it joins Wi-Fi and periodically while connected. A custom server is used exclusively. The setting is included in the redacted device settings backup and can be restored without reconnecting Wi-Fi.
-
-For SwitchBot account association, allow the controller to reach these destinations.
-
-| Destination | Transport |
+| Chip | Status |
 | --- | --- |
-| `account.api.switchbot.net` | TCP 443 |
-| `wonderlabs.<region>.api.switchbot.net` (region returned by the account profile) | TCP 443 |
-| Configured NTP server | UDP 123 |
-| Configured DNS resolver | TCP/UDP 53 |
+| ESP32, ESP32-C3 | Tested on hardware |
+| ESP32-S3, ESP32-C6, ESP32-C5 | Built and image-checked, not yet tested on hardware: feedback welcome |
 
-SwitchBot HTTPS authentication requires a valid clock for certificate verification. Normal BLE access decisions and GPIO actions work without Internet access or a synchronized wall clock. History uses its existing uptime fallback until wall-clock time is available.
+All builds need at least 4 MB of flash. Board wiring is configured at runtime, so one image per chip serves every board. [Hardware and limits](docs/HARDWARE.md)
 
-## Start here
+## Install
 
-- [Builds and local installer packaging](docs/DEVELOPMENT.md)
-- [Beta roadmap](docs/ROADMAP.md), [implementation evidence](docs/IMPLEMENTATION_STATUS.md) and [open items](docs/OPEN_QUESTIONS.md)
-- [Architecture](docs/ARCHITECTURE.md), [API contracts](docs/API_CONTRACTS.md) and [decisions](docs/DECISIONS.md)
-- [Provenance](docs/PROVENANCE.md), [protocol research](docs/PROTOCOL_RESEARCH.md) and [historical Phase 0 report](docs/PHASE0_REPORT.md)
-- [Project agent instructions](AGENTS.md) and [agent entry point](CODEX_START.md)
+- **New board:** open the **[web installer](https://robertoamd90.github.io/switchbot-keypad-access-control/)** in desktop Chrome or Edge and connect the board over USB. It detects the chip and writes the complete firmware, **erasing any saved settings, including Wi-Fi**.
+- **Update a configured controller:** download the chip's `-ota.bin` from the [releases](https://github.com/robertoamd90/switchbot-keypad-access-control/releases) and upload it in **System → Firmware**. Settings and keypad associations are kept.
+- **Manual flashing:** each release also has a `-full.bin` per chip, to write at `0x0` with esptool.
+
+Then follow the [quickstart](docs/BETA_QUICKSTART.md): Wi-Fi setup, keypad association, outputs and actions.
+
+## Security
+
+The web interface uses plain HTTP and is meant for a trusted local network or the setup access point. Local authentication is optional and off by default. Never expose the controller to the internet. See [security boundaries](docs/SECURITY.md) and report vulnerabilities privately as described there.
+
+## Documentation
+
+Start from the [documentation map](docs/README.md). Contributors and AI agents: read [AGENTS.md](AGENTS.md) first.
 
 ## License and contributions
 
-SKAC-authored material is GPL-3.0-only; see [LICENSE](LICENSE) and [licensing policy](LICENSE_POLICY.md). This does not license third-party material with unresolved rights. Wi-Fi/AP/authentication, HTTP helpers/UI styling and the diagnostic ring adapt GPL-licensed BBB source with [notices](THIRD_PARTY_NOTICES.md); no unlicensed bridge source or fixtures are imported. Contributions must document ownership and compatible licensing. This is an **independent implementation with documented provenance**, not a formally separated clean-room process. The repository remains private during bootstrap; public distribution and releases need separate approval and security/licensing gates.
+SKAC-authored material is GPL-3.0-only; see [LICENSE](LICENSE) and [licensing policy](LICENSE_POLICY.md). This does not license third-party material with unresolved rights. Wi-Fi/AP/authentication, HTTP helpers/UI styling and the diagnostic ring adapt GPL-licensed BBB source with [notices](THIRD_PARTY_NOTICES.md); no unlicensed bridge source or fixtures are imported. Contributions must document ownership and compatible licensing. This is an **independent implementation with documented provenance**, not a formally separated clean-room process.
 
 ### Project Origins & Acknowledgements
 

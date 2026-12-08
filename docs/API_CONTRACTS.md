@@ -54,7 +54,7 @@ Escape a literal variable expression with a backslash: `\${credential}` produces
 
 Expanded limits are **2048 bytes** for HTTP Body, **1024 bytes** for HTTP custom headers, and **512 bytes** for MQTT Payload (saved MQTT payload remains 95 bytes). Saving or restoring validates unknown/malformed unescaped expressions, JSON structure (in JSON mode) and worst-case expansion against declared metadata limits rather than current label lengths so later renames cannot cause unexpected overflow. Previously saved profiles with obsolete templates still load safely at boot without corrupting configuration; workers drop unexpandable requests before network submission. The shared mbedTLS configuration checks certificate validity dates for every outbound TLS connection, including MQTT over TLS, which earlier firmware accepted without a valid clock. MQTT over TLS and HTTPS actions fail until NTP sets the clock. Ensure the configured NTP server is reachable. A downgrade to firmware older than HTTP Actions also rejects stored history records with the HTTP outcomes.
 
-Measured flash, static RAM and emulated TLS heap/stack usage are recorded in [HTTP action resource measurements](HTTP_ACTION_RESOURCES.md).
+Measured flash, static RAM and emulated TLS heap/stack usage are recorded in [HTTP action resource measurements](evidence/HTTP_ACTION_RESOURCES.md).
 
 ## Resource limits
 
@@ -115,7 +115,7 @@ History defaults to 32 records; 64/128 require NVS headroom for access banks and
 
 ## Deferred components
 
-Protected-owner storage, grants/sessions and the KDF worker retain their documented internal boundaries in PROTECTED_STORAGE.md, AUTHENTICATION.md and AUTH_WORKER.md. They are not live V1 HTTP authentication or startup gates. Proposed factory/network reset semantics outside the current explicit routes are not implemented API promises.
+Protected-owner storage, grants/sessions and the KDF worker retain their documented internal boundaries in history/PROTECTED_STORAGE.md, history/AUTHENTICATION.md and history/AUTH_WORKER.md. They are not live V1 HTTP authentication or startup gates. Proposed factory/network reset semantics outside the current explicit routes are not implemented API promises.
 
 Native access-profile invariants also apply to compact restore: credential IDs exclude the reserved Lock namespace; credential/Lock rule IDs must match the facade selector; MQTT references match action-table positions. Reject a CRC-valid profile when these invariants fail, preventing hidden grants or provider destinations different from those displayed. JSON and compact restore both require the exact current keypad/generation set.
 

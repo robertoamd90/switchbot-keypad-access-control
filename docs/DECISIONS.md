@@ -2,6 +2,54 @@
 
 Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. ADR-033 is the current configuration-domain authority, superseding ADR-032 output ownership while retaining ADR-032 action/reconfiguration semantics and ADR-031 GPIO capability and active-ownership checks. ADR-040 governs the resource model; its 2026-12-05 closure records the residual issues. ADR-041 governs Phase B and the action engine contract. ADR-042 governs persistence compatibility until the first public release. ADR-043 governs installer delivery. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control applicability. Existing tests do not prove product completion.
 
+## Index
+
+| ADR | Title | Applies |
+| --- | --- | --- |
+| [ADR-001](#adr-001--native-local-appliance) | Native local appliance | In force |
+| [ADR-002](#adr-002--initial-scope-and-independent-protocol) | Initial scope and independent protocol | In force |
+| [ADR-003](#adr-003--hardware-configuration-and-build-identity) | Hardware configuration and build identity | In force |
+| [ADR-004](#adr-004--default-deny-and-protocol-security-gate) | Default deny and protocol security gate | Partly superseded by ADR-019 (default deny remains) |
+| [ADR-005](#adr-005--selective-infrastructure-reuse-and-licensing) | Selective infrastructure reuse and licensing | Partly superseded by ADR-019 (licensing boundaries remain) |
+| [ADR-006](#adr-006--esp-idfnimble-candidate-baseline) | ESP-IDF/NimBLE candidate baseline | Historical; SDK choice superseded by ADR-009 |
+| [ADR-007](#adr-007--bounded-asynchronous-side-channels) | Bounded asynchronous side channels | In force |
+| [ADR-008](#adr-008--private-bootstrap-and-staged-publication) | Private bootstrap and staged publication | Historical; publication now needs maintainer authorization (AGENTS.md) |
+| [ADR-009](#adr-009--autonomous-implementation-and-sdk-patch-baseline) | Autonomous implementation and SDK patch baseline | Partly superseded by ADR-019 (SDK v6.0.3 pin remains) |
+| [ADR-010](#adr-010--explicit-configuration-authority-no-silent-fallback) | Explicit configuration authority, no silent fallback | In force |
+| [ADR-011](#adr-011--pure-bounded-access-planning-and-internal-evidence-boundary) | Pure bounded access planning and internal evidence boundary | In force |
+| [ADR-012](#adr-012--version-bound-local-execution-and-fault-latched-recovery) | Version-bound local execution and fault-latched recovery | Partly superseded by ADR-032 (fault and bounded execution remain) |
+| [ADR-013](#adr-013--audited-bbb-ring-reuse-with-a-fixed-message-boundary) | Audited BBB ring reuse with a fixed-message boundary | In force |
+| [ADR-014](#adr-014--pinned-psa-backend-and-fail-closed-startup-primitive-check) | Pinned PSA backend and fail-closed startup primitive check | In force (evidence retained) |
+| [ADR-015](#adr-015--closed-ownersession-core-with-completion-owned-worker-reservations) | Closed owner/session core with completion-owned worker reservations | Deferred |
+| [ADR-016](#adr-016--explicit-protected-owner-storage-without-automatic-provisioning) | Explicit protected owner storage without automatic provisioning | Deferred |
+| [ADR-017](#adr-017--revoke-before-owner-persistence-and-reconcile-explicitly) | Revoke before owner persistence and reconcile explicitly | Deferred |
+| [ADR-018](#adr-018--static-completion-owned-native-authentication-worker) | Static completion-owned native authentication worker | Deferred (PR #10) |
+| [ADR-019](#adr-019--practical-v1-recovery-and-bbb-baseline) | Practical V1 recovery and BBB baseline | In force: current authority |
+| [ADR-020](#adr-020--bbb-configuration-ap-and-authenticated-local-http-first) | BBB configuration AP and authenticated local HTTP first | Superseded by ADR-021 |
+| [ADR-021](#adr-021--restore-optional-bbb-authentication-and-verify-credential-ux) | Restore optional BBB authentication and verify credential UX | In force |
+| [ADR-022](#adr-022--bounded-native-touch-diagnostic-path) | Bounded native Touch diagnostic path | In force |
+| [ADR-023](#adr-023--restore-bbb-ux-and-guided-named-device-setup) | Restore BBB UX and guided named-device setup | In force |
+| [ADR-024](#adr-024--early-bounded-multi-keypad-support-and-independent-enhanced-ids) | Early bounded multi-keypad support and independent enhanced IDs | In force |
+| [ADR-025](#adr-025--practical-v1-local-access-composition) | Practical V1 local access composition | In force; resource assumptions superseded by ADR-029, domains by ADR-033 |
+| [ADR-026](#adr-026--device-scoped-appliance-ux-and-private-delivery) | Device-scoped appliance UX and private delivery | In force; resource assumptions superseded by ADR-029 |
+| [ADR-027](#adr-027--local-keypad-removal-and-text-hardware-templates) | Local keypad removal and text hardware templates | In force |
+| [ADR-028](#adr-028--board-pin-declarations-are-separate-from-output-wiring-and-actions) | Board pin declarations are separate from output wiring and actions | Partly superseded by ADR-031 |
+| [ADR-029](#adr-029--bounded-appliance-quality-and-measured-c3-memory) | Bounded appliance quality and measured C3 memory | In force; history ring superseded by ADR-039 |
+| [ADR-030](#adr-030--optional-hardware-roles-and-reviewed-nonsecret-restore) | Optional hardware roles and reviewed nonsecret restore | Partly superseded by ADR-031 (settings restore remains) |
+| [ADR-031](#adr-031--template-owned-board-roles-and-actual-gpio-ownership) | Template-owned board roles and actual GPIO ownership | Partly superseded by ADR-032 (GPIO capability checks remain) |
+| [ADR-032](#adr-032--template-owned-outputs-and-ordered-action-semantics) | Template-owned outputs and ordered action semantics | Partly superseded by ADR-033 (action semantics remain) |
+| [ADR-033](#adr-033--four-configuration-domains) | Four configuration domains | In force: configuration domains |
+| [ADR-034](#adr-034--physical-credential-management-stays-in-the-switchbot-app) | Physical credential management stays in the SwitchBot app | In force |
+| [ADR-035](#adr-035--retain-gpl-30-only-and-close-the-vendor-licensing-investigation) | Retain GPL-3.0-only and close the vendor licensing investigation | In force |
+| [ADR-036](#adr-036--qualify-esp32-s3-separately-from-the-beta-installer) | Qualify ESP32-S3 separately from the beta installer | In force |
+| [ADR-037](#adr-037--qualify-esp32-c6-separately-from-the-beta-installer) | Qualify ESP32-C6 separately from the beta installer | In force |
+| [ADR-038](#adr-038--optional-http-request-actions) | Optional HTTP Request actions | In force |
+| [ADR-039](#adr-039--flash-is-the-access-history-archive) | Flash is the access history archive | In force |
+| [ADR-040](#adr-040--deterministic-resource-model-and-stabilization-before-phase-b) | Deterministic resource model and stabilization before Phase B | In force: resource model |
+| [ADR-041](#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract) | Phase B: access schedules, conditional actions and action engine contract | In force: Phase B |
+| [ADR-042](#adr-042--no-backward-compatibility-before-the-first-public-release) | No backward compatibility before the first public release | In force until the first public release |
+| [ADR-043](#adr-043--the-web-installer-is-a-github-pages-site-built-from-each-release) | The web installer is a GitHub Pages site built from each release | In force: installer delivery |
+
 ## ADR-001 — Native local appliance
 
 - **Status:** Accepted.
@@ -9,7 +57,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 - **Alternatives:** ESPHome automation, Home Assistant authorization, native ESP-IDF with local policy.
 - **Decision:** Native ESP-IDF, no ESPHome/Home Assistant dependency; ESP32 owns local credential resolution/rules/GPIO; MQTT optional, HA later.
 - **Rationale:** Explicit ownership and bounded local behavior support appliance UX and outage resilience.
-- **Evidence:** Maintainer accepted decisions and standalone acceptance criteria; BBB native components at the pin in REFERENCE_ANALYSIS.md.
+- **Evidence:** Maintainer accepted decisions and standalone acceptance criteria; BBB native components at the pin in history/REFERENCE_ANALYSIS.md.
 - **Consequences:** Must own provisioning, web, storage, updates, testing and resource budgets; external outages cannot gate GPIO.
 
 ## ADR-002 — Initial scope and independent protocol
@@ -89,7 +137,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 - **Alternatives:** Stop at Phase 0; use unpatched 6.0; move to a newer major/minor without dependency evidence; use the 6.0.3 patch.
 - **Decision:** Proceed autonomously in small tested increments, private commits/pushes, with a consolidated final-review register. Pin SDK v6.0.3 commit `76f5dedd9950a3012fee8fb7d5586df21fc67802` and CI image digest in config/toolchain.json. Preserve all evidence/security/licensing gates and separate public-release/production authorization.
 - **Rationale:** Avoid repeated routine approvals while retaining reviewable decisions; use family-compatible fixes, including the official HTTP request-length fix, before exposing networking.
-- **Evidence:** Maintainer's follow-up instruction; [official 6.0.3 release](https://github.com/espressif/esp-idf/releases/tag/v6.0.3); exact checked-out commit and tool manifest. Build/test results live in IMPLEMENTATION_STATUS.md.
+- **Evidence:** Maintainer's follow-up instruction; [official 6.0.3 release](https://github.com/espressif/esp-idf/releases/tag/v6.0.3); exact checked-out commit and tool manifest. Build/test results live in history/IMPLEMENTATION_LOG.md.
 - **Consequences:** Phase 0 authorization language is historical, not a bar to implementation. No hardware flashed. BLE roles/coexistence and final production SDK support remain evidence-dependent. SDK compiler tools are esp-15.2.0_20251204 for Xtensa/RISC-V; CI uses a digest-pinned official image and a source-SHA check.
 
 ## ADR-010 — Explicit configuration authority, no silent fallback
@@ -109,7 +157,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 - **Alternatives:** Protocol directly actuates; externally writable validation flag; pure planner with opaque internal evidence and version-bound plans.
 - **Decision:** Fixed-memory single-owner policy core, scoped credential keys, explicit Lock selector, default-deny zero state, high-water ingress ordering, revision-checked policy copies and hardware-generation-bound plans. Sort rules by priority/ID, actions by index; reject overlapping GPIO commands across matching rules. Keep envelope construction private and reject limited-native assurance.
 - **Rationale:** Test authorization independently without treating synthetic tests or native compatibility as cryptographic proof. A consumed denied event cannot become authorized after a policy edit. Configuration changes cannot silently retarget a future executor's stale plan.
-- **Evidence:** Independent skac_access implementation and test_access host sanitizer tests; build results in IMPLEMENTATION_STATUS.md. No wire constants or unlicensed fixtures imported.
+- **Evidence:** Independent skac_access implementation and test_access host sanitizer tests; build results in history/IMPLEMENTATION_LOG.md. No wire constants or unlicensed fixtures imported.
 - **Consequences:** No runtime verifier currently issues accepted envelopes. Opaque typing is not a cryptographic defense against compromised firmware. Registry/rules remain RAM-only, no learning/admin/output path yet. Future dispatcher/provider/config integration must validate associations, provider references and both generations; M3 acceptance still precedes real physical authorization.
 
 ## ADR-012 — Version-bound local execution and fault-latched recovery
@@ -129,7 +177,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 - **Alternatives:** Rewrite an equivalent ring unnecessarily; reuse the global log hook; adapt the licensed ring with explicit fixed-code input.
 - **Decision:** Adapt the pinned BBB source/header with notices and retain bounded RAM/cursor logic. Remove global log interception and formatting; expose only reviewed constant-message codes and monotonic metadata. Bound reads to eight records per lock, upgrade sequence width and report lost/future cursor gaps.
 - **Rationale:** Reuse the proven small infrastructure component while making sensitive arbitrary text impossible at this sink's public boundary. Keep diagnostics separate from authorization and access history.
-- **Evidence:** BBB source/header/root README and LICENSE at bf5822b2f4822e2722da7d9a2818482e5dfdd87b; scoped audit in THIRD_PARTY_NOTICES.md/P-012; host/native results in IMPLEMENTATION_STATUS.md.
+- **Evidence:** BBB source/header/root README and LICENSE at bf5822b2f4822e2722da7d9a2818482e5dfdd87b; scoped audit in THIRD_PARTY_NOTICES.md/P-012; host/native results in history/IMPLEMENTATION_LOG.md.
 - **Consequences:** Third-party attribution and modification record are mandatory. This is explicit licensed adaptation, not independent new ring code. Future SDK serial logging still needs a privacy audit; fixed codes do not prove system-wide redaction. SSE authentication, boot cursor binding and backpressure remain unimplemented. No confidential frame/credential string input is added.
 
 ## ADR-014 — Pinned PSA backend and fail-closed startup primitive check
@@ -139,7 +187,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 - **Alternatives:** Substitute unrelated system crypto in host tests; mock all crypto; vendor a second library; build the pinned SDK submodule and use PSA consistently.
 - **Decision:** Pin/fetch the exact external Mbed TLS/TF-PSA source, test actual SHA256/PBKDF2 with an explicit host symmetric configuration, and use the same wrapper APIs natively. Execute the lightweight public known-answer check during a documented startup entropy window before peripheral/radio use; fail closed on error and always close the window. Do not supply an unreviewed random-byte adapter or expose administration yet.
 - **Rationale:** Separate actual primitive evidence from policy tests and hardware claims, avoid unnecessary crypto dependencies and prevent unsafe post-boot entropy assumptions. Keep library error cleanup and input bounds explicit.
-- **Evidence:** Pinned SDK/submodule headers/source, host primitive results, RFC7914 section 11, source entropy ordering and native build/link results in IMPLEMENTATION_STATUS.md.
+- **Evidence:** Pinned SDK/submodule headers/source, host primitive results, RFC7914 section 11, source entropy ordering and native build/link results in history/IMPLEMENTATION_LOG.md.
 - **Consequences:** Native/host feature configurations differ; host results do not prove ESP acceleration/entropy/timing. Primitive vector costs are not password policy. Host tests now need the pinned external source (verified cache/fetch or SDK path), with no vendored/generated source in Git. Native startup prerequisites must be preserved when adding ADC/I2S/radios. Protocol authenticity/replay and production gates are unchanged.
 
 ## ADR-015 — Closed owner/session core with completion-owned worker reservations
@@ -149,7 +197,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 - **Alternatives:** Reuse BBB's optional Basic/SHA256 model; perform KDF in the access task; free job slots on client timeout; bounded owner state plus isolated derivation and a synchronizer nonce.
 - **Decision:** Closed default owner state; versioned salted PBKDF2 record with minimum 600000 iterations; strict bounded UTF-8 password objects; one salt-only worker reservation released only on completion/ack, not timeout/revoke; compare derived bytes against the current owner. Four RAM sessions retain bearer hashes and per-session CSRF nonce, with protected read recovery, no idle refresh from reads and short rights/generation-bound internal grants. Revoke on corruption/provider failure/clock anomalies; no automatic claim/reset.
 - **Rationale:** Prevent aborted requests from amplifying KDF work and stale results/grants from surviving credential changes. Standard session-bound CSRF recovery supports reload without returning stored configuration/password/key data. Protect bearer tokens while preserving normal browser operation.
-- **Evidence:** Actual 600000-iteration record/correct/wrong worker tests plus separate state fixtures; PSA KATs; OWASP session/CSRF guidance; full limits and evidence in AUTHENTICATION.md/IMPLEMENTATION_STATUS.md.
+- **Evidence:** Actual 600000-iteration record/correct/wrong worker tests plus separate state fixtures; PSA KATs; OWASP session/CSRF guidance; full limits and evidence in history/AUTHENTICATION.md/IMPLEMENTATION_STATUS.md.
 - **Consequences:** Worker timeout is initially 120 seconds, grant validity five seconds; values remain subject to native cost/priority/watchdog and UX review. No CSPRNG adapter, worker task, secret persistence or listener is wired at boot. Internal C grants are not signed external capabilities. TLS/origin/cookie/body/redaction and native entropy must be completed before exposing administration. BBB auth was not copied because its defaults/exports do not satisfy these accepted boundaries.
 
 ## ADR-016 — Explicit protected owner storage without automatic provisioning
@@ -159,7 +207,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 - **Alternatives:** Plain NVS verifier; auto-enable security/eFuses; custom application cryptography; explicitly guarded SDK encrypted NVS with preprovisioned protected keys.
 - **Decision:** Typed single-owner authoritative blob, canonical encoding/generation CAS, library readback comparison and no older-record fallback. Require protection before each IO stage. Native startup requires existing flash encryption/protected NVS keys, closes the exclusively owned partition before secure open and never generates keys/erases/programs fuses. Keep missing/corrupt/unprotected administration closed. Introduce incompatible development layout 4m-dev-v2 and isolate build caches by layout.
 - **Rationale:** Use SDK protection without inventing crypto or silently provisioning irreversible hardware security. A single atomic blob needs no multi-key journal; CAS handles software revisions but cannot defeat physical rollback. Separate initial ownership and secure provisioning from low-level persistence.
-- **Evidence:** Pinned SDK implementation paths, official encryption guide, host fault tests and native builds recorded in PROTECTED_STORAGE.md/IMPLEMENTATION_STATUS.md.
+- **Evidence:** Pinned SDK implementation paths, official encryption guide, host fault tests and native builds recorded in history/PROTECTED_STORAGE.md/IMPLEMENTATION_STATUS.md.
 - **Consequences:** Unprovisioned generic devices remain unable to administer; initial browser/physical ownership and production security profiles remain unsolved. XTS/CRC do not provide authenticated storage or physical rollback resistance. No OTA migration from the previous development layout; only owner records have a protected schema. No native hardware claim follows from host fakes or compilation.
 
 ## ADR-017 — Revoke before owner persistence and reconcile explicitly
@@ -169,7 +217,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 - **Alternatives:** Save then revoke; silently reload/retry after any error; revoke before IO with a fresh commit authorization and explicit recovery.
 - **Decision:** One internal coordinator privately tracks the durable generation. Reload first revokes and keeps auth closed on any storage failure. Replace requires a valid trusted-worker record and freshly revalidated CHANGE grant; revoke/expire existing sessions/jobs before CAS save. Install the verified candidate only on success, otherwise stay locked until trusted explicit reload/reboot. Always wipe the transferred candidate. Do not reset rate windows or ACK live workers on recovery.
 - **Rationale:** Prevent old credentials/grants and late worker results from surviving ambiguous updates. A fresh authorization after derivation avoids extending five-second grants to cover expensive crypto. Do not treat absence as a claim permission.
-- **Evidence:** Independent coordinator, actual auth/store components and synthetic fault/session tests in test_owner_admin; results and limits in IMPLEMENTATION_STATUS.md/AUTHENTICATION.md.
+- **Evidence:** Independent coordinator, actual auth/store components and synthetic fault/session tests in test_owner_admin; results and limits in history/IMPLEMENTATION_LOG.md/AUTHENTICATION.md.
 - **Consequences:** Successful password change signs out all sessions; storage failure may require recovery and re-login with whichever record actually committed. Trusted scheduling must bind staged records to their originating session; no public verifier/grant DTO is permitted. No native owner service or password endpoint is enabled, and physical rollback/power-cut behavior remains unproven.
 
 ## ADR-018 — Static completion-owned native authentication worker
@@ -179,7 +227,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 - **Alternatives:** Per-request task; KDF in HTTP/access task; unbounded worker queue; one static task with a slot spanning enqueue through result collection.
 - **Decision:** A firmware-lifetime static idle-priority worker with one request/result item each, exclusive admin-owner admission, no cancellation/respawn, explicit caller/consumed-item wiping and nonblocking owner polling. Keep reservation through timeout/disconnect and let only actual completion release it. Unexpected queue failure or mismatched result closes the adapter. Boot starts an empty blocked worker after crypto checks, with no owner/session/listener/job.
 - **Rationale:** Bound expensive work and secret copies independently of client lifetime while preserving current-generation verification in the owner. Use time slicing without disabling watchdogs; task priority is not a substitute for measured crypto contention.
-- **Evidence:** Pinned SDK static-task/queue API/config source, actual native worker source with pthread shim/real PSA derivation tests, native builds and resource evidence in IMPLEMENTATION_STATUS.md/AUTH_WORKER.md.
+- **Evidence:** Pinned SDK static-task/queue API/config source, actual native worker source with pthread shim/real PSA derivation tests, native builds and resource evidence in history/IMPLEMENTATION_LOG.md/AUTH_WORKER.md.
 - **Consequences:** 8192-byte stack plus static controls/messages is an initial development budget. Native scheduling, stack/heap/watchdog and radio/crypto contention need hardware evidence. A single internal caller is required; the future HTTPS facade must enqueue owner operations rather than call worker/auth directly from concurrent handlers. Password-change staging/entropy/ownership/TLS remain open.
 
 ## ADR-019 — Practical V1 recovery and BBB baseline
@@ -189,7 +237,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 - **Alternatives:** Continue the security-first roadmap; discard all work; retain useful work and implement a small BBB-based end-to-end prototype first.
 - **Decision:** KISS, extensive authorized BBB reuse/minimal adaptation; Wi-Fi/AP and embedded authenticated local HTTP first, then independent Touch interoperability/available GCM checks and diagnostic credential display, then existing learning/GPIO/rules/executor, MQTT, logs/history, OTA/installer and final validation. No mandatory HTTPS/certificates/trust installation/custom USB ownership/encrypted-store/eFuse provisioning. Ordinary NVS is allowed with documented physical risks. Hold PR #10; defer custom auth/owner/worker frameworks. Preserve hardware independence, licenses/acknowledgement and supported verification; no wire redesign or invalid-tag acceptance. Intrinsic protocol limitations do not block isolated development; production risk remains separate.
 - **Rationale:** Demonstrate usable functionality and reuse existing investment without losing concrete safety/provenance requirements. Complexity needs an actual requirement or demonstrated problem.
-- **Evidence:** Maintainer's Mandatory Architecture and Scope Correction and follow-up autonomous continuation authorization; current worktree/PR metadata and pinned BBB source inventory in V1_RECOVERY_PLAN.md. No new hardware results or firmware implementation claimed by this review.
+- **Evidence:** Maintainer's Mandatory Architecture and Scope Correction and follow-up autonomous continuation authorization; current worktree/PR metadata and pinned BBB source inventory in history/V1_RECOVERY_PLAN.md. No new hardware results or firmware implementation claimed by this review.
 - **Consequences:** Current requirements live in updated AGENTS/spec/architecture/roadmap/security/register; older advanced design pages are historical/deferred. Continue incremental tests/private commits/pushes/PRs after recovery, no routine approval requests. Missing hardware/rights/permissions/quota block dependent tasks only. No public release, visibility change, production deployment or unauthorized flashing. The obsolete goal was paused; do not resume obsolete priorities.
 
 ## ADR-020 — BBB configuration AP and authenticated local HTTP first
@@ -199,7 +247,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 - **Alternatives:** Import all BBB services/boards unchanged; rewrite Wi-Fi/auth/web; adapt the existing managers and a small route/UI subset.
 - **Decision:** Reuse BBB wifi_manager/auth_manager and selected HTTP helpers/CSS with notices. Remove BLE/button/board coupling, start first-use AP without STA, require configured Basic auth, reject partial stored auth and never auto-erase. Keep ordinary NVS; redact password/verifier exports, bound JSON/HTTP and check write origin/content type. Main no longer calls advanced auth/owner/worker gates. Retain the existing SDK/layout; pin only required cJSON. Shared factory AP default remains an explicitly documented isolated-lab bootstrap choice; editing it in the UI is still pending.
 - **Rationale:** Deliver the first actual AP/web runtime with direct infrastructure reuse, minimal new routes and no replacement security platform. HTTP/trusted-network and physical-storage risks stay explicit rather than being claimed solved.
-- **Evidence:** Exact BBB paths/license audit in THIRD_PARTY_NOTICES.md/P-019, immutable cJSON registry/files, actual builds/tests and authorized SuperMini installation/boot record in IMPLEMENTATION_STATUS.md. Main-based branch excludes PR #10. No Mac network changes or eFuse programming.
+- **Evidence:** Exact BBB paths/license audit in THIRD_PARTY_NOTICES.md/P-019, immutable cJSON registry/files, actual builds/tests and authorized SuperMini installation/boot record in history/IMPLEMENTATION_LOG.md. Main-based branch excludes PR #10. No Mac network changes or eFuse programming.
 - **Consequences:** The prototype exposes setup/status/Wi-Fi only, leaves relays unassigned and has no Touch handling yet. Hardware browser/STA/provisioning/recovery tests and missing Touch identity/reference input remain immediate work; production release/compatibility is not implied.
 
 ## ADR-021 — Restore optional BBB authentication and verify credential UX
@@ -209,7 +257,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 - **Alternatives:** Keep forced account/STA gating; remove authentication entirely; restore BBB's optional/default-off auth with complete settings UX.
 - **Decision:** Configuration/Wi-Fi work without an account by default. Users may enable or disable HTTP Basic authentication. When enabling/changing a password, show two fields and a reveal toggle; reject mismatches in UI and firmware before persistence. Allow retaining an existing password through empty unchanged fields. Check actual login and enabled/disabled persistence across real device reboots; never ask for or log the maintainer's password. No TLS/custom owner/KDF-worker requirement.
 - **Rationale:** Preserve BBB semantics and avoid preventable lockouts. A compiled/mock-tested flow is insufficient evidence for credential persistence and real browser/native decoding.
-- **Evidence:** Maintainer feedback and actual on-device regression records in IMPLEMENTATION_STATUS.md. Tests use public synthetic credentials only; genuine failures remain failures until corrected.
+- **Evidence:** Maintainer feedback and actual on-device regression records in history/IMPLEMENTATION_LOG.md. Tests use public synthetic credentials only; genuine failures remain failures until corrected.
 - **Consequences:** Prior mandatory-auth/first-use STA restrictions are superseded, not silently retained. HTTP with auth off permits LAN/AP peers to administer the device, requiring trusted-network deployment. The connected lab board is explicitly authorized for wipe/reinstall without backup; the Mac network must not change.
 
 
@@ -263,7 +311,7 @@ ADR-029 supersedes the resource, storage and history assumptions below. ADR-033 
 
 Resource/storage/history assumptions below are superseded by ADR-029; native assurance, product scope and device isolation remain in force.
 
-- **Status:** Accepted maintainer UX and delivery requirements; implementation and validation recorded in IMPLEMENTATION_STATUS.md.
+- **Status:** Accepted maintainer UX and delivery requirements; implementation and validation recorded in history/IMPLEMENTATION_LOG.md.
 - **Context:** A singleton status beside multiple devices, inline hardware association and a generic Activity disclaimer obscure the user's task.
 - **Alternatives:** More flat forms; a framework rewrite; preserve BBB infrastructure while organizing routes by task and device.
 - **Decision:** Self-contained keypad cards, individual device credential/action/history pages, stable editing with eight-second live detection, enhanced warning beside fingerprint/action assignment, and a separate account/selection/progress/test page with explicit busy login. Shared output/action/MQTT settings remain controller-wide. Add BBB-based redacted SSE diagnostics and manual OTA; package precompiled images by SoC/layout for the browser installer, never board pins. Templates are runtime output configuration data.
@@ -278,7 +326,7 @@ Resource/storage/history assumptions below are superseded by ADR-029; native ass
 - **Alternatives:** Global reset (unrelated data loss), physical/account credential deletion (different operation), or file-only templates (rejected interaction).
 - **Decision:** Add Remove keypad on the individual page; revoke its credential/Lock rules before deleting the private association, clear its RAM history, stop active relay outputs and preserve shared configuration. Templates are versioned SKAC JSON text with load-current/copy/apply, validated by the existing backend. No Tasmota schema claim.
 - **Rationale:** Complete ordinary device lifecycle and let users paste/edit templates without file handling; reuse existing validators/stores instead of adding another configuration framework.
-- **Evidence:** Source-scoped purge/restore rejection, authoritative empty table and HTTP auth/origin/input failure tests; synthetic browser invalid-text/conflict/draft/removal/mobile checks. Native compile/OTA evidence is recorded in IMPLEMENTATION_STATUS.md.
+- **Evidence:** Source-scoped purge/restore rejection, authoritative empty table and HTTP auth/origin/input failure tests; synthetic browser invalid-text/conflict/draft/removal/mobile checks. Native compile/OTA evidence is recorded in history/IMPLEMENTATION_LOG.md.
 - **Consequences:** Two stores are ordered for conservative failure: mappings can already be revoked when association-key removal fails, and UI reports retry. Persist a global generation high-water mark even with zero associations; reject pre-edit queued events before binding. Physical credentials/account membership are untouched. Logical NVS deletion is not physical sanitization. Physical remove/reassociate and interrupted-write campaigns remain unvalidated.
 
 ## ADR-028 — Board pin declarations are separate from output wiring and actions
@@ -290,7 +338,7 @@ The board-versus-action separation remains accepted. Its restriction to exposure
 - **Alternatives:** Compiled board profiles (rejected), implicit exposure from relay pin requests (incorrect), or runtime board data separate from logical outputs/actions.
 - **Decision:** Schema-2 board JSON contains name, target, exposed `gpio` and `reserved_gpio` only. Hardware owns the board and output wiring; Actions references named logical outputs. Firmware uses the board/chip capability intersection, validates pins on the backend, and rejects templates with output/action/timing fields. No per-board build flag or source branch.
 - **Rationale:** A board describes wiring/capabilities; an action expresses behavior. Reuse the existing SoC validator and access/executor services without building another automation engine.
-- **Evidence:** Source audit finds only esp32/esp32c3 targets and SDK-derived masks, no SuperMini profile. Focused tests cover unconfigured-board denial, two same-chip profiles, duplicate/undeclared/reserved pins, retained output/action settings, schema-1 migration and roundtrips. Browser checks cover Hardware/Actions separation and pin filtering. Native evidence is in IMPLEMENTATION_STATUS.md.
+- **Evidence:** Source audit finds only esp32/esp32c3 targets and SDK-derived masks, no SuperMini profile. Focused tests cover unconfigured-board denial, two same-chip profiles, duplicate/undeclared/reserved pins, retained output/action settings, schema-1 migration and roundtrips. Browser checks cover Hardware/Actions separation and pin filtering. Native evidence is in history/IMPLEMENTATION_LOG.md.
 - **Consequences:** Generic first boot offers no relay GPIO until configured. A template cannot exclude an already assigned pin; retain/review wiring explicitly rather than silently rewire. Successful board changes stop outputs and disable GPIO assignments for review. Legacy schema 1 preserves only already assigned GPIO in a minimal runtime profile, without guessing a complete board. Optional LED/button roles and a verified board catalog remain pending. No firmware format compatibility with Tasmota is claimed.
 
 
@@ -310,7 +358,7 @@ Ingress and optional MQTT use original monotonic age/revision checks with a two-
 
 Evidence: actual C3 baseline free/largest/minimum heap 53128/43008/31832 bytes; settings/core/plan/executor types 17368/9992/2096/560. Temporary unassigned action persistence/delete and normal OTA to ota_0 VALID retain Wi-Fi/auth/pairing and the existing GPIO10 output without activating access outputs. No credential/rule authorizations or access executions were configured by the test. Synthetic stream/codec/view/history/OTA-fault tests are separate from actual radio/relay proof. Populated runtime capacity, relay/MQTT/outages, second-device behavior, power cuts and flash wear remain open in OPEN_QUESTIONS.md.
 
-ADR-029 integration follow-through: the native facade additionally validates representable credential/Lock rule IDs and MQTT action-table references, and JSON/compact restore both retain the exact pairing set. Activation failures latch a visible disarmed fault before profile promotion. Post-OTA testing exposed an 18112-byte editor frame on an 8192-byte service stack; the restore-only scratch profile is now heap-owned, the measured C3 editor frame is 752 bytes, and native editor/codec frames above 2048 bytes fail compilation. Focused source extraction, final 47-case host suite, both builds and actual C3 OTA/disabled CRUD evidence are in IMPLEMENTATION_STATUS.md; these are not electrical or full-load proofs.
+ADR-029 integration follow-through: the native facade additionally validates representable credential/Lock rule IDs and MQTT action-table references, and JSON/compact restore both retain the exact pairing set. Activation failures latch a visible disarmed fault before profile promotion. Post-OTA testing exposed an 18112-byte editor frame on an 8192-byte service stack; the restore-only scratch profile is now heap-owned, the measured C3 editor frame is 752 bytes, and native editor/codec frames above 2048 bytes fail compilation. Focused source extraction, final 47-case host suite, both builds and actual C3 OTA/disabled CRUD evidence are in history/IMPLEMENTATION_LOG.md; these are not electrical or full-load proofs.
 
 ## ADR-030 — Optional hardware roles and reviewed nonsecret restore
 
@@ -319,7 +367,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 - **Alternatives:** Board-specific firmware, a new hardware task, secret-bearing device clones or a multi-store transaction framework would add unnecessary coupling/risk.
 - **Decision:** Reuse chip/board validation, the existing local worker and SDK event task. Optional roles default to unused; recovery is a three-second AP request without reset/login bypass. Device file schema 2 offers explicit per-section review/save in existing BBB-derived forms, with excluded-password re-entry; access stays compact/validated and Touch keys are never imported. Complete disabled MQTT settings can be saved without connecting.
 - **Rationale:** Close practical lifecycles while retaining known services and predictable local processing; no network call is introduced into the decision worker.
-- **Evidence:** Focused synthetic driver/GPIO/event/MQTT and browser draft/password tests, pinned ESP32/C3 builds and C3 OTA/configuration evidence are recorded in IMPLEMENTATION_STATUS.md.
+- **Evidence:** Focused synthetic driver/GPIO/event/MQTT and browser draft/password tests, pinned ESP32/C3 builds and C3 OTA/configuration evidence are recorded in history/IMPLEMENTATION_LOG.md.
 - **Consequences:** No new native task or external dependency, no board variants/strap override or global NVS reset. Per-section saves are independent and can disconnect the browser; a complete secret/association migration and physical electrical proof are not claimed.
 
 ## ADR-031 — Template-owned board roles and actual GPIO ownership
@@ -329,7 +377,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 - **Decision:** Editable schema-2 board JSON owns exposed `gpio`, `reserved_gpio` and optional `led:{gpio,active_low}` / `button:{gpio,active_low}`. Null/omission means unassigned. Remove the separate role editor and live `op:peripherals`. Keep logical outputs/actions separate, preserve compatible stored settings explicitly and never auto-enable a catalog template/new roles on an existing controller.
 - **Validation boundary:** The SDK checks real input/output capability, actual flash/PSRAM use and active driver/console ownership (including `esp_gpio_is_reserved`), plus assignment conflicts. No second board blacklist or blanket strap/pad-JTAG/UART ban. Unavailable declared selector pins show reasons. Physical wiring and boot levels remain the maintainer's declared/validated board constraints.
 - **C3 console/template:** Use native USB console for the C3 target, protecting GPIO18/19 and freeing UART20/21 when otherwise unowned. The supplied SuperMini template exposes GPIO0–10/20/21, has no extra board reservations and assigns LED8/button9 active-low: eleven expected relay choices. ROM/older bootloader pad activity remains an electrical limitation; no board binary or automatic bootloader rewrite follows.
-- **Evidence and limits:** This records the correction, not new test/build/hardware results. Historical static-policy/separate-UI evidence remains superseded. Focused validation, both builds and any separately authorized device update must be recorded in IMPLEMENTATION_STATUS.md; the documentation edit performs none of those operations.
+- **Evidence and limits:** This records the correction, not new test/build/hardware results. Historical static-policy/separate-UI evidence remains superseded. Focused validation, both builds and any separately authorized device update must be recorded in history/IMPLEMENTATION_LOG.md; the documentation edit performs none of those operations.
 
 ## ADR-032 — Template-owned outputs and ordered action semantics
 
@@ -360,7 +408,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 - **Alternatives:** Add a native maintenance workflow or keep credential enrollment, inspection and removal in the SwitchBot app.
 - **Decision:** NO-GO for physical credential management in the current SKAC scope. The SwitchBot app remains responsible for credentials stored on the keypad.
 - **Rationale:** The hardware experiment produced no verified occupancy response. Local access and automation already operate on credential references.
-- **Evidence:** The bench stopped before the first occupancy request. Read feasibility and the need for a separate key remain inconclusive. See [the hardware findings](KEYPAD_MAINTENANCE.md).
+- **Evidence:** The bench stopped before the first occupancy request. Read feasibility and the need for a separate key remain inconclusive. See [the hardware findings](history/KEYPAD_MAINTENANCE.md).
 - **Consequences:** Remove the unused codec and its synthetic tests from the active branch. SKAC retains pairing, local mappings and existing GCM verification. Preserve the experimental branch as research history.
 - **Status:** Accepted maintainer decision.
 
@@ -380,7 +428,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 - **Context:** The S3 can build the shared runtime configuration and partition layout with the pinned SDK. The first beta candidate already uses ESP32 and ESP32-C3.
 - **Decision:** Add ESP32-S3 as a separate build and image-verification target on `4m-dev-v2`. Preserve runtime board templates and use actual SoC capability and ownership checks. Keep the two-target beta manifest.
 - **Rationale:** The S3 application fits either OTA slot. Separate verification establishes build compatibility ahead of physical acceptance.
-- **Evidence:** [SDK settings, linker report and image checks](ESP32_S3_QUALIFICATION.md).
+- **Evidence:** [SDK settings, linker report and image checks](evidence/ESP32_S3_QUALIFICATION.md).
 - **Consequences:** Physical boot, radio, GPIO, OTA and resource headroom remain acceptance work before S3 installer inclusion.
 
 ## ADR-037 — Qualify ESP32-C6 separately from the beta installer
@@ -388,7 +436,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 - **Status:** Accepted for build qualification. Hardware acceptance is pending.
 - **Context:** The pinned SDK provides the C6 NimBLE controller, GPIO capabilities and 4 MB flash profile. The existing qualification verifier supports chip-specific image checks outside beta assembly.
 - **Decision:** Add ESP32-C6 on `4m-dev-v2` with its own build identity and lock. Preserve runtime board templates and actual GPIO ownership checks. Keep the two-target beta manifest.
-- **Evidence:** [C6 SDK settings, linker report and image checks](ESP32_C6_QUALIFICATION.md).
+- **Evidence:** [C6 SDK settings, linker report and image checks](evidence/ESP32_C6_QUALIFICATION.md).
 - **Consequences:** Hardware boot, radio, GPIO, OTA and resource headroom remain acceptance work before C6 installer inclusion.
 
 ## ADR-038 — Optional HTTP Request actions
@@ -401,7 +449,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 - **Profile admission:** Saved HTTP requests share an 8192-byte content limit across all actions, including disabled actions that retain private details. Reserve the worst-case SKAP space for the target's full board, output, keypad, credential, rule and action capacities, including maximum-length legacy MQTT fields. For each HTTP slot, add any bytes by which its v4 request fields exceed that slot's legacy MQTT allowance. Reject growth above either admission limit while checking the actual encoded size and NVS headroom separately. Load earlier valid profiles intact. While a budget is exceeded, that usage may stay level or decrease so an administrator can shorten or remove requests incrementally.
 - **Persistence:** SKAP v5 stores action `escape_mode` in the existing action-option byte with zero extra wire bytes when any action uses JSON escaping; SKAP v4 writes 16-bit lengths and content bytes for Text-mode HTTP without JSON escaping; compatible GPIO and Text-mode MQTT profiles keep v2 output. Readers accept v1–v5 in place and normalize legacy v3/v4 MQTT `expand` flags to `text`. A saved v4/v5 profile requires firmware supporting that version. The manifest selects the authoritative bank even when an older image remains present. Ordinary backups omit private request fields. Restoring preserves the action IDs and assignments, with HTTP disabled pending re-entry.
 - **Editor:** A revision-checked private read populates a single saved HTTP action, including `escape_mode`. Keep one unambiguous Bearer Authorization line in its existing packed SKAP headers and omit it from the editor response. Explicit token replacement generates the same wire header. None saves the supplied custom headers without generating one. The editor rejects ambiguous legacy Authorization values while the saved action stays executable. Ordinary listings and backups remain redacted.
-- **Consequences:** The shared mbedTLS date check means MQTT over TLS also needs a valid clock. Firmware predating HTTP actions cannot read the HTTP history outcomes. Firmware predating Phase A cannot load an authoritative SKAP v4/v5 profile. Resource evidence: [HTTP action resource measurements](HTTP_ACTION_RESOURCES.md).
+- **Consequences:** The shared mbedTLS date check means MQTT over TLS also needs a valid clock. Firmware predating HTTP actions cannot read the HTTP history outcomes. Firmware predating Phase A cannot load an authoritative SKAP v4/v5 profile. Resource evidence: [HTTP action resource measurements](evidence/HTTP_ACTION_RESOURCES.md).
 
 ## ADR-039 — Flash is the access history archive
 
@@ -427,13 +475,13 @@ ADR-029 integration follow-through: the native facade additionally validates rep
   7. An optimization beyond the plan requires a measured failure against its acceptance criteria. Reserve measures follow the plan's fixed order. A capacity or feature limit on a target is a maintainer product decision.
   8. Each new feature, starting with Phase B, declares its static RAM, its peak per operation and its task or stack changes. It must pass the acceptance scenario again.
 - **Rationale:** Fixed storage is predictable, does not fragment and cannot fail at runtime. A system that must work when full gains no guaranteed margin from dynamic sizing. Removing overlapping peaks and refusing heavy work cleanly improve the worst case at low complexity.
-- **Evidence:** [Resource plan](RESOURCE_PLAN.md) · [Touch stability investigation](TOUCH_STABILITY_INVESTIGATION.md) · [RAM audit](RAM_EFFICIENCY_AUDIT.md) · [Firmware stability](FIRMWARE_STABILITY.md).
+- **Evidence:** [Resource plan](RESOURCE_PLAN.md) · [Touch stability investigation](evidence/TOUCH_STABILITY_INVESTIGATION.md) · [RAM audit](evidence/RAM_EFFICIENCY_AUDIT.md) · [Firmware stability](evidence/FIRMWARE_STABILITY.md).
 - **Implementation note (2026-12-05, technical lead):** Device measurements put one TLS handshake at about 30 KB on the ESP32 and 25 KB on the C3, against about 39/50 KB of loaded idle heap. Fixed memory thresholds would therefore admit almost nothing during TLS. Decision 4 is implemented as serialization through the TLS gate, without thresholds:
   - Heavy web reads try-acquire the gate for their duration and get a retryable `503` if it is busy. They are the full and configuration views, history, backup export and the keypad snapshot. The UI retries them.
   - Configuration writes are refused while the gate is held.
   - HTTPS actions and cloud setup wait on the gate, so they are never refused for a read.
 
-  The C3 also caps dynamic Wi-Fi RX buffers at 12, because a measured RX burst during a handshake drained its heap (decision 7). Evidence is in the [implementation status](IMPLEMENTATION_STATUS.md#closed--resource-stabilization-adr-040).
+  The C3 also caps dynamic Wi-Fi RX buffers at 12, because a measured RX burst during a handshake drained its heap (decision 7). Evidence is in the [implementation status](history/IMPLEMENTATION_LOG.md#closed--resource-stabilization-adr-040).
 - **Consequences:** Lightly configured devices keep less idle heap than dynamic sizing would give them. This is accepted in exchange for predictability. Under load, heavy interface or setup operations may be refused and must be retried. Local access is never affected. Phase B starts only after the plan's entry conditions are met.
 - **Closure (maintainer decision, 2026-12-05):**
   - **Stabilization is closed with recorded residual issues.** The acceptance results are split into a realistic profile and an extreme-stress profile ([resource plan](RESOURCE_PLAN.md#acceptance-profiles)).
@@ -451,7 +499,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 - **Status:** Accepted as the official direction by the maintainer on 2026-12-05. Functional decisions D1–D5 are resolved in the [Phase B design](PHASE_B_DESIGN.md#9-functional-decisions-resolved-on-2026-12-05).
 - **Context:**
   - **Scope.** The maintainer defined Phase B as access schedules, timezone-based authorization, decision/reason substitutions and denied-access actions.
-  - **Engine reviews.** Two independent reviews of the action engine ([evolution assessment](ACTION_ENGINE_EVOLUTION.md) and the Astra review) agree on three points:
+  - **Engine reviews.** Two independent reviews of the action engine ([evolution assessment](history/ACTION_ENGINE_EVOLUTION.md) and the Astra review) agree on three points:
     - The architecture is sound: verified event, pure evaluator, bounded plan, prevalidating executor, asynchronous workers.
     - It must not be rewritten.
     - Its avoidable cost is that every caller reserves the generic 128-entry plan (2,608 B) and 536 B report. Manual Test allocates the plan from the heap for one action.
