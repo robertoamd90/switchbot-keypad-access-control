@@ -485,3 +485,30 @@ The heap is recovered, but it stays fragmented after the cloud TLS session. This
 - HTTPS actions need a block as large as the server's largest TLS record (at most about 16 KiB). They kept working in every case.
 - The residual risk is an HTTPS action failing after many cloud logins in one boot. It has not been observed.
 - The MQTT-off comparison was skipped. It would only identify the source, which matters only if the fragmentation is to be fixed.
+
+## C3 overnight soak (2026-12-07/08)
+
+**Setup.** C3 SuperMini on v0.1.0-beta.2 (ELF `bf3d3e1cae02`, `ota_1`), MQTT up, Europe/Rome saved. The soak started from the boot after the application-only OTA, with no SwitchBot cloud login in that boot. Driver: `scripts/soak.py 192.168.10.106 11` ([samples](soak-c3-2026-12-07.jsonl), one per minute).
+
+**Load for 11 hours (22:33–09:33).**
+- One marked synthetic HTTPS GET action to the ntfy health endpoint (R6), run as a Manual Test every 30 s.
+- Browser-like reads of status and live state every 5 s, plus access, keypad and history pages every 20 reads.
+- A save renaming the synthetic action every 30 minutes.
+
+**Results.**
+
+| Measure | Value |
+| --- | --- |
+| HTTPS Manual Tests | 1,189 submitted, 1,189 responses, 0 failed, 0 dropped |
+| API reads / saves | 19,607 reads, 0 errors; 19 saves, 0 errors |
+| Reboots / allocation failures / MQTT down samples | 0 / 0 / 0 |
+| Free heap | 48,340–49,824 B over the whole run; 48,812 B at the end |
+| Largest free block | oscillates between 18,432 and 26,624 B and returns to 26,624 B repeatedly (last at 657 min); 26,624 B at the end, equal to the start |
+| Minimum free heap since boot | 20,340 B in the first hour, 15,308 B after 1 h, 15,196 B at the end (−112 B in 9 h) |
+
+**After the soak.** The driver removed the synthetic action (`remaining: []`). The configuration snapshot (actions, credentials, schedules, outputs, board, Wi-Fi, MQTT, HTTP action details and Bearer token presence) is identical to the one taken before the soak; only the history sequence advanced, by exactly the 1,189 Manual Tests.
+
+**Assessment.**
+- No leak and no cumulative fragmentation under ordinary long-running use: free heap is flat and the largest block recovers fully.
+- The largest block dips below the 20,480 B idle criterion during load and recovers. HTTPS kept working at every dip.
+- This boot had no cloud login, so the soak does not exercise the R1 trigger (several SwitchBot logins in one boot); R1 stays an accepted limit as recorded.
