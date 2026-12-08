@@ -1,13 +1,13 @@
 # Phase B increment B2b — technical preparation (2026-12-06)
 
-> **Superseded on 2026-12-06 by [ADR-042](DECISIONS.md#adr-042--no-backward-compatibility-before-the-first-public-release).** B2b is dropped. Its fields land with B3 and B4, one format at a time, with no compatibility between development builds. The compatibility, migration, rollback, storage-lock and capability-gate parts below (F1–F3, DEC-1 to DEC-4, sections 4, 8 and 9) no longer apply. The resource measurements still apply: format sizes, per-feature RAM, the C3 peaks and F5. The reference fixture and `test_skap_compat` were removed; they remain in Git at `4731187`.
+> **Superseded on 2026-12-06 by [ADR-042](../DECISIONS.md#adr-042--no-backward-compatibility-before-the-first-public-release).** B2b is dropped. Its fields land with B3 and B4, one format at a time, with no compatibility between development builds. The compatibility, migration, rollback, storage-lock and capability-gate parts below (F1–F3, DEC-1 to DEC-4, sections 4, 8 and 9) no longer apply. The resource measurements still apply: format sizes, per-feature RAM, the C3 peaks and F5. The reference fixture and `test_skap_compat` were removed; they remain in Git at `4731187`.
 
-**Status:** proposal ready for review. **B2b is not authorized:** no firmware, codec or feature change was made. This document, the evidence in [evidence/phase-b-b2b-prep](evidence/phase-b-b2b-prep/measurements.json) and the preparatory tests are the whole output.
+**Status:** proposal ready for review. **B2b is not authorized:** no firmware, codec or feature change was made. This document, the evidence in [evidence/phase-b-b2b-prep](../evidence/phase-b-b2b-prep/measurements.json) and the preparatory tests are the whole output.
 
 **Baseline:** tag `phase-b-b2a` (`de28749`), accepted 2026-12-05. Images `0a425c061df1` (ESP32) and `605f7d362408` (C3).
 
 **Inputs:**
-- [PHASE_B_DESIGN.md](PHASE_B_DESIGN.md) sections 2, 7 and 10, and [ADR-041](DECISIONS.md#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract).
+- [PHASE_B_DESIGN.md](../PHASE_B_DESIGN.md) sections 2, 7 and 10, and [ADR-041](../DECISIONS.md#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract).
 - B1 and B2a evidence.
 - A code review of every SKAP producer and consumer: codec, NVS banks, edit, snapshot, restore, backup export, web UI and JSON restore.
 
@@ -84,7 +84,7 @@
 
 ## 3. SKAP v6 format (proposal)
 
-v6 is v5 followed by one Phase B extension, then the CRC. The layout is frozen as test-only code in [`tests/host/skap_v6_reference.h`](../tests/host/skap_v6_reference.h):
+v6 is v5 followed by one Phase B extension, then the CRC. The layout is frozen as test-only code in `tests/host/skap_v6_reference.h` (proposed, never committed):
 
 ```
 v5 layout unchanged (header, revision, board, outputs, devices, actions, credentials, rules)

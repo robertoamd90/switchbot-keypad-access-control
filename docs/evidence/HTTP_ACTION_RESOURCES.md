@@ -136,7 +136,7 @@ With a 4,096-byte stack, plaintext succeeded and the verified TLS handshake over
 
 The heap readings include the emulated controller's concurrent TCP/IP stack. Stack remaining is the task's cumulative high-water measurement. The samples describe short connections to the synthetic endpoints. Immediate post-close readings include TCP/IP lifetime effects and do not establish long-term memory recovery.
 
-The bench source and runner are in [`tests/qemu/http_tls`](../tests/qemu/http_tls/README.md). They were recovered unchanged from the original work directory. The only edits replace the fixed clock and stack size with generated values. A build-only reproduction with ESP-IDF v6.0.3 produced the same SDK configuration as the recorded run, apart from the certificate path. The emulator measurements were not repeated.
+The bench source and runner are in [`tests/qemu/http_tls`](../../tests/qemu/http_tls/README.md). They were recovered unchanged from the original work directory. The only edits replace the fixed clock and stack size with generated values. A build-only reproduction with ESP-IDF v6.0.3 produced the same SDK configuration as the recorded run, apart from the certificate path. The emulator measurements were not repeated.
 
 ### Representativeness
 

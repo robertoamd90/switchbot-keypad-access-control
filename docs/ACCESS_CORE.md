@@ -27,7 +27,7 @@ Zero-initialized plans deny. Each evaluation overwrites the entire old output pl
 
 Match enabled rules, sort ascending priority then stable rule ID, preserve configured action order within each rule. A rule cannot repeat the same action ID. Different ordered actions may address the same output, within one rule or across matching rules. The executor applies them in plan order: Pulse starts/restarts its deadline; ON/OFF/Toggle cancel an older pulse. This supersedes the former same-output conflict restriction under ADR-032. MQTT actions may repeat across distinct matched rules as explicitly configured. The maximum plan remains 128 actions, independent of stored rule count. Validation bounds the sum per enabled selector. Disabled shared actions are omitted; no active action means denial. Native filtering removes disabled-output operations while retaining unrelated enabled actions. No side effects occur during planning.
 
-Current measured C3 types: core 9992 bytes, settings 17368, maximum plan 2096 and executor 560. These are type sizes; the latest baseline heap sample is in IMPLEMENTATION_STATUS.md. Allocate core/settings in owned storage, never small task-stack temporaries. ESP32/default-host capacity is larger and needs its own native load validation.
+Current measured C3 types: core 9992 bytes, settings 17368, maximum plan 2096 and executor 560. These are type sizes; the latest baseline heap sample is in history/IMPLEMENTATION_LOG.md. Allocate core/settings in owned storage, never small task-stack temporaries. ESP32/default-host capacity is larger and needs its own native load validation.
 
 ## Validation
 

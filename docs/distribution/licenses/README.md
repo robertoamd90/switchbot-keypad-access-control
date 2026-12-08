@@ -1,4 +1,4 @@
-# Firmware notice texts for the private beta review
+# Firmware notice texts for the distribution review
 
 These are verbatim text copies of selected license or notice files reviewed for candidate `7bc077c`. Keep them with the [firmware inventory](../../FIRMWARE_NOTICES.md) and [project notices](../../../THIRD_PARTY_NOTICES.md) when assembling the companion download. The inventory identifies additional upstream license files to carry with the source inputs.
 

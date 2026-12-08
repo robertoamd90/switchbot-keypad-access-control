@@ -1,6 +1,6 @@
 # ESP32-C3 QEMU HTTP(S) transport bench
 
-Standalone emulated bench behind the C3 stack and heap figures in [HTTP action resource measurements](../../../docs/HTTP_ACTION_RESOURCES.md#esp32-c3-emulated-transport). It is not part of CI.
+Standalone emulated bench behind the C3 stack and heap figures in [HTTP action resource measurements](../../../docs/evidence/HTTP_ACTION_RESOURCES.md#esp32-c3-emulated-transport). It is not part of CI.
 
 The bench compiles the unmodified production `access_http_send.c` and header, with a shim that defines only `ACCESS_HTTP_DATA_SIZE`. It adds the project SDK defaults plus a UART console, the QEMU OpenETH interface and a synthetic CA as the only custom bundle entry. A task with the selected stack size sends one POST each to a plaintext loopback endpoint, a trusted HTTPS endpoint and an HTTPS endpoint with the wrong name. It prints free heap before, during and after each request and the task's stack high-water mark.
 

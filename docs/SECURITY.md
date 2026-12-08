@@ -4,11 +4,11 @@ Current maintainer scope (ADR-019), replacing the earlier mandatory HTTPS/USB/en
 
 ## Private vulnerability reporting
 
-Private beta recipients should reply directly to maintainer `robertoamd90` using the private contact supplied with their invitation. If you have lost it, ask the person who invited you to reconnect you with the maintainer before sharing details. Use a direct private conversation for vulnerability reports. Keep details out of issues, pull requests, public posts and shared logs. GitHub's built-in private report form is a feature for public repositories and is unavailable for this private candidate channel. [GitHub reporting documentation](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately)
+Report vulnerabilities privately with GitHub's **Security → Report a vulnerability** form on this repository ([how it works](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately)). Keep details out of issues, pull requests, public posts and shared logs.
 
-Include the candidate commit and running ELF SHA-256 if available, chip and board, keypad model and firmware if relevant, observed impact, and concise reproduction conditions. Use redacted logs and authorized bench hardware. Omit keys, tokens, credentials, private addresses and physical installation details.
+Include the release or commit and the running ELF SHA-256 if available, chip and board, keypad model and firmware if relevant, observed impact and concise reproduction conditions. Use redacted logs. Omit keys, tokens, credentials, private addresses and physical installation details.
 
-The maintainer acknowledges reports in the same private conversation, records the affected revisions and triage outcome, and coordinates a fix or mitigation and any disclosure with the reporter. Before inviting recipients, confirm the direct contact and test that a message and reply can reach each side. The release handoff records who monitors the route.
+The maintainer acknowledges the report in the same advisory, records the affected revisions and the triage outcome, and coordinates a fix or mitigation and any disclosure with the reporter.
 
 ## Local administration
 

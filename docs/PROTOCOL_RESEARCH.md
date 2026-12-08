@@ -1,6 +1,6 @@
 # Protocol research plan
 
-Status: independent Touch diagnostic implementation is in progress; physical association/events remain unverified. No reference implementation or confidential captures are imported. A/A2 pins, branch purposes and static crypto findings are in REFERENCE_ANALYSIS.md; reuse rights in PROVENANCE.md. Public wire constants are interoperability facts, distinct from implementation expression.
+Status: implemented independently in `components/touch_manager`; guided association and credential events are verified on the ESP32 and ESP32-C3 bench boards with one Keypad Touch (see [implementation status](IMPLEMENTATION_STATUS.md)). No reference implementation or confidential captures are imported. A/A2 pins, branch purposes and static crypto findings are in history/REFERENCE_ANALYSIS.md; reuse rights in PROVENANCE.md. Public wire constants are interoperability facts, distinct from implementation expression.
 
 ## Touch diagnostic wire facts and independent design
 

@@ -32,7 +32,7 @@ Primary source locations are `components/web_manager/web_manager.c` (routing), `
 
 ## Pre-fix reproduction and target differences
 
-The ASan/UBSan [reproducer](../tests/host/repro_mqtt_manual_edit_gate.py) runs the production manual handler, executor, enqueue function, full worker and both publication gates against pthread mutexes, a deterministic one-entry test queue and an MQTT SDK stub. It forces the worker to finish its publish attempt while the handler is still inside queue send. The keypad case supplies a prevalidated plan and holds only the local mutex, as the established keypad path does. No radio, HTTP, broker or GPIO behavior is simulated as physical evidence.
+The ASan/UBSan [reproducer](../../tests/host/repro_mqtt_manual_edit_gate.py) runs the production manual handler, executor, enqueue function, full worker and both publication gates against pthread mutexes, a deterministic one-entry test queue and an MQTT SDK stub. It forces the worker to finish its publish attempt while the handler is still inside queue send. The keypad case supplies a prevalidated plan and holds only the local mutex, as the established keypad path does. No radio, HTTP, broker or GPIO behavior is simulated as physical evidence.
 
 The investigation first ran the reproducer against branch baseline `643e689` and pre-compaction revision `ad6f80c`. Both versions produced the following results.
 

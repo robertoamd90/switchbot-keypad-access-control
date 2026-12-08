@@ -9,11 +9,11 @@
 | Fact | Source |
 | --- | --- |
 | `access_settings_t` is 26,608 B on ESP32 and 17,392 B on C3. Its size comes from the declared capacities: 128/64 credentials, 132/68 rules, 32 actions and 4 associations. ADR-040 keeps them. | ELF/DWARF, independent review of `97e4715` |
-| The lowest measured minimum heap on the Relay was 6,384 B. It occurred with an HTTPS action and three parallel API requests. | [Touch stability investigation](TOUCH_STABILITY_INVESTIGATION.md#concurrent-heap-exhaustion-tls--web-ui) |
+| The lowest measured minimum heap on the Relay was 6,384 B. It occurred with an HTTPS action and three parallel API requests. | [Touch stability investigation](evidence/TOUCH_STABILITY_INVESTIGATION.md#concurrent-heap-exhaustion-tls--web-ui) |
 | The UI re-reads the full `/api/access` view on every keypad event. Its refresh signature includes `sequence` because the view carries per-event observations. Each read captures the whole configuration into 504 B heap blocks. | `index.html` `refreshVisible`, `access_view.c` |
 | Local authorization keeps its action plan on the `local-access` stack and uses no heap. | `access_manager.c` `process()` |
 | SKAP and SKAH are wire formats independent of in-memory layout. Resource work therefore needs no NVS migration, and application-only OTA rollback remains possible. | `access_persist.c`, ADR-039 |
-| Login session and account list staging are static by design. This avoids heap allocations during TLS. | [Firmware stability](FIRMWARE_STABILITY.md#switchbot-login-account-staging) |
+| Login session and account list staging are static by design. This avoids heap allocations during TLS. | [Firmware stability](evidence/FIRMWARE_STABILITY.md#switchbot-login-account-staging) |
 | `/api/system` already reports free heap, largest free block and boot minimum. Task stack high-water marks are not exposed. | `access_manager.c` status export |
 
 ## Rules for every increment
@@ -51,7 +51,7 @@ No functional change.
 
 **Order change (2026-12-05, technical lead).** S1b runs after S2a. S0 showed that one configuration read at full capacity needs about 34 KB on the ESP32, more than idle heap minus one TLS reserve. An admission check before S2a would therefore refuse the Actions page even at idle. S2a first bounds each operation's peak, so that S1b's thresholds can be fixed. S1a and S1c are done.
 
-**Status.** S1a: `407dc15`, measured in [implementation status](IMPLEMENTATION_STATUS.md#closed--resource-stabilization-adr-040). S1c: removed the registry and the dead inbound dispatch, which saves 960 B of `.dram0.bss` on each chip against `97e4715`, net of the S0 diagnostics. MQTT reconnected on the Relay after OTA.
+**Status.** S1a: `407dc15`, measured in [implementation status](history/IMPLEMENTATION_LOG.md#closed--resource-stabilization-adr-040). S1c: removed the registry and the dead inbound dispatch, which saves 960 B of `.dram0.bss` on each chip against `97e4715`, net of the S0 diagnostics. MQTT reconnected on the Relay after OTA.
 
 ## S2 — Size-proportional responses without full captures
 
@@ -142,7 +142,7 @@ Criterion 2 is defined on the local path. Allocation failures elsewhere are reco
 
 ## Closure and residual issues
 
-**Results.** Evidence is in the [implementation status](IMPLEMENTATION_STATUS.md#closed--resource-stabilization-adr-040).
+**Results.** Evidence is in the [implementation status](history/IMPLEMENTATION_LOG.md#closed--resource-stabilization-adr-040).
 
 - **Firmware.** The realistic ESP32 and C3-MQTT-off runs used commit `ab07682` (ELF `efdd3b617cd6` / `452e0e73951e`); their HTTPS target answered with an HTTP error after a complete TLS exchange. The other runs used `c257dd6c6616` / `22298d58dbe0`, which differ only by the UI retry window (`c5c1d16`) and use a working HTTPS endpoint.
 
@@ -156,7 +156,7 @@ Criterion 2 is defined on the local path. Allocation failures elsewhere are reco
 
 | ID | Issue | Evidence | Disposition |
 | --- | --- | --- | --- |
-| R1 | C3 with MQTT enabled, realistic rate: minimum heap 3,200 B (< 8 KiB), idle largest block 16 KiB (< 20 KiB), 7 Wi-Fi allocation failures of at most 124 B. HTTPS 100/100, no local failure | `c3-mqtt-46min.json` | Open. Phase B is RAM-negative on the C3 (about −1.4 KB static, −2.6 KB Manual Test heap). Re-measured on the closure image (2026-12-06): minimum 2,512 B (criterion 3 still fails, in TLS windows), idle largest 31,744 B (criterion 4 now passes), no allocation failure ([evidence](evidence/phase-b/README.md#adr-040-realistic-profile-on-the-closure-image)). **Accepted by the maintainer (2026-12-07)** as a documented C3 limit. The access path and saves do not depend on a large contiguous block. The only exposed function is an HTTPS action after many cloud logins in one boot, and no such failure has been observed ([fragmentation test](evidence/phase-b/README.md)). A dedicated TLS arena for the cloud login and a scheduled restart were discussed and left out until a failure is observed. |
+| R1 | C3 with MQTT enabled, realistic rate: minimum heap 3,200 B (< 8 KiB), idle largest block 16 KiB (< 20 KiB), 7 Wi-Fi allocation failures of at most 124 B. HTTPS 100/100, no local failure | `c3-mqtt-46min.json` | Open. Phase B is RAM-negative on the C3 (about −1.4 KB static, −2.6 KB Manual Test heap). Re-measured on the closure image (2026-12-06): minimum 2,512 B (criterion 3 still fails, in TLS windows), idle largest 31,744 B (criterion 4 now passes), no allocation failure ([evidence](evidence/phase-b/README.md#adr-040-realistic-profile-on-the-closure-image)). **Accepted by the maintainer (2026-12-07)** as a documented C3 limit. The access path and saves do not depend on a large contiguous block. The only exposed function is an HTTPS action after many cloud logins in one boot, and no such failure has been observed ([fragmentation test](evidence/phase-b/README.md)). A dedicated TLS arena for the cloud login and a scheduled restart were discussed and left out until a failure is observed. An 11-hour soak on v0.1.0-beta.2 without cloud logins (2026-12-08) showed no leak and no cumulative fragmentation: 1,189/1,189 HTTPS, the largest block recovering to 26,624 B ([soak](evidence/phase-b/README.md#c3-overnight-soak-2026-12-0708)). |
 | R2 | Extreme stress: ESP32 minimum 3,160 B with 3 `httpd` allocation failures; C3 164 B with 45 `wifi` failures. Network actions: 1 dropped of 435 (ESP32), 3 failed of 470 (C3) | `*-assisted-acceptance-load.json` | Recorded observation; required items pass |
 | R3 | MQTT over TLS cannot be verified on the bench: the broker uses a private CA, firmware trusts only the public bundle, and the MQTT TLS handshake is not serialized by the TLS gate | Session notes | Open; custom CA or verification opt-out is a future product decision |
 | R4 | HTTP freshness is checked before a TLS-gate wait of up to 30 s, so the second HTTPS action of one event usually expires | Code review (both reports) | Fixed in B1 (`d706f04`): HTTPS pairs 20/20 instead of 10/20 on both boards ([evidence](evidence/phase-b-b1/README.md)) |

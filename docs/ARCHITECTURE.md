@@ -1,6 +1,6 @@
 # Architecture — current V1
 
-SKAC is a native ESP-IDF appliance with local authorization and output control. ADR-019 establishes the practical BBB baseline and ADR-033 defines the configuration domains. The [recovery plan](V1_RECOVERY_PLAN.md) records reuse and disposition decisions. See [implementation status](IMPLEMENTATION_STATUS.md) for evidence and the [roadmap](ROADMAP.md) for beta acceptance.
+SKAC is a native ESP-IDF appliance with local authorization and output control. ADR-019 establishes the practical BBB baseline and ADR-033 defines the configuration domains. The [recovery plan](history/V1_RECOVERY_PLAN.md) records reuse and disposition decisions. See [implementation status](IMPLEMENTATION_STATUS.md) for evidence and the [roadmap](ROADMAP.md) for beta acceptance.
 
 ## Runtime composition
 
@@ -26,11 +26,11 @@ Account login and pairing run in separate transient workers. The login worker ha
 
 The priority-6 local worker receives verified events via a bounded queue and ticks output deadlines on a 10 ms idle cadence. Ingress carries the original monotonic time and configuration revision. Old or revoked work is rejected. GPIO executes before MQTT is offered to its separate queue. Local authorization and GPIO are designed to operate without network, web clients or broker availability. Physical outage and timing evidence is tracked separately.
 
-The executor and live settings share a mutex. Reads capture a stable profile into small serialization blocks while holding it, then send after unlocking. Edits use bounded compact snapshots and staged persistence. Dense edits can use a full candidate when it fits, with a fragmented fallback. Binary restore still needs one full private candidate. Network sends and NVS writes run outside the local mutex. See the [stability record](FIRMWARE_STABILITY.md) and [RAM audit](RAM_EFFICIENCY_AUDIT.md).
+The executor and live settings share a mutex. Reads capture a stable profile into small serialization blocks while holding it, then send after unlocking. Edits use bounded compact snapshots and staged persistence. Dense edits can use a full candidate when it fits, with a fragmented fallback. Binary restore still needs one full private candidate. Network sends and NVS writes run outside the local mutex. See the [stability record](evidence/FIRMWARE_STABILITY.md) and [RAM audit](evidence/RAM_EFFICIENCY_AUDIT.md).
 
 Resource model (ADR-040): capacities are fixed and statically stored, and full capacity is the design point. The local path never allocates heap. Services required by enabled features reserve their memory at boot. Heavy transient operations are serialized where they conflict, admitted with a memory check, and fail with a retryable error. The [resource plan](RESOURCE_PLAN.md) lists the stabilization increments and the acceptance criteria.
 
-MQTT entries hold action reference, event identity, original receipt time and revision. The worker checks age and connectivity, then resolves the reference under its zero-wait edit gate and keeps the gate through synchronous client submission. It acquires the local mutex later to report the outcome. Validated MQTT-only Manual Test releases its own edit lease before executor submission. The worker remains responsible for revision and string lifetime checks. GPIO-only tests retain both locks while submitting. Publishing is online-only, QoS 0 and non-retained. History records queue admission, and submission to the client is unconfirmed. [MQTT investigation and regression](MQTT_RUNTIME_INVESTIGATION.md)
+MQTT entries hold action reference, event identity, original receipt time and revision. The worker checks age and connectivity, then resolves the reference under its zero-wait edit gate and keeps the gate through synchronous client submission. It acquires the local mutex later to report the outcome. Validated MQTT-only Manual Test releases its own edit lease before executor submission. The worker remains responsible for revision and string lifetime checks. GPIO-only tests retain both locks while submitting. Publishing is online-only, QoS 0 and non-retained. History records queue admission, and submission to the client is unconfirmed. [MQTT investigation and regression](evidence/MQTT_RUNTIME_INVESTIGATION.md)
 
 ## Configuration authority and recovery
 

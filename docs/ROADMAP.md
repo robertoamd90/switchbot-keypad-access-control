@@ -1,33 +1,14 @@
 # SKAC roadmap
 
-This is the single official roadmap. Work proceeds in the numbered order below unless a stage says it can run in parallel.
+The single official roadmap. Status on 2026-12-08: [v0.1.0-beta.2](releases/v0.1.0-beta.2.md) is released for five chips, the [web installer](https://robertoamd90.github.io/switchbot-keypad-access-control/) runs on GitHub Pages and the repository is public. Stages 1, 2 and 5 are done; 3, 4 and 6 are open. What works today: [implementation status](IMPLEMENTATION_STATUS.md). Unresolved items: [open points](OPEN_QUESTIONS.md). ADR-019 governs V1 scope, ADR-033 configuration, ADR-040 resources, ADR-041 Phase B, ADR-042 persistence compatibility and ADR-043 installer delivery.
 
-The release candidate starts with ESP32 and ESP32-C3 on the existing `4m-dev-v2` layout. [Implementation status](IMPLEMENTATION_STATUS.md) records the current feature and evidence baseline. The [open points](OPEN_QUESTIONS.md) track dependencies and unresolved results. The historical [M0–M9 roadmap](history/PRE_V1_ROADMAP.md) and [V1 recovery plan](V1_RECOVERY_PLAN.md) retain the earlier development order. ADR-019 governs V1 scope. ADR-033 governs configuration. ADR-040 governs resources and the Phase B entry gate.
+## 1. Produce a repeatable candidate package
 
-Current builds run on two bench boards. The validated firmware branch and the generated local installer are starting points for packaging. Distribution still requires evidence for the build being offered, clear support boundaries and maintainer authorization.
-
-## 1. Produce a repeatable private candidate package
-
-**Implemented.** The [private candidate tooling](DEVELOPMENT.md#private-beta-candidate) builds both chips from one clean commit using the pinned SDK and dependency locks. It checks revision, target, version, chip/flash headers, offsets, image digests, partition layout and slot fit before assembling the installer.
-
-Keep two explicit installation paths. A fresh Web Serial install uses the chip manifest and the complete reviewed flash parts. An existing compatible controller uses the chip-specific application-only OTA image. Give both unambiguous filenames, checksums and instructions. Include the source revision, both image digests, build inputs and release notes with the bundle.
-
-**Exit evidence.** The private validation workflow verifies the two-chip installer and uploads a candidate for the tested commit. Regression tests cover corruption, mixed revisions and stale inputs. Browser checks cover manifest downloads and error states. The candidate artifact is the input to isolated hardware acceptance.
+**Done.** One clean commit builds all five chips with the pinned SDK and dependency locks. The packager checks revision, target, version, chip and flash headers, offsets, digests, partition layout and slot fit. A release carries a full image and an application-only OTA image per chip; publishing it rebuilds and verifies the web installer from those ten files ([ADR-043](DECISIONS.md#adr-043--the-web-installer-is-a-github-pages-site-built-from-each-release), [procedure](DEVELOPMENT.md#release-and-web-installer)).
 
 ## 2. Stabilize firmware resources
 
-**Closed on 2026-12-05 by maintainer decision, with recorded residual issues.** See the [closure and residual register](RESOURCE_PLAN.md#closure-and-residual-issues) under [ADR-040](DECISIONS.md#adr-040--deterministic-resource-model-and-stabilization-before-phase-b).
-- **Realistic profile:** passes on the ESP32 and on the C3 with MQTT disabled. The C3 with MQTT enabled keeps every function but misses the heap criteria (R1).
-- **S3:** S3.1 moved into Phase B; S3.2 excluded. The declared capacities stay fixed and full capacity is the design point.
-
-1. **S0.** Establish the measurement baseline.
-2. **S1.** Make targeted low-risk changes: refresh events without re-reading configuration, admit heavy operations explicitly, and remove the unused MQTT subscription registry.
-3. **S2.** Stream size-proportional responses in bounded sections.
-4. **S3.** Apply the reserve measures, only if their trigger applies.
-
-Each increment is installed with application-only OTA, preserves settings and can be rolled back.
-
-**Exit evidence.** The plan's acceptance scenario passes on ESP32 and C3 at the same commit. The candidate for stage 3 is built from that commit with the stage 1 tooling.
+**Closed on 2026-12-05 by maintainer decision, with recorded residual issues** ([closure](RESOURCE_PLAN.md#closure-and-residual-issues), [ADR-040](DECISIONS.md#adr-040--deterministic-resource-model-and-stabilization-before-phase-b)). The realistic profile passes on the ESP32 and on the C3 with MQTT disabled. On the C3 with MQTT the heap fragments after several cloud logins (R1, accepted as a documented limit on 2026-12-07). Declared capacities stay fixed; full capacity is the design point.
 
 ## 3. Accept that same candidate on isolated hardware
 
@@ -43,31 +24,18 @@ Each increment is installed with application-only OTA, preserves settings and ca
 
 Treat supported limits as software bounds until their populated hardware workload has been run. Explicitly document any unvalidated scenario and limit the beta claims to the evidence approved for that package. Existing successful bench tests remain useful evidence. The first beta acceptance record identifies the exact candidate and tested combinations.
 
-## 4. Complete distribution review and obtain authorization
+## 4. Complete distribution review
 
-**Software review recorded.** The [distribution review](DISTRIBUTION.md) links the linked-image and browser dependency inventories, notices, source requirements and delimited release gates. The [candidate notes](BETA_CANDIDATE_7BC077C.md) and [quickstart](BETA_QUICKSTART.md) cover verification, installation, recovery and known limits for `7bc077c`. The [private reporting procedure](SECURITY.md#private-vulnerability-reporting) uses the direct contact supplied at onboarding.
+**Partly done.** The [distribution review](DISTRIBUTION.md) inventories linked-image and browser dependencies, notices and source requirements. [ADR-035](DECISIONS.md#adr-035--retain-gpl-30-only-and-close-the-vendor-licensing-investigation) keeps GPL-3.0-only and closes the licensing investigation, deferring the vendor questions to distribution.
 
-**Licensing status.** [ADR-035](DECISIONS.md#adr-035--retain-gpl-30-only-and-close-the-vendor-licensing-investigation) closes the current investigation. The recorded vendor uncertainty is deferred to distribution review. Development and private validation continue.
-
-**Exit evidence.** Before distribution, review the deferred items for the proposed artifacts, verify the matching source and notice download, record exact-candidate hardware acceptance and confirm private reporting. The maintainer records authorization for the audience, channel and artifacts.
+The maintainer made the repository public on 2026-12-08, so the releases and the web installer are reachable by anyone. The [release gates](DISTRIBUTION.md#remaining-release-gates) were not formally closed before that and remain open: deferred vendor licensing items, the notice and source payload for the released images, hardware acceptance of the exact release and an active private reporting route ([security](SECURITY.md#private-vulnerability-reporting)).
 
 ## 5. Phase B — Access Schedules & Conditional Actions
 
-**Current stage.** Follow the [Phase B design](PHASE_B_DESIGN.md) under [ADR-041](DECISIONS.md#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract). It covers:
-- access schedules;
-- per-action conditions (always / OK / KO) on credential assignments (Lock stays OK only);
-- the `${decision}` and `${reason}` variables;
-- single-use credentials (maintainer request, 2026-12-06);
-- the action-engine contract: caller-sized plan buffers, Manual Test without heap, compact rules and the network deadline fix.
-
-It does not wait for stage 4. B1 and B2a are accepted; B3–B5 and single use form the Phase B candidate of 2026-12-06, host-, browser- and bench-verified with synthetic items, awaiting the physical acceptance (B6) (B2b was dropped by ADR-042: new persistent fields land with the feature that uses them). Until the first public release, persisted formats carry no backward-compatibility obligation ([ADR-042](DECISIONS.md#adr-042--no-backward-compatibility-before-the-first-public-release)); from that release on, compatibility is a requirement. Physical acceptance is one campaign (B6) on both targets.
-
-**Budget.** Net static RAM delta ≤ 0 B per target against `af36917` (measured: B1/B2a −1,824/−1,312 B, Phase B candidate +328/+344 B), no heap in the local path. Functional decisions D1–D5 are resolved.
-
-**Exit evidence.** Both acceptance profiles re-run on both targets with Phase B features populated, plus the keypad, schedule and condition checks in B6.
+**Done.** Implemented under [ADR-041](DECISIONS.md#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract) ([design](PHASE_B_DESIGN.md)): access schedules, per-action OK/KO/ALWAYS conditions, the `${decision}` and `${reason}` variables, single-use credentials, the Lock button as a credential, keypad Suspend/Resume and the action-engine contract. Physical acceptance B6 passed on 2026-12-07 ([evidence](evidence/phase-b/README.md#physical-acceptance-b6-2026-12-07)); released in v0.1.0-beta.1. Net static RAM against `af36917` stayed within budget.
 
 ## 6. Qualify additional SoCs separately
 
-ESP32-S3, ESP32-C6 and ESP32-C5 have build and image checks with the pinned SDK and shared `4m-dev-v2` layout. The [private qualification installer](DEVELOPMENT.md#private-qualification-installer) includes all five targets for bench acceptance. **Maintainer decision (2026-12-07):** releases ship the five-target installer and OTA images, so volunteers can test S3, C6 and C5. Those chips stay marked build-qualified until isolated board and keypad acceptance, including the resource acceptance scenario, is recorded. Board pin maps remain runtime templates. [ESP32-S3](ESP32_S3_QUALIFICATION.md) · [ESP32-C6](ESP32_C6_QUALIFICATION.md) · [ESP32-C5](ESP32_C5_QUALIFICATION.md)
+ESP32-S3, ESP32-C6 and ESP32-C5 have build and image checks with the pinned SDK and shared `4m-dev-v2` layout. The [qualification installer](DEVELOPMENT.md#five-target-qualification-installer) includes all five targets for bench acceptance. **Maintainer decision (2026-12-07):** releases ship the five-target installer and OTA images, so volunteers can test S3, C6 and C5. Those chips stay marked build-qualified until isolated board and keypad acceptance, including the resource acceptance scenario, is recorded. Board pin maps remain runtime templates. [ESP32-S3](evidence/ESP32_S3_QUALIFICATION.md) · [ESP32-C6](evidence/ESP32_C6_QUALIFICATION.md) · [ESP32-C5](evidence/ESP32_C5_QUALIFICATION.md)
 
 Home Assistant is deferred. Physical keypad credential management stays in the SwitchBot app under [ADR-034](DECISIONS.md#adr-034--physical-credential-management-stays-in-the-switchbot-app).
