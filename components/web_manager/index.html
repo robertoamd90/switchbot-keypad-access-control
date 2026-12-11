@@ -653,15 +653,16 @@ function eventTime(event){
 }
 function renderKeypadEvents(container,events){
  container.replaceChildren();const table=node('table',undefined,'data-table history-table'),head=document.createElement('thead'),header=document.createElement('tr'),body=document.createElement('tbody');table.setAttribute('aria-label','Recent keypad activity');
- for(const label of ['Timestamp','Keypad','Event','Protocol check'])header.append(node('th',label));head.append(header);table.append(head,body);
+ for(const label of ['Timestamp','Keypad','Event','Signal','Protocol check'])header.append(node('th',label));head.append(header);table.append(head,body);
  for(const event of [...events].reverse()){
   const row=document.createElement('tr'),device=keypadForHistory(event.keypad_id),eventName=defaultCredentialName(event);
   row.append(eventTimeCell(event));
   const keypad=node('td',undefined,'primary');keypad.dataset.label='Keypad';keypad.append(node('strong',device?.name||event.keypad_name||'Keypad Touch'),node('small',event.keypad_id||device?.address||'Unknown keypad'));row.append(keypad);
   const eventCell=node('td',eventName);eventCell.dataset.label='Event';const details=[];if(Number.isInteger(event.reference))details.push('Reference '+event.reference);if(Number.isInteger(event.pairing_generation))details.push('Generation '+event.pairing_generation);if(Number.isInteger(event.id))details.push('Event '+event.id);if(details.length)eventCell.title=details.join(' · ');row.append(eventCell);
+  const signal=node('td',[Number.isInteger(event.rssi)?event.rssi+' dBm':'—',Number.isInteger(event.connects)?(event.connects===0?'same connection':event.connects+(event.connects===1?' connection':' connections')):'',Number.isFinite(event.link_ms)?event.link_ms+' ms':''].filter(Boolean).join(' · '));signal.dataset.label='Signal';signal.title='Connection RSSI; BLE connections opened for this event (same connection: following credential on the previous link); time from connection to event';row.append(signal);
   const check=node('td',event.verification||'Not available');check.dataset.label='Protocol check';check.className+=' mono';row.append(check);body.append(row);
  }
- if(!events.length){const row=document.createElement('tr'),empty=node('td','No keypad events yet.');empty.colSpan=4;row.append(empty);body.append(row);}container.append(table);
+ if(!events.length){const row=document.createElement('tr'),empty=node('td','No keypad events yet.');empty.colSpan=5;row.append(empty);body.append(row);}container.append(table);
 }
 function credentialKey(item){return [item.keypad,item.generation,item.method,item.reference].join('|');}
 function keypadStateBadge(keypad,ready){const badge=!ready?['BLE unavailable','fault']:keypad.suspended?['Suspended','warn']:keypad.connected?['Connected','on']:['Ready',''];return node('span',badge[0],('badge '+badge[1]).trim());}
@@ -673,6 +674,7 @@ function renderDeviceSummary(container,keypad){
  const ready=!!keypadSnapshot?.ready,age=keypad.battery_age_ms,known=Number.isInteger(keypad.battery)&&keypad.battery>=0;
  badges.append(keypadStateBadge(keypad,ready));
  const battery=node('span',known?'Battery '+keypad.battery+'%':'Battery —','badge');battery.title=known?'Battery reading '+(age==null?'saved previously':age<60000?'updated recently':Math.floor(age/60000)+' min ago'):'Battery level not received yet';badges.append(battery);
+ if(Number.isInteger(keypad.scan_rssi)){const signal=node('span','Signal '+keypad.scan_rssi+' dBm','badge');signal.title='Last battery scan, every 5 minutes';badges.append(signal);}
  if(keypad.suspended){meta.append(node('small','Suspended: credentials are still recognized and recorded in History, but no action runs.'));}
  summary.append(meta,badges);container.append(summary);
 }

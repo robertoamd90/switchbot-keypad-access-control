@@ -7,6 +7,8 @@
 #include "touch_store.h"
 #include "access_manager.h"
 #include "skac_console.h"
+_Static_assert(SKAC_DIAG_TOUCH_REJECT_INTERNAL-SKAC_DIAG_TOUCH_REJECT_EXPIRED==
+               SKAC_TOUCH_REJECT_INTERNAL-SKAC_TOUCH_REJECT_EXPIRED,"console reject codes follow skac_touch_reject_t");
 #include "skac_resources.h"
 #include "wifi_manager.h"
 #include "freertos/FreeRTOS.h"
@@ -32,13 +34,16 @@ typedef struct {
     touch_device_record_t record;
     bool connected, subscribed, event_seen, removing;
     uint16_t connection;
-    uint64_t battery_seen_ms;
-    uint32_t rejected;
+    uint64_t battery_seen_ms, connected_ms;
+    uint32_t rejected, connects;
+    int8_t scan_rssi; // last battery-scan RSSI, 0 = not seen
     skac_touch_session_t session;
 } keypad_t;
 typedef struct {
     uint32_t sequence, generation;
     uint64_t uptime;
+    uint32_t link_ms, connects; // BLE connect -> event; connections opened for it (0: same link)
+    int8_t rssi;                // connection RSSI at the event, 0 = unavailable
     skac_touch_event_t event;
     uint8_t mac[6];
     char name[TOUCH_NAME_SIZE];
@@ -56,6 +61,7 @@ typedef struct {
     uint32_t generation, rejected;
     uint64_t battery_seen_ms;
     int battery;
+    int8_t scan_rssi;
     bool connected, event_seen;
     char name[TOUCH_NAME_SIZE];
 } keypad_export_t;
@@ -158,15 +164,21 @@ static int access_frame(uint16_t connection, uint16_t attribute,
     if (OS_MBUF_PKTLEN(context->om)>sizeof(frame) ||
         ble_hs_mbuf_to_flat(context->om,frame,sizeof(frame),&length)) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     skac_touch_reply_t reply;
+    int8_t rssi=0; // read for 12-byte action frames only, not for polls
+    if(length==12&&(ble_gap_conn_rssi(connection,&rssi)||rssi==127))rssi=0;
     xSemaphoreTake(state.mutex,portMAX_DELAY);
     keypad_t *keypad=NULL;
     for(size_t i=0;i<state.keypad_count;i++)if(!state.keypads[i].removing && state.keypads[i].connected && state.keypads[i].connection==connection) {
         keypad=&state.keypads[i];break;
     }
-    const skac_result_t result=keypad && keypad->subscribed ?
+    const bool active=keypad && keypad->subscribed;
+    const skac_result_t result=active ?
         skac_touch_receive(&keypad->session,frame,length,now_ms(),&reply) : SKAC_DENIED;
     if(result!=SKAC_OK) {
-        skac_console_emit(SKAC_DIAG_INPUT_REJECTED,now_ms());
+        // Category only, in skac_touch_reject_t order; never frame contents.
+        skac_console_emit(active && keypad->session.reason ?
+            (skac_diagnostic_code_t)(SKAC_DIAG_TOUCH_REJECT_EXPIRED+keypad->session.reason-SKAC_TOUCH_REJECT_EXPIRED) :
+            SKAC_DIAG_INPUT_REJECTED,now_ms());
         ++state.rejected;if(keypad)++keypad->rejected;
         xSemaphoreGive(state.mutex);skac_crypto_zero(frame,sizeof(frame));
         ble_gap_terminate(connection,BLE_ERR_REM_USER_CONN_TERM);return BLE_ATT_ERR_UNLIKELY;
@@ -176,7 +188,9 @@ static int access_frame(uint16_t connection, uint16_t attribute,
         access_manager_event(keypad->record.mac,keypad->record.generation,(unsigned)reply.event.method,reply.event.reference);
         if(!memcmp(state.pair_mac,keypad->record.mac,6))state.event_seen=true;
         keypad->event_seen=true;
-        event_t item={.sequence=++state.sequence,.generation=keypad->record.generation,.uptime=now_ms(),.event=reply.event};
+        event_t item={.sequence=++state.sequence,.generation=keypad->record.generation,.uptime=now_ms(),.event=reply.event,
+            .link_ms=(uint32_t)(now_ms()-keypad->connected_ms),.connects=keypad->connects,.rssi=rssi};
+        keypad->connects=0;
         memcpy(item.mac,keypad->record.mac,6);snprintf(item.name,sizeof(item.name),"%s",keypad->record.name);
         if(state.event_count==EVENTS_MAX) {memmove(state.events,state.events+1,(EVENTS_MAX-1)*sizeof(event_t));--state.event_count;}
         state.events[state.event_count++]=item;
@@ -217,8 +231,9 @@ static void discovered(const struct ble_gap_disc_desc *discovery)
     if (!candidate) return;
     xSemaphoreTake(state.mutex,portMAX_DELAY);
     if(state.scanning)++state.scan_metrics.candidate_reports;
-    if(battery>=0)for(size_t i=0;i<state.keypad_count;i++)if(!memcmp(state.keypads[i].record.mac,discovery->addr.val,6)) {
-        state.keypads[i].record.battery=battery;state.keypads[i].battery_seen_ms=now_ms();
+    for(size_t i=0;i<state.keypad_count;i++)if(!memcmp(state.keypads[i].record.mac,discovery->addr.val,6)) {
+        state.keypads[i].scan_rssi=discovery->rssi;
+        if(battery>=0){state.keypads[i].record.battery=battery;state.keypads[i].battery_seen_ms=now_ms();}
     }
     size_t index;
     for (index=0;index<state.nearby_count;index++)
@@ -255,6 +270,9 @@ static int gap(struct ble_gap_event *event, void *arg)
                     if(!keypad->removing && !(state.pairing && i==state.pair_slot) &&
                        !memcmp(descriptor.peer_id_addr.val,keypad->record.mac,6) && !keypad->connected) {
                         keypad->connection=event->connect.conn_handle;keypad->connected=true;keypad->subscribed=false;
+                        // Count only reconnections close together (retries), not idle hours.
+                        if(now_ms()-keypad->connected_ms>10000)keypad->connects=0;
+                        keypad->connected_ms=now_ms();++keypad->connects;
                         skac_touch_begin(&keypad->session,keypad->record.key,nonce,now_ms());accepted=true;break;
                     }
                 }
@@ -727,7 +745,7 @@ cJSON *touch_manager_export(void)
         memcpy(target->mac,source->record.mac,sizeof(target->mac));
         target->generation=source->record.generation;target->rejected=source->rejected;
         target->battery_seen_ms=source->battery_seen_ms;target->battery=source->record.battery;
-        target->connected=source->connected;target->event_seen=source->event_seen;
+        target->connected=source->connected;target->event_seen=source->event_seen;target->scan_rssi=source->scan_rssi;
         snprintf(target->name,sizeof(target->name),"%s",source->record.name);
     }
     snprintf(paired_name,sizeof(paired_name),"%s",keypad_count ? state.keypads[0].record.name : "Keypad Touch");
@@ -782,6 +800,7 @@ cJSON *touch_manager_export(void)
         cJSON_AddBoolToObject(item,"event_seen",keypad->event_seen);cJSON_AddBoolToObject(item,"suspended",access_manager_keypad_suspended(keypad->mac));cJSON_AddNumberToObject(item,"rejected",keypad->rejected);
         if(keypad->battery_seen_ms)cJSON_AddNumberToObject(item,"battery_age_ms",(double)(snapshot_ms-keypad->battery_seen_ms));
         else cJSON_AddNullToObject(item,"battery_age_ms");
+        if(keypad->scan_rssi)cJSON_AddNumberToObject(item,"scan_rssi",keypad->scan_rssi);
     }
     cJSON_AddStringToObject(root,"paired_address",first_address);
     cJSON_AddNumberToObject(root,"generation",generation);
@@ -807,6 +826,8 @@ cJSON *touch_manager_export(void)
         cJSON_AddNumberToObject(item,"pairing_generation",events[i].generation);
         cJSON_AddStringToObject(item,"method",methods[events[i].event.method]);cJSON_AddNumberToObject(item,"reference",events[i].event.reference);
         cJSON_AddStringToObject(item,"verification","native-16-bit-prefix");
+        if(events[i].rssi)cJSON_AddNumberToObject(item,"rssi",events[i].rssi);
+        cJSON_AddNumberToObject(item,"connects",events[i].connects);cJSON_AddNumberToObject(item,"link_ms",events[i].link_ms);
     }
     return root;
 }

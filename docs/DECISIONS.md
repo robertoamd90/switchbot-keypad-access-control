@@ -270,6 +270,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 - **Rationale:** BBB BLE handles different devices; this protocol component must be new independent code. Actual BBB AP/web/auth remain reused. Native short-tag limitation is documented, not a demand to redesign the keypad or a blanket development blocker.
 - **Evidence:** P-020 and PROTOCOL_RESEARCH.md pinned fact list; real external GCM known-answer self-tests plus independently authored synthetic negative/session cases. Physical pairing/events not yet observed.
 - **Consequences:** No claim of strong AEAD/freshness or production authorization. Current access planner assurance remains unchanged until explicit local-action integration. SDK upgrades must revalidate the localized private API. No extra classes, ownership bootstrap, mandatory TLS or general protocol framework.
+- **Amendment (2026-12-11, field evidence):** A connection carries any number of following credentials. A new opening after an action is answered with the running counter nonce, which the keypad keeps using; the 15-second deadline restarts at each verified action; the eight-poll budget applies per action. Evidence: [following credentials](evidence/TOUCH_FOLLOWING_CREDENTIALS.md).
 
 
 ## ADR-023 — Restore BBB UX and guided named-device setup

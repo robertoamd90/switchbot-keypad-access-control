@@ -26,6 +26,15 @@ static const char *const expected_text[] = {
     [SKAC_DIAG_OTA_STARTED] = "Firmware update started; outputs inactive",
     [SKAC_DIAG_OTA_FAILED] = "Firmware update failed; current image retained",
     [SKAC_DIAG_OTA_STAGED] = "Firmware update staged",
+    [SKAC_DIAG_TOUCH_REJECT_EXPIRED] = "Keypad frame rejected: connection time limit reached",
+    [SKAC_DIAG_TOUCH_REJECT_ORDER] = "Keypad frame rejected: unexpected in this exchange step",
+    [SKAC_DIAG_TOUCH_REJECT_HEADER] = "Keypad frame rejected: unrecognized header",
+    [SKAC_DIAG_TOUCH_REJECT_LENGTH] = "Keypad frame rejected: unexpected length",
+    [SKAC_DIAG_TOUCH_REJECT_LIMIT] = "Keypad poll rejected: poll limit reached",
+    [SKAC_DIAG_TOUCH_REJECT_AUTH_POLL] = "Keypad poll rejected: authentication failed",
+    [SKAC_DIAG_TOUCH_REJECT_AUTH_ACTION] = "Keypad action rejected: authentication failed",
+    [SKAC_DIAG_TOUCH_REJECT_COMMAND] = "Keypad frame rejected: unsupported command",
+    [SKAC_DIAG_TOUCH_REJECT_INTERNAL] = "Keypad frame rejected: internal error",
 };
 
 enum { PRODUCERS = 4, EVENTS_PER_PRODUCER = 256 };

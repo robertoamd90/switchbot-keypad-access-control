@@ -46,7 +46,7 @@ Start with the section for what you need. Documents in `docs/` describe the curr
 
 - [Phase B](evidence/phase-b/README.md) and its increments [B1](evidence/phase-b-b1/README.md), [B2a](evidence/phase-b-b2a/README.md); [resource baseline S0](evidence/resource-s0/README.md)
 - Build qualification: [ESP32-S3](evidence/ESP32_S3_QUALIFICATION.md), [ESP32-C6](evidence/ESP32_C6_QUALIFICATION.md), [ESP32-C5](evidence/ESP32_C5_QUALIFICATION.md)
-- Investigations: [firmware stability](evidence/FIRMWARE_STABILITY.md), [Touch stability](evidence/TOUCH_STABILITY_INVESTIGATION.md), [MQTT Manual Test](evidence/MQTT_RUNTIME_INVESTIGATION.md), [RAM audit](evidence/RAM_EFFICIENCY_AUDIT.md), [HTTP action resources](evidence/HTTP_ACTION_RESOURCES.md)
+- Investigations: [firmware stability](evidence/FIRMWARE_STABILITY.md), [Touch stability](evidence/TOUCH_STABILITY_INVESTIGATION.md), [following credentials](evidence/TOUCH_FOLLOWING_CREDENTIALS.md), [MQTT Manual Test](evidence/MQTT_RUNTIME_INVESTIGATION.md), [RAM audit](evidence/RAM_EFFICIENCY_AUDIT.md), [HTTP action resources](evidence/HTTP_ACTION_RESOURCES.md)
 - Test benches: [embedded UI](../tests/browser/README.md), [C3 QEMU HTTPS](../tests/qemu/http_tls/README.md); board templates: [hardware/templates](../hardware/templates/README.md)
 
 ## History (not instructions)

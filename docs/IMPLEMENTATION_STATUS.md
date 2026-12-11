@@ -2,7 +2,7 @@
 
 Current state of the firmware and its evidence. Update this page when a release or an acceptance changes it. The chronological record of every earlier checkpoint is in the [implementation log](history/IMPLEMENTATION_LOG.md).
 
-**Latest release:** [v0.1.0-beta.2](releases/v0.1.0-beta.2.md), tag on `c2dce8e`. Its firmware code is identical to [v0.1.0-beta.1](releases/v0.1.0-beta.1.md); only the version string changed. ESP-IDF v6.0.3 (`76f5ded`), 4 MB `4m-dev-v2` layout.
+**Latest release:** [v0.1.0-beta.3](releases/v0.1.0-beta.3.md): following Keypad Touch credentials on one connection and signal diagnostics. ESP-IDF v6.0.3 (`76f5ded`), 4 MB `4m-dev-v2` layout.
 
 ## Features
 
