@@ -37,3 +37,10 @@ Each development build added one observation, from the rejection categories that
 - Keypad card: RSSI of the last battery scan.
 
 Signal at this site: event RSSI median -72 dBm (quartiles -78/-69, n=47) with a 6 dBi omnidirectional antenna; a directional antenna gave the same median on its first 12 events. Radio was not the cause of the rejections.
+
+## Resources and validation
+
+- Application image against the beta.2 code: ESP32 +1,376 B (1,384,464 B), ESP32-C3 +1,424 B (1,471,472 B); about 23% of the C3 application partition stays free.
+- Static RAM: a few hundred bytes (three fields per recent event, four per keypad); no new allocation, task or queue.
+- On dev.6 at the gate: no failed allocation, nimble_host stack minimum 2,332 B unused.
+- Host tests cover following credentials with polls, the deadline restart, expiry of an idle link, replay of an earlier action and every rejection category. Local CI core passed at `e54b52f`.
