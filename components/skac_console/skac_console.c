@@ -48,7 +48,16 @@ static const char *const messages[SKAC_DIAG_COUNT] = {
     "Verified keypad event received",
     "Firmware update started; outputs inactive",
     "Firmware update failed; current image retained",
-    "Firmware update staged"
+    "Firmware update staged",
+    "Keypad frame rejected: connection time limit reached",
+    "Keypad frame rejected: unexpected in this exchange step",
+    "Keypad frame rejected: unrecognized header",
+    "Keypad frame rejected: unexpected length",
+    "Keypad poll rejected: poll limit reached",
+    "Keypad poll rejected: authentication failed",
+    "Keypad action rejected: authentication failed",
+    "Keypad frame rejected: unsupported command",
+    "Keypad frame rejected: internal error"
 };
 
 bool skac_console_emit(skac_diagnostic_code_t code, uint64_t now)

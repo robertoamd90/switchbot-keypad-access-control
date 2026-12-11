@@ -1,6 +1,6 @@
 # SKAC roadmap
 
-The single official roadmap. Status on 2026-12-08: [v0.1.0-beta.2](releases/v0.1.0-beta.2.md) is released for five chips, the [web installer](https://robertoamd90.github.io/switchbot-keypad-access-control/) runs on GitHub Pages and the repository is public. Stages 1, 2 and 5 are done; 3, 4 and 6 are open. What works today: [implementation status](IMPLEMENTATION_STATUS.md). Unresolved items: [open points](OPEN_QUESTIONS.md). ADR-019 governs V1 scope, ADR-033 configuration, ADR-040 resources, ADR-041 Phase B, ADR-042 persistence compatibility and ADR-043 installer delivery.
+The single official roadmap. Status on 2026-12-11: [v0.1.0-beta.3](releases/v0.1.0-beta.3.md) is released for five chips, the [web installer](https://robertoamd90.github.io/switchbot-keypad-access-control/) runs on GitHub Pages and the repository is public. Stages 1, 2 and 5 are done; 3, 4 and 6 are open. What works today: [implementation status](IMPLEMENTATION_STATUS.md). Unresolved items: [open points](OPEN_QUESTIONS.md). ADR-019 governs V1 scope, ADR-033 configuration, ADR-040 resources, ADR-041 Phase B, ADR-042 persistence compatibility and ADR-043 installer delivery.
 
 ## 1. Produce a repeatable candidate package
 

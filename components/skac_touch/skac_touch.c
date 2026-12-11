@@ -2,6 +2,8 @@
 #include "skac_touch.h"
 #include <string.h>
 
+static const uint8_t opening[8]={0x57,0,0,0,0x0f,0x21,3,0x88};
+
 void skac_touch_clear(skac_touch_session_t *session)
 {
     if (session) skac_crypto_zero(session,sizeof(*session));
@@ -11,7 +13,9 @@ void skac_touch_begin(skac_touch_session_t *session, const uint8_t key[16],
 {
     if (!session) return;
     skac_touch_clear(session);
-    if (!key || !nonce || now_ms>UINT64_MAX-15000) { session->rejected=true; return; }
+    if (!key || !nonce || now_ms>UINT64_MAX-15000) {
+        session->rejected=true; session->reason=SKAC_TOUCH_REJECT_INTERNAL; return;
+    }
     memcpy(session->key,key,16);
     memcpy(session->nonce,nonce,12);
     session->deadline_ms=now_ms+15000; // SKAC bound, not a device specification.
@@ -19,10 +23,12 @@ void skac_touch_begin(skac_touch_session_t *session, const uint8_t key[16],
     session->opening[2]=1;
     memcpy(session->opening+4,nonce,12);
 }
-static skac_result_t reject(skac_touch_session_t *session, skac_touch_reply_t *reply)
+static skac_result_t reject(skac_touch_session_t *session, skac_touch_reply_t *reply,
+                            skac_touch_reject_t reason)
 {
     skac_touch_clear(session);
     session->rejected=true;
+    session->reason=reason;
     memset(reply,0,sizeof(*reply));
     return SKAC_DENIED;
 }
@@ -49,38 +55,51 @@ skac_result_t skac_touch_receive(skac_touch_session_t *session,
 {
     if (reply) memset(reply,0,sizeof(*reply));
     if (!session || !reply) return SKAC_INVALID;
-    if (!frame || session->rejected || now_ms>=session->deadline_ms)
-        return reject(session,reply);
-    static const uint8_t opening[8]={0x57,0,0,0,0x0f,0x21,3,0x88};
+    if (!frame) return reject(session,reply,SKAC_TOUCH_REJECT_INTERNAL);
+    if (session->rejected) return reject(session,reply,session->reason);
+    if (now_ms>=session->deadline_ms) return reject(session,reply,SKAC_TOUCH_REJECT_EXPIRED);
     if (length==sizeof(opening) && !memcmp(frame,opening,sizeof(opening))) {
-        if (session->action_seen) return reject(session,reply);
+        // Field data: on a following credential the keypad sends a new opening
+        // on the same connection but keeps the running counter. Answer with
+        // the next unused counter nonce, so the exchange simply continues.
+        if (session->action_seen) {
+            memcpy(session->opening+4,session->nonce,12);
+            reply->reopened=true;
+        }
         session->opened=true;
         memcpy(reply->bytes,session->opening,20);
         reply->length=20;
         return SKAC_OK;
     }
-    if (!session->opened || length<4 || length>12 || frame[0]!=0x57 || frame[1]!=0x88)
-        return reject(session,reply);
+    if (!session->opened) return reject(session,reply,SKAC_TOUCH_REJECT_ORDER);
+    if (length<4 || length>12 || frame[0]!=0x57 || frame[1]!=0x88)
+        return reject(session,reply,SKAC_TOUCH_REJECT_HEADER);
     if (session->previous_length==length && !memcmp(frame,session->previous,length)) {
         memcpy(reply->bytes,session->response,session->response_length);
         reply->length=session->response_length;
         return SKAC_OK;
     }
-    if (length!=(session->action_seen ? 8u : 12u) || session->polls>=8)
-        return reject(session,reply);
+    // 12 bytes carry an action, 8 bytes a state poll after an action.
+    const bool action=length==12;
+    if (!action && length!=8) return reject(session,reply,SKAC_TOUCH_REJECT_LENGTH);
+    if (!action && !session->action_seen) return reject(session,reply,SKAC_TOUCH_REJECT_ORDER);
+    if (!action && session->polls>=8)
+        return reject(session,reply,SKAC_TOUCH_REJECT_LIMIT);
     uint8_t plain[16]={0};
     skac_result_t result=skac_touch_open(session->key,session->nonce,frame+4,length-4,frame+2,plain);
     skac_touch_event_t event={0};
-    const bool valid=result==SKAC_OK && (session->action_seen ?
-        plain[0]==0x0f && plain[1]==0x4f && plain[2]==0x81 : decode(plain,&event));
+    const bool valid=result==SKAC_OK && (action ? decode(plain,&event) :
+        plain[0]==0x0f && plain[1]==0x4f && plain[2]==0x81);
     skac_crypto_zero(plain,sizeof(plain));
-    if (!valid) return reject(session,reply);
+    if (result!=SKAC_OK)
+        return reject(session,reply,action ? SKAC_TOUCH_REJECT_AUTH_ACTION : SKAC_TOUCH_REJECT_AUTH_POLL);
+    if (!valid) return reject(session,reply,SKAC_TOUCH_REJECT_COMMAND);
     // Native responses contain representative mechanical telemetry, not a claim
     // about the physical door. Diagnostic state follows the recognized command.
-    const bool locked=session->action_seen ? session->locked : event.method==SKAC_TOUCH_LOCK;
+    const bool locked=action ? event.method==SKAC_TOUCH_LOCK : session->locked;
     uint8_t body[16]={0};
     size_t body_length;
-    if (!session->action_seen) {
+    if (action) {
         body[0]=locked ? 0x96 : 0x9e; body[1]=0xa4; body[2]=0x7f; body[3]=0x7f;
         body_length=5;
     } else {
@@ -91,19 +110,20 @@ skac_result_t skac_touch_receive(skac_touch_session_t *session,
     uint8_t ciphertext[16], tag[2];
     result=skac_touch_seal(session->key,session->nonce,body,body_length,ciphertext,tag);
     skac_crypto_zero(body,sizeof(body));
-    if (result!=SKAC_OK) return reject(session,reply);
+    if (result!=SKAC_OK) return reject(session,reply,SKAC_TOUCH_REJECT_INTERNAL);
     // Big-endian counter; wrap invalidates the session before dispatch.
     bool incremented=false;
     for (size_t i=12;i>0;--i) { if (++session->nonce[i-1]) { incremented=true; break; } }
-    if (!incremented) { skac_crypto_zero(ciphertext,sizeof(ciphertext)); return reject(session,reply); }
+    if (!incremented) { skac_crypto_zero(ciphertext,sizeof(ciphertext)); return reject(session,reply,SKAC_TOUCH_REJECT_INTERNAL); }
     reply->bytes[0]=1; reply->bytes[1]=0x88;
     memcpy(reply->bytes+2,tag,2);
     memcpy(reply->bytes+4,ciphertext,body_length);
     skac_crypto_zero(ciphertext,sizeof(ciphertext));
     reply->length=body_length+4;
-    reply->recognized=!session->action_seen;
+    reply->recognized=action;
     reply->event=event;
-    if (session->action_seen) ++session->polls;
+    // Only a verified action extends the link: idle links still expire.
+    if (action) { session->polls=0; if (now_ms<=UINT64_MAX-15000) session->deadline_ms=now_ms+15000; } else ++session->polls;
     session->action_seen=true;
     session->locked=locked;
     memcpy(session->previous,frame,length); session->previous_length=length;

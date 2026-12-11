@@ -6,6 +6,8 @@ Current native integration is described by ADR-025/029. Diagnostics and access h
 
 The GPL BBB ring/cursor and SSE subsets are deliberately reused with notices in THIRD_PARTY_NOTICES.md and PROVENANCE.md P-012/P-028. The console accepts audited fixed codes and monotonic time, never arbitrary printf text, credential values, secrets or frames. It does not intercept all SDK/library logs; those still require independent redaction review.
 
+A rejected Keypad Touch frame writes one fixed line naming its category (time limit, exchange step, header, length, poll limit, poll or action authentication, unsupported command, internal), never its contents ([following credentials](evidence/TOUCH_FOLLOWING_CREDENTIALS.md)).
+
 The RAM ring retains 48 lines of up to 160 text bytes and serves batches of eight. Short native critical sections contain no I/O/heap/flash. Oldest records overwrite; sequence exhaustion stops recording. SSE binds cursors to boot identity, reports gaps, permits one viewer, reconnects after 30-second streams and closes on auth changes. Hidden-page clients stop their viewer/polling. Diagnostic timestamps are uptime, not invented wall dates. Real SSE was previously observed; host tests cover ring bounds/cursors/concurrency. This is not native latency or complete logging-privacy proof.
 
 ## Structured access history
