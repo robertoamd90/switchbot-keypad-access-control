@@ -96,5 +96,6 @@ The repository is public: standard GitHub-hosted runners cost no Actions minutes
 
 - `validate.yml` runs on every pull request push and on pushes to `main`, plus `workflow_dispatch` (`scope=core|full`). Documentation-only changes do not trigger it; installer packaging inputs (`LICENSE_POLICY.md`, `THIRD_PARTY_NOTICES.md`, `docs/distribution/`) do. Merges no longer need `[skip ci]`.
 - Pull requests and `main` run the full matrix and upload sealed candidates and the qualification installer as 7-day artifacts. Release images come from `installer-qualification-<commit>` of the tagged commit (docs/DEVELOPMENT.md).
-- `scripts/local-ci.sh core|full` stays available as a quick check on the Mac before pushing; it is not required.
+- During intense development prefer `scripts/local-ci.sh core|full` on the Mac: it gives a faster answer than waiting for GitHub. GitHub CI remains the verification of record for pull requests, `main` and releases.
+- Releases follow the procedure in docs/DEVELOPMENT.md with `scripts/release.py`: images only from the CI artifact of the tagged `main` commit, never from a local build.
 - Never dispatch for documentation-only changes. Never start duplicate runs; cancel a superseded run (`gh run cancel`). Do not change these triggers without maintainer approval.
