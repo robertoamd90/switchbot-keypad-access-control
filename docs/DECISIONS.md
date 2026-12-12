@@ -23,7 +23,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 | [ADR-015](#adr-015--closed-ownersession-core-with-completion-owned-worker-reservations) | Closed owner/session core with completion-owned worker reservations | Deferred |
 | [ADR-016](#adr-016--explicit-protected-owner-storage-without-automatic-provisioning) | Explicit protected owner storage without automatic provisioning | Deferred |
 | [ADR-017](#adr-017--revoke-before-owner-persistence-and-reconcile-explicitly) | Revoke before owner persistence and reconcile explicitly | Deferred |
-| [ADR-018](#adr-018--static-completion-owned-native-authentication-worker) | Static completion-owned native authentication worker | Deferred (PR #10) |
+| [ADR-018](#adr-018--static-completion-owned-native-authentication-worker) | Static completion-owned native authentication worker | Deferred (PR #10 closed, branch kept) |
 | [ADR-019](#adr-019--practical-v1-recovery-and-bbb-baseline) | Practical V1 recovery and BBB baseline | In force: current authority |
 | [ADR-020](#adr-020--bbb-configuration-ap-and-authenticated-local-http-first) | BBB configuration AP and authenticated local HTTP first | Superseded by ADR-021 |
 | [ADR-021](#adr-021--restore-optional-bbb-authentication-and-verify-credential-ux) | Restore optional BBB authentication and verify credential UX | In force |
@@ -222,7 +222,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 
 ## ADR-018 — Static completion-owned native authentication worker
 
-- **Status:** Deferred/excluded from default V1 under ADR-019. PR #10 open/unmerged at review; do not merge without a concrete V1 need.
+- **Status:** Deferred/excluded from default V1 under ADR-019. PR #10 closed unmerged on 2026-12-12; branch `feat/native-auth-worker` kept. Reopen only for a concrete V1 need.
 - **Context:** A synchronous KDF in an access or web callback can delay local decisions. Queue length alone does not bound abandoned work if running and uncollected requests free admission slots. FreeRTOS queues retain copied sensitive bytes after receive.
 - **Alternatives:** Per-request task; KDF in HTTP/access task; unbounded worker queue; one static task with a slot spanning enqueue through result collection.
 - **Decision:** A firmware-lifetime static idle-priority worker with one request/result item each, exclusive admin-owner admission, no cancellation/respawn, explicit caller/consumed-item wiping and nonblocking owner polling. Keep reservation through timeout/disconnect and let only actual completion release it. Unexpected queue failure or mismatched result closes the adapter. Boot starts an empty blocked worker after crypto checks, with no owner/session/listener/job.

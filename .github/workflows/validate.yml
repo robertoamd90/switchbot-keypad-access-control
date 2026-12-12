@@ -1,13 +1,13 @@
-name: Private validation
-# CI minutes are limited (AGENTS.md "CI resource policy"): development pushes
-# do not trigger CI. Run scripts/local-ci.sh on the Mac; dispatch this workflow
-# manually at significant checkpoints (scope core or full). The full matrix runs
-# automatically only when a pull request leaves draft, and on main.
+name: Validation
+# The repository is public, so standard GitHub-hosted runners cost no minutes
+# (AGENTS.md "CI policy"). CI runs on pull requests and on main, except for
+# documentation-only changes; installer packaging inputs still trigger it.
 on:
   push:
     branches: [main]
+    paths: ["**", "!docs/**", "!**/*.md", "docs/distribution/**", "LICENSE_POLICY.md", "THIRD_PARTY_NOTICES.md"]
   pull_request:
-    types: [ready_for_review]
+    paths: ["**", "!docs/**", "!**/*.md", "docs/distribution/**", "LICENSE_POLICY.md", "THIRD_PARTY_NOTICES.md"]
   workflow_dispatch:
     inputs:
       scope:
@@ -57,14 +57,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Build reviewed SDK and target
-        if: ${{ github.event.repository.private != true }}
-        shell: bash
-        run: |
-          . /opt/esp/idf/export.sh
-          scripts/build.sh "${{ matrix.target }}"
       - name: Build sealed candidate input
-        if: ${{ github.event.repository.private == true }}
         shell: bash
         env:
           SKAC_CANDIDATE_DIR: /tmp/skac-candidate/${{ matrix.target }}
@@ -74,7 +67,6 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           scripts/build.sh "${{ matrix.target }}" --candidate
       - name: Upload sealed candidate input
-        if: ${{ github.event.repository.private == true }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: candidate-input-${{ matrix.target }}-${{ github.event.pull_request.head.sha || github.sha }}
@@ -107,7 +99,6 @@ jobs:
       - name: Verify target, flash map, image headers and slot fit
         run: python3 scripts/package-installer.py --verify-build "${{ matrix.target }}" "/tmp/skac-qualification/${{ matrix.target }}/${{ matrix.target }}"
       - name: Upload sealed qualification input
-        if: ${{ github.event.repository.private == true }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: candidate-input-${{ matrix.target }}-${{ github.event.pull_request.head.sha || github.sha }}
@@ -115,7 +106,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   package-candidate:
-    if: ${{ github.event.repository.private == true }}
     needs: [host, firmware]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -134,13 +124,13 @@ jobs:
         with:
           name: candidate-input-esp32c3-${{ github.event.pull_request.head.sha || github.sha }}
           path: build/candidate-inputs/esp32c3
-      - name: Package and verify private installer
+      - name: Package and verify candidate installer
         run: |
           python3 scripts/package-installer.py
           python3 scripts/package-installer.py --verify build/installer
       - name: Verify installer in the browser fixture
         run: dbus-run-session -- node tests/browser/test_installer.mjs build/installer --offline
-      - name: Upload private candidate installer
+      - name: Upload candidate installer
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: installer-candidate-${{ github.event.pull_request.head.sha || github.sha }}
@@ -148,7 +138,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   package-qualification:
-    if: ${{ github.event.repository.private == true && (github.event_name != 'workflow_dispatch' || inputs.scope == 'full') }}
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope == 'full' }}
     needs: [host, firmware, firmware-qualification]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -162,7 +152,7 @@ jobs:
         with:
           pattern: candidate-input-*-${{ github.event.pull_request.head.sha || github.sha }}
           path: build/sealed-inputs
-      - name: Package and verify private qualification installer
+      - name: Package and verify qualification installer
         env:
           SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
@@ -180,7 +170,7 @@ jobs:
           cp build/installer-qualification/firmware/*.bin build/installer-qualification/ota/*.bin build/release-images/
           python3 scripts/package-installer.py --site build/release-images build/pages-site
           dbus-run-session -- node tests/browser/test_installer.mjs build/pages-site --qualification --offline
-      - name: Upload private qualification installer
+      - name: Upload qualification installer
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: installer-qualification-${{ github.event.pull_request.head.sha || github.sha }}
