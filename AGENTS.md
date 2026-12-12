@@ -4,7 +4,7 @@ Read this file, then [docs/README.md](docs/README.md) (documentation map) and th
 
 ## Starting a session
 
-1. Inspect worktree, branch and PR state; preserve unrelated changes. PR #10 (advanced auth worker) is deferred until a demonstrated V1 need; it is not the default next merge.
+1. Inspect worktree, branch and PR state; preserve unrelated changes. PR #10 (advanced auth worker) was closed unmerged on 2026-12-12; its branch `feat/native-auth-worker` is kept as deferred research.
 2. Read [implementation status](docs/IMPLEMENTATION_STATUS.md), [roadmap](docs/ROADMAP.md) and [open points](docs/OPEN_QUESTIONS.md) for the current state and next work; [decisions](docs/DECISIONS.md) starts with an index of the ADRs in force.
 3. Documents under `docs/history/` are records, not instructions. Status vocabulary: Accepted = maintainer decision; Proposed = unvalidated design; Verified = inspected evidence at a pinned source; Open = unresolved; Blocker = prevents a named task, not all development.
 
@@ -90,11 +90,11 @@ When a format changes, reconfigure the bench boards or restore a compatible back
 
 Security, data integrity, rejection of unsupported configurations, determinism and resource sustainability are unchanged. Backward compatibility becomes a requirement from the first public release.
 
-## CI resource policy (maintainer directive 2026-12-05, permanent)
+## CI policy (maintainer directive 2026-12-12, supersedes the 2026-12-05 resource policy)
 
-GitHub Actions minutes are limited (about 32 billed minutes per full run of `validate.yml`: nine jobs, each rounded up to a minute). Quality of verification is unchanged; only where it runs changes.
+The repository is public: standard GitHub-hosted runners cost no Actions minutes. The 2026-12-05 minute limit applied while the repository was private.
 
-- Keep frequent commits and pushes for recoverability. Development pushes do not trigger CI: the workflow runs on `workflow_dispatch`, when a pull request leaves draft (`ready_for_review`), and on pushes to `main`.
-- Run compilation, host, packaging and browser tests locally on the Mac: `scripts/local-ci.sh core` (ESP32/C3, about the same coverage as the core CI jobs) or `scripts/local-ci.sh full` (adds S3/C6/C5 qualification and the qualification installer). Record the local result in the increment evidence.
-- Reserve GitHub Actions for significant checkpoints and final verification: `gh workflow run validate.yml --ref <branch> -f scope=core|full`. Use `core` unless the change can affect the qualification targets or packaging; `full` before a pull request leaves draft or a release candidate.
-- Never dispatch for documentation-only changes. Never start duplicate runs; cancel a superseded run immediately (`gh run cancel`). Do not change these triggers without maintainer approval.
+- `validate.yml` runs on every pull request push and on pushes to `main`, plus `workflow_dispatch` (`scope=core|full`). Documentation-only changes do not trigger it; installer packaging inputs (`LICENSE_POLICY.md`, `THIRD_PARTY_NOTICES.md`, `docs/distribution/`) do. Merges no longer need `[skip ci]`.
+- Pull requests and `main` run the full matrix and upload sealed candidates and the qualification installer as 7-day artifacts. Release images come from `installer-qualification-<commit>` of the tagged commit (docs/DEVELOPMENT.md).
+- `scripts/local-ci.sh core|full` stays available as a quick check on the Mac before pushing; it is not required.
+- Never dispatch for documentation-only changes. Never start duplicate runs; cancel a superseded run (`gh run cancel`). Do not change these triggers without maintainer approval.

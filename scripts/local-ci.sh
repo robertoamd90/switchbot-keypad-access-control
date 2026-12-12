@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local equivalent of .github/workflows/validate.yml (AGENTS.md "CI resource policy").
+# Local equivalent of .github/workflows/validate.yml (AGENTS.md "CI policy"); optional quick check.
 # Usage: scripts/local-ci.sh [core|full]   (default core; full adds S3/C6/C5 qualification)
 # Candidates are built from the committed HEAD and need a clean worktree: commit first.
 # Requires an ESP-IDF v6.0.3 environment (IDF_PATH), node and Chrome.
