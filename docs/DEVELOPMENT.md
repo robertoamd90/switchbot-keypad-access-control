@@ -1,6 +1,6 @@
 # Development, builds and releases
 
-Priorities: [roadmap](ROADMAP.md). Current state: [implementation status](IMPLEMENTATION_STATUS.md). Rules, including the CI minute policy: [AGENTS.md](../AGENTS.md). Physical validation uses authorized isolated devices only.
+Priorities: [roadmap](ROADMAP.md). Current state: [implementation status](IMPLEMENTATION_STATUS.md). Rules, including the CI policy: [AGENTS.md](../AGENTS.md). Physical validation uses authorized isolated devices only.
 
 ## Everyday commands
 
@@ -12,7 +12,8 @@ Activate the SDK first: `. ~/esp/esp-idf-v6.0.3/export.sh` (or your checkout of 
 | `scripts/local-ci.sh full` | Adds the S3/C6/C5 builds, the five-target installer and the release-sourced site check |
 | `scripts/test-host.sh` | Host unit tests only (ASan/UBSan) |
 | `scripts/build.sh <target>` | Development build for one chip |
-| `gh workflow run validate.yml --ref <branch> -f scope=core\|full` | GitHub validation, only at checkpoints, never for documentation-only changes |
+| `gh workflow run validate.yml --ref <branch> -f scope=core\|full` | Manual GitHub validation of a branch without a pull request; never for documentation-only changes |
+| `python3 scripts/release.py <tag> [--publish]` | Verifies and publishes a release from the CI artifacts of `main` (see below) |
 | `python3 scripts/ota-update.py <ip> <build-dir>` | Application-only OTA of a bench board; reads `running_offset` first and keeps settings |
 | `python3 scripts/soak.py <ip> <hours>` | Long-duration soak with one synthetic HTTPS action, sampled every minute |
 | `python3 scripts/s0-scenario.py`, `ab-heap.py`, `measure-stability.py` | Resource acceptance scenario, A/B heap comparison and read-only stability sampling (see each script's header) |
@@ -79,7 +80,16 @@ ESP Web Tools 10.5.2 compares the detected `CHIP_NAME` with the manifest's `chip
 
 ## Release and web installer
 
-A release carries ten files: `skac-<chip>-<version>-<short-commit>-full.bin` and `…-ota.bin` for each of the five chips. Take them from the `firmware/` and `ota/` folders of the CI artifact `installer-qualification-<commit>` for the tagged commit (the push to `main` produces it; artifacts last seven days). v0.1.0-beta.3 used the same images built by `scripts/local-ci.sh full` because the public repository then skipped that job; the firmware version in `CMakeLists.txt` must match the tag. Write the release notes in `docs/releases/<tag>.md` and use them as the release body.
+A release carries ten files: `skac-<chip>-<version>-<short-commit>-full.bin` and `…-ota.bin` for each of the five chips. They are the CI images of the tagged `main` commit, never a local build. Releases, Pages and board updates need maintainer authorization.
+
+1. **Release branch.** Set `PROJECT_VER` in `CMakeLists.txt` to the new version (`<x.y.z[-pre]>+4m-dev-v2`). Write `docs/releases/<tag>.md` in the format of the previous notes. Update the latest release in `docs/IMPLEMENTATION_STATUS.md` and the status line of `docs/ROADMAP.md`.
+2. **Pull request.** Open it against `main`; CI runs on every push. Merge with a merge commit only when it is green. The merge commit is the release commit.
+3. **CI on `main`.** The push run builds the sealed images and uploads `installer-qualification-<commit>`. Artifacts last seven days, so publish within that window or push a new commit.
+4. **Dry run.** On a clean checkout of `origin/main`: `python3 scripts/release.py <tag>`. It checks the version against the tag, the release notes, the successful CI run and the ten image names. It re-verifies the bundle and the installer site against the checkout. The images, the release body and the OTA inputs end up in `build/release/<tag>/`.
+5. **Publish.** `python3 scripts/release.py <tag> --publish`. It creates the annotated tag on the commit, then the release with the ten images; tags with a suffix become pre-releases. It waits until the installer serves the new version.
+6. **Boards.** Update each authorized board separately. Use `python3 scripts/ota-update.py <ip> build/release/<tag>/candidate-input-<chip>`. It reads `running_offset` first, installs the application only and keeps the settings. Compare the configuration before and after.
+
+v0.1.0-beta.3 was the exception: its images came from `scripts/local-ci.sh full`, because the public repository then skipped the CI packaging jobs.
 
 Publishing the release runs `.github/workflows/pages.yml`. It checks out the tag, downloads the ten images and runs `python3 scripts/package-installer.py --site <images> <output>`, which rebuilds the five-target installer and rejects any image that does not match the tag's version, commit, partition layout or chip. The result is deployed to https://robertoamd90.github.io/switchbot-keypad-access-control/. To republish an existing release, run the workflow manually with its tag. The `github-pages` environment accepts deployments from `main` and from `v*` tags. `scripts/local-ci.sh full` and the CI qualification job run the same `--site` step and browser test.
 
