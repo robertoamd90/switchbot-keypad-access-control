@@ -24,6 +24,8 @@ Correctly implement the manufacturer's existing protocol and every supported cry
 
 Pinned research documents a short GCM tag and request/reply nonce reuse. These are observed reference/protocol concerns requiring accurate qualification, not defects SKAC can repair by unilaterally changing the wire protocol. Separate intrinsic behavior from SKAC bugs (bad checks, logs, parsing, replay handling), and deployment risks. Do not repeat the same investigation without new evidence or block authorized isolated association/event testing while awaiting an ideal protocol. Production residual-risk review remains separate and cannot manufacture cryptographic guarantees the device does not provide.
 
+Field result, 2026-12-13: the Keypad Touch verifies the tag of the controller's encrypted replies. A bench build that sent a wrong reply tag still had every keypad event verified and its actions run, but the keypad showed a red result each time. SKAC therefore cannot reduce the protocol's exposure by changing its replies without the keypad reporting a failure, and it authenticates every reply as the genuine lock does. The residual risk is an advanced active attack performed on site with dedicated radio equipment; it applies equally to the SwitchBot lock.
+
 Use named authorized isolated hardware and synthetic/authorized fixtures; diagnostic sinks first. Keep raw sensitive captures outside Git and ordinary logs. A correctly implemented available check is not a claim of full replay protection. The application adapter must explicitly represent native verification assurance instead of pretending a short native check proves AUTHENTICATED_FRESH.
 
 ## Local outputs and operational safety
