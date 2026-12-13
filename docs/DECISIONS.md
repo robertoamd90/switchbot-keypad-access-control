@@ -49,7 +49,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 | [ADR-041](#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract) | Phase B: access schedules, conditional actions and action engine contract | In force: Phase B |
 | [ADR-042](#adr-042--no-backward-compatibility-before-the-first-public-release) | No backward compatibility before the first public release | In force until the first public release |
 | [ADR-043](#adr-043--the-web-installer-is-a-github-pages-site-built-from-each-release) | The web installer is a GitHub Pages site built from each release | In force: installer delivery |
-| [ADR-044](#adr-044--the-setup-ap-opens-only-on-deliberate-request) | The setup AP opens only on deliberate request | In force: setup AP exposure |
+| [ADR-044](#adr-044--the-setup-ap-opens-only-on-deliberate-request) | The setup AP opens only on deliberate request | In force: setup AP exposure, API Host check, secrets bound to their destination |
 
 ## ADR-001 — Native local appliance
 
@@ -656,3 +656,6 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 - **Consequences:**
   - A controller whose saved network becomes unusable (changed password, new router) is reachable again only through the recovery button. A board without a button needs a USB reinstall, which erases its settings, or the AP setting enabled beforehand.
   - Local credential processing and GPIO actions are unaffected; network actions wait for the station as before.
+- **Related hardening from the same review:**
+  - Every `/api/` request must name the controller in its Host header: its station IP, `192.168.4.1`, its `skac-xxxxxx` hostname or one optional name set under **System → Wi-Fi & AP** (for example a local DNS record). A page that rebinds its own DNS name to the controller cannot use the API. Opening the controller by IP always works.
+  - A saved MQTT password is reused only for the same host, port and TLS choice, and a saved Bearer token only for the same URL. Changing the destination requires entering the secret again, so a configuration change cannot send a stored secret elsewhere.

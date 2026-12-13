@@ -195,7 +195,12 @@ static void finish_scan(esp_err_t err,const char *json)
     assert(async_closed==async_opened);
 }
 cJSON *wifi_config_export(wifi_export_view_t v){(void)v;return cJSON_CreateObject();}
-static httpd_req_t request_marked(const char *uri,httpd_method_t method,const char *body,bool auth,const char *origin,const char *type,const char *marker){httpd_req_t r={.uri=uri,.method=method,.body=body,.content_len=body?strlen(body):0,.status=200,.authorization=auth?"Basic dXNlcjpwYXNzd29yZA==":NULL,.origin=origin,.host="192.168.4.1",.type=type,.http_action_marker=marker};for(size_t i=0;i<count;++i)if(!strcmp(routes[i].uri,uri)&&routes[i].method==method){assert(routes[i].handler(&r)==ESP_OK);return r;}assert(false);return r;}
+static char web_host[WIFI_WEB_HOST_SIZE];static unsigned web_host_saves;
+const char *wifi_web_host(void){return web_host;}
+const char *wifi_device_hostname(void){return "skac-d4794c";}
+esp_err_t wifi_web_host_save(const char *name){if(strchr(name,' '))return ESP_ERR_INVALID_ARG;snprintf(web_host,sizeof(web_host),"%s",name);++web_host_saves;return ESP_OK;}
+static const char *request_host="192.168.4.1";
+static httpd_req_t request_marked(const char *uri,httpd_method_t method,const char *body,bool auth,const char *origin,const char *type,const char *marker){httpd_req_t r={.uri=uri,.method=method,.body=body,.content_len=body?strlen(body):0,.status=200,.authorization=auth?"Basic dXNlcjpwYXNzd29yZA==":NULL,.origin=origin,.host=request_host,.type=type,.http_action_marker=marker};for(size_t i=0;i<count;++i)if(!strcmp(routes[i].uri,uri)&&routes[i].method==method){assert(routes[i].handler(&r)==ESP_OK);return r;}assert(false);return r;}
 static httpd_req_t request(const char *uri,httpd_method_t method,const char *body,bool auth,const char *origin,const char *type){return request_marked(uri,method,body,auth,origin,type,NULL);}
 int main(void)
 {
@@ -234,6 +239,32 @@ int main(void)
     tz_applied=true;
     r=request("/api/wifi/config",HTTP_GET,NULL,false,NULL,NULL);
     assert(r.status==200 && strstr(r.response,"\"local_time\":\"20") && strstr(r.response,"\"synced_ago_s\":-1"));
+    // ADR-044: the API answers only requests addressed to the controller.
+    request_host="gate.example";
+    r=request("/api/status",HTTP_GET,NULL,false,NULL,NULL);
+    assert(r.status==403&&strstr(r.response,"Unknown host name"));
+    r=request("/",HTTP_GET,NULL,false,NULL,NULL);
+    assert(r.status==200);
+    request_host="SKAC-D4794C:80";
+    r=request("/api/status",HTTP_GET,NULL,false,NULL,NULL);
+    assert(r.status==200);
+    r=request("/api/wifi/config",HTTP_POST,"{\"web_host\":\"Gate.Example\"}",false,"http://SKAC-D4794C:80","application/json");
+    assert(r.status==200&&web_host_saves==1);
+    request_host="gate.example";
+    r=request("/api/status",HTTP_GET,NULL,false,NULL,NULL);
+    assert(r.status==200);
+    r=request("/api/wifi/config",HTTP_POST,"{\"web_host\":\"bad name\"}",false,NULL,"application/json");
+    assert(r.status==400&&web_host_saves==1&&!strcmp(web_host,"Gate.Example"));
+    r=request("/api/wifi/config",HTTP_POST,"{\"web_host\":\"x\",\"ntp_server\":\"192.168.1.5\"}",false,NULL,"application/json");
+    assert(r.status==400&&web_host_saves==1);
+    r=request("/api/wifi/config",HTTP_POST,"{\"web_host\":\"\"}",false,NULL,"application/json");
+    assert(r.status==200&&web_host_saves==2&&!web_host[0]);
+    r=request("/api/status",HTTP_GET,NULL,false,NULL,NULL);
+    assert(r.status==403);
+    request_host=NULL;
+    r=request("/api/status",HTTP_GET,NULL,false,NULL,NULL);
+    assert(r.status==403);
+    request_host="192.168.4.1";
     r=request("/api/actions/details",HTTP_POST,"{\"id\":7,\"revision\":3}",false,"http://192.168.4.1","application/json");
     assert(r.status==200&&details_reads==1&&details_id==7&&details_revision==3&&strstr(r.response,"token_configured"));
     r=request("/api/actions/details",HTTP_POST,"{\"id\":7,\"revision\":3}",false,"http://attacker","application/json");

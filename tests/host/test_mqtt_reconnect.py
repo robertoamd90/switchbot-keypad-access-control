@@ -37,6 +37,7 @@ typedef enum { MQTT_STATUS_NOT_CONFIG, MQTT_STATUS_DISABLED, MQTT_STATUS_WAITING
 #define ESP_OK 0
 #define ESP_ERR_INVALID_ARG 0x102
 #define ESP_ERR_NO_MEM 0x105
+#define ESP_ERR_INVALID_STATE 0x103
 #define NVS_READWRITE 1
 #define NVS_READONLY 0
 #define ESP_LOGE(...) ((void)0)
@@ -66,7 +67,6 @@ static int xSemaphoreGive(SemaphoreHandle_t m){assert(m==s_op_mutex&&lock_depth=
 static void set_status(mqtt_status_t status){s_status=status;}
 static void destroy_client(void){assert(lock_depth==1);s_client=NULL;}
 static void mbedtls_platform_zeroize(void *p,size_t n){memset(p,0,n);}
-static bool load_saved_password(char *out,size_t n){strlcpy(out,pass_saved,n);return out[0];}
 static esp_err_t nvs_open(const char *name,int mode,nvs_handle_t *h){(void)mode;assert(!strcmp(name,"mqtt")&&lock_depth==1);*h=(void *)1;return ESP_OK;}
 static esp_err_t nvs_get_u8(nvs_handle_t h,const char *k,uint8_t *v){(void)h;assert(!strcmp(k,"enabled")&&lock_depth==1);*v=enabled_saved;return ESP_OK;}
 static esp_err_t nvs_set_u8(nvs_handle_t h,const char *k,uint8_t v){(void)h;assert(!strcmp(k,"enabled"));enabled_saved=v;return ESP_OK;}

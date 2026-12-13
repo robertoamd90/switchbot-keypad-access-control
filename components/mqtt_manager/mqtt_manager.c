@@ -41,20 +41,6 @@ static bool ensure_runtime_state(void)
     return s_op_mutex != NULL;
 }
 
-static bool load_saved_password(char *pass, size_t pass_len)
-{
-    nvs_handle_t nvs;
-    if (!pass || pass_len == 0)
-        return false;
-    if (nvs_open("mqtt", NVS_READONLY, &nvs) != ESP_OK)
-        return false;
-
-    pass[0] = '\0';
-    bool ok = (nvs_get_str(nvs, "pass", pass, &pass_len) == ESP_OK && strlen(pass) > 0);
-    nvs_close(nvs);
-    return ok;
-}
-
 static void set_status(mqtt_status_t status)
 {
     if (s_status == status)
@@ -412,10 +398,23 @@ esp_err_t mqtt_configure_api(const char *host, uint32_t port, const char *userna
     char pass[64] = {0}, port_string[8];
     snprintf(port_string, sizeof(port_string), "%" PRIu32, port);
     xSemaphoreTake(s_op_mutex, portMAX_DELAY);
-    if (password_provided)
+    if (password_provided) {
         strlcpy(pass, password, sizeof(pass));
-    else
-        load_saved_password(pass, sizeof(pass));
+    } else {
+        // The saved password is reused only for the same broker: a new host,
+        // port or TLS choice needs it entered again, so it is never sent to
+        // a destination it was not entered for.
+        char saved_host[128] = {0}, saved_user[64] = {0};
+        uint32_t saved_port = 0;
+        bool saved_tls = false;
+        if (load_saved_config(saved_host, sizeof(saved_host), &saved_port, saved_user,
+                              sizeof(saved_user), pass, sizeof(pass), &saved_tls) && pass[0] &&
+            (strcmp(saved_host, host) || saved_port != port || saved_tls != use_tls)) {
+            mbedtls_platform_zeroize(pass, sizeof(pass));
+            xSemaphoreGive(s_op_mutex);
+            return ESP_ERR_INVALID_STATE;
+        }
+    }
     nvs_handle_t nvs;
     esp_err_t result = nvs_open("mqtt", NVS_READWRITE, &nvs);
     if (result == ESP_OK) {

@@ -70,6 +70,7 @@ typedef enum { MQTT_STATUS_NOT_CONFIG, MQTT_STATUS_DISABLED, MQTT_STATUS_WAITING
 #define ESP_FAIL -1
 #define ESP_ERR_INVALID_ARG 0x102
 #define ESP_ERR_NO_MEM 0x105
+#define ESP_ERR_INVALID_STATE 0x103
 #define NVS_READWRITE 1
 #define NVS_READONLY 0
 #define ESP_LOGE(...) ((void)0)
@@ -93,7 +94,7 @@ static bool zeroize_all_zero;
 static int xSemaphoreTake(SemaphoreHandle_t mutex,uint32_t timeout){assert(mutex==s_op_mutex&&timeout==portMAX_DELAY);++lock_depth;return 1;}
 static int xSemaphoreGive(SemaphoreHandle_t mutex){assert(mutex==s_op_mutex&&lock_depth==1);--lock_depth;return 1;}
 static bool ensure_runtime_state(void){return runtime_ready;}
-static void load_saved_password(char *out,size_t size){strlcpy(out,saved_password,size);}
+static bool load_saved_config(char *host,size_t h,uint32_t *port,char *user,size_t u,char *pass,size_t s,bool *tls){strlcpy(host,"broker.local",h);*port=1883;strlcpy(user,"operator",u);strlcpy(pass,saved_password,s);*tls=false;return true;}
 static esp_err_t nvs_open(const char *name,int mode,nvs_handle_t *handle){
     assert(!strcmp(name,"mqtt") && (mode==NVS_READWRITE || mode==NVS_READONLY));
     ++open_calls;
@@ -149,12 +150,13 @@ static esp_err_t update(const char *host,const char *user,const char *password,b
 static void test_disabled_saves_without_connect(void){reset_case();s_network_available=true;assert(update("broker.local","operator","new-secret",true,false)==ESP_OK);assert(!strcmp(durable_host,"broker.local")&&!strcmp(durable_port,"1883")&&!strcmp(durable_user,"operator")&&!strcmp(durable_password,"new-secret")&&!strcmp(durable_tls,"0")&&durable_enabled==0);assert(connect_calls==0&&destroy_calls==1&&s_status==MQTT_STATUS_DISABLED&&lock_depth==0);assert(zeroize_calls==1&&zeroize_all_zero);}
 static void test_enabled_waits_or_connects(void){reset_case();assert(update("broker.local","operator","pw",true,true)==ESP_OK);assert(connect_calls==0&&destroy_calls==1&&s_status==MQTT_STATUS_WAITING_NET);reset_case();s_network_available=true;assert(update("broker.local","operator","pw",true,true)==ESP_OK);assert(connect_calls==1&&destroy_calls==0&&s_status==MQTT_STATUS_NOT_CONFIG);assert(zeroize_calls==1&&zeroize_all_zero&&lock_depth==0);}
 static void test_password_preserve_and_explicit_clear(void){reset_case();assert(update("broker.local","operator","",false,true)==ESP_OK);assert(!strcmp(durable_password,"saved-secret"));assert(update("broker.local","operator","",true,true)==ESP_OK);assert(durable_password[0]==0&&zeroize_calls==2&&zeroize_all_zero);}
+static void test_new_broker_needs_password(void){reset_case();assert(update("other.local","operator","",false,true)==ESP_ERR_INVALID_STATE);assert(open_calls==0&&set_calls==0&&connect_calls==0&&lock_depth==0&&zeroize_calls==1&&zeroize_all_zero);assert(mqtt_configure_api("broker.local",8883,"operator","",false,false,true)==ESP_ERR_INVALID_STATE);assert(mqtt_configure_api("broker.local",1883,"operator","",true,false,true)==ESP_ERR_INVALID_STATE);assert(update("other.local","operator","typed",true,true)==ESP_OK&&!strcmp(durable_password,"typed"));}
 static void test_validation_and_storage_failure_do_not_mutate_client(void){reset_case();assert(update("", "operator", "pw", true, true)==ESP_ERR_INVALID_ARG);assert(update("https://broker", "operator", "pw", true, true)==ESP_ERR_INVALID_ARG);assert(open_calls==0&&set_calls==0&&connect_calls==0&&destroy_calls==0&&status_calls==0);
  reset_case();s_network_available=true;open_result=ESP_FAIL;assert(update("broker.local","operator","pw",true,true)==ESP_FAIL);assert(connect_calls==0&&destroy_calls==0&&status_calls==0&&lock_depth==0&&zeroize_calls==1&&zeroize_all_zero);
  reset_case();s_network_available=true;fail_set_at=3;assert(update("broker.local","operator","pw",true,true)==ESP_FAIL);assert(connect_calls==0&&destroy_calls==0&&status_calls==0&&lock_depth==0&&close_calls==1&&commit_calls==0&&zeroize_calls==1&&zeroize_all_zero);
  reset_case();s_network_available=true;commit_result=ESP_FAIL;assert(update("broker.local","operator","pw",true,true)==ESP_FAIL);assert(connect_calls==0&&destroy_calls==0&&status_calls==0&&lock_depth==0&&close_calls==1&&zeroize_calls==1&&zeroize_all_zero);
 }
-int main(void){test_boot_init();test_disabled_saves_without_connect();test_enabled_waits_or_connects();test_password_preserve_and_explicit_clear();test_validation_and_storage_failure_do_not_mutate_client();puts("PASS extracted MQTT config persistence/runtime lifecycle (mock NVS only)");return 0;}
+int main(void){test_boot_init();test_disabled_saves_without_connect();test_enabled_waits_or_connects();test_password_preserve_and_explicit_clear();test_new_broker_needs_password();test_validation_and_storage_failure_do_not_mutate_client();puts("PASS extracted MQTT config persistence/runtime lifecycle (mock NVS only)");return 0;}
 '''
 
 

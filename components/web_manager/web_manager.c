@@ -3,6 +3,7 @@
 // bf5822b2f4822e2722da7d9a2818482e5dfdd87b. See THIRD_PARTY_NOTICES.md.
 // BBB HTTP helper/route structure retained; SKAC setup/Wi-Fi-only routes.
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -248,6 +249,19 @@ static bool valid_write_type(httpd_req_t *req,const char *content_type)
     return true; // no CORS/preflight allowance; JSON prevents cross-origin simple writes
 }
 static bool valid_write(httpd_req_t *req){return valid_write_type(req,"application/json");}
+// ADR-044: API requests must name the controller itself, so a page that
+// rebinds its own DNS name to this address cannot use the API.
+static bool host_allowed(httpd_req_t *req)
+{
+    char host[96]={0}, ip[16]={0};
+    if (httpd_req_get_hdr_value_str(req,"Host",host,sizeof(host))!=ESP_OK) return false;
+    const size_t length=strlen(host);
+    if (length>3 && !strcmp(host+length-3,":80")) host[length-3]='\0';
+    const char *name=wifi_web_host();
+    return !strcmp(host,"192.168.4.1") || (wifi_get_sta_ip(ip,sizeof(ip)) && !strcmp(host,ip)) ||
+        (wifi_device_hostname()[0] && !strcasecmp(host,wifi_device_hostname())) ||
+        (name[0] && !strcasecmp(host,name));
+}
 static bool is_http_action_request(httpd_req_t *req)
 {
     char marker[2]={0};
@@ -571,6 +585,10 @@ static esp_err_t handle(httpd_req_t *req)
 {
     httpd_resp_set_hdr(req,"Cache-Control","no-store");
     httpd_resp_set_hdr(req,"X-Content-Type-Options","nosniff");
+    if (!strncmp(req->uri,"/api/",5) && !host_allowed(req)) {
+        httpd_resp_set_status(req,"403 Forbidden");
+        return httpd_resp_sendstr(req,"Unknown host name. Open the controller by its IP address, or add this name under System → Wi-Fi & AP.");
+    }
     if (auth_manager_status()!=ESP_OK) { send_auth_challenge(req); return ESP_OK; }
     const bool enabled=auth_manager_is_enabled();
     if (enabled && !authenticate(req)) return ESP_OK;
@@ -740,6 +758,7 @@ static esp_err_t handle(httpd_req_t *req)
         else {
             if(!cJSON_IsString(host)||(cJSON_IsTrue(on)&&!host->valuestring[0])||strlen(host->valuestring)>=128||strstr(host->valuestring,"://")||!cJSON_IsString(user)||strlen(user->valuestring)>=64||!cJSON_IsNumber(port)||port->valuedouble<1||port->valuedouble>65535||(double)(uint32_t)port->valuedouble!=port->valuedouble||!cJSON_IsBool(tls)||(pass&&(!cJSON_IsString(pass)||strlen(pass->valuestring)>=64))){wipe_json(o);return send_error(req,"Check broker hostname, port, username and password");}
             result=mqtt_configure_api(host->valuestring,(uint32_t)port->valuedouble,user->valuestring,pass?pass->valuestring:"",cJSON_IsTrue(tls),pass!=NULL,cJSON_IsTrue(on));
+            if(result==ESP_ERR_INVALID_STATE){wipe_json(o);return send_error(req,"The broker changed. Enter the MQTT password again.");}
         }
     } else if (!strcmp(req->uri,"/api/keypad/account")) {
         cJSON *email=cJSON_GetObjectItemCaseSensitive(o,"email"), *password=cJSON_GetObjectItemCaseSensitive(o,"password");
@@ -795,6 +814,14 @@ static esp_err_t handle(httpd_req_t *req)
         char ip[16];
         if (!wifi_get_sta_ip(ip,sizeof(ip))) { wipe_json(o); return send_error(req,"Connect to Wi-Fi before stopping the setup AP"); }
         wifi_stop_ap(); result=ESP_OK;
+    } else if (!strcmp(req->uri,"/api/wifi/config") && cJSON_GetObjectItemCaseSensitive(o,"web_host")) {
+        const cJSON *name=cJSON_GetObjectItemCaseSensitive(o,"web_host");
+        result=cJSON_IsString(name) && cJSON_GetArraySize(o)==1 ? wifi_web_host_save(name->valuestring) : ESP_ERR_INVALID_ARG;
+        if (result!=ESP_OK) {
+            wipe_json(o);
+            return send_error(req,result==ESP_ERR_INVALID_ARG?
+                "Enter a hostname or IPv4 address of up to 63 characters, or leave the field empty.":"Could not save the web address. Try again.");
+        }
     } else if (!strcmp(req->uri,"/api/wifi/config")) {
         const cJSON *server=cJSON_GetObjectItemCaseSensitive(o,"ntp_server"),
                     *timezone=cJSON_GetObjectItemCaseSensitive(o,"timezone"),
