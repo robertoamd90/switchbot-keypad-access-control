@@ -187,7 +187,9 @@ static void wifi_worker_task(void *arg)
         if (work_bits & WIFI_WORK_RECONNECT) {
             if (!s_manual_reconfig_in_progress &&
                     (s_status == WIFI_STATUS_CONNECTING || s_status == WIFI_STATUS_ERROR)) {
-                if (!s_ap_active) wifi_start_ap();
+                // ADR-044: losing the station never opens the setup AP. It
+                // opens only on first setup, by AP setting or a deliberate
+                // recovery-button hold.
                 set_status(WIFI_STATUS_CONNECTING);
                 esp_wifi_connect();
             }
