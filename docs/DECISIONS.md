@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. ADR-033 is the current configuration-domain authority, superseding ADR-032 output ownership while retaining ADR-032 action/reconfiguration semantics and ADR-031 GPIO capability and active-ownership checks. ADR-040 governs the resource model; its 2026-12-05 closure records the residual issues. ADR-041 governs Phase B and the action engine contract. ADR-042 governs persistence compatibility until the first public release. ADR-043 governs installer delivery. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control applicability. Existing tests do not prove product completion.
+Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. ADR-033 is the current configuration-domain authority, superseding ADR-032 output ownership while retaining ADR-032 action/reconfiguration semantics and ADR-031 GPIO capability and active-ownership checks. ADR-040 governs the resource model; its 2026-12-05 closure records the residual issues. ADR-041 governs Phase B and the action engine contract. ADR-042 governs persistence compatibility until the first public release. ADR-043 governs installer delivery. ADR-044 limits when the setup AP opens. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control applicability. Existing tests do not prove product completion.
 
 ## Index
 
@@ -49,6 +49,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 | [ADR-041](#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract) | Phase B: access schedules, conditional actions and action engine contract | In force: Phase B |
 | [ADR-042](#adr-042--no-backward-compatibility-before-the-first-public-release) | No backward compatibility before the first public release | In force until the first public release |
 | [ADR-043](#adr-043--the-web-installer-is-a-github-pages-site-built-from-each-release) | The web installer is a GitHub Pages site built from each release | In force: installer delivery |
+| [ADR-044](#adr-044--the-setup-ap-opens-only-on-deliberate-request) | The setup AP opens only on deliberate request | In force: setup AP exposure, API Host check, secrets bound to their destination |
 
 ## ADR-001 — Native local appliance
 
@@ -642,3 +643,19 @@ ADR-029 integration follow-through: the native facade additionally validates rep
   - `v0.1.0-beta.1` predates this tooling and keeps its assets. `v0.1.0-beta.2` is the first release in this format, with the same firmware code.
   - Device-side update from the release (BBB's OTA mirror) is not part of this decision; it is a separate firmware feature with a resource cost to measure.
 
+
+## ADR-044 — The setup AP opens only on deliberate request
+
+- **Status:** Accepted by the maintainer on 2026-12-13.
+- **Context:** The Wi-Fi code inherited from BBB reopened the setup AP whenever the station lost its network, even with the AP disabled. The 2026-12-13 security review showed the risk: anyone in radio range who forces a disconnection (deauthentication on a network without 802.11w, or a router outage) gets an AP with the published factory password and, with authentication off by default, full control of the controller, its outputs and its actions.
+- **Decision:** Losing the station connection never opens the setup AP. The AP opens only:
+  1. on first setup, when no Wi-Fi network is saved;
+  2. while the **Access point** setting is enabled;
+  3. from the web interface (**Start AP**, clearing Wi-Fi);
+  4. when the board template's recovery button is held for three seconds.
+- **Consequences:**
+  - A controller whose saved network becomes unusable (changed password, new router) is reachable again only through the recovery button. A board without a button needs a USB reinstall, which erases its settings, or the AP setting enabled beforehand.
+  - Local credential processing and GPIO actions are unaffected; network actions wait for the station as before.
+- **Related hardening from the same review:**
+  - Every `/api/` request must name the controller in its Host header: its station IP, `192.168.4.1`, its `skac-xxxxxx` hostname or one optional name set under **System → Wi-Fi & AP** (for example a local DNS record). A page that rebinds its own DNS name to the controller cannot use the API. Opening the controller by IP always works.
+  - A saved MQTT password is reused only for the same host, port and TLS choice, and a saved Bearer token only for the same URL. Changing the destination requires entering the secret again, so a configuration change cannot send a stored secret elsewhere.

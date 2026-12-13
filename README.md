@@ -166,6 +166,7 @@ You also need a **SwitchBot Keypad Touch** and, for pairing only, a SwitchBot ac
 - **Beta software.** Tested on two bench boards. Try it on a gate or a lamp before trusting it with your front door.
 - **Updates between beta versions may reset the configuration.** Keep a backup; compatibility will be guaranteed from the first stable release.
 - **Fingerprints, PINs and cards are enrolled in the SwitchBot app.** SKAC decides what each of them does.
+- **The keypad's radio protocol has known limits.** SKAC uses the manufacturer's protocol as it is, the same one the SwitchBot lock uses. It rejects replayed, altered and invented messages, but it is not proof against an advanced attacker on site with dedicated radio equipment. Keep another way in and mount the controller out of reach.
 - **Keep it on your local network.** The web interface uses plain HTTP; never expose it to the internet. See [security](docs/SECURITY.md), and report vulnerabilities privately as described there.
 
 ## Documentation

@@ -187,7 +187,9 @@ static void wifi_worker_task(void *arg)
         if (work_bits & WIFI_WORK_RECONNECT) {
             if (!s_manual_reconfig_in_progress &&
                     (s_status == WIFI_STATUS_CONNECTING || s_status == WIFI_STATUS_ERROR)) {
-                if (!s_ap_active) wifi_start_ap();
+                // ADR-044: losing the station never opens the setup AP. It
+                // opens only on first setup, by AP setting or a deliberate
+                // recovery-button hold.
                 set_status(WIFI_STATUS_CONNECTING);
                 esp_wifi_connect();
             }
@@ -641,17 +643,48 @@ static bool wifi_reload_credentials_and_connect(void)
     return started;
 }
 
+static char s_hostname[32];
+static char s_web_host[WIFI_WEB_HOST_SIZE];
+
+const char *wifi_device_hostname(void) { return s_hostname; }
+const char *wifi_web_host(void) { return s_web_host; }
+
+esp_err_t wifi_web_host_save(const char *name)
+{
+    if (!name || strlen(name) >= WIFI_WEB_HOST_SIZE || (name[0] && !ntp_server_valid(name)))
+        return ESP_ERR_INVALID_ARG;
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open("wifi", NVS_READWRITE, &nvs);
+    if (err != ESP_OK) return err;
+    err = name[0] ? nvs_set_str(nvs, "web_host", name) : nvs_erase_key(nvs, "web_host");
+    if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+    if (err == ESP_OK) err = nvs_commit(nvs);
+    nvs_close(nvs);
+    if (err == ESP_OK) strlcpy(s_web_host, name, sizeof(s_web_host));
+    return err;
+}
+
+static void load_web_host(void)
+{
+    nvs_handle_t nvs;
+    size_t size = sizeof(s_web_host);
+    if (nvs_open("wifi", NVS_READONLY, &nvs) != ESP_OK) return;
+    if (nvs_get_str(nvs, "web_host", s_web_host, &size) != ESP_OK || !ntp_server_valid(s_web_host))
+        s_web_host[0] = '\0';
+    nvs_close(nvs);
+}
+
 static void set_device_hostname(void)
 {
     if (!s_sta_netif) return;
 
     uint8_t mac[6];
-    char hostname[32];
+    char *hostname = s_hostname;
     if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK) {
         // If we can't read the MAC address, use a generic hostname. This is unlikely to happen, but better than failing completely.
-        strlcpy(hostname, "blubuttonbridge", sizeof(hostname));
+        strlcpy(hostname, "blubuttonbridge", sizeof(s_hostname));
     } else {
-        snprintf(hostname, sizeof(hostname), "skac-%02x%02x%02x",
+        snprintf(hostname, sizeof(s_hostname), "skac-%02x%02x%02x",
                  mac[3], mac[4], mac[5]);
     }
 
@@ -841,6 +874,7 @@ void wifi_init(bool setup_only)
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     set_device_hostname();
+    load_web_host();
     ESP_ERROR_CHECK(esp_wifi_set_mode(s_setup_only ? WIFI_MODE_AP : WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
     ESP_ERROR_CHECK(esp_wifi_start());
@@ -1142,7 +1176,9 @@ struct cJSON *wifi_config_export(wifi_export_view_t view)
                        cJSON_AddStringToObject(wifi, "ntp_server", server) &&
                        (wifi_timezone_read(tz, tz_name) == ESP_OK || (tz[0] = tz_name[0] = 0, true)) &&
                        cJSON_AddStringToObject(wifi, "timezone", tz) &&
-                       cJSON_AddStringToObject(wifi, "timezone_name", tz_name);
+                       cJSON_AddStringToObject(wifi, "timezone_name", tz_name) &&
+                       cJSON_AddStringToObject(wifi, "web_host", s_web_host) &&
+                       cJSON_AddStringToObject(wifi, "hostname", s_hostname);
     memset(pass, 0, sizeof(pass));
     if (!added) {
         cJSON_Delete(wifi);

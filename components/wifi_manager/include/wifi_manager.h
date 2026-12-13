@@ -125,6 +125,14 @@ esp_err_t wifi_timezone_save(const char *timezone, const char *name);
 bool wifi_timezone_valid(const char *timezone);
 // Saved rule, or "UTC0" when none is saved; name may be NULL ("" when custom).
 esp_err_t wifi_timezone_read(char timezone[WIFI_TIMEZONE_SIZE], char *name);
+// Optional extra name the web server accepts in the Host header, besides the
+// controller's IP addresses and hostname (ADR-044). "" clears it.
+#define WIFI_WEB_HOST_SIZE 64
+esp_err_t wifi_web_host_save(const char *name);
+// Saved name ("" when none). Cached in RAM, safe to call per request.
+const char *wifi_web_host(void);
+// DHCP hostname, skac-xxxxxx.
+const char *wifi_device_hostname(void);
 // Seconds since the last NTP synchronization, -1 when none yet.
 int32_t wifi_ntp_synced_ago_s(void);
 

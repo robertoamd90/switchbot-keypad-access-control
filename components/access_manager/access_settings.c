@@ -331,6 +331,14 @@ static skac_result_t pack_http_edit(access_action_info_t *info, access_http_meth
         *error = "Enter a Bearer token.";
         return SKAC_INVALID;
     }
+    // The saved token is kept only for the URL it was entered for, so an
+    // edit can never send it to a new destination.
+    const char *saved_url;
+    access_http_unpack(saved, &saved_url, NULL, NULL);
+    if (!token_length && strcmp(saved_url, url)) {
+        *error = "The URL changed. Enter the Bearer token again.";
+        return SKAC_INVALID;
+    }
     const size_t custom_length = strlen(headers);
     if (!token_length && bearer_mode) {
         // An ordinary edit can preserve the original spacing and position of

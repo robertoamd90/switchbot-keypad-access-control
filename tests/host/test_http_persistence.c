@@ -486,6 +486,14 @@ int main(void)
         "{\"op\":\"action\",\"id\":1,\"name\":\"renamed bearer\",\"kind\":\"http\",\"method\":\"PUT\",\"url\":\"http://127.0.0.1/\",\"headers\":\"X-Keep: yes\",\"body\":\"{\\\"changed\\\":true}\",\"auth_mode\":\"bearer\",\"bearer_token\":\"\"}",&error)==SKAC_OK);
     access_http_unpack(&auth_settings.actions[0],NULL,&auth_headers,&auth_body);
     assert(strstr(auth_headers,"Authorization: Bearer token-one")&&!strcmp(auth_body,"{\"changed\":true}"));
+    /* A new URL never inherits the saved token, with or without auth_mode. */
+    assert(edit_http_json(&auth_settings,
+        "{\"op\":\"action\",\"id\":1,\"name\":\"renamed bearer\",\"kind\":\"http\",\"method\":\"PUT\",\"url\":\"http://192.0.2.9/\",\"headers\":\"X-Keep: yes\",\"body\":\"{}\",\"auth_mode\":\"bearer\",\"bearer_token\":\"\"}",&error)==SKAC_INVALID);
+    assert(error&&strstr(error,"URL changed"));
+    assert(edit_http_json(&auth_settings,
+        "{\"op\":\"action\",\"id\":1,\"name\":\"renamed bearer\",\"kind\":\"http\",\"method\":\"PUT\",\"url\":\"http://192.0.2.9/\",\"headers\":\"X-Keep: yes\",\"body\":\"{}\"}",&error)==SKAC_INVALID);
+    access_http_unpack(&auth_settings.actions[0],&auth_url,&auth_headers,NULL);
+    assert(!strcmp(auth_url,"http://127.0.0.1/")&&strstr(auth_headers,"Authorization: Bearer token-one"));
     assert(edit_http_json(&auth_settings,
         "{\"op\":\"action\",\"id\":1,\"name\":\"renamed bearer\",\"kind\":\"http\",\"method\":\"PUT\",\"url\":\"http://127.0.0.1/\",\"headers\":\"X-Keep: yes\",\"body\":\"{\\\"changed\\\":true}\",\"auth_mode\":\"bearer\",\"bearer_token\":\"token-two\"}",&error)==SKAC_OK);
     access_http_unpack(&auth_settings.actions[0],NULL,&auth_headers,NULL);
@@ -604,6 +612,8 @@ int main(void)
            cJSON_AddStringToObject(replacement,"kind","http")&&
            cJSON_AddStringToObject(replacement,"method","POST")&&
            cJSON_AddStringToObject(replacement,"url","https://replacement.example/")&&
+           cJSON_AddStringToObject(replacement,"auth_mode","bearer")&&
+           cJSON_AddStringToObject(replacement,"bearer_token","replacement-token")&&
            cJSON_AddStringToObject(replacement,"body",replacement_body));
     const size_t before_failed_edit=alloc_live;
     alloc_calls=0;alloc_fail_at=1;error=NULL;
@@ -827,6 +837,10 @@ int main(void)
     cJSON_Delete(restore);
     access_settings_t lifecycle;access_settings_clone(&lifecycle,&settings);
     const size_t lifecycle_baseline=alloc_live;
+    /* These edits change the URL, which never keeps a saved Bearer token:
+       this storage lifecycle starts from a request without one. */
+    assert(edit_http_json(&lifecycle,
+        "{\"op\":\"action\",\"id\":1,\"name\":\"lifecycle\",\"enabled\":false,\"kind\":\"http\",\"method\":\"POST\",\"url\":\"https://private.example/path?token=secret\",\"headers\":\"\",\"body\":\"\",\"auth_mode\":\"none\"}",&error)==SKAC_OK);
     assert(edit_http(&lifecycle,"https://short.example/","","short",&error)==SKAC_OK);
     assert(!lifecycle.actions[0].http.is_external);
     char lifecycle_url[201],lifecycle_body[201];
