@@ -50,9 +50,10 @@ Once set up, every decision is made on the controller, which is designed to keep
 - Recognises fingerprints, PINs, NFC cards and the keypad's Lock button. Present a credential and it lights up on the keypad page, ready to name.
 - Up to four keypads per controller, each with its own credentials (tested so far with one). Suspend or remove a keypad from its page.
 
-**Access rules**
-- Assign up to four actions to each credential: one fingerprint can open the gate *and* send a notification.
-- **Schedules**: weekly time windows per credential, in your time zone with automatic daylight saving.
+**Access profiles**
+- A **profile** groups up to four actions: one fingerprint can open the gate *and* send a notification. Give each credential one profile, and change it in one place for everyone who uses it.
+- **Default access** per keypad: credentials without their own settings use a chosen profile, so a PIN or fingerprint added in the SwitchBot app works right away. Off unless you turn it on.
+- **Schedules**: weekly time windows per profile, in your time zone with automatic daylight saving.
 - **Single-use credentials** for guests and deliveries: the code works once, then disables itself.
 - **Conditions**: run an action when access is granted, when it is denied, or always. Get notified when a known credential is refused, for example outside its schedule.
 
@@ -60,7 +61,7 @@ Once set up, every decision is made on the controller, which is designed to keep
 - **Relays and GPIO**: on, off, toggle or pulse (1 ms to 60 s), with configurable polarity, on any pin your board exposes.
 - **MQTT**: publish to your broker and drive Home Assistant, Node-RED or any MQTT automation.
 - **HTTP requests**: GET, POST, PUT, PATCH or DELETE with custom headers and Bearer tokens. Push a phone notification through ntfy or call any webhook.
-- Variables such as `${credential}`, `${keypad}`, `${method}`, `${decision}` and `${timestamp}` fill in the message for you.
+- Variables such as `${credential}`, `${keypad}`, `${method}`, `${profile}`, `${decision}` and `${timestamp}` fill in the message for you.
 - **Test** any saved action from the web page before trusting it.
 
 **Built-in web interface**

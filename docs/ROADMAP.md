@@ -34,6 +34,10 @@ The maintainer made the repository public on 2026-12-08, so the releases and the
 
 **Done.** Implemented under [ADR-041](DECISIONS.md#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract) ([design](PHASE_B_DESIGN.md)): access schedules, per-action OK/KO/ALWAYS conditions, the `${decision}` and `${reason}` variables, single-use credentials, the Lock button as a credential, keypad Suspend/Resume and the action-engine contract. Physical acceptance B6 passed on 2026-12-07 ([evidence](evidence/phase-b/README.md#physical-acceptance-b6-2026-12-07)); released in v0.1.0-beta.1. Net static RAM against `af36917` stayed within budget.
 
+## 5a. Access profiles and Default access
+
+**In progress** under [ADR-045](DECISIONS.md#adr-045--access-profiles-and-per-keypad-default-access): shared profiles replace per-credential action lists, and each keypad gets an optional Default access profile for credentials without their own entry. Firmware, API, web UI and automated tests are done ([measurements](evidence/ACCESS_PROFILES_RESOURCES.md)). Remaining: bench acceptance with synthetic events, then reconfiguration of the production controller and a beta release, each with separate maintainer approval.
+
 ## 6. Qualify additional SoCs separately
 
 ESP32-S3, ESP32-C6 and ESP32-C5 have build and image checks with the pinned SDK and shared `4m-dev-v2` layout. The [qualification installer](DEVELOPMENT.md#five-target-qualification-installer) includes all five targets for bench acceptance. **Maintainer decision (2026-12-07):** releases ship the five-target installer and OTA images, so volunteers can test S3, C6 and C5. Those chips stay marked build-qualified until isolated board and keypad acceptance, including the resource acceptance scenario, is recorded. Board pin maps remain runtime templates. [ESP32-S3](evidence/ESP32_S3_QUALIFICATION.md) · [ESP32-C6](evidence/ESP32_C6_QUALIFICATION.md) · [ESP32-C5](evidence/ESP32_C5_QUALIFICATION.md)

@@ -10,7 +10,7 @@ Paired keypads share one policy and executor. New observations grant no access. 
 
 Ingress must be no more than 2000 ms old at local admission, with no monotonic regression and the same configuration revision. Internally verified denials consume event identity, so later enabling cannot replay them. This is a local queue-age bound, not manufacturer replay protection or an end-to-end latency guarantee. Reference reuse within one pairing is not automatically detectable: revoke the keypad's local authorizations and explicitly revalidate its mappings after physical credential maintenance/reset.
 
-GPIO actions execute in configured order before network actions enter their respective queues; matching rule priority/ID remain deterministic. Multiple ordered actions may target the same output. PULSE sets ON and restarts its per-action deadline (1–60000 ms); ON/OFF/TOGGLE cancel an older pulse timer, even when the commanded level is unchanged. The last command determines final state. Disabling an output stops/releases its pin; disabled actions/outputs and executor faults cannot actuate. Provider success reports driver acceptance, not measured relay operation. MQTT is online-only, QoS 0, non-retained and guarded by original age/revision. At final submission, a non-waiting edit gate serializes validation/submission with configuration edits: busy gate, stale revision, expired event, or offline broker drops the publication; once admitted, the gate is held through the synchronous client publish call. Queued or submitted-unconfirmed is not delivery or exactly-once execution.
+GPIO actions execute in configured order before network actions enter their respective queues; the planning profile and its action order remain deterministic. Multiple ordered actions may target the same output. PULSE sets ON and restarts its per-action deadline (1–60000 ms); ON/OFF/TOGGLE cancel an older pulse timer, even when the commanded level is unchanged. The last command determines final state. Disabling an output stops/releases its pin; disabled actions/outputs and executor faults cannot actuate. Provider success reports driver acceptance, not measured relay operation. MQTT is online-only, QoS 0, non-retained and guarded by original age/revision. At final submission, a non-waiting edit gate serializes validation/submission with configuration edits: busy gate, stale revision, expired event, or offline broker drops the publication; once admitted, the gate is held through the synchronous client publish call. Queued or submitted-unconfirmed is not delivery or exactly-once execution.
 
 ## HTTP Request and payload templates
 
@@ -38,15 +38,18 @@ Requests run one at a time in queue order. Every queued entry keeps its two-seco
 
 History records the immediate queue outcome and manual or credential origin. Access status reports queued, submitted, 2xx responses, failures and drops, plus the latest action, event sequence and HTTP status when available. Non-2xx responses are failures with their status code. Transport failures have no response code. A 2xx response establishes that the endpoint responded successfully. Confirmation of an external device's physical state requires separate feedback.
 
-Substitution is automatic in **HTTP Body**, **HTTP custom header values** and **MQTT Payload** (no opt-in toggle). **HTTP header names**, **HTTP URL**, **MQTT Topic**, **Authorization** headers and managed **Bearer Tokens** are strictly literal. Exactly five variables are supported:
+Substitution is automatic in **HTTP Body**, **HTTP custom header values** and **MQTT Payload** (no opt-in toggle). **HTTP header names**, **HTTP URL**, **MQTT Topic**, **Authorization** headers and managed **Bearer Tokens** are strictly literal. Supported variables:
 
 | Variable | Meaning |
 | --- | --- |
 | `${event_id}` | 16-digit hexadecimal boot ID, hyphen, decimal event sequence |
-| `${credential}` | Configured credential label (or Lock assignment label for Lock events; empty if missing) |
+| `${credential}` | Configured credential label (or Lock assignment label for Lock events; `<Method> <reference>` under Default access; empty if missing) |
 | `${keypad}` | Paired keypad friendly name from the matching association generation (MAC fallback if unavailable or invalid) |
 | `${method}` | `PIN`, `NFC`, `Fingerprint`, `Lock` or `Manual test` |
 | `${timestamp}` | Original controller ingress UTC timestamp `YYYY-MM-DDTHH:MM:SS.mmmZ` (empty when clock unavailable/invalid) |
+| `${decision}` | `allowed` or `denied` |
+| `${reason}` | Empty, `disabled`, `outside_schedule` or `no_clock` |
+| `${profile}` | Name of the profile that planned the action: the credential's own, or the keypad's Default access profile (empty for Manual test) |
 
 Escape a literal variable expression with a backslash: `\${credential}` produces `${credential}` and `\${3412312}` produces `${3412312}`. Immediately before `${`, `2k` consecutive backslashes produce `k` literal backslashes followed by variable substitution, and `2k+1` consecutive backslashes produce `k` literal backslashes followed by a literal `${...}`. Ordinary `$100`, `$$`, JSON escape sequences and unrelated backslashes are preserved literally. Substituted values are never recursively expanded. Original UTC receipt time is captured at ingress before queueing; later NTP synchronization never retroactively timestamps an earlier event. Manual Test uses its own event ID and receipt timestamp, method `Manual test`, and empty `${credential}` and `${keypad}`. Never expose PIN contents, NFC secrets, biometric data or keys.
 
@@ -60,11 +63,12 @@ Measured flash, static RAM and emulated TLS heap/stack usage are recorded in [HT
 
 | Resource | ESP32 | ESP32-C3 | ESP32-S3, ESP32-C6 and ESP32-C5 (build only) |
 | --- | ---: | ---: | ---: |
-| Saved credential mappings / rules including Lock | 128 / 132 | 64 / 68 | 128 / 132 |
+| Saved credential mappings including Lock | 132 | 68 | 132 |
+| Access profiles | 16 | 16 | 16 |
 | Legacy access/settings JSON request limit, exclusive | 40 KiB | 8 KiB | 40 KiB |
 | OTA application slot | 1,900,544 B | 1,900,544 B | 1,900,544 B |
 
-All targets bound the registry to four stored keypad associations and three BLE links. Each target has up to four source-scoped Lock assignments, 32 shared actions, four action IDs per assignment, eight logical outputs and a 128-action execution-plan bound. The local input queue has 32 entries and the optional MQTT queue has 16 and the optional HTTP queue has eight. Compact access backup/restore accepts up to 24 KiB.
+All targets bound the registry to four stored keypad associations and three BLE links. Each target has up to four source-scoped Lock assignments, 32 shared actions, 16 profiles with four action IDs each, one Default access setting per keypad, eight logical outputs and a 128-action execution-plan bound. The local input queue has 32 entries and the optional MQTT queue has 16 and the optional HTTP queue has eight. Compact access backup/restore accepts up to 24 KiB.
 
 The volatile stores hold 32 observed references, 12 recent Touch diagnostic events and 48 fixed console messages. Persistent access history defaults to 32 records, with 64 or 128 offered when budgets permit. Eight records fit in its write queue and each HTTP page. One active SSE viewer holds a stream for up to 30 seconds before reconnect. These are software bounds. Populated native load and simultaneous physical keypad acceptance remain [open](OPEN_QUESTIONS.md#hardware-and-observations).
 
@@ -78,7 +82,7 @@ Local HTTP uses optional default-off BBB authentication. When enabled, protected
 | `GET /api/access/status` | Small revision/sequence/boot, usage/capacity, storage format (`legacy_json`, `compact` or `none`), bounds/NVS space, heap/type-size and MQTT outcome counters. `compact` is generic; exports use a versioned encoding. A loaded legacy profile may remain unmodified until saved. Values are observations, not certified capacity. |
 | `GET /api/access/live` | Streamed `{observations,status}`: association- and generation-filtered observations and access status, without capturing configuration. The UI uses it after keypad events and re-reads `/api/access` only when `revision`, boot, fault or update state changes (resource plan S1a). |
 | `GET /api/access/config` | Streamed schema-4 configuration (`board` without outputs, top-level `outputs`, actions, credentials), without stored secrets. |
-| `POST /api/access` | Current `revision` plus `action`, `delete_action`, `credential`, `delete_credential`, `suspend_keypad` (`{keypad,generation,suspended}`: events still recorded, no action, no single-use consumption), `output` (`{original?,name,gpio,active_low,enabled}`, create or update/rename), `delete_output`, `template`, `delete_template`, `reset` or JSON `restore` (schema 7 only; every restriction member required). Dependencies/conflicts reject; no event injection. |
+| `POST /api/access` | Current `revision` plus `action`, `delete_action`, `profile` (`{slot,name,actions,conditions?,schedule?}`; slot 0 takes the first free slot, another slot is created or replaced in place), `delete_profile` (refused while a credential or Default access uses it), `default_access` (`{keypad,generation,profile,methods}`; profile 0 is off, methods a non-empty subset of `PIN`/`Fingerprint`/`NFC` when on), `credential` (`{keypad,generation,method,reference,name,enabled,profile,single_use?,consumed?}`), `delete_credential`, `suspend_keypad` (`{keypad,generation,suspended}`: events still recorded, no action, no single-use consumption), `output` (`{original?,name,gpio,active_low,enabled}`, create or update/rename), `delete_output`, `template`, `delete_template`, `reset` or JSON `restore` (schema 8 only; every restriction member, profile and Default access member required). Dependencies/conflicts reject; no event injection. |
 | `POST /api/actions/details` | Read-only private editor data for one saved HTTP action, with its ID and current revision. Omits the managed Bearer token. Rejects ambiguous Authorization data and stale revisions. |
 | `POST /api/actions/test` | Saved action ID, current configuration revision and explicit confirmation; runs through the existing executor and records history origin `manual_test`. Draft actions are never executed. Disabled actions/outputs, stale revisions, disarmed state and executor faults reject. |
 | `GET /api/access/backup` | Streamed nonsecret compact access profile, download `access-configuration.skac`, maximum 24 KiB. Captures/validates the complete image before sending, so memory failure does not return a partial file. |
@@ -117,7 +121,7 @@ History defaults to 32 records; 64/128 require NVS headroom for access banks and
 
 Protected-owner storage, grants/sessions and the KDF worker retain their documented internal boundaries in history/PROTECTED_STORAGE.md, history/AUTHENTICATION.md and history/AUTH_WORKER.md. They are not live V1 HTTP authentication or startup gates. Proposed factory/network reset semantics outside the current explicit routes are not implemented API promises.
 
-Native access-profile invariants also apply to compact restore: credential IDs exclude the reserved Lock namespace; credential/Lock rule IDs must match the facade selector; MQTT references match action-table positions. Reject a CRC-valid profile when these invariants fail, preventing hidden grants or provider destinations different from those displayed. JSON and compact restore both require the exact current keypad/generation set.
+Native access-profile invariants also apply to compact restore: credential IDs exclude the reserved Lock namespace; credential profile references and Default access profiles name used profile slots, profiles reference existing actions and schedules; MQTT references match action-table positions. Reject a CRC-valid profile when these invariants fail, preventing hidden grants or provider destinations different from those displayed. JSON and compact restore both require the exact current keypad/generation set.
 
 ## Hardware authority and reviewed settings restoration
 
