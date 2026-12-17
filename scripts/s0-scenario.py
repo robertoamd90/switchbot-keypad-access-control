@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """S0 acceptance scenario.
 
-Adds only marked synthetic items: HTTPS GET actions to a harmless endpoint and credentials
-with nonexistent references mapped to the first synthetic action. Never runs
+Adds only marked synthetic items: HTTPS GET actions to a harmless endpoint, profiles of
+synthetic actions, and credentials with nonexistent references mapped to the first
+synthetic profile. Never runs
 existing actions. `cleanup` removes every synthetic item by its marker.
 Usage: s0-scenario.py IP populate|run|cleanup [iterations] [per-event access path]
        s0-scenario.py IP prepare|restore|verify|ui [seconds]
@@ -86,20 +87,30 @@ def populate():
               'url': f'{URL}?s0={n}', 'headers': '', 'body': '', 'method': 'GET',
               'timeout_ms': 5000, 'escape_mode': 'text', 'auth_mode': 'none'})
         n += 1
-    first = min(a['id'] for a in config()['actions'] if a['name'].startswith(MARK))
-    i = 0
-    while status()['usage']['credentials'] < cap['credentials']:
-        edit({'op': 'credential', 'keypad': mac, 'generation': gen, 'method': 'PIN',
-              'reference': REF0 + i, 'name': label('credential', i), 'enabled': True, 'actions': [first]})
-        i += 1
-        if i % 16 == 0: print('credentials', status()['usage'], flush=True)
-    # Phase B worst case: four schedules of four windows with maximum-length names.
-    # Only free slots: an administrator's schedule is never overwritten.
+    # Worst case: four schedules of four windows with maximum-length names.
+    # Only free slots: an administrator's schedule or profile is never overwritten.
     used = {v['slot'] for v in config().get('schedules', [])}
     for slot in sorted({1, 2, 3, 4} - used):
         edit({'op': 'schedule', 'slot': slot, 'name': f'{MARK} sched {slot}'.ljust(23, 'x'),
               'windows': [{'days': 127, 'start': 60 * w, 'end': 60 * w + 30} for w in range(4)]})
-    print('populated', status()['usage'], 'synthetic actions', n, 'credentials', i, 'synthetic schedules', 4 - len(used))
+    # ADR-045 worst case: every free profile slot with four synthetic actions,
+    # a maximum-length name and a synthetic schedule.
+    synth = sorted(a['id'] for a in config()['actions'] if a['name'].startswith(MARK))
+    sched = min((v['slot'] for v in config()['schedules'] if v['name'].startswith(MARK)), default=0)
+    p = 0
+    while status()['usage']['profiles'] < cap['profiles']:
+        ids = [synth[(4 * p + k) % len(synth)] for k in range(4)]
+        edit({'op': 'profile', 'slot': 0, 'name': f'{MARK} p{p:02d}'.ljust(23, 'x'), 'actions': ids,
+              'conditions': ['ok', 'ko', 'always', 'ok'], 'schedule': sched})
+        p += 1
+    first = min(v['slot'] for v in config()['profiles'] if v['name'].startswith(MARK))
+    i = 0
+    while status()['usage']['credentials'] < cap['credentials']:
+        edit({'op': 'credential', 'keypad': mac, 'generation': gen, 'method': 'PIN',
+              'reference': REF0 + i, 'name': label('credential', i), 'enabled': True, 'profile': first})
+        i += 1
+        if i % 16 == 0: print('credentials', status()['usage'], flush=True)
+    print('populated', status()['usage'], 'synthetic actions', n, 'profiles', p, 'credentials', i, 'synthetic schedules', 4 - len(used))
 
 def cleanup():
     c = config()
@@ -107,6 +118,9 @@ def cleanup():
         if cr.get('name', '').startswith(MARK):
             edit({'op': 'delete_credential', 'keypad': cr['keypad'], 'generation': cr['generation'],
                   'method': cr['method'], 'reference': cr['reference']})
+    for v in config().get('profiles', []):
+        if v['name'].startswith(MARK):
+            edit({'op': 'delete_profile', 'slot': v['slot']})
     for a in config()['actions']:
         if a['name'].startswith(MARK):
             edit({'op': 'delete_action', 'id': a['id']})
@@ -163,7 +177,7 @@ def run(iterations):
                 save_op = {'op': 'credential', 'revision': rev, 'consumed': status().get('consumed', 0),
                     'keypad': cr['keypad'], 'generation': cr['generation'], 'method': cr['method'],
                     'reference': cr['reference'], 'name': label('credential', cr['reference'] - REF0)[:-1] + str(it % 10),
-                    'enabled': True, 'actions': [test_id]}
+                    'enabled': True, 'profile': cr['profile']}
                 jobs['save'] = pool.submit(req, 'POST', '/api/access', dict(save_op), 30)
             res = {k: (f.result()[0], f.result()[1] if f.result()[0] != 200 else None) for k, f in jobs.items()}
             if save_op and res['save'][0] != 200:
@@ -209,6 +223,7 @@ def original(c):
     c = KEEP(c)
     c['actions'] = [a for a in c['actions'] if not a['name'].startswith(MARK)]
     c['schedules'] = [v for v in c['schedules'] if not v['name'].startswith(MARK)]
+    c['profiles'] = [v for v in c['profiles'] if not v['name'].startswith(MARK)]
     c['credentials'] = [x for x in c['credentials'] if not x.get('name', '').startswith(MARK)]
     return c
 
@@ -328,7 +343,7 @@ def saves(n):
         for attempt in range(60):
             s = status(); mark('retry', i, s)
             op = {'op': 'credential', 'revision': s['revision'], 'consumed': s.get('consumed', 0), **{k: cr[k] for k in ('keypad', 'generation', 'method', 'reference')},
-                  'name': label('credential', cr['reference'] - REF0)[:-1] + str(i % 10), 'enabled': True, 'actions': cr['actions']}
+                  'name': label('credential', cr['reference'] - REF0)[:-1] + str(i % 10), 'enabled': True, 'profile': cr['profile']}
             code, out = req('POST', '/api/access', op, 30)
             if code != 503: break
             time.sleep(0.5)
