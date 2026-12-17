@@ -685,6 +685,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
      - **Nothing is written to the credential.** It still appears on its keypad page, ready to be named. Changing or turning off the default immediately changes what its unconfigured credentials do.
      - **Off.** Exactly the former behavior: `unknown_credential`, nothing runs.
      - **Own entries always win.** A credential with an entry of its own never falls back to the default, whether that entry is disabled, outside its schedule or has no profile.
+     - **Following Default access** (maintainer decision 2026-12-17). A saved credential, never the Lock button, may select "Default access" instead of a profile. It keeps its own name, enabled flag and single use, and otherwise behaves like an unconfigured credential of its keypad: it uses the current Default access profile when Default access is on and selects its type, and runs nothing otherwise. Changing the keypad's default changes it too. The editor preselects this choice when it opens a credential that Default access covers. It is stored as a reserved value of the existing profile byte, so it costs no memory.
   5. **Referential integrity.**
      - A profile referenced by a credential or by a Default access cannot be deleted. The error names its users.
      - An action used by a profile cannot be deleted.

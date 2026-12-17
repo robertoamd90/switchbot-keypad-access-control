@@ -71,6 +71,7 @@ ADR-031: the template owns board exposure/reservations/roles while native checks
 - When on, it grants its profile to every verified, fresh credential of the selected types on that keypad that has no entry of its own. Whoever can add a credential to the keypad in the SwitchBot app, including other users of a shared SwitchBot account, therefore gets this access without any change on the controller. Turn it on only when that is acceptable, limit the credential types, and prefer a profile with a schedule.
 - Its scope is narrow: one bound, non-suspended keypad; never the Lock button; never unknown, unverified, invalid, stale or ambiguous events. The default profile's schedule and KO/ALWAYS actions apply. Nothing is written to the credential, and single use does not apply.
 - A credential with its own entry always uses its own settings, even when disabled, outside its schedule or without a profile. Deleting that entry lets Default access cover the credential again; the editor says so before deletion.
+- A saved credential may explicitly follow Default access: it keeps its own enabled flag and single use, and changes with the keypad's default (off or not covering its type: nothing runs).
 - History marks events granted through Default access, so its use stays visible.
 
 ## Current quality boundaries (ADR-029)

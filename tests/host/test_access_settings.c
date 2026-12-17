@@ -264,6 +264,14 @@ static void test_profiles_and_default_access(void)
     const skac_default_access_t *d=&settings.core.policy.defaults[0];
     assert(d->keypad==settings.devices[0].id && d->profile==2 &&
            d->methods==(SKAC_METHOD_BIT(SKAC_METHOD_FINGERPRINT)|SKAC_METHOD_BIT(SKAC_METHOD_NFC)));
+    // A saved credential can follow the keypad's Default access; the Lock button cannot.
+    snprintf(body,sizeof(body),"{\"op\":\"credential\",%s,\"method\":\"NFC\",\"reference\":9,\"name\":\"Courier\",\"enabled\":true,\"profile\":\"default\"}",K1);
+    assert(edit(body,NULL)==SKAC_OK);
+    assert(settings.core.policy.credentials[settings.core.policy.credential_count-1].profile==SKAC_PROFILE_DEFAULT);
+    snprintf(body,sizeof(body),"{\"op\":\"credential\",%s,\"method\":\"Lock\",\"reference\":0,\"name\":\"Lock\",\"enabled\":true,\"profile\":\"default\"}",K1);
+    rejected(body,SKAC_INVALID,"Lock");
+    snprintf(body,sizeof(body),"{\"op\":\"credential\",%s,\"method\":\"NFC\",\"reference\":9,\"name\":\"Courier\",\"enabled\":true,\"profile\":\"other\"}",K1);
+    rejected(body,SKAC_INVALID,NULL);
     // Referenced profiles and actions cannot be deleted.
     rejected("{\"op\":\"delete_profile\",\"slot\":2}",SKAC_CONFLICT,"Default access");
     rejected("{\"op\":\"delete_profile\",\"slot\":1}",SKAC_CONFLICT,"credentials");

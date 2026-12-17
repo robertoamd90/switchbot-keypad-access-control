@@ -531,7 +531,7 @@ const finger=`document.querySelector('[data-credential="C0:00:00:00:00:01|1|Fing
 await until(`!!${finger}`);
 await evaluate(`${finger}.querySelector('button').click()`);
 assert.deepEqual(await evaluate(`[[...$('#credential-form').elements.profile.options].map(o=>o.textContent),$('#credential-form').elements.profile.value,$('#credential-profile-hint').textContent]`),
- [['No profile · runs no action','Open','Notify'],'1','Runs Open gate · Working hours.']);
+ [['No profile · runs no action','Default access of this keypad','Open','Notify'],'1','Runs Open gate · Working hours.']);
 await evaluate(`{const f=$('#credential-form');f.elements.single_use.checked=true;f.requestSubmit()}`);
 await until(`document.querySelector('#credential-save').textContent==='Saved on the controller.'`);
 const phaseB=(await credentialPosts()).at(-1).data;
@@ -549,7 +549,15 @@ await until(`$('#default-access-save').textContent==='Default access is on.'`);
 assert.deepEqual((await accessPosts('default_access')).at(-1).data,{op:'default_access',revision:(await accessPosts('default_access')).at(-1).data.revision,keypad:'C0:00:00:00:00:01',generation:1,profile:2,methods:['PIN','Fingerprint','NFC']});
 assert.match(await evaluate(`$('#default-access-hint').textContent`),/SwitchBot app/);
 assert.deepEqual(await evaluate(`(()=>{openCredential({keypad:'C0:00:00:00:00:01',generation:1,method:'PIN',reference:30,name:'',enabled:false,observationOnly:true});const v=$('#credential-form').elements.profile.value;$('#credential-cancel').click();
- openCredential({keypad:'C0:00:00:00:00:01',generation:1,method:'Lock',reference:0,name:'',enabled:false});return [v,$('#credential-form').elements.profile.value];})()`),['2','0']);
+ openCredential({keypad:'C0:00:00:00:00:01',generation:1,method:'Lock',reference:0,name:'',enabled:false});return [v,$('#credential-form').elements.profile.value,[...$('#credential-form').elements.profile.options].some(o=>o.value==='default')];})()`),['default','0',false]);
+await evaluate(`$('#credential-cancel').click()`);
+// Learning a covered credential keeps it on the keypad's Default access.
+await evaluate(`{openCredential({keypad:'C0:00:00:00:00:01',generation:1,method:'PIN',reference:30,name:'',enabled:false,observationOnly:true});const f=$('#credential-form');f.elements.name.value='Courier';f.requestSubmit()}`);
+await until(`$('#credential-save').textContent==='Saved on the controller.'`);
+assert.equal((await credentialPosts()).at(-1).data.profile,'default');
+const courier=`document.querySelector('[data-credential="C0:00:00:00:00:01|1|PIN|30"]')`;
+await until(`!!${courier}&&${courier}.textContent.includes('Notify · Default access')`);
+assert.match(await evaluate(`$('#credential-profile-hint').textContent`),/Follows this keypad's Default access \(Notify\)/);
 await evaluate(`$('#credential-cancel').click()`);
 await evaluate(`showTab('profiles')`);
 await until(`$('#profile-rows').textContent.includes('Default access of Outside')`);

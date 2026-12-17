@@ -213,7 +213,8 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
            !literal(&w,",\"reference\":") || !number(&w,v->key.device_reference) ||
            !literal(&w,",\"name\":") || !string(&w,v->label,sizeof(v->label)) ||
            !literal(&w,",\"enabled\":") || !boolean(&w,v->enabled) ||
-           !literal(&w,",\"profile\":") || !number(&w,v->profile) ||
+           !literal(&w,",\"profile\":") ||
+           !(v->profile==SKAC_PROFILE_DEFAULT?literal(&w,"\"default\""):number(&w,v->profile)) ||
            !literal(&w,",\"single_use\":") || !boolean(&w,v->single_use) || !literal(&w,"}"))return false;
     }
     return literal(&w,"]}");

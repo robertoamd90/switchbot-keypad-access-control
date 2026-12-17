@@ -20,6 +20,8 @@
 // ADR-045: shared access profiles replace per-credential rules.
 #define SKAC_PROFILES 16u
 #define SKAC_PROFILE_NAME_SIZE 24u
+// A credential (never the Lock button) that follows its keypad's Default access.
+#define SKAC_PROFILE_DEFAULT 0xFFu
 #define SKAC_RULE_ACTIONS 4u // actions per profile: one profile plans one event
 // Generic caller buffer size used by tests and tools; an event plans at most
 // SKAC_RULE_ACTIONS entries.
@@ -48,7 +50,7 @@ typedef struct {
     skac_credential_key_t key;
     uint32_t identity_id; // optional logical grouping, never an authorization key
     bool enabled;
-    uint8_t profile;  // 0: none (no_rule); 1..SKAC_PROFILES: profile slot
+    uint8_t profile;  // 0: none (no_rule); 1..SKAC_PROFILES: profile slot; SKAC_PROFILE_DEFAULT
     bool single_use;  // disabled persistently after its first allowed access
     char label[SKAC_CREDENTIAL_LABEL_SIZE];
 } skac_credential_t;

@@ -505,6 +505,29 @@ static void test_default_access(void)
     assert(skac_access_apply(&core, &p, core.revision) == SKAC_OK);
     e = event_at(seq++);
     denied(&core, &e, SKAC_DENY_NO_RULE);
+    // A saved credential can follow its keypad's Default access: it keeps its
+    // own entry and enabled flag, and changes with the keypad's default.
+    p.credentials[0].profile = SKAC_PROFILE_DEFAULT;
+    assert(skac_access_apply(&core, &p, core.revision) == SKAC_OK);
+    e = event_at(seq++);
+    assert(skac_access_evaluate(&core, &e, &plan) == SKAC_DECISION_ALLOW && !plan.default_access &&
+           plan.credential_id == 11 && plan.profile == 2 && plan.count == 1 && plan.actions[0].action.id == 30);
+    p.credentials[0].enabled = false;
+    assert(skac_access_apply(&core, &p, core.revision) == SKAC_OK);
+    e = event_at(seq++);
+    assert(skac_access_evaluate(&core, &e, &plan) == SKAC_DENY_DISABLED_CREDENTIAL && plan.profile == 2 &&
+           plan.count == 1 && plan.actions[0].action.id == 20);
+    p.credentials[0].enabled = true; p.defaults[0].profile = 0; // Default access off: nothing runs
+    assert(skac_access_apply(&core, &p, core.revision) == SKAC_OK);
+    e = event_at(seq++);
+    denied(&core, &e, SKAC_DENY_NO_RULE);
+    p.defaults[0].profile = 2;
+    p.defaults[0].methods = SKAC_METHOD_BIT(SKAC_METHOD_NFC); // the type filter applies too
+    assert(skac_access_apply(&core, &p, core.revision) == SKAC_OK);
+    e = event_at(seq++);
+    denied(&core, &e, SKAC_DENY_NO_RULE);
+    p.defaults[0].methods = SKAC_DEFAULT_METHODS; p.credentials[0].profile = 0;
+    assert(skac_access_apply(&core, &p, core.revision) == SKAC_OK);
     // Method filter: a PIN is not selected, so it stays unknown.
     p.defaults[0].methods = SKAC_METHOD_BIT(SKAC_METHOD_FINGERPRINT) | SKAC_METHOD_BIT(SKAC_METHOD_NFC);
     assert(skac_access_apply(&core, &p, core.revision) == SKAC_OK);

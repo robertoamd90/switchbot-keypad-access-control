@@ -25,6 +25,20 @@ static bool number(const cJSON *o, const char *key, uint32_t max, uint32_t *out)
     *out = (uint32_t)v->valuedouble;
     return true;
 }
+// A credential's profile: a slot number (0 = none) or "default" to follow
+// its keypad's Default access.
+static bool profile_choice(const cJSON *v, uint32_t *out)
+{
+    if (cJSON_IsString(v) && !strcmp(v->valuestring, "default")) {
+        *out = SKAC_PROFILE_DEFAULT;
+        return true;
+    }
+    if (!cJSON_IsNumber(v) || !isfinite(v->valuedouble) || v->valuedouble < 0 ||
+        v->valuedouble > SKAC_PROFILES || floor(v->valuedouble) != v->valuedouble)
+        return false;
+    *out = (uint32_t)v->valuedouble;
+    return true;
+}
 static bool text(const cJSON *o, const char *key, char *out, size_t size, bool required)
 {
     const cJSON *v = field(o, key);
@@ -1486,7 +1500,7 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
             "consumed"}; // consumed: checked by the manager (stale single-use editor)
         char name[ACCESS_LABEL_SIZE];
         if (!only_keys(o, keys, sizeof(keys) / sizeof(keys[0])) ||
-            (field(o, "profile") && !number(o, "profile", SKAC_PROFILES, &profile)) ||
+            (field(o, "profile") && !profile_choice(field(o, "profile"), &profile)) ||
             (single_use && !cJSON_IsBool(single_use)))
             return SKAC_INVALID;
         if (!cJSON_IsString(keypad) || !access_device_id(keypad->valuestring, &id) ||
@@ -1501,7 +1515,11 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
                                                                            : SKAC_METHOD_NONE;
         if (type == SKAC_METHOD_NONE && (strcmp(method->valuestring, "Lock") || reference))
             return SKAC_INVALID;
-        if (profile && !s->core.policy.profiles[profile - 1u].name[0]) {
+        if (profile == SKAC_PROFILE_DEFAULT && type == SKAC_METHOD_NONE) {
+            *error = "The Lock button cannot follow Default access.";
+            return SKAC_INVALID;
+        }
+        if (profile && profile != SKAC_PROFILE_DEFAULT && !s->core.policy.profiles[profile - 1u].name[0]) {
             *error = "Select an existing profile.";
             return SKAC_INVALID;
         }
@@ -1791,7 +1809,8 @@ cJSON *access_settings_export(const access_settings_t *s)
         if (!cJSON_AddStringToObject(o, "name", v->label))
             goto failed;
         if (!cJSON_AddBoolToObject(o, "enabled", v->enabled) ||
-            !cJSON_AddNumberToObject(o, "profile", v->profile) ||
+            !(v->profile == SKAC_PROFILE_DEFAULT ? cJSON_AddStringToObject(o, "profile", "default")
+                                                 : cJSON_AddNumberToObject(o, "profile", v->profile)) ||
             !cJSON_AddBoolToObject(o, "single_use", v->single_use))
             goto failed;
     }

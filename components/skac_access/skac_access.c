@@ -56,7 +56,8 @@ skac_result_t skac_access_policy_validate(const skac_access_policy_t *p)
         locks += c->key.method == SKAC_METHOD_NONE;
         if (!c->id || !c->key.keypad || !c->key.pairing_generation ||
             !credential_key_valid(&c->key) || !label_valid(c->label, sizeof(c->label)) ||
-            !profile_reference_valid(p, c->profile))
+            !(profile_reference_valid(p, c->profile) ||
+              (c->profile == SKAC_PROFILE_DEFAULT && c->key.method != SKAC_METHOD_NONE)))
             return SKAC_INVALID;
         for (size_t j = 0; j < i; ++j)
             if (c->id == p->credentials[j].id || key_equal(&c->key, &p->credentials[j].key))
@@ -249,7 +250,14 @@ static skac_decision_t evaluate(skac_access_t *c, const skac_verified_event_t *e
     c->last_monotonic_ms = e->monotonic_ms;
     // The Lock button is the keypad's credential with method NONE. A credential
     // with its own entry always uses it (ADR-045); otherwise the keypad's
-    // Default access may apply to credential events of a selected method.
+    // Default access may apply to credential events of a selected method. A
+    // saved credential may follow that Default access explicitly.
+    uint8_t keypad_default = 0;
+    for (size_t i = 0; e->kind == SKAC_EVENT_CREDENTIAL && i < SKAC_MAX_KEYPADS; ++i) {
+        const skac_default_access_t *d = &c->policy.defaults[i];
+        if (d->keypad == e->credential.keypad && (d->methods & SKAC_METHOD_BIT(e->credential.method)))
+            keypad_default = d->profile;
+    }
     const skac_credential_t *credential = NULL;
     for (size_t i = 0; i < c->policy.credential_count; ++i)
         if (key_equal(&e->credential, &c->policy.credentials[i].key)) {
@@ -259,15 +267,12 @@ static skac_decision_t evaluate(skac_access_t *c, const skac_verified_event_t *e
     skac_decision_t decision = SKAC_DECISION_ALLOW;
     if (credential) {
         out->credential_id = credential->id;
-        out->profile = credential->profile;
+        out->profile = credential->profile == SKAC_PROFILE_DEFAULT ? keypad_default : credential->profile;
         if (!credential->enabled) decision = SKAC_DENY_DISABLED_CREDENTIAL;
     } else {
-        const skac_default_access_t *d = NULL;
-        for (size_t i = 0; e->kind == SKAC_EVENT_CREDENTIAL && i < SKAC_MAX_KEYPADS; ++i)
-            if (c->policy.defaults[i].keypad == e->credential.keypad) d = &c->policy.defaults[i];
-        if (!d || !d->profile || !(d->methods & SKAC_METHOD_BIT(e->credential.method)))
+        if (!keypad_default)
             return deny(out, e->kind == SKAC_EVENT_LOCK ? SKAC_DENY_NO_RULE : SKAC_DENY_UNKNOWN_CREDENTIAL);
-        out->profile = d->profile;
+        out->profile = keypad_default;
         out->default_access = true;
     }
     const skac_profile_t *profile = out->profile ? &c->policy.profiles[out->profile - 1u] : NULL;

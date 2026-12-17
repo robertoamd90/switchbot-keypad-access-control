@@ -746,12 +746,12 @@ function renderKeypadPage(){
    identity.append(node('strong',item.name||defaultCredentialName(item),item.name?undefined:'unnamed'),node('small',item.method+(item.method==='Lock'?' button':' · ID '+item.reference)));
    if(item.single_use)identity.append(node('small','Single use'));
    const detection=node('span','','detected-badge');detection.dataset.detection='';identity.append(detection);
-   const fallback=!item.name&&defaultCovers(item)?profileBySlot(keypadDefault(activeKeypad).default_profile):null;
+   const follows=item.profile==='default',fallback=(follows||!item.name)&&defaultCovers(item)?profileBySlot(keypadDefault(activeKeypad).default_profile):null;
    const profile=fallback||profileBySlot(item.profile),actionCell=cell(undefined,'Profile'),assigned=profileActions(profile);
    if(profile){actionCell.append(node('span',profile.name+(fallback?' · Default access':'')));for(const action of assigned){const condition=profile.conditions?.[profile.actions.indexOf(action.id)];actionCell.append(node('small',action.name+' · '+actionLabel(action)+(condition&&condition!=='ok'?' · '+conditionNames[condition]:'')));}
     if(profile.schedule)actionCell.append(node('small','Schedule: '+(scheduleName(profile.schedule)||'unavailable')));}
-   else actionCell.textContent=item.profile?'Unavailable profile':'No profile';
-   let state=fallback?'Default access':!item.name?'Unconfigured':!item.enabled?(item.single_use?'Disabled · single use':'Disabled'):item.action_failed?'Needs attention':!item.profile?'Learned':!profile?'Unavailable profile':!assigned.length?'No actions':assigned.every(action=>action.enabled===false)?'Actions disabled':assigned.some(action=>action.enabled===false)?'Some actions disabled':'Configured';
+   else actionCell.textContent=follows?'Default access · off for this type':item.profile?'Unavailable profile':'No profile';
+   let state=fallback&&!item.name?'Default access':follows&&!fallback&&item.enabled?'Default access off':!item.name?'Unconfigured':!item.enabled?(item.single_use?'Disabled · single use':'Disabled'):item.action_failed?'Needs attention':!item.profile?'Learned':!profile?'Unavailable profile':!assigned.length?'No actions':assigned.every(action=>action.enabled===false)?'Actions disabled':assigned.some(action=>action.enabled===false)?'Some actions disabled':'Configured';
    const stateCell=cell(undefined,'State');stateCell.append(node('span',state,'badge '+(state==='Configured'||state==='Default access'?'on':state.startsWith('Disabled')?'disabled':state==='Needs attention'?'fault':'')));
    const lastCell=cell('', 'Last detected');lastCell.dataset.lastSeen=credentialKey(item);
    const controls=cell(undefined,undefined,'controls'),edit=smallButton('Edit','btn-secondary',()=>openCredential(accessSnapshot.credentials.find(value=>credentialKey(value)===row.dataset.credential)||item));edit.dataset.editCredential=row.dataset.credential;edit.setAttribute('aria-label','Edit '+(item.name||defaultCredentialName(item)));controls.append(edit);
@@ -857,23 +857,27 @@ function openCredential(item){
  const form=$('#credential-form');form.reset();form.elements.name.value=item.name||defaultCredentialName(item);form.elements.enabled.checked=item.observationOnly===true||item.enabled===true;
  $('#credential-title').textContent=item.name||defaultCredentialName(item);$('#credential-danger').hidden=!item.name;$('#credential-ref').textContent=item.method+(item.method==='Lock'?' button':' · ID '+item.reference)+(item.name?'':' · not saved yet');$('#enhanced-warning').hidden=item.method!=='Fingerprint';
  const lock=item.method==='Lock';$('#credential-danger').hidden=lock||!item.name;
- // An unsaved credential starts from the profile Default access gives it.
- profileOptions(form.elements.profile,'No profile · runs no action',item.name?item.profile:defaultCovers(item)?keypadDefault(item.keypad).default_profile:0);
+ // A credential can follow its keypad's Default access; an unsaved credential
+ // that Default access covers starts from it.
+ profileOptions(form.elements.profile,'No profile · runs no action',item.name?item.profile:defaultCovers(item)?'default':0);
+ if(!lock)form.elements.profile.add(new Option('Default access of this keypad','default'),1);
+ form.elements.profile.value=String(item.name?item.profile:!lock&&defaultCovers(item)?'default':0);
  form.elements.single_use.checked=item.single_use===true;syncCredentialProfile();
  $('#credential-save').textContent='';$('#credential-editor').hidden=false;
  // Only an explicit row selection moves the page; polling/detection never does.
  $('#credential-editor').scrollIntoView({behavior:'smooth',block:'start'});form.elements.name.focus({preventScroll:true});
 }
 function syncCredentialProfile(){
- const profile=profileBySlot(Number($('#credential-form').elements.profile.value)),actions=profileActions(profile);
- $('#credential-profile-hint').textContent=!profile?'This credential is recognized but runs no action.':(actions.length?'Runs '+actions.map(a=>a.name).join(', '):'No actions')+(profile.schedule?' · '+(scheduleName(profile.schedule)||'unavailable schedule'):'')+'.';
+ const value=$('#credential-form').elements.profile.value,follows=value==='default';
+ const profile=follows?(editingCredential&&defaultCovers(editingCredential)?profileBySlot(keypadDefault(editingCredential.keypad).default_profile):null):profileBySlot(Number(value)),actions=profileActions(profile);
+ $('#credential-profile-hint').textContent=(follows?(profile?'Follows this keypad\'s Default access ('+profile.name+') and changes with it. ':'Follows this keypad\'s Default access, which is off for this type: '):'')+(!profile?(follows?'it runs no action.':'This credential is recognized but runs no action.'):(actions.length?'Runs '+actions.map(a=>a.name).join(', '):'No actions')+(profile.schedule?' · '+(scheduleName(profile.schedule)||'unavailable schedule'):'')+'.');
 }
 $('#credential-form').oninput=()=>{credentialDirty=true;syncCredentialProfile();};
 $('#credential-cancel').onclick=()=>{editingCredential=null;credentialDirty=false;$('#credential-editor').hidden=true;};
 $('#credential-form').onsubmit=async event=>{
  event.preventDefault();if(!editingCredential||!accessSnapshot)return;
  const form=event.target,button=form.querySelector('button');button.disabled=true;$('#credential-save').textContent='Saving…';
- try{await api('/api/access',{op:'credential',revision:credentialRevision,keypad:editingCredential.keypad,generation:editingCredential.generation,method:editingCredential.method,reference:editingCredential.reference,name:form.elements.name.value,enabled:form.elements.enabled.checked,profile:Number(form.elements.profile.value),single_use:form.elements.single_use.checked,consumed:credentialConsumed});credentialDirty=false;await refreshAccess();credentialRevision=accessSnapshot.revision;credentialConsumed=accessSnapshot.consumed;$('#credential-save').textContent='Saved on the controller.';}
+ try{await api('/api/access',{op:'credential',revision:credentialRevision,keypad:editingCredential.keypad,generation:editingCredential.generation,method:editingCredential.method,reference:editingCredential.reference,name:form.elements.name.value,enabled:form.elements.enabled.checked,profile:form.elements.profile.value==='default'?'default':Number(form.elements.profile.value),single_use:form.elements.single_use.checked,consumed:credentialConsumed});credentialDirty=false;await refreshAccess();credentialRevision=accessSnapshot.revision;credentialConsumed=accessSnapshot.consumed;$('#credential-save').textContent='Saved on the controller.';}
  catch(error){fail($('#credential-save'),error);}finally{button.disabled=false;}
 };
 $('#credential-delete').onclick=async()=>{if(!editingCredential)return;if(!confirm('Delete the mapping for '+(editingCredential.name||defaultCredentialName(editingCredential))+'? The credential stays on the keypad and can be detected again.'+(defaultCovers(editingCredential)?' Default access then applies to it: '+profileBySlot(keypadDefault(editingCredential.keypad).default_profile).name+'.':'')))return;try{await api('/api/access',{op:'delete_credential',revision:credentialRevision,keypad:editingCredential.keypad,generation:editingCredential.generation,method:editingCredential.method,reference:editingCredential.reference});credentialDirty=false;editingCredential=null;$('#credential-editor').hidden=true;await refreshAccess();}catch(error){fail($('#credential-save'),error);}};
