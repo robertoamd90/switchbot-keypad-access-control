@@ -789,9 +789,6 @@ skac_result_t access_settings_validate(const access_settings_t *s)
             (!a->topic[0] || strchr(a->topic, '#') || strchr(a->topic, '+')))
             return SKAC_INVALID;
     }
-    for (size_t i = 0; i < s->core.policy.rule_count; i++)
-        if (s->core.policy.rules[i].id != s->core.policy.rules[i].credential_id)
-            return SKAC_INVALID;
     return skac_access_policy_validate(&s->core.policy);
 }
 static const char *kind_text(skac_action_kind_t kind)
@@ -830,15 +827,18 @@ static skac_result_t add_lock(access_settings_t *s, uint64_t keypad, uint32_t ge
     ++p->credential_count;
     return SKAC_OK;
 }
-static void remove_rule(access_settings_t *s, uint32_t id)
+// Default access slot of a keypad, or NULL. create claims a free slot.
+static skac_default_access_t *default_access(access_settings_t *s, uint64_t keypad, bool create)
 {
-    for (size_t i = 0; i < s->core.policy.rule_count; i++)
-        if (s->core.policy.rules[i].id == id) {
-            memmove(&s->core.policy.rules[i], &s->core.policy.rules[i + 1],
-                    (s->core.policy.rule_count - i - 1) * sizeof(skac_rule_t));
-            memset(&s->core.policy.rules[--s->core.policy.rule_count], 0, sizeof(skac_rule_t));
-            break;
-        }
+    skac_default_access_t *free_slot = NULL;
+    for (size_t i = 0; i < SKAC_MAX_KEYPADS; i++) {
+        skac_default_access_t *d = &s->core.policy.defaults[i];
+        if (d->keypad == keypad) return d;
+        if (!d->keypad && !free_slot) free_slot = d;
+    }
+    if (!create || !free_slot) return NULL;
+    free_slot->keypad = keypad;
+    return free_slot;
 }
 skac_result_t access_settings_bind_keypad(access_settings_t *s, uint64_t id, uint32_t generation)
 {
@@ -867,16 +867,8 @@ skac_result_t access_settings_forget(access_settings_t *s, uint64_t keypad)
 {
     if (!s || !keypad || s->revision >= UINT32_MAX - 1)
         return SKAC_INVALID;
-    // Rules must be removed before their referenced credentials are compacted.
-    for (size_t i = 0; i < s->core.policy.rule_count;) {
-        const skac_rule_t *rule = &s->core.policy.rules[i];
-        bool affected = false;
-        for (size_t j = 0; j < s->core.policy.credential_count; j++)
-            if (s->core.policy.credentials[j].id == rule->credential_id &&
-                s->core.policy.credentials[j].key.keypad == keypad)
-                affected = true;
-        if (affected) remove_rule(s, rule->id); else ++i;
-    }
+    skac_default_access_t *d = default_access(s, keypad, false);
+    if (d) memset(d, 0, sizeof(*d));
     for (size_t i = 0; i < s->core.policy.credential_count;)
         if (s->core.policy.credentials[i].key.keypad == keypad) {
             memmove(&s->core.policy.credentials[i], &s->core.policy.credentials[i + 1],
@@ -895,24 +887,28 @@ skac_result_t access_settings_forget(access_settings_t *s, uint64_t keypad)
     if (result == SKAC_OK) ++s->revision;
     return result;
 }
+// A wiring change suspends every grant through a profile that uses the output:
+// its credentials are disabled and Default access pointing to it is turned off
+// until the administrator revalidates them (ADR-045).
 static void invalidate_gpio_assignments(access_settings_t *s, int output_index)
 {
-    for (size_t i = 0; i < s->core.policy.rule_count; i++) {
-        skac_rule_t *rule = &s->core.policy.rules[i];
+    for (size_t p = 0; p < SKAC_PROFILES; p++) {
+        const skac_profile_t *profile = &s->core.policy.profiles[p];
         bool affected = false;
-        for (size_t j = 0; j < rule->action_count; j++)
+        for (size_t j = 0; j < profile->action_count; j++)
             for (size_t k = 0; k < s->core.policy.action_count; k++) {
                 const skac_action_t *action = &s->core.policy.actions[k];
-                if (action->id == rule->action_ids[j] && action->kind != SKAC_ACTION_MQTT && action->kind != SKAC_ACTION_HTTP &&
+                if (action->id == profile->action_ids[j] && action->kind != SKAC_ACTION_MQTT && action->kind != SKAC_ACTION_HTTP &&
                     (output_index < 0 || action->output_index == output_index))
                     affected = true;
             }
-        if (affected) {
-            rule->enabled = false;
-            for (size_t j = 0; j < s->core.policy.credential_count; j++)
-                if (s->core.policy.credentials[j].id == rule->credential_id)
-                    s->core.policy.credentials[j].enabled = false;
-        }
+        if (!affected) continue;
+        for (size_t j = 0; j < s->core.policy.credential_count; j++)
+            if (s->core.policy.credentials[j].profile == p + 1u)
+                s->core.policy.credentials[j].enabled = false;
+        for (size_t j = 0; j < SKAC_MAX_KEYPADS; j++)
+            if (s->core.policy.defaults[j].profile == p + 1u)
+                s->core.policy.defaults[j].profile = 0;
     }
 }
 void access_settings_revalidate_wiring(access_settings_t *candidate,const skac_config_t *previous)
@@ -1212,11 +1208,10 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
         uint32_t id;
         if (!number(o, "id", UINT32_MAX, &id))
             return SKAC_INVALID;
-        for (size_t i = 0; i < s->core.policy.rule_count; i++)
-            for (size_t j = 0; j < s->core.policy.rules[i].action_count; j++)
-                if (s->core.policy.rules[i].action_ids[j] == id) {
-                    *error =
-                        "This action is assigned to a credential. Unassign it before deleting.";
+        for (size_t i = 0; i < SKAC_PROFILES; i++)
+            for (size_t j = 0; j < s->core.policy.profiles[i].action_count; j++)
+                if (s->core.policy.profiles[i].action_ids[j] == id) {
+                    *error = "This action is used by a profile. Remove it from the profile before deleting.";
                     return SKAC_CONFLICT;
                 }
         size_t index = s->core.policy.action_count;
@@ -1436,9 +1431,9 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
             return SKAC_INVALID;
         skac_schedule_t *schedule = &s->core.policy.schedules[slot - 1u];
         if (remove) {
-            for (size_t i = 0; i < s->core.policy.credential_count; i++)
-                if (s->core.policy.credentials[i].schedule == slot) {
-                    *error = "This schedule is assigned to a credential. Unassign it before deleting.";
+            for (size_t i = 0; i < SKAC_PROFILES; i++)
+                if (s->core.policy.profiles[i].schedule == slot) {
+                    *error = "This schedule is used by a profile. Remove it from the profile before deleting.";
                     return SKAC_CONFLICT;
                 }
             memset(schedule, 0, sizeof(*schedule));
@@ -1462,7 +1457,6 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
             *error = "The Lock button cannot be deleted. Disable it or remove its actions instead.";
             return SKAC_INVALID;
         }
-        uint32_t credential_id = 0;
         {
             size_t index = 0;
             while (index < s->core.policy.credential_count) {
@@ -1477,48 +1471,29 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
                 if(valid==SKAC_OK)++s->revision;
                 return valid; // Also forget a discovered, not-yet-saved reference.
             }
-            credential_id = s->core.policy.credentials[index].id;
             memmove(&s->core.policy.credentials[index], &s->core.policy.credentials[index + 1],
                     (s->core.policy.credential_count - index - 1) * sizeof(skac_credential_t));
             memset(&s->core.policy.credentials[--s->core.policy.credential_count], 0,
                    sizeof(skac_credential_t));
-            for (size_t i = 0; i < s->core.policy.rule_count;)
-                if (s->core.policy.rules[i].credential_id == credential_id)
-                    remove_rule(s, s->core.policy.rules[i].id);
-                else
-                    ++i;
         }
     } else if (!strcmp(op->valuestring, "credential")) {
         uint64_t id;
-        uint32_t generation, reference;
+        uint32_t generation, reference, profile = 0;
         const cJSON *keypad = field(o, "keypad"), *method = field(o, "method"),
-                    *enabled = field(o, "enabled"), *actions = field(o, "actions"),
-                    *conditions = field(o, "conditions"), *single_use = field(o, "single_use");
+                    *enabled = field(o, "enabled"), *single_use = field(o, "single_use");
         static const char *const keys[] = {"op", "revision", "keypad", "generation", "method",
-            "reference", "name", "enabled", "actions", "conditions", "schedule", "single_use",
+            "reference", "name", "enabled", "profile", "single_use",
             "consumed"}; // consumed: checked by the manager (stale single-use editor)
         char name[ACCESS_LABEL_SIZE];
-        uint32_t schedule = 0;
-        uint8_t condition_bits = 0;
         if (!only_keys(o, keys, sizeof(keys) / sizeof(keys[0])) ||
-            (field(o, "schedule") && !number(o, "schedule", SKAC_SCHEDULES, &schedule)) ||
-            (single_use && !cJSON_IsBool(single_use)) ||
-            (conditions && (!cJSON_IsArray(conditions) || !cJSON_IsArray(actions) ||
-                            cJSON_GetArraySize(conditions) != cJSON_GetArraySize(actions))))
+            (field(o, "profile") && !number(o, "profile", SKAC_PROFILES, &profile)) ||
+            (single_use && !cJSON_IsBool(single_use)))
             return SKAC_INVALID;
-        for (int i = 0; conditions && i < cJSON_GetArraySize(conditions); i++) {
-            const cJSON *c = cJSON_GetArrayItem(conditions, i);
-            unsigned value = 0;
-            while (value < 3u && (!cJSON_IsString(c) || strcmp(c->valuestring, condition_names[value]))) ++value;
-            if (value == 3u || i >= (int)SKAC_RULE_ACTIONS) return SKAC_INVALID;
-            condition_bits |= (uint8_t)(value << (2u * (unsigned)i));
-        }
         if (!cJSON_IsString(keypad) || !access_device_id(keypad->valuestring, &id) ||
             !number(o, "generation", UINT32_MAX, &generation) || !device(s, id, generation) ||
             !cJSON_IsString(method) || !number(o, "reference", UINT32_MAX, &reference) ||
             !text(o, "name", name, sizeof(name), true) || !skac_label_valid(name, sizeof(name)) ||
-            !cJSON_IsBool(enabled) ||
-            !cJSON_IsArray(actions) || cJSON_GetArraySize(actions) > (int)SKAC_RULE_ACTIONS)
+            !cJSON_IsBool(enabled))
             return SKAC_INVALID;
         skac_method_t type = !strcmp(method->valuestring, "PIN")           ? SKAC_METHOD_PIN
                              : !strcmp(method->valuestring, "Fingerprint") ? SKAC_METHOD_FINGERPRINT
@@ -1526,64 +1501,146 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
                                                                            : SKAC_METHOD_NONE;
         if (type == SKAC_METHOD_NONE && (strcmp(method->valuestring, "Lock") || reference))
             return SKAC_INVALID;
+        if (profile && !s->core.policy.profiles[profile - 1u].name[0]) {
+            *error = "Select an existing profile.";
+            return SKAC_INVALID;
+        }
+        size_t index = s->core.policy.credential_count;
+        for (size_t i = 0; i < index; i++) {
+            skac_credential_key_t *key = &s->core.policy.credentials[i].key;
+            if (key->keypad == id && key->pairing_generation == generation &&
+                key->method == type && key->device_reference == reference) {
+                index = i;
+                break;
+            }
+        }
+        // Lock buttons have their own slots (one per keypad).
+        size_t personal = 0;
+        for (size_t i = 0; i < s->core.policy.credential_count; i++)
+            personal += s->core.policy.credentials[i].key.method != SKAC_METHOD_NONE;
+        if (index == SKAC_MAX_CREDENTIALS || (index == s->core.policy.credential_count &&
+            type != SKAC_METHOD_NONE && personal >= SKAC_CREDENTIAL_CAPACITY)) {
+            *error = "Credential limit reached";
+            return SKAC_CAPACITY;
+        }
+        skac_credential_t *credential = &s->core.policy.credentials[index];
+        if (index == s->core.policy.credential_count) {
+            credential->id = next_credential_id(s);
+            ++s->core.policy.credential_count;
+        }
+        credential->key = (skac_credential_key_t){id, generation, type, reference};
+        credential->enabled = cJSON_IsTrue(enabled);
+        credential->profile = (uint8_t)profile;
+        credential->single_use = cJSON_IsTrue(single_use);
+        snprintf(credential->label, sizeof(credential->label), "%s", name);
+    } else if (!strcmp(op->valuestring, "profile")) {
+        // slot 0 creates the profile in the first free slot; another slot is
+        // created or replaced in place, so references by slot stay stable.
+        static const char *const keys[] = {"op", "revision", "slot", "name", "actions",
+                                           "conditions", "schedule"};
+        const cJSON *actions = field(o, "actions"), *conditions = field(o, "conditions");
+        uint32_t slot, schedule = 0;
+        skac_profile_t profile = {0};
+        if (!only_keys(o, keys, sizeof(keys) / sizeof(keys[0])) ||
+            !number(o, "slot", SKAC_PROFILES, &slot) ||
+            (field(o, "schedule") && !number(o, "schedule", SKAC_SCHEDULES, &schedule)) ||
+            !text(o, "name", profile.name, sizeof(profile.name), true) ||
+            !skac_label_valid(profile.name, sizeof(profile.name)) ||
+            !cJSON_IsArray(actions) || cJSON_GetArraySize(actions) > (int)SKAC_RULE_ACTIONS ||
+            (conditions && (!cJSON_IsArray(conditions) ||
+                            cJSON_GetArraySize(conditions) != cJSON_GetArraySize(actions))))
+            return SKAC_INVALID;
         if (schedule && !s->core.policy.schedules[schedule - 1u].window_count) {
             *error = "Select an existing schedule.";
             return SKAC_INVALID;
         }
-        uint32_t rule_id = 0, credential_id = 0;
-        {
-            size_t index = s->core.policy.credential_count;
-            for (size_t i = 0; i < index; i++) {
-                skac_credential_key_t *key = &s->core.policy.credentials[i].key;
-                if (key->keypad == id && key->pairing_generation == generation &&
-                    key->method == type && key->device_reference == reference) {
-                    index = i;
-                    break;
-                }
+        profile.schedule = (uint8_t)schedule;
+        profile.action_count = (uint8_t)cJSON_GetArraySize(actions);
+        for (int i = 0; i < profile.action_count; i++) {
+            const cJSON *a = cJSON_GetArrayItem(actions, i);
+            if (!cJSON_IsNumber(a) || a->valuedouble < 1 || a->valuedouble >= UINT32_MAX ||
+                floor(a->valuedouble) != a->valuedouble)
+                return SKAC_INVALID;
+            profile.action_ids[i] = (uint32_t)a->valuedouble;
+            // Checked before the slot changes, so a rejected edit leaves it intact.
+            bool known = false;
+            for (size_t k = 0; k < s->core.policy.action_count; k++)
+                known |= s->core.policy.actions[k].id == profile.action_ids[i];
+            for (int k = 0; k < i; k++)
+                if (profile.action_ids[k] == profile.action_ids[i]) known = false;
+            if (!known) {
+                *error = "Select existing actions, each once.";
+                return SKAC_INVALID;
             }
-            // Lock buttons have their own slots (one per keypad).
-            size_t personal = 0;
-            for (size_t i = 0; i < s->core.policy.credential_count; i++)
-                personal += s->core.policy.credentials[i].key.method != SKAC_METHOD_NONE;
-            if (index == SKAC_MAX_CREDENTIALS || (index == s->core.policy.credential_count &&
-                type != SKAC_METHOD_NONE && personal >= SKAC_CREDENTIAL_CAPACITY)) {
-                *error = "Credential limit reached";
+            unsigned value = 0;
+            const cJSON *c = conditions ? cJSON_GetArrayItem(conditions, i) : NULL;
+            while (c && value < 3u && (!cJSON_IsString(c) || strcmp(c->valuestring, condition_names[value]))) ++value;
+            if (value == 3u) return SKAC_INVALID;
+            profile.conditions |= (uint8_t)(value << (2u * (unsigned)i));
+        }
+        for (size_t i = 0; i < SKAC_PROFILES; i++)
+            if (i + 1u != slot && s->core.policy.profiles[i].name[0] &&
+                !strcmp(s->core.policy.profiles[i].name, profile.name)) {
+                *error = "Another profile has this name.";
+                return SKAC_CONFLICT;
+            }
+        if (!slot) {
+            while (slot < SKAC_PROFILES && s->core.policy.profiles[slot].name[0]) ++slot;
+            if (slot == SKAC_PROFILES) {
+                *error = "Profile limit reached";
                 return SKAC_CAPACITY;
             }
-            skac_credential_t *credential = &s->core.policy.credentials[index];
-            if (index == s->core.policy.credential_count) {
-                credential->id = next_credential_id(s);
-                ++s->core.policy.credential_count;
-            }
-            credential->key = (skac_credential_key_t){id, generation, type, reference};
-            credential->enabled = cJSON_IsTrue(enabled);
-            credential->schedule = (uint8_t)schedule;
-            credential->single_use = cJSON_IsTrue(single_use);
-            snprintf(credential->label, sizeof(credential->label), "%s", name);
-            credential_id = credential->id;
-            rule_id = credential_id;
+            ++slot;
         }
-        remove_rule(s, rule_id);
-        const int count = cJSON_GetArraySize(actions);
-        if (count) {
-            if (s->core.policy.rule_count == SKAC_MAX_RULES) {
-                *error = "Rule limit reached";
-                return SKAC_CAPACITY;
-            }
-            // A rule stays enabled: the credential's own flag decides between
-            // OK and denied, so KO/ALWAYS assignments still run when it is
-            // disabled (ADR-041).
-            skac_rule_t rule = {.id = rule_id, .enabled = true, .conditions = condition_bits,
-                                .credential_id = credential_id, .action_count = (uint8_t)count};
-            for (int i = 0; i < count; i++) {
-                const cJSON *a = cJSON_GetArrayItem(actions, i);
-                if (!cJSON_IsNumber(a) || a->valuedouble < 1 || a->valuedouble >= UINT32_MAX ||
-                    floor(a->valuedouble) != a->valuedouble)
-                    return SKAC_INVALID;
-                rule.action_ids[i] = (uint32_t)a->valuedouble;
-            }
-            s->core.policy.rules[s->core.policy.rule_count++] = rule;
+        s->core.policy.profiles[slot - 1u] = profile;
+    } else if (!strcmp(op->valuestring, "delete_profile")) {
+        static const char *const keys[] = {"op", "revision", "slot"};
+        uint32_t slot;
+        if (!only_keys(o, keys, 3) || !number(o, "slot", SKAC_PROFILES, &slot) || !slot)
+            return SKAC_INVALID;
+        if (!s->core.policy.profiles[slot - 1u].name[0])
+            return SKAC_NOT_FOUND;
+        size_t users = 0, defaults = 0;
+        for (size_t i = 0; i < s->core.policy.credential_count; i++)
+            users += s->core.policy.credentials[i].profile == slot;
+        for (size_t i = 0; i < SKAC_MAX_KEYPADS; i++)
+            defaults += s->core.policy.defaults[i].profile == slot;
+        if (users || defaults) {
+            *error = defaults ? "This profile is used by Default access. Choose another default before deleting."
+                              : "This profile is used by credentials. Assign them another profile before deleting.";
+            return SKAC_CONFLICT;
         }
+        memset(&s->core.policy.profiles[slot - 1u], 0, sizeof(skac_profile_t));
+    } else if (!strcmp(op->valuestring, "default_access")) {
+        static const char *const keys[] = {"op", "revision", "keypad", "generation", "profile", "methods"};
+        uint64_t id;
+        uint32_t generation, profile;
+        uint8_t methods = 0;
+        const cJSON *keypad = field(o, "keypad"), *list = field(o, "methods"), *item;
+        if (!only_keys(o, keys, sizeof(keys) / sizeof(keys[0])) || !cJSON_IsString(keypad) ||
+            !access_device_id(keypad->valuestring, &id) || !number(o, "generation", UINT32_MAX, &generation) ||
+            !device(s, id, generation) || !number(o, "profile", SKAC_PROFILES, &profile) ||
+            !cJSON_IsArray(list))
+            return SKAC_INVALID;
+        cJSON_ArrayForEach(item, list) {
+            const skac_method_t type = !cJSON_IsString(item) ? SKAC_METHOD_NONE
+                : !strcmp(item->valuestring, "PIN") ? SKAC_METHOD_PIN
+                : !strcmp(item->valuestring, "Fingerprint") ? SKAC_METHOD_FINGERPRINT
+                : !strcmp(item->valuestring, "NFC") ? SKAC_METHOD_NFC : SKAC_METHOD_NONE;
+            if (type == SKAC_METHOD_NONE || (methods & SKAC_METHOD_BIT(type)))
+                return SKAC_INVALID;
+            methods |= (uint8_t)SKAC_METHOD_BIT(type);
+        }
+        if (profile && (!s->core.policy.profiles[profile - 1u].name[0] || !methods)) {
+            *error = profile ? (methods ? "Select an existing profile." : "Select at least one credential type.")
+                             : "Invalid configuration";
+            return SKAC_INVALID;
+        }
+        skac_default_access_t *d = default_access(s, id, true);
+        if (!d) return SKAC_CAPACITY;
+        d->profile = (uint8_t)profile;
+        d->methods = methods;
+        if (!d->profile && !d->methods) memset(d, 0, sizeof(*d));
     } else
         return SKAC_UNSUPPORTED;
     skac_result_t result = access_settings_validate(s);
@@ -1593,25 +1650,27 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
         *error = "Check GPIO conflicts, output wiring and selected actions.";
     return result;
 }
-static bool rule_export(const access_settings_t *s, cJSON *o, uint32_t rule_id)
+static const char *const method_names[] = {"", "PIN", "Fingerprint", "NFC"};
+static bool methods_export(cJSON *o, const char *key, uint8_t methods)
 {
-    cJSON *actions = cJSON_AddArrayToObject(o, "actions"),
-          *conditions = cJSON_AddArrayToObject(o, "conditions");
-    // A rule suspended by a wiring change stays suspended through a backup.
-    bool enabled = true;
-    for (size_t i = 0; i < s->core.policy.rule_count; i++)
-        if (s->core.policy.rules[i].id == rule_id)
-            enabled = s->core.policy.rules[i].enabled;
-    if (!actions || !conditions || !cJSON_AddBoolToObject(o, "rule_enabled", enabled))
+    cJSON *list = cJSON_AddArrayToObject(o, key);
+    if (!list) return false;
+    for (unsigned m = SKAC_METHOD_PIN; m <= SKAC_METHOD_NFC; m++)
+        if ((methods & SKAC_METHOD_BIT(m)) && !cJSON_AddItemToArray(list, cJSON_CreateString(method_names[m])))
+            return false;
+    return true;
+}
+static bool profile_export(const skac_profile_t *v, cJSON *o, size_t slot)
+{
+    cJSON *actions, *conditions;
+    if (!cJSON_AddNumberToObject(o, "slot", (double)slot) || !cJSON_AddStringToObject(o, "name", v->name) ||
+        !cJSON_AddNumberToObject(o, "schedule", v->schedule) ||
+        !(actions = cJSON_AddArrayToObject(o, "actions")) || !(conditions = cJSON_AddArrayToObject(o, "conditions")))
         return false;
-    for (size_t i = 0; i < s->core.policy.rule_count; i++)
-        if (s->core.policy.rules[i].id == rule_id)
-            for (size_t j = 0; j < s->core.policy.rules[i].action_count; j++)
-                if (!cJSON_AddItemToArray(
-                        actions, cJSON_CreateNumber(s->core.policy.rules[i].action_ids[j])) ||
-                    !cJSON_AddItemToArray(conditions, cJSON_CreateString(
-                        condition_names[SKAC_RULE_CONDITION(&s->core.policy.rules[i], j)])))
-                    return false;
+    for (size_t j = 0; j < v->action_count; j++)
+        if (!cJSON_AddItemToArray(actions, cJSON_CreateNumber(v->action_ids[j])) ||
+            !cJSON_AddItemToArray(conditions, cJSON_CreateString(condition_names[SKAC_RULE_CONDITION(v, j)])))
+            return false;
     return true;
 }
 cJSON *access_settings_export(const access_settings_t *s)
@@ -1636,9 +1695,17 @@ cJSON *access_settings_export(const access_settings_t *s)
     cJSON *devices = cJSON_AddArrayToObject(root, "devices"),
           *actions = cJSON_AddArrayToObject(root, "actions"),
           *schedules = cJSON_AddArrayToObject(root, "schedules"),
+          *profiles = cJSON_AddArrayToObject(root, "profiles"),
           *credentials = cJSON_AddArrayToObject(root, "credentials");
-    if (!devices || !actions || !schedules || !credentials)
+    if (!devices || !actions || !schedules || !profiles || !credentials)
         goto failed;
+    for (size_t i = 0; i < SKAC_PROFILES; i++) {
+        if (!s->core.policy.profiles[i].name[0])
+            continue;
+        cJSON *o = cJSON_CreateObject();
+        if (!o || !cJSON_AddItemToArray(profiles, o) || !profile_export(&s->core.policy.profiles[i], o, i + 1u))
+            goto failed;
+    }
     for (size_t i = 0; i < SKAC_SCHEDULES; i++) {
         const skac_schedule_t *v = &s->core.policy.schedules[i];
         if (!v->window_count)
@@ -1665,8 +1732,11 @@ cJSON *access_settings_export(const access_settings_t *s)
         cJSON_AddItemToArray(devices, o);
         if (!cJSON_AddStringToObject(o, "id", id))
             goto failed;
+        const skac_default_access_t *d = default_access((access_settings_t *)s, s->devices[i].id, false);
         if (!cJSON_AddNumberToObject(o, "generation", s->devices[i].generation) ||
-            !cJSON_AddBoolToObject(o, "suspended", s->devices[i].suspended))
+            !cJSON_AddBoolToObject(o, "suspended", s->devices[i].suspended) ||
+            !cJSON_AddNumberToObject(o, "default_profile", d ? d->profile : 0) ||
+            !methods_export(o, "default_methods", d ? d->methods : 0))
             goto failed;
     }
     for (size_t i = 0; i < s->core.policy.action_count; i++) {
@@ -1721,10 +1791,8 @@ cJSON *access_settings_export(const access_settings_t *s)
         if (!cJSON_AddStringToObject(o, "name", v->label))
             goto failed;
         if (!cJSON_AddBoolToObject(o, "enabled", v->enabled) ||
-            !cJSON_AddNumberToObject(o, "schedule", v->schedule) ||
+            !cJSON_AddNumberToObject(o, "profile", v->profile) ||
             !cJSON_AddBoolToObject(o, "single_use", v->single_use))
-            goto failed;
-        if (!rule_export(s, o, v->id))
             goto failed;
     }
     return root;
@@ -1736,10 +1804,11 @@ static skac_result_t restore_profile(const cJSON *root, skac_target_t target, ac
 {
     // One schema (ADR-042). Members are closed so that no restriction can be skipped.
     static const char *const root_keys[] = {"schema", "target", "revision", "hardware_generation",
-        "board", "outputs", "devices", "actions", "schedules", "credentials"},
-        *const device_keys[] = {"id", "generation", "suspended"},
+        "board", "outputs", "devices", "actions", "schedules", "profiles", "credentials"},
+        *const device_keys[] = {"id", "generation", "suspended", "default_profile", "default_methods"},
         // Every restriction is required: a missing member never means "none".
-        *const credential_required[] = {"enabled", "schedule", "single_use", "actions", "conditions", "rule_enabled"};
+        *const credential_required[] = {"enabled", "profile", "single_use"},
+        *const profile_required[] = {"slot", "schedule", "actions", "conditions"};
     uint32_t schema, revision, generation, board_schema = 0;
     if (!number(root, "schema", ACCESS_PROFILE_SCHEMA, &schema) || schema != ACCESS_PROFILE_SCHEMA ||
         !only_keys(root, root_keys, sizeof(root_keys) / sizeof(root_keys[0])) ||
@@ -1768,17 +1837,18 @@ static skac_result_t restore_profile(const cJSON *root, skac_target_t target, ac
     {
         access_device_t *d = &s->devices[s->device_count++];
         const cJSON *id = field(item, "id"), *suspended = field(item, "suspended");
-        if (!only_keys(item, device_keys, 3) || !cJSON_IsString(id) ||
+        if (!only_keys(item, device_keys, 5) || !field(item, "default_profile") ||
+            !field(item, "default_methods") || !cJSON_IsString(id) ||
             !access_device_id(id->valuestring, &d->id) ||
             !number(item, "generation", UINT32_MAX, &d->generation) || !d->generation ||
             !cJSON_IsBool(suspended))
             return SKAC_CORRUPT;
         d->suspended = cJSON_IsTrue(suspended);
     }
-    const char *lists[] = {"actions", "schedules", "credentials"},
-               *ops[] = {"action", "schedule", "credential"};
-    const int limits[] = {SKAC_MAX_ACTIONS, SKAC_SCHEDULES, SKAC_MAX_CREDENTIALS};
-    for (size_t i = 0; i < 3; i++) {
+    const char *lists[] = {"actions", "schedules", "profiles", "credentials"},
+               *ops[] = {"action", "schedule", "profile", "credential"};
+    const int limits[] = {SKAC_MAX_ACTIONS, SKAC_SCHEDULES, SKAC_PROFILES, SKAC_MAX_CREDENTIALS};
+    for (size_t i = 0; i < 4; i++) {
         const cJSON *list = field(root, lists[i]);
         if (!cJSON_IsArray(list) || cJSON_GetArraySize(list) > limits[i])
             return SKAC_CORRUPT;
@@ -1792,20 +1862,18 @@ static skac_result_t restore_profile(const cJSON *root, skac_target_t target, ac
                 cJSON_Delete(edit);
                 return SKAC_CAPACITY;
             }
-            bool rule_enabled = true;
-            if (i == 2) {
-                for (size_t k = 0; k < sizeof(credential_required) / sizeof(credential_required[0]); k++)
-                    if (!field(edit, credential_required[k])) {
-                        cJSON_Delete(edit);
-                        return SKAC_CORRUPT;
-                    }
-                const cJSON *flag = field(edit, "rule_enabled");
-                if (!cJSON_IsBool(flag)) {
+            const char *const *required = i == 2 ? profile_required : i == 3 ? credential_required : NULL;
+            for (size_t k = 0; required && k < (i == 2 ? 4u : 3u); k++)
+                if (!field(edit, required[k])) {
                     cJSON_Delete(edit);
                     return SKAC_CORRUPT;
                 }
-                rule_enabled = cJSON_IsTrue(flag);
-                cJSON_DeleteItemFromObjectCaseSensitive(edit, "rule_enabled");
+            uint32_t slot = 0;
+            // A repeated or zero profile slot would rewrite another entry: corrupt.
+            if (i == 2 && (!number(edit, "slot", SKAC_PROFILES, &slot) || !slot ||
+                           s->core.policy.profiles[slot - 1u].name[0])) {
+                cJSON_Delete(edit);
+                return SKAC_CORRUPT;
             }
             uint32_t saved_id = 0;
             if (i == 0) {
@@ -1821,19 +1889,26 @@ static skac_result_t restore_profile(const cJSON *root, skac_target_t target, ac
             cJSON_Delete(edit);
             // A repeated credential would update an earlier entry: a backup
             // never holds one, so it is corrupt.
-            if (result != SKAC_OK || (i == 2 && s->core.policy.credential_count != credentials_before + 1))
+            if (result != SKAC_OK || (i == 3 && s->core.policy.credential_count != credentials_before + 1))
                 return SKAC_CORRUPT;
             if (i == 0)
                 s->core.policy.actions[s->core.policy.action_count - 1].id = saved_id;
-            // The credential edit recreates its rule enabled; restore the saved state.
-            if (i == 2 && !rule_enabled) {
-                const skac_credential_t *c =
-                    &s->core.policy.credentials[s->core.policy.credential_count - 1];
-                for (size_t r = 0; r < s->core.policy.rule_count; r++)
-                    if (s->core.policy.rules[r].credential_id == c->id)
-                        s->core.policy.rules[r].enabled = false;
-            }
         }
+    }
+    // Default access references restored profiles, so it is applied last.
+    cJSON_ArrayForEach(item, devices)
+    {
+        cJSON *edit = cJSON_CreateObject();
+        const char *error;
+        const bool built = edit && cJSON_AddStringToObject(edit, "op", "default_access") &&
+            cJSON_AddItemToObject(edit, "keypad", cJSON_Duplicate(field(item, "id"), true)) &&
+            cJSON_AddItemToObject(edit, "generation", cJSON_Duplicate(field(item, "generation"), true)) &&
+            cJSON_AddItemToObject(edit, "profile", cJSON_Duplicate(field(item, "default_profile"), true)) &&
+            cJSON_AddItemToObject(edit, "methods", cJSON_Duplicate(field(item, "default_methods"), true));
+        const skac_result_t result = built ? access_settings_edit(s, edit, &error) : SKAC_CAPACITY;
+        cJSON_Delete(edit);
+        if (result != SKAC_OK)
+            return result == SKAC_CAPACITY ? SKAC_CAPACITY : SKAC_CORRUPT;
     }
     // A keypad without a Lock entry gets its default Lock button.
     for (size_t d = 0; d < s->device_count; d++) {

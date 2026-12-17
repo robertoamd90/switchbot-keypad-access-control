@@ -63,14 +63,20 @@ typedef struct {
     uint32_t revision, station_session;
     uint8_t method, decision; // decision captured at dispatch (ADR-041)
     bool wall_time_available, manual_test;
+    // ADR-045: planning profile slot. With default_access the credential has
+    // no entry and credential_id holds its device reference instead.
+    uint8_t profile;
+    bool default_access;
 } publication_t;
 typedef struct {
     uint64_t seen_ms;
     int64_t wall_time_ms;
     uint64_t keypad;
-    uint32_t generation, credential_id;
+    uint32_t generation, credential_id; // device reference when default_access
     uint8_t method, decision;
     bool wall_time_available, manual_test;
+    uint8_t profile;
+    bool default_access;
 } dispatch_context_t;
 typedef struct {
     uint64_t id;
@@ -166,14 +172,23 @@ static void clear_keypad_name_locked(uint64_t id)
         if (app.keypad_names[i].id == id)
             memset(&app.keypad_names[i], 0, sizeof(app.keypad_names[i]));
 }
+static const char *method_text(unsigned method);
 static void resolve_event_metadata_locked(const publication_t *pub,
                                           char credential[ACCESS_LABEL_SIZE],
-                                          char keypad[ACCESS_KEYPAD_NAME_SIZE])
+                                          char keypad[ACCESS_KEYPAD_NAME_SIZE],
+                                          char profile[SKAC_PROFILE_NAME_SIZE])
 {
     credential[0] = 0;
     keypad[0] = 0;
+    profile[0] = 0;
     if (!pub || pub->manual_test) return;
-    if (pub->credential_id) {
+    if (pub->profile && pub->profile <= SKAC_PROFILES)
+        snprintf(profile, SKAC_PROFILE_NAME_SIZE, "%s",
+                 app.settings.core.policy.profiles[pub->profile - 1u].name);
+    if (pub->default_access)
+        snprintf(credential, ACCESS_LABEL_SIZE, "%s %lu", method_text(pub->method),
+                 (unsigned long)pub->credential_id);
+    else if (pub->credential_id) {
         for (size_t i = 0; i < app.settings.core.policy.credential_count; i++) {
             const skac_credential_t *c = &app.settings.core.policy.credentials[i];
             if (c->id == pub->credential_id && c->key.keypad == pub->keypad &&
@@ -264,6 +279,8 @@ static bool enqueue_mqtt(void *context, uint16_t reference, skac_event_id_t even
         .decision = app.dispatch.decision,
         .wall_time_available = app.dispatch.wall_time_available,
         .manual_test = app.dispatch.manual_test,
+        .profile = app.dispatch.profile,
+        .default_access = app.dispatch.default_access,
     };
     if (xQueueSend(app.publications, &publish, 0) != pdTRUE) {
         count_up(&app.mqtt_dropped);
@@ -298,6 +315,8 @@ static bool enqueue_http(void *context, uint16_t reference, skac_event_id_t even
         .decision = app.dispatch.decision,
         .wall_time_available = app.dispatch.wall_time_available,
         .manual_test = app.dispatch.manual_test,
+        .profile = app.dispatch.profile,
+        .default_access = app.dispatch.default_access,
     };
     const bool queued = app.http_requests && session && action && action->kind==SKAC_ACTION_HTTP &&
         !action->disabled && revision==__atomic_load_n(&app.ingress_revision,__ATOMIC_ACQUIRE) &&
@@ -340,11 +359,12 @@ static int mqtt_publish_under_edit_lock(void *context)
     if (action->kind != SKAC_ACTION_MQTT || action->disabled)
         return -1;
     const access_action_info_t *info = &app.settings.actions[index];
-    char credential[ACCESS_LABEL_SIZE], keypad[ACCESS_KEYPAD_NAME_SIZE];
-    resolve_event_metadata_locked(publication, credential, keypad);
+    char credential[ACCESS_LABEL_SIZE], keypad[ACCESS_KEYPAD_NAME_SIZE], profile[SKAC_PROFILE_NAME_SIZE];
+    resolve_event_metadata_locked(publication, credential, keypad, profile);
     const access_expand_context_t ctx = {
         .event = publication->event,
         .credential = credential,
+        .profile = profile,
         .keypad = keypad,
         .method = access_expand_method_text(core_method(publication->method),
                                             publication->method == 4,
@@ -1038,8 +1058,8 @@ static void process(input_t input)
                  .wall_time_available = input.wall_time_available,
                  .wall_time_ms = input.wall_time_ms},
         .assurance = SKAC_INTERNAL_LIMITED_NATIVE};
-    // One rule matches a native event, so SKAC_RULE_ACTIONS entries hold every
-    // plan (ADR-041); a larger plan is denied whole by the evaluator.
+    // One profile plans a native event, so SKAC_RULE_ACTIONS entries hold
+    // every plan (ADR-045).
     skac_planned_action_t plan_entries[SKAC_RULE_ACTIONS];
     skac_action_plan_t plan = {SKAC_PLAN_BUFFER(plan_entries)};
     skac_decision_t decision = skac_access_evaluate_native(&app.settings.core, &verified, &plan);
@@ -1079,7 +1099,9 @@ static void process(input_t input)
             .wall_time_ms = input.wall_time_ms,
             .keypad = input.keypad,
             .generation = input.generation,
-            .credential_id = plan.credential_id,
+            .credential_id = plan.default_access ? input.reference : plan.credential_id,
+            .profile = plan.profile,
+            .default_access = plan.default_access,
             .method = (uint8_t)input.method,
             .decision = (uint8_t)decision,
             .wall_time_available = input.wall_time_available,
@@ -1136,6 +1158,11 @@ static void process(input_t input)
                 break;
             }
         }
+        // Default access (ADR-045): the credential has no entry, so the
+        // record names it by method and reference (SKAH unchanged).
+        if (plan.default_access)
+            snprintf(record.label, sizeof(record.label), "%s %lu \xC2\xB7 Default access",
+                     method_text(input.method), (unsigned long)input.reference);
     }
     record.action_ids_known=plan.count<=4;
     if(record.action_ids_known)for(size_t i=0;i<plan.count;i++){record.action_ids[i]=plan.actions[i].action.id;record.action_outcomes[i]=i<report.count?(uint8_t)report.outcomes[i]:0;}
@@ -1237,7 +1264,7 @@ static void http_worker(void *arg)
         bool submitted=false;
         access_action_info_t info={0};
         skac_action_t action={0};
-        char credential[ACCESS_LABEL_SIZE]={0}, keypad[ACCESS_KEYPAD_NAME_SIZE]={0};
+        char credential[ACCESS_LABEL_SIZE]={0}, keypad[ACCESS_KEYPAD_NAME_SIZE]={0}, profile[SKAC_PROFILE_NAME_SIZE]={0};
         // Snapshot under app.mutex only: every commit replaces settings and
         // revision under this mutex, so revision equality identifies the
         // committed action. The MQTT edit gate is not needed here.
@@ -1252,7 +1279,7 @@ static void http_worker(void *arg)
                     info=app.settings.actions[index];
                     if(action.kind==SKAC_ACTION_HTTP)access_http_retain(&info);
                     submitted=action.kind==SKAC_ACTION_HTTP&&!action.disabled;
-                    if(submitted)resolve_event_metadata_locked(&request,credential,keypad);
+                    if(submitted)resolve_event_metadata_locked(&request,credential,keypad,profile);
                     break;
                 }
             }
@@ -1266,6 +1293,7 @@ static void http_worker(void *arg)
             const access_expand_context_t ctx = {
                 .event = request.event,
                 .credential = credential,
+                .profile = profile,
                 .keypad = keypad,
                 .method = access_expand_method_text(core_method(request.method),
                                                     request.method == 4,
@@ -1561,7 +1589,7 @@ bool access_manager_status_write(access_json_callback_t write, void *ctx)
         skac_event_id_t mqtt_last_event;
         uint8_t mqtt_last_outcome;
         uint16_t credentials;
-        uint8_t rules, actions, outputs;
+        uint8_t profiles, actions, outputs;
         size_t keypads;
         access_persist_budget_t budget;
         bool fault, storage_error, updating, peripheral_fault;
@@ -1587,7 +1615,9 @@ bool access_manager_status_write(access_json_callback_t write, void *ctx)
     snapshot.credentials = 0;
     for (size_t i = 0; i < app.settings.core.policy.credential_count; i++)
         snapshot.credentials += app.settings.core.policy.credentials[i].key.method != SKAC_METHOD_NONE;
-    snapshot.rules = app.settings.core.policy.rule_count;
+    snapshot.profiles = 0;
+    for (size_t i = 0; i < SKAC_PROFILES; i++)
+        snapshot.profiles += app.settings.core.policy.profiles[i].name[0] != 0;
     snapshot.actions = app.settings.core.policy.action_count;
     snapshot.outputs = app.settings.hardware.output_count;
     snapshot.keypads = app.settings.device_count;
@@ -1639,12 +1669,12 @@ bool access_manager_status_write(access_json_callback_t write, void *ctx)
             (unsigned long)sizeof(skac_executor_t)) &&
         access_output_array_write(&output_state, output_state.sampled_ms, write, ctx) &&
         status_printf(write, ctx, ",\"uptime_ms\":%llu,\"mqtt_status\":\"%s\",\"armed\":%s,"
-            "\"capacity\":{\"credentials\":%u,\"rules\":%u,\"actions\":%u,\"outputs\":%u,\"keypads\":%u},"
-            "\"usage\":{\"credentials\":%u,\"rules\":%u,\"actions\":%u,\"outputs\":%u,\"keypads\":%u},",
+            "\"capacity\":{\"credentials\":%u,\"profiles\":%u,\"actions\":%u,\"outputs\":%u,\"keypads\":%u},"
+            "\"usage\":{\"credentials\":%u,\"profiles\":%u,\"actions\":%u,\"outputs\":%u,\"keypads\":%u},",
             (unsigned long long)output_state.sampled_ms, mqtt_status_str(mqtt_get_status()), B(output_state.armed),
-            (unsigned)SKAC_CREDENTIAL_CAPACITY, (unsigned)SKAC_MAX_RULES, (unsigned)SKAC_MAX_ACTIONS,
+            (unsigned)SKAC_CREDENTIAL_CAPACITY, (unsigned)SKAC_PROFILES, (unsigned)SKAC_MAX_ACTIONS,
             (unsigned)SKAC_MAX_OUTPUTS, (unsigned)SKAC_MAX_KEYPADS,
-            (unsigned)snapshot.credentials, (unsigned)snapshot.rules, (unsigned)snapshot.actions,
+            (unsigned)snapshot.credentials, (unsigned)snapshot.profiles, (unsigned)snapshot.actions,
             (unsigned)snapshot.outputs, (unsigned)snapshot.keypads) &&
         status_printf(write, ctx, "\"mqtt\":{\"queued\":%lu,\"submitted\":%lu,\"dropped\":%lu,"
             "\"last_event\":{\"boot_id\":\"%016llx\",\"sequence\":%llu,\"outcome\":\"%s\"}}",

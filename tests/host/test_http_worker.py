@@ -63,6 +63,8 @@ typedef struct {
  uint32_t generation, credential_id;
  uint8_t method, decision;
  bool wall_time_available, manual_test;
+ uint8_t profile;
+ bool default_access;
 } dispatch_context_t;
 typedef struct {
  uint64_t id;
@@ -99,6 +101,8 @@ typedef struct {
  uint8_t method, decision;
  bool wall_time_available;
  bool manual_test;
+ uint8_t profile;
+ bool default_access;
 } publication_t;
 typedef struct queue { publication_t items[8]; size_t count, index; bool full; } queue_t;
 static app_state_t app;
@@ -343,15 +347,15 @@ static void check_credential_triggered_http(void) {
  policy.action_count=2;
  policy.actions[0]=(skac_action_t){.id=42,.kind=SKAC_ACTION_HTTP,.http_reference=1,.escape_mode=SKAC_ESCAPE_JSON};
  policy.actions[1]=(skac_action_t){.id=50,.kind=SKAC_ACTION_MQTT,.mqtt_reference=2};
- policy.rule_count=1;
- policy.rules[0]=(skac_rule_t){.id=1,.enabled=true,.credential_id=11,.action_count=2,.action_ids={50,42}};
+ policy.credentials[0].profile=1;
+ policy.profiles[0]=(skac_profile_t){.name="Staff \"B\"",.action_count=2,.action_ids={50,42}};
  assert(skac_access_apply(&s->core,&policy,0)==SKAC_OK);
  s->core.revision=7;
  app.keypad_names[0]=(keypad_name_t){.id=UINT64_C(0xc00000000001),.generation=1,.name="Front \"Door\""};
  access_http_release(&s->actions[0]);
  assert(access_http_pack(&s->actions[0],ACCESS_HTTP_POST,1000,"http://127.0.0.1/test",
-        "Authorization: Bearer tok${notavar}\nX-Cred: ${credential}\nX-Pad: ${keypad}\nX-Method: ${method}\nX-Time: ${timestamp}",
-        "{\"id\":\"${event_id}\",\"c\":\"${credential}\",\"k\":\"${keypad}\",\"m\":\"${method}\",\"t\":\"${timestamp}\"}"));
+        "Authorization: Bearer tok${notavar}\nX-Cred: ${credential}\nX-Pad: ${keypad}\nX-Method: ${method}\nX-Time: ${timestamp}\nX-Profile: ${profile}",
+        "{\"id\":\"${event_id}\",\"p\":\"${profile}\",\"c\":\"${credential}\",\"k\":\"${keypad}\",\"m\":\"${method}\",\"t\":\"${timestamp}\"}"));
  skac_config_t config; skac_config_defaults(SKAC_TARGET_ESP32,&config); config.generation=5;
  const skac_hardware_policy_t hardware={.target=SKAC_TARGET_ESP32,.valid_gpio_mask=UINT64_MAX,
   .output_gpio_mask=UINT64_MAX,.module_confirmed=true};
@@ -369,7 +373,7 @@ static void check_credential_triggered_http(void) {
  assert(skac_access_evaluate_native(&s->core,&event,&plan)==SKAC_DECISION_ALLOW && plan.count==2);
  app.dispatch=(dispatch_context_t){.seen_ms=clock_ms,.wall_time_ms=INT64_C(1776000000123),
   .wall_time_available=true,.keypad=UINT64_C(0xc00000000001),.generation=1,.credential_id=11,
-  .method=3,.manual_test=false};
+  .method=3,.manual_test=false,.profile=plan.profile};
  assert(skac_executor_submit(&app.executor,&plan,clock_ms,&report)==SKAC_OK);
  assert(report.outcomes[0]==SKAC_ACTION_MQTT_QUEUED && report.outcomes[1]==SKAC_ACTION_HTTP_QUEUED);
  assert(mqtt_enqueued==1 && queue.count==1 && queue.items[0].action_id==42 &&
@@ -379,9 +383,9 @@ static void check_credential_triggered_http(void) {
  const unsigned sends=send_count; edits_busy=true; clock_ms+=100; run_queue(&queue); edits_busy=false;
  assert(send_count==sends+1 && app.http_last_outcome==3);
  assert(!strcmp(sent_headers,
-        "Authorization: Bearer tok${notavar}\nX-Cred: Owner \"A\" \\\nX-Pad: Front \"Door\"\nX-Method: Fingerprint\nX-Time: 2026-04-12T13:20:00.123Z"));
+        "Authorization: Bearer tok${notavar}\nX-Cred: Owner \"A\" \\\nX-Pad: Front \"Door\"\nX-Method: Fingerprint\nX-Time: 2026-04-12T13:20:00.123Z\nX-Profile: Staff \"B\""));
  assert(!strcmp(sent_body,
-        "{\"id\":\"0000000000000009-30\",\"c\":\"Owner \\\"A\\\" \\\\\",\"k\":\"Front \\\"Door\\\"\",\"m\":\"Fingerprint\",\"t\":\"2026-04-12T13:20:00.123Z\"}"));
+        "{\"id\":\"0000000000000009-30\",\"p\":\"Staff \\\"B\\\"\",\"c\":\"Owner \\\"A\\\" \\\\\",\"k\":\"Front \\\"Door\\\"\",\"m\":\"Fingerprint\",\"t\":\"2026-04-12T13:20:00.123Z\"}"));
  assert(app.http_last_action==42 && app.http_last_event.sequence==30);
 
  /* Lock event: credential is the keypad's Lock button credential, keypad uses the
@@ -394,7 +398,17 @@ static void check_credential_triggered_http(void) {
  lock_pub.wall_time_available=false; lock_pub.wall_time_ms=INT64_C(1776000000999);
  run_worker(&lock_pub,1);
  assert(!strcmp(sent_body,
-        "{\"id\":\"0000000000000009-31\",\"c\":\"Main Lock\",\"k\":\"Front \\\"Door\\\"\",\"m\":\"Lock\",\"t\":\"\"}"));
+        "{\"id\":\"0000000000000009-31\",\"p\":\"\",\"c\":\"Main Lock\",\"k\":\"Front \\\"Door\\\"\",\"m\":\"Lock\",\"t\":\"\"}"));
+
+ /* Default access (ADR-045): no credential entry, so the credential is the
+    method and device reference, and the profile is the keypad's default one. */
+ publication_t default_pub=fresh(34);
+ default_pub.keypad=UINT64_C(0xc00000000001); default_pub.generation=1;
+ default_pub.credential_id=77; default_pub.method=3; default_pub.profile=1; default_pub.default_access=true;
+ default_pub.wall_time_available=false;
+ run_worker(&default_pub,1);
+ assert(!strcmp(sent_body,
+        "{\"id\":\"0000000000000009-34\",\"p\":\"Staff \\\"B\\\"\",\"c\":\"Fingerprint 77\",\"k\":\"Front \\\"Door\\\"\",\"m\":\"Fingerprint\",\"t\":\"\"}"));
 
  /* A generation mismatch drops the stale label and falls back to the MAC. */
  s->devices[0].generation=2;
@@ -403,7 +417,7 @@ static void check_credential_triggered_http(void) {
  lock_pub.credential_id=12; lock_pub.method=4;
  run_worker(&lock_pub,1);
  assert(!strcmp(sent_body,
-        "{\"id\":\"0000000000000009-32\",\"c\":\"\",\"k\":\"C0:00:00:00:00:01\",\"m\":\"Lock\",\"t\":\"\"}"));
+        "{\"id\":\"0000000000000009-32\",\"p\":\"\",\"c\":\"\",\"k\":\"C0:00:00:00:00:01\",\"m\":\"Lock\",\"t\":\"\"}"));
 
  /* Manual Test semantics: own event ID, test receipt timestamp, Manual test, empty credential & keypad. */
  publication_t manual_pub=fresh(33);
@@ -411,7 +425,7 @@ static void check_credential_triggered_http(void) {
  manual_pub.wall_time_ms=INT64_C(1776000000500);
  run_worker(&manual_pub,1);
  assert(!strcmp(sent_body,
-        "{\"id\":\"0000000000000009-33\",\"c\":\"\",\"k\":\"\",\"m\":\"Manual test\",\"t\":\"2026-04-12T13:20:00.500Z\"}"));
+        "{\"id\":\"0000000000000009-33\",\"p\":\"\",\"c\":\"\",\"k\":\"\",\"m\":\"Manual test\",\"t\":\"2026-04-12T13:20:00.500Z\"}"));
 
  expected_headers="Content-Type: text/plain";
  s->core.policy.actions[0].escape_mode=SKAC_ESCAPE_TEXT;
@@ -539,6 +553,7 @@ def main() -> None:
     build = Path(sys.argv[2])
     c_source = "\n".join((
         PRELUDE,
+        extract("static const char *method_text(unsigned method)", definition=True),
         extract("static skac_method_t core_method("),
         extract("static void resolve_event_metadata_locked(const publication_t *pub,"),
         extract("static bool enqueue_http(void *context, uint16_t reference, skac_event_id_t event,"),

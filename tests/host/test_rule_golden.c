@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Current-format golden (SKAP v8, ADR-042): in-memory records may change, the
-// written bytes may not. The digests were recorded from the SKAP v8 encoder and
-// are replaced only on purpose, together with the format.
+// Current-format golden (SKAP v9, ADR-042/ADR-045): in-memory records may
+// change, the written bytes may not. The digests were recorded from the SKAP v9
+// encoder and are replaced only on purpose, together with the format.
 #include "maximum_profile.h"
 #include "access_persist.h"
 #include <stdio.h>
@@ -13,23 +13,31 @@ static uint64_t fnv1a(const uint8_t *data, size_t size)
     return h;
 }
 
-// Nonzero, mixed priorities, disabled rules, a suspended keypad, a Lock
-// credential at the largest wire generation and JSON-escaped MQTT.
+// Unused and partly filled profile slots, credentials without a profile, a
+// suspended keypad, Default access off with a kept filter, a Lock credential
+// at the largest wire generation and JSON-escaped MQTT.
 static void varied_profile(access_settings_t *s)
 {
     maximum_profile(s, SKAC_TARGET_ESP32);
     s->devices[3].generation = UINT32_MAX;
     s->devices[1].suspended = true;
-    for (size_t i = 0; i < SKAC_MAX_CREDENTIALS; i++)
-        if (s->core.policy.credentials[i].key.keypad == s->devices[3].id)
-            s->core.policy.credentials[i].key.pairing_generation = UINT32_MAX;
-    for (size_t i = 0; i < SKAC_MAX_RULES; i++) {
-        skac_rule_t *r = &s->core.policy.rules[i];
-        r->priority = (uint16_t)((i * 7919u) & 0xffffu);
-        r->enabled = i % 5u != 0;
-        r->action_count = (uint8_t)(1u + i % SKAC_RULE_ACTIONS);
-        for (size_t j = r->action_count; j < SKAC_RULE_ACTIONS; j++) r->action_ids[j] = 0;
+    for (size_t i = 0; i < SKAC_MAX_CREDENTIALS; i++) {
+        skac_credential_t *c = &s->core.policy.credentials[i];
+        if (c->key.keypad == s->devices[3].id) c->key.pairing_generation = UINT32_MAX;
+        c->profile = i % 5u ? (uint8_t)(i % 8u + 1u) : 0;
+        c->enabled = i % 7u != 0;
     }
+    for (size_t i = 8; i < SKAC_PROFILES; i++) memset(&s->core.policy.profiles[i], 0, sizeof(skac_profile_t));
+    for (size_t i = 0; i < 8; i++) {
+        skac_profile_t *p = &s->core.policy.profiles[i];
+        p->schedule = 0;
+        p->conditions = 0;
+        p->action_count = (uint8_t)(i % (SKAC_RULE_ACTIONS + 1u));
+        for (size_t j = p->action_count; j < SKAC_RULE_ACTIONS; j++) p->action_ids[j] = 0;
+    }
+    s->core.policy.defaults[0].profile = 0;
+    s->core.policy.defaults[1].methods = SKAC_METHOD_BIT(SKAC_METHOD_FINGERPRINT);
+    memset(&s->core.policy.defaults[2], 0, sizeof(skac_default_access_t));
     for (size_t i = 2; i < SKAC_MAX_ACTIONS; i += 3)
         s->core.policy.actions[i].escape_mode = SKAC_ESCAPE_JSON;
 }
@@ -44,9 +52,9 @@ static void http_profile(access_settings_t *s)
                             "https://example.invalid/hook", "", "{\"door\":1}"));
 }
 
-// Every Phase B field at its widest: full schedules, scheduled and single-use
-// credentials (Lock included), all three conditions.
-static void phase_b_profile(access_settings_t *s)
+// Every schedule field at its widest, scheduled profiles, single-use
+// credentials (Lock included) and all three conditions.
+static void schedule_profile(access_settings_t *s)
 {
     varied_profile(s);
     skac_access_policy_t *p = &s->core.policy;
@@ -58,30 +66,25 @@ static void phase_b_profile(access_settings_t *s)
             x->windows[w] = (skac_window_t){.days = (uint8_t)(0x7fu >> w), .start = (uint16_t)(60u * w),
                                             .end = (uint16_t)(w == 3u ? 30u : 1439u - w)};
     }
-    for (size_t i = 0; i < p->credential_count; i++) {
-        p->credentials[i].schedule = (uint8_t)(i % (SKAC_SCHEDULES + 1u));
+    for (size_t i = 0; i < p->credential_count; i++)
         p->credentials[i].single_use = i % 3u == 0;
-    }
-    for (size_t i = 0; i < p->rule_count; i++) {
-        skac_rule_t *rule = &p->rules[i];
-        rule->conditions = 0;
-        for (size_t j = 0; j < rule->action_count; j++)
-                rule->conditions |= (uint8_t)(((i + j) % 3u) << (2u * j));
+    for (size_t i = 0; i < SKAC_PROFILES; i++) {
+        skac_profile_t *profile = &p->profiles[i];
+        if (!profile->name[0]) continue;
+        profile->schedule = (uint8_t)(i % (SKAC_SCHEDULES + 1u));
+        for (size_t j = 0; j < profile->action_count; j++)
+            profile->conditions |= (uint8_t)(((i + j) % 3u) << (2u * j));
     }
 }
 
-static void same_rules(const skac_access_policy_t *a, const skac_access_policy_t *b)
+static void same_policy(const skac_access_policy_t *a, const skac_access_policy_t *b)
 {
-    assert(a->rule_count == b->rule_count);
-    for (size_t i = 0; i < a->rule_count; i++) {
-        const skac_rule_t *x = &a->rules[i], *y = &b->rules[i];
-        assert(x->id == y->id && x->priority == y->priority && x->enabled == y->enabled &&
-               x->credential_id == y->credential_id && x->action_count == y->action_count && x->conditions == y->conditions);
-        for (size_t j = 0; j < x->action_count; j++) assert(x->action_ids[j] == y->action_ids[j]);
-    }
+    assert(!memcmp(a->profiles, b->profiles, sizeof(a->profiles)));
+    assert(!memcmp(a->defaults, b->defaults, sizeof(a->defaults)));
     assert(a->credential_count == b->credential_count);
     for (size_t i = 0; i < a->credential_count; i++)
-        assert(a->credentials[i].schedule == b->credentials[i].schedule &&
+        assert(a->credentials[i].profile == b->credentials[i].profile &&
+               a->credentials[i].enabled == b->credentials[i].enabled &&
                a->credentials[i].single_use == b->credentials[i].single_use);
     for (size_t i = 0; i < SKAC_SCHEDULES; i++) {
         const skac_schedule_t *x = &a->schedules[i], *y = &b->schedules[i];
@@ -98,14 +101,15 @@ static access_settings_t source, restored;
 static void check(const char *name, uint64_t expected)
 {
     size_t size = 0, again = 0;
+    assert(access_settings_validate(&source) == SKAC_OK);
     assert(access_persist_encode(&source, first, sizeof(first), &size));
-    assert(first[4] == 8u);
+    assert(first[4] == 9u);
     const uint64_t digest = fnv1a(first, size);
-    printf("%s v8 %zu B fnv1a=0x%016llx\n", name, size, (unsigned long long)digest);
+    printf("%s v9 %zu B fnv1a=0x%016llx\n", name, size, (unsigned long long)digest);
     fflush(stdout);
     assert(digest == expected);
     assert(access_persist_decode(first, size, source.hardware.target, &restored));
-    same_rules(&source.core.policy, &restored.core.policy);
+    same_policy(&source.core.policy, &restored.core.policy);
     assert(restored.device_count == source.device_count);
     for (size_t i = 0; i < source.device_count; i++)
         assert(restored.devices[i].suspended == source.devices[i].suspended);
@@ -117,15 +121,15 @@ static void check(const char *name, uint64_t expected)
 int main(void)
 {
     maximum_profile(&source, SKAC_TARGET_ESP32);
-    check("maximum", UINT64_C(0xe9e1fabaee4eb5eb));
+    check("maximum", UINT64_C(0x5897ea52c7f95cc8));
     varied_profile(&source);
-    check("varied", UINT64_C(0xd3dd8a7bef3f50e7));
+    check("varied", UINT64_C(0x3b9ff232bb1805ef));
     access_settings_release(&source);
     http_profile(&source);
-    check("http", UINT64_C(0x790c6a38e4c45d71));
+    check("http", UINT64_C(0x384a05063e5f3938));
     access_settings_release(&source);
-    phase_b_profile(&source);
-    check("phase-b", UINT64_C(0x387a7ab59cceb774));
+    schedule_profile(&source);
+    check("schedules", UINT64_C(0x6a51fd198e5c0688));
     // The widest profile still fits the unchanged 24 KiB cap.
     size_t size = 0;
     assert(access_persist_encode(&source, first, sizeof(first), &size) && size <= ACCESS_PERSIST_MAX);

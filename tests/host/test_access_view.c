@@ -211,7 +211,7 @@ static void test_backup_capture(void)
     assert(out.calls>1 && expected_size>4*496);
     static access_settings_t restored;
     assert(access_persist_decode(out.data,out.used,SKAC_TARGET_ESP32C3,&restored));
-    assert(restored.core.policy.credential_count==SKAC_MAX_CREDENTIALS && restored.core.policy.rule_count==SKAC_MAX_RULES);
+    assert(restored.core.policy.credential_count==SKAC_MAX_CREDENTIALS && !memcmp(restored.core.policy.profiles,live.core.policy.profiles,sizeof(live.core.policy.profiles)));
     const size_t calls=out.calls;
     for(size_t failed=1;failed<=calls;failed++){
         memset(&out,0,sizeof(out));out.fail_at=failed;written=1;

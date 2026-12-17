@@ -46,22 +46,30 @@ static bool string(writer_t *w,const char *text,size_t capacity)
 }
 bool access_json_string(access_json_callback_t callback,void *context,const char *text,size_t capacity)
 { writer_t w={callback,context};return string(&w,text,capacity); }
-// "actions":[ids],"conditions":[names] for one rule.
-static bool actions(writer_t *w,const access_settings_t *s,uint32_t rule_id)
+// "actions":[ids],"conditions":[names] for one profile.
+static bool actions(writer_t *w,const skac_profile_t *profile)
 {
-    static const char *const names[]={"\"ok\"","\"ko\"","\"always\""};
-    const skac_rule_t *rule=NULL;
-    for(size_t i=0;i<s->core.policy.rule_count;i++)if(s->core.policy.rules[i].id==rule_id)rule=&s->core.policy.rules[i];
-    const size_t count=rule?rule->action_count:0;
-    if(!literal(w,",\"actions\":["))return false;
-    for(size_t a=0;a<count;a++)if((a && !literal(w,",")) || !number(w,rule->action_ids[a]))return false;
+    static const char *const names[]={"\"ok\"","\"ko\"","\"always\"" };
+    if(profile->action_count>SKAC_RULE_ACTIONS || !literal(w,",\"actions\":["))return false;
+    for(size_t a=0;a<profile->action_count;a++)if((a && !literal(w,",")) || !number(w,profile->action_ids[a]))return false;
     if(!literal(w,"],\"conditions\":["))return false;
-    for(size_t a=0;a<count;a++){
-        const unsigned c=SKAC_RULE_CONDITION(rule,a);
+    for(size_t a=0;a<profile->action_count;a++){
+        const unsigned c=SKAC_RULE_CONDITION(profile,a);
         if((a && !literal(w,",")) || c>2u || !literal(w,names[c]))return false;
     }
-    // A rule suspended by a wiring change stays suspended through a backup.
-    return literal(w,rule && !rule->enabled?"],\"rule_enabled\":false":"],\"rule_enabled\":true");
+    return literal(w,"]");
+}
+// Default access method filter as ["PIN","Fingerprint","NFC"].
+static bool methods(writer_t *w,uint8_t mask)
+{
+    static const char *const names[]={NULL,"\"PIN\"","\"Fingerprint\"","\"NFC\""};
+    bool first=true;
+    if(!literal(w,"["))return false;
+    for(unsigned m=SKAC_METHOD_PIN;m<=SKAC_METHOD_NFC;m++)if(mask&SKAC_METHOD_BIT(m)){
+        if((!first && !literal(w,",")) || !literal(w,names[m]))return false;
+        first=false;
+    }
+    return literal(w,"]");
 }
 static bool gpio_array(writer_t *w,uint64_t mask)
 {
@@ -123,9 +131,8 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
                        bool config_only)
 {
     if(!s || !callback || s->device_count>SKAC_MAX_KEYPADS || s->hardware.output_count>SKAC_MAX_OUTPUTS ||
-       s->core.policy.action_count>SKAC_MAX_ACTIONS || s->core.policy.credential_count>SKAC_MAX_CREDENTIALS ||
-       s->core.policy.rule_count>SKAC_MAX_RULES)return false;
-    for(size_t i=0;i<s->core.policy.rule_count;i++)if(s->core.policy.rules[i].action_count>SKAC_RULE_ACTIONS)return false;
+       s->core.policy.action_count>SKAC_MAX_ACTIONS || s->core.policy.credential_count>SKAC_MAX_CREDENTIALS)return false;
+    for(size_t i=0;i<SKAC_PROFILES;i++)if(s->core.policy.profiles[i].action_count>SKAC_RULE_ACTIONS)return false;
     writer_t w={callback,context};
     if(!literal(&w,"{\"schema\":") || !number(&w,ACCESS_PROFILE_SCHEMA) || !literal(&w,",\"target\":") ||
        !target_text(&w,s->hardware.target) ||
@@ -136,9 +143,13 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
        !literal(&w,",\"devices\":["))return false;
     for(size_t i=0;i<s->device_count;i++){
         const access_device_t *d=&s->devices[i];char id[18];access_device_text(d->id,id);
+        const skac_default_access_t *def=NULL;
+        for(size_t j=0;j<SKAC_MAX_KEYPADS;j++)if(s->core.policy.defaults[j].keypad==d->id)def=&s->core.policy.defaults[j];
         if((i && !literal(&w,",")) || !literal(&w,"{\"id\":") || !string(&w,id,sizeof(id)) ||
            !literal(&w,",\"generation\":") || !number(&w,d->generation) ||
-           !literal(&w,d->suspended?",\"suspended\":true}":",\"suspended\":false}"))return false;
+           !literal(&w,d->suspended?",\"suspended\":true":",\"suspended\":false") ||
+           !literal(&w,",\"default_profile\":") || !number(&w,def?def->profile:0) ||
+           !literal(&w,",\"default_methods\":") || !methods(&w,def?def->methods:0) || !literal(&w,"}"))return false;
     }
     if(!literal(&w,"],\"actions\":["))return false;
     for(size_t i=0;i<s->core.policy.action_count;i++){
@@ -181,6 +192,17 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
         if(!literal(&w,"]}"))return false;
         first=false;
     }
+    if(!literal(&w,"],\"profiles\":["))return false;
+    first=true;
+    for(size_t i=0;i<SKAC_PROFILES;i++){
+        const skac_profile_t *v=&s->core.policy.profiles[i];
+        if(!v->name[0])continue;
+        if((!first && !literal(&w,",")) || !literal(&w,"{\"slot\":") || !number(&w,i+1u) ||
+           !literal(&w,",\"name\":") || !string(&w,v->name,sizeof(v->name)) ||
+           !literal(&w,",\"schedule\":") || !number(&w,v->schedule) ||
+           !actions(&w,v) || !literal(&w,"}"))return false;
+        first=false;
+    }
     if(!literal(&w,"],\"credentials\":["))return false;
     for(size_t i=0;i<s->core.policy.credential_count;i++){
         const skac_credential_t *v=&s->core.policy.credentials[i];char id[18];access_device_text(v->key.keypad,id);
@@ -191,9 +213,8 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
            !literal(&w,",\"reference\":") || !number(&w,v->key.device_reference) ||
            !literal(&w,",\"name\":") || !string(&w,v->label,sizeof(v->label)) ||
            !literal(&w,",\"enabled\":") || !boolean(&w,v->enabled) ||
-           !literal(&w,",\"schedule\":") || !number(&w,v->schedule) ||
-           !literal(&w,",\"single_use\":") || !boolean(&w,v->single_use) ||
-           !actions(&w,s,v->id) || !literal(&w,"}"))return false;
+           !literal(&w,",\"profile\":") || !number(&w,v->profile) ||
+           !literal(&w,",\"single_use\":") || !boolean(&w,v->single_use) || !literal(&w,"}"))return false;
     }
     return literal(&w,"]}");
 }

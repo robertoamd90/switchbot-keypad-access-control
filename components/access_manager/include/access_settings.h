@@ -79,7 +79,7 @@ typedef struct {
     bool suspended;
 } access_device_t;
 // JSON profile schema: the only one written and read (ADR-042).
-#define ACCESS_PROFILE_SCHEMA 7
+#define ACCESS_PROFILE_SCHEMA 8
 typedef struct {
     char name[ACCESS_LABEL_SIZE];
     uint64_t gpio, reserved_gpio;

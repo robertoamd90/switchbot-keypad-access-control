@@ -16,11 +16,13 @@
 #endif
 // Personal credentials plus one Lock button credential per keypad.
 #define SKAC_MAX_CREDENTIALS (SKAC_CREDENTIAL_CAPACITY + SKAC_MAX_KEYPADS)
-#define SKAC_MAX_RULES SKAC_MAX_CREDENTIALS
 #define SKAC_MAX_ACTIONS 32u
-#define SKAC_RULE_ACTIONS 4u
-// Stored selectors do not all match one event. Keep the existing execution
-// budget independent of credential capacity; validation bounds each selector.
+// ADR-045: shared access profiles replace per-credential rules.
+#define SKAC_PROFILES 16u
+#define SKAC_PROFILE_NAME_SIZE 24u
+#define SKAC_RULE_ACTIONS 4u // actions per profile: one profile plans one event
+// Generic caller buffer size used by tests and tools; an event plans at most
+// SKAC_RULE_ACTIONS entries.
 #define SKAC_PLAN_ACTIONS 128u
 #define SKAC_CREDENTIAL_LABEL_SIZE 48u
 // Phase B (ADR-041): fixed schedule slots, referenced by credentials as 1..4.
@@ -40,17 +42,17 @@ typedef struct {
     uint32_t device_reference;
 } skac_credential_key_t;
 // A keypad's Lock button is the credential with method NONE and reference 0:
-// it has the same enable, schedule, single-use and condition semantics.
+// it has the same enable, profile and single-use semantics.
 typedef struct {
     uint32_t id;
     skac_credential_key_t key;
     uint32_t identity_id; // optional logical grouping, never an authorization key
     bool enabled;
-    uint8_t schedule; // 0: always valid; 1..SKAC_SCHEDULES: schedule slot
+    uint8_t profile;  // 0: none (no_rule); 1..SKAC_PROFILES: profile slot
     bool single_use;  // disabled persistently after its first allowed access
     char label[SKAC_CREDENTIAL_LABEL_SIZE];
 } skac_credential_t;
-_Static_assert(sizeof(skac_credential_t) == 88, "Phase B fields use credential padding");
+_Static_assert(sizeof(skac_credential_t) == 88, "profile reference uses credential padding");
 // Weekly window: days bit 0 Monday .. bit 6 Sunday; minutes of the local day.
 // end < start crosses midnight and belongs to its start day.
 typedef struct { uint8_t days; uint16_t start, end; } skac_window_t;
@@ -85,25 +87,35 @@ typedef struct {
     }; // nonzero provider reference for the selected network action
     uint32_t pulse_ms; // required only for PULSE; otherwise zero
 } skac_action_t;
-// The actions of one credential (Lock included). Persistence is field by
-// field, so the layout is not a wire format.
+// ADR-045 access profile, shared by credentials and Default access. A slot
+// with an empty name is unused and all zero. Persistence is field by field.
 typedef struct {
-    uint32_t id;
-    uint32_t credential_id;
+    char name[SKAC_PROFILE_NAME_SIZE];
     uint32_t action_ids[SKAC_RULE_ACTIONS];
-    uint16_t priority; // ascending; then ascending stable rule ID
     uint8_t action_count;
-    bool enabled;
     uint8_t conditions; // SKAC_RULE_CONDITION per action slot; zero is OK only
-} skac_rule_t;
-_Static_assert(sizeof(skac_rule_t) == 32, "rule record layout");
+    uint8_t schedule;   // 0: always valid; 1..SKAC_SCHEDULES: schedule slot
+} skac_profile_t;
+_Static_assert(sizeof(skac_profile_t) == 44, "profile record layout");
+// Default access method filter bits: 1 << skac_method_t.
+#define SKAC_METHOD_BIT(method) (1u << (unsigned)(method))
+#define SKAC_DEFAULT_METHODS (SKAC_METHOD_BIT(SKAC_METHOD_PIN) | \
+    SKAC_METHOD_BIT(SKAC_METHOD_FINGERPRINT) | SKAC_METHOD_BIT(SKAC_METHOD_NFC))
+// Default access of one keypad: credentials without their own entry use
+// `profile` when their method bit is set. keypad 0 marks an unused slot.
+typedef struct {
+    uint64_t keypad;
+    uint8_t profile; // 0: off
+    uint8_t methods; // subset of SKAC_DEFAULT_METHODS
+} skac_default_access_t;
 typedef struct {
     uint64_t hardware_generation; // binds logical output indices to one hardware snapshot
     uint16_t credential_count;
-    uint8_t action_count, rule_count, output_count;
+    uint8_t action_count, output_count;
     skac_credential_t credentials[SKAC_MAX_CREDENTIALS];
     skac_action_t actions[SKAC_MAX_ACTIONS];
-    skac_rule_t rules[SKAC_MAX_RULES];
+    skac_profile_t profiles[SKAC_PROFILES];
+    skac_default_access_t defaults[SKAC_MAX_KEYPADS];
     skac_schedule_t schedules[SKAC_SCHEDULES];
 } skac_access_policy_t;
 typedef enum {
@@ -119,13 +131,16 @@ static inline bool skac_decision_known_denial(skac_decision_t d)
     return d == SKAC_DENY_DISABLED_CREDENTIAL || d == SKAC_DENY_OUTSIDE_SCHEDULE ||
            d == SKAC_DENY_NO_CLOCK;
 }
+// rule_id is the planning profile slot (1..SKAC_PROFILES), or UINT32_MAX for Manual Test.
 typedef struct { uint32_t rule_id; skac_action_t action; } skac_planned_action_t;
 typedef struct {
     skac_event_id_t event_id;
     uint64_t policy_revision;
     uint64_t hardware_generation;
     skac_decision_t decision;
-    uint32_t credential_id;
+    uint32_t credential_id; // 0 when Default access planned the event
+    uint8_t profile;        // planning profile slot, 0 when none
+    bool default_access;    // the credential had no entry; its keypad's default applied
     uint16_t count;
     // Caller-owned entries sized by the caller's contract (ADR-041): generic
     // core 128, native event SKAC_RULE_ACTIONS, Manual Test 1. A plan that would
@@ -164,16 +179,17 @@ skac_result_t skac_access_policy_validate(const skac_access_policy_t *policy);
 skac_result_t skac_access_apply(skac_access_t *core,
     const skac_access_policy_t *policy, uint64_t expected_revision);
 // Add a keypad or advance its generation, invalidating only its credentials and
-// rules. Other keypads and shared actions remain intact. Single owner; bounded.
+// Default access. Other keypads, profiles and actions remain intact. Single owner; bounded.
 skac_result_t skac_access_bind_keypad(skac_access_t *core, uint64_t keypad,
     uint64_t generation, uint64_t expected_revision);
 // Legacy single-keypad reset: clears all bindings and credential/rule mappings on re-pairing, without resetting ingress
 // high-water marks. A reset must supply a new pairing generation.
 skac_result_t skac_access_rebind(skac_access_t *core, uint64_t keypad,
     uint64_t pairing_generation, uint64_t expected_revision);
-// ALLOW plans hold the OK/ALWAYS assignments. Known-credential denials
-// (disabled, outside schedule, no clock) hold only KO/ALWAYS assignments; every
-// other denial returns a zero-action plan. Old entries are always zeroed and
+// One profile plans an event: the credential's own, or the keypad's Default
+// access for a credential without an entry (ADR-045). ALLOW plans hold the
+// OK/ALWAYS assignments. Known denials (disabled, outside schedule, no clock)
+// hold only KO/ALWAYS assignments; every other denial returns a zero-action plan. Old entries are always zeroed and
 // out->actions/capacity are kept. Schedules use localtime_r with the process TZ.
 // This only plans actions; it cannot touch GPIO, MQTT, HTTP, network or storage.
 skac_decision_t skac_access_evaluate(skac_access_t *core,
