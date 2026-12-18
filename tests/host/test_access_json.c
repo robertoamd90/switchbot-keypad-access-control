@@ -62,10 +62,21 @@ static void populated(void)
             .method=lock?SKAC_METHOD_NONE:(skac_method_t)(i%3+1),.device_reference=lock?0:(uint32_t)i+1000},.enabled=i%5!=0};
         if(lock)snprintf(c->label,sizeof(c->label),"Lock %zu è",i-SKAC_CREDENTIAL_CAPACITY);
         else snprintf(c->label,sizeof(c->label),"Credential %zu è \"public\"",i+1);
-        settings.core.policy.rules[i]=(skac_rule_t){.id=c->id,.enabled=c->enabled,
-            .credential_id=c->id,.action_count=4,.action_ids={1,2,3,4}};
+        c->profile=(uint8_t)(i%(SKAC_PROFILES+1)); // 0: no profile
     }
-    settings.core.policy.rule_count=SKAC_MAX_RULES;
+    // Every profile slot, mixed conditions and schedules, and Default access
+    // on, off with a kept filter, or absent.
+    settings.core.policy.schedules[2]=(skac_schedule_t){.name="Night \"è\"",.window_count=1,
+        .windows={{.days=0x7f,.start=1320,.end=360}}};
+    for(size_t i=0;i<SKAC_PROFILES;i++){
+        skac_profile_t *p=&settings.core.policy.profiles[i];
+        snprintf(p->name,sizeof(p->name),"Profile %zu è \"x\"",i+1);
+        p->action_count=(uint8_t)(i%(SKAC_RULE_ACTIONS+1));
+        for(size_t a=0;a<p->action_count;a++){p->action_ids[a]=(uint32_t)(i+a)%SKAC_MAX_ACTIONS+1;p->conditions|=(uint8_t)(((i+a)%3)<<(2*a));}
+        p->schedule=i%2?3:0;
+    }
+    settings.core.policy.defaults[0]=(skac_default_access_t){settings.devices[0].id,5,SKAC_DEFAULT_METHODS};
+    settings.core.policy.defaults[2]=(skac_default_access_t){settings.devices[2].id,0,SKAC_METHOD_BIT(SKAC_METHOD_NFC)};
     assert(access_settings_validate(&settings)==SKAC_OK);
 }
 static void *reject_allocation(size_t n){(void)n;return NULL;}
@@ -106,7 +117,7 @@ int main(void)
     printf("Streaming full profile=%zu bytes, largest callback=%zu bytes, no writer allocation\n",sink.used,sink.largest);
     free(sink.data);
     assert(!access_json_write(NULL,collect,NULL,false));assert(!access_json_write(&settings,NULL,NULL,false));
-    settings.core.policy.rule_count=SKAC_MAX_RULES+1;assert(!access_json_write(&settings,collect,NULL,false));
+    settings.core.policy.profiles[3].action_count=SKAC_RULE_ACTIONS+1;assert(!access_json_write(&settings,collect,NULL,false));
     populated();memset(settings.board.name,'x',sizeof(settings.board.name));sink=new_sink();
     assert(!access_json_write(&settings,collect,&sink,false));free(sink.data);
     puts("PASS streaming access JSON: full schema equivalence, source-scoped Lock, disabled actions, escaping and callback failures");

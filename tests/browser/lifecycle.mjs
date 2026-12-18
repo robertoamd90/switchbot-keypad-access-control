@@ -37,7 +37,7 @@ await navigate(base+'/#hardware');
 await until(`typeof accessSnapshot!=='undefined'&&accessSnapshot?.credentials?.length===2`);await evaluate(`window.confirm=()=>true`);
 // Legacy routes land in System; the main navigation has the five product domains.
 assert.equal(await evaluate(`location.hash+' '+document.documentElement.dataset.activeTab`),'#system/hardware system');
-assert.deepEqual(await evaluate(`[...document.querySelectorAll('nav button')].map(b=>b.dataset.tab)`),['ble','outputs','actions','history','system']);
+assert.deepEqual(await evaluate(`[...document.querySelectorAll('nav button')].map(b=>b.dataset.tab)`),['ble','profiles','actions','outputs','history','system']);
 assert.equal(await evaluate(`['#tab-wifi','#tab-hardware','#tab-mqtt','#output-status-list','#action-test'].every(id=>document.querySelector(id)===null)`),true);
 assert.equal(await evaluate(`['hardware','wifi','ap','mqtt','auth','backup','firmware','diagnostics'].every(id=>document.querySelector('#tab-system #sys-'+id))`),true);
 // System sections are exclusive panels with deep links, browser history and a remembered section.
@@ -121,18 +121,18 @@ await evaluate(`${detectedRow}.querySelector('button').click()`);
 assert.deepEqual(await evaluate(`(()=>{
  const f=document.querySelector('#credential-form').elements;
  return [f.name.value,f.enabled.checked,f.enabled.closest('label').textContent.trim(),
-  f.name.nextElementSibling.contains(f.enabled),document.querySelectorAll('#credential-actions input:checked').length];
-})()`),['Fingerprint 12',true,'Enabled',true,0]);
-await evaluate(`document.querySelector('#credential-actions input').click();refreshAccess()`);
+  f.name.nextElementSibling.contains(f.enabled),f.profile.value];
+})()`),['Fingerprint 12',true,'Enabled',true,'0']);
+await evaluate(`{const f=document.querySelector('#credential-form');f.elements.profile.value='1';f.dispatchEvent(new Event('input'))};refreshAccess()`);
 assert.equal((await credentialPosts()).length,initialCredentialWrites);
 assert.match(await evaluate(`${detectedRow}.textContent`),/Unconfigured/);
 await evaluate(`document.querySelector('#credential-cancel').click()`);
 assert.equal((await credentialPosts()).length,initialCredentialWrites);
-await evaluate(`${detectedRow}.querySelector('button').click();document.querySelector('#credential-actions input').click();document.querySelector('#credential-form').requestSubmit()`);
+await evaluate(`${detectedRow}.querySelector('button').click();{const f=document.querySelector('#credential-form');f.elements.profile.value='1';f.dispatchEvent(new Event('input'))};document.querySelector('#credential-form').requestSubmit()`);
 await until(`document.querySelector('#credential-save').textContent==='Saved on the controller.'`);
 let writes=await credentialPosts();
 assert.equal(writes.length,initialCredentialWrites+1);
-assert.deepEqual([writes.at(-1).data.enabled,writes.at(-1).data.actions],[true,[1]]);
+assert.deepEqual([writes.at(-1).data.enabled,writes.at(-1).data.profile],[true,1]);
 assert.match(await evaluate(`${detectedRow}.textContent`),/Configured/);
 await evaluate(`${detectedRow}.querySelector('button').click()`);
 assert.equal(await evaluate(`document.querySelector('#credential-form').elements.enabled.checked`),true);
@@ -143,7 +143,7 @@ assert.match(await evaluate(`${detectedRow}.textContent`),/Disabled/);
 await evaluate(`${detectedRow}.querySelector('button').click()`);
 assert.equal(await evaluate(`document.querySelector('#credential-form').elements.enabled.checked`),false);
 for(const [method,reference,expected,observed] of [['PIN',11,'PIN 11',true],['NFC',1,'NFC 1',true],['Lock',0,'Lock button',false]]){
- assert.deepEqual(await evaluate(`(()=>{openCredential({keypad:'C0:00:00:00:00:01',generation:1,method:${JSON.stringify(method)},reference:${reference},name:'',enabled:false,actions:[],observationOnly:${observed}});const f=document.querySelector('#credential-form').elements;return [f.name.value,f.name.placeholder,f.enabled.checked,document.querySelectorAll('#credential-actions input:checked').length]})()`),[expected,'',observed,0]);
+ assert.deepEqual(await evaluate(`(()=>{openCredential({keypad:'C0:00:00:00:00:01',generation:1,method:${JSON.stringify(method)},reference:${reference},name:'',enabled:false,actions:[],observationOnly:${observed}});const f=document.querySelector('#credential-form').elements;return [f.name.value,f.name.placeholder,f.enabled.checked,f.profile.value]})()`),[expected,'',observed,'0']);
 }
 await evaluate(`credentialDirty=false;showTab('history');refreshHistory()`);
 await until(`document.querySelectorAll('#persistent-history tbody tr').length===8`);
@@ -237,7 +237,7 @@ await until(`document.querySelector('#action-rows [data-live-state]').classList.
 await evaluate(`document.querySelector('[data-action-test="2"]').click();document.querySelector('[data-action-test="2"]').click()`);
 await until(`document.querySelector('[data-action-feedback="2"]').textContent.includes('MQTT queued (delivery unconfirmed)')`);
 await evaluate(`[...document.querySelectorAll('#action-rows tr:not(.feedback-row)')][0].querySelectorAll('button')[2].click()`);
-await until(`document.querySelector('[data-action-feedback="1"]').textContent.includes('Assigned to')`);
+await until(`document.querySelector('[data-action-feedback="1"]').textContent.includes('Used by Open. Remove it from those profiles first.')`);
 await evaluate(`[...document.querySelectorAll('#action-rows tr:not(.feedback-row)')][2].querySelectorAll('button')[2].click()`);
 await until(`accessSnapshot.actions.length===2`);
 // HTTP action lifecycle uses the normal editor and saved-action Test flow. Secret request fields are redacted on reads and stay out of rows and errors.
@@ -360,14 +360,14 @@ const beforeReview=(await(await fetch(base+'/test/state')).json()).posts.length;
 await evaluate(`(async()=>{globalThis.restoreFixture=await api('/api/settings/export');reviewedSettings=validateSettingsFile(restoreFixture);renderSettingsReview();})()`);
 assert.equal((await(await fetch(base+'/test/state')).json()).posts.length,beforeReview);
 assert.equal(await evaluate(`document.querySelectorAll('[data-restore-scope]').length`),6);
-assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v8-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(8,2,0,0,0,0));return validateSettingsFile(value)===value;})()`),true);
-// Files from older firmware (compact v1-v7, JSON schema 6) are refused with a clear message.
-for(const version of [1,2,3,4,5,6,7])assert.match(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${version}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));try{validateSettingsFile(value);return '';}catch(error){return error.message;}})()`),/older firmware/);
-assert.match(await evaluate(`(()=>{const value=structuredClone(restoreFixture);value.sections.access={...value.sections.access,schema:6};try{validateSettingsFile(value);return '';}catch(error){return error.message;}})()`),/older firmware/);
+assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v9-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(9,2,0,0,0,0));return validateSettingsFile(value)===value;})()`),true);
+// Files from older firmware (compact v1-v8, JSON schema 7) are refused with a clear message.
+for(const version of [1,2,3,4,5,6,7,8])assert.match(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${version}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));try{validateSettingsFile(value);return '';}catch(error){return error.message;}})()`),/older firmware/);
+assert.match(await evaluate(`(()=>{const value=structuredClone(restoreFixture);value.sections.access={...value.sections.access,schema:7};try{validateSettingsFile(value);return '';}catch(error){return error.message;}})()`),/older firmware/);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,target:'esp32'});return false;}catch{return true;}})()`),true);
 // Unsupported SKAP versions, or a label that does not match the profile, are
 // refused before any write.
-for(const [label,version] of [[8,7],[8,9],[9,9]])assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${label}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));try{validateSettingsFile(value);return false;}catch{return true;}})()`),true);
+for(const [label,version] of [[9,8],[9,10],[10,10]])assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${label}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));try{validateSettingsFile(value);return false;}catch{return true;}})()`),true);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,sections:{...restoreFixture.sections,auth:{...restoreFixture.sections.auth,password:'forbidden'}}});return false;}catch{return true;}})()`),true);
 await evaluate(`prepareSettingsScope('mqtt')`);
 assert.equal(await evaluate(`document.querySelector('#mqtt-form').elements.host.value`),'restored.example');
@@ -498,29 +498,71 @@ assert.equal(await evaluate(`wizardStep`),4);
 assert.equal(await evaluate(`$('#wizard-done').hidden`),false);
 await evaluate(`closeWizard()`);
 assert.equal(await evaluate(`location.hash`),'#keypad/C0%3A00%3A00%3A00%3A00%3A01');
-// Phase B: schedules, per-action conditions, single use and a stale editor after consumption.
+// Profiles (ADR-045): schedules and per-action conditions live in a profile;
+// a credential picks one profile and keeps its own single use.
 const accessPosts=async op=>(await posts()).filter(p=>p.path==='/api/access'&&p.data.op===op);
-await evaluate(`api('/test/scenario',{name:'populated'}).then(()=>{showTab('ble');return refreshAccess();})`);
-await until(`!document.querySelector('#schedule-new').disabled`);
+await evaluate(`api('/test/scenario',{name:'populated'}).then(()=>{showTab('profiles');return refreshAccess();})`);
+await until(`!document.querySelector('#schedule-new').disabled&&document.querySelectorAll('#profile-rows tr').length===2`);
 assert.match(await evaluate(`$('#schedule-list').textContent`),/No schedules/);
+assert.match(await evaluate(`$('#profile-rows').textContent`),/Open.*Open gate.*Any time.*2 credentials/);
 await evaluate(`{$('#schedule-new').click();const f=$('#schedule-form');f.elements.name.value='Working hours';f.requestSubmit()}`);
 await until(`$('#schedule-message').textContent==='Schedule saved.'`);
 assert.deepEqual((await accessPosts('schedule')).at(-1).data.windows,[{days:31,start:480,end:1080}]);
 assert.deepEqual([(await accessPosts('schedule')).at(-1).data.slot,(await accessPosts('schedule')).at(-1).data.name],[1,'Working hours']);
 await until(`$('#schedule-list').textContent.includes('Mon, Tue, Wed, Thu, Fri · 08:00–18:00')`);
+await evaluate(`[...document.querySelectorAll('#profile-rows button')][0].click()`);
+assert.deepEqual(await evaluate(`[[...$('#profile-form').elements.schedule.options].map(o=>o.textContent),document.querySelectorAll('#profile-actions select[name=condition]').length,$('#profile-related').textContent]`),
+ [['Any time','Working hours'],2,'Used byOutsidePublic fingerInsideOther finger']);
+await evaluate(`{const f=$('#profile-form');f.elements.schedule.value='1';
+ const select=document.querySelector('#profile-actions input[value="1"]').closest('label').querySelector('select');select.value='always';f.requestSubmit()}`);
+await until(`$('#profile-save').textContent==='Saved on the controller.'`);
+assert.deepEqual((await accessPosts('profile')).at(-1).data,{op:'profile',revision:(await accessPosts('profile')).at(-1).data.revision,slot:1,name:'Open',actions:[1],conditions:['always'],schedule:1});
+// An in-use profile cannot be deleted; a new unused one can.
+await evaluate(`$('#profile-delete').click()`);
+assert.match(await evaluate(`$('#profile-save').textContent`),/in use/);
+await evaluate(`{$('#profile-new').click();const f=$('#profile-form');f.elements.name.value='Guest';document.querySelector('#profile-actions input[value="2"]').click();f.requestSubmit()}`);
+await until(`$('#profile-save').textContent==='Saved on the controller.'&&$('#profile-title').textContent==='Guest'`);
+assert.deepEqual([(await accessPosts('profile')).at(-1).data.slot,(await accessPosts('profile')).at(-1).data.actions],[0,[2]]);
+await evaluate(`window.confirm=()=>true;$('#profile-delete').click()`);
+await until(`$('#profile-message').textContent==='Profile deleted.'&&$('#profile-editor').hidden`);
+assert.equal((await accessPosts('delete_profile')).at(-1).data.slot,3);
 await evaluate(`location.hash='#keypad/C0%3A00%3A00%3A00%3A00%3A01'`);
 const finger=`document.querySelector('[data-credential="C0:00:00:00:00:01|1|Fingerprint|4"]')`;
 await until(`!!${finger}`);
 await evaluate(`${finger}.querySelector('button').click()`);
-assert.deepEqual(await evaluate(`[[...$('#credential-form').elements.schedule.options].map(o=>o.textContent),$('#credential-restrictions').hidden,$('#condition-hint').hidden,document.querySelectorAll('#credential-actions select[name=condition]').length]`),[['Any time','Working hours'],false,false,2]);
-await evaluate(`{const f=$('#credential-form');f.elements.schedule.value='1';f.elements.single_use.checked=true;
- const select=document.querySelector('#credential-actions input[value="1"]').closest('label').querySelector('select');select.value='always';f.requestSubmit()}`);
+assert.deepEqual(await evaluate(`[[...$('#credential-form').elements.profile.options].map(o=>o.textContent),$('#credential-form').elements.profile.value,$('#credential-profile-hint').textContent]`),
+ [['No profile · runs no action','Default access of this keypad','Open','Notify'],'1','Runs Open gate · Working hours.']);
+await evaluate(`{const f=$('#credential-form');f.elements.single_use.checked=true;f.requestSubmit()}`);
 await until(`document.querySelector('#credential-save').textContent==='Saved on the controller.'`);
 const phaseB=(await credentialPosts()).at(-1).data;
-assert.deepEqual([phaseB.actions,phaseB.conditions,phaseB.schedule,phaseB.single_use,phaseB.consumed],[[1],['always'],1,true,0]);
-assert.match(await evaluate(`${finger}.textContent`),/Schedule: Working hours · Single use/);
+assert.deepEqual([phaseB.profile,phaseB.single_use,phaseB.consumed,'actions' in phaseB,'schedule' in phaseB],[1,true,0,false,false]);
+assert.match(await evaluate(`${finger}.textContent`),/Single use/);
 assert.match(await evaluate(`${finger}.textContent`),/Open gate · GPIO Pulse · 1000 ms · Always/);
-assert.deepEqual(await evaluate(`(()=>{openCredential({keypad:'C0:00:00:00:00:01',generation:1,method:'Lock',reference:0,name:'Front button',enabled:true,actions:[2],conditions:['ko']});return [$('#credential-restrictions').hidden,$('#credential-danger').hidden,document.querySelectorAll('#credential-actions select').length>0];})()`),[false,true,true]);
+assert.match(await evaluate(`${finger}.textContent`),/Schedule: Working hours/);
+assert.deepEqual(await evaluate(`(()=>{openCredential({keypad:'C0:00:00:00:00:01',generation:1,method:'Lock',reference:0,name:'Front button',enabled:true,profile:2});return [$('#credential-danger').hidden,$('#credential-form').elements.profile.value];})()`),[true,'2']);
+// Default access: off by default, all types when turned on, then unsaved
+// credentials of a selected type start from the default profile.
+await evaluate(`$('#credential-cancel').click()`);
+assert.deepEqual(await evaluate(`[$('#default-access-form').elements.profile.value,$('#default-methods').disabled,$('#default-access-hint').textContent]`),['0',true,'Off: credentials without settings of their own run no action.']);
+await evaluate(`{const f=$('#default-access-form');f.elements.profile.value='2';f.dispatchEvent(new Event('input'));f.requestSubmit()}`);
+await until(`$('#default-access-save').textContent==='Default access is on.'`);
+assert.deepEqual((await accessPosts('default_access')).at(-1).data,{op:'default_access',revision:(await accessPosts('default_access')).at(-1).data.revision,keypad:'C0:00:00:00:00:01',generation:1,profile:2,methods:['PIN','Fingerprint','NFC']});
+assert.match(await evaluate(`$('#default-access-hint').textContent`),/SwitchBot app/);
+assert.deepEqual(await evaluate(`(()=>{openCredential({keypad:'C0:00:00:00:00:01',generation:1,method:'PIN',reference:30,name:'',enabled:false,observationOnly:true});const v=$('#credential-form').elements.profile.value;$('#credential-cancel').click();
+ openCredential({keypad:'C0:00:00:00:00:01',generation:1,method:'Lock',reference:0,name:'',enabled:false});return [v,$('#credential-form').elements.profile.value,[...$('#credential-form').elements.profile.options].some(o=>o.value==='default')];})()`),['default','0',false]);
+await evaluate(`$('#credential-cancel').click()`);
+// Learning a covered credential keeps it on the keypad's Default access.
+await evaluate(`{openCredential({keypad:'C0:00:00:00:00:01',generation:1,method:'PIN',reference:30,name:'',enabled:false,observationOnly:true});const f=$('#credential-form');f.elements.name.value='Courier';f.requestSubmit()}`);
+await until(`$('#credential-save').textContent==='Saved on the controller.'`);
+assert.equal((await credentialPosts()).at(-1).data.profile,'default');
+const courier=`document.querySelector('[data-credential="C0:00:00:00:00:01|1|PIN|30"]')`;
+await until(`!!${courier}&&${courier}.textContent.includes('Notify · Default access')`);
+assert.match(await evaluate(`$('#credential-profile-hint').textContent`),/Follows this keypad's Default access \(Notify\)/);
+await evaluate(`$('#credential-cancel').click()`);
+await evaluate(`showTab('profiles')`);
+await until(`$('#profile-rows').textContent.includes('Default access of Outside')`);
+await evaluate(`location.hash='#keypad/C0%3A00%3A00%3A00%3A00%3A01'`);
+await until(`!!${finger}`);
 await evaluate(`$('#credential-cancel').click();${finger}.querySelector('button').click()`);
 // The credential is consumed while its editor is open: saving the stale form is refused.
 await evaluate(`api('/test/control',{consume:true})`);
@@ -534,7 +576,7 @@ assert.equal(await evaluate(`accessSnapshot.consumed`),1);
 await evaluate(`$('#credential-save').textContent='Saving…'`);
 await until(`!('state' in $('#credential-save').dataset)`);
 await evaluate(`$('#credential-cancel').click()`);
-assert.deepEqual(exceptions,[]);console.log('PASS five-domain navigation, legacy routes, board template without outputs, output create/edit/disable/delete with GPIO choices, action table with row Test/Edit/Delete, live commanded SSE state, history paging, stable credential rows, explicit credential authorization on Save, mobile layouts and reviewed restore/password handling, clock card with browser-derived time zones verified against the host database, custom POSIX rule saved and reloaded, access schedules, per-action conditions, single use and stale editors after consumption');
+assert.deepEqual(exceptions,[]);console.log('PASS five-domain navigation, legacy routes, board template without outputs, output create/edit/disable/delete with GPIO choices, action table with row Test/Edit/Delete, live commanded SSE state, history paging, stable credential rows, explicit credential authorization on Save, mobile layouts and reviewed restore/password handling, clock card with browser-derived time zones verified against the host database, custom POSIX rule saved and reloaded, profiles with schedules and conditions, in-use profile protection, credential profile selection, per-keypad Default access, single use and stale editors after consumption');
 } catch(error) {
  if(page?.exceptions.length)console.error('Uncaught browser errors:',page.exceptions);
  const stderr=chrome?.stderr();

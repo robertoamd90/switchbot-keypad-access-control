@@ -64,6 +64,8 @@ typedef struct {
     uint32_t generation, credential_id;
     uint8_t method, decision;
     bool wall_time_available, manual_test;
+    uint8_t profile;
+    bool default_access;
 } dispatch_context_t;
 typedef struct {
     uint64_t id;
@@ -398,6 +400,7 @@ def main() -> None:
     assert publication, "production publication_t definition missing"
     functions = [extract_function(source, signature) for signature in (
         "static void count_up(uint32_t *count)",
+        "static const char *method_text(unsigned method)\n{",
         "static skac_method_t core_method(",
         "static void resolve_event_metadata_locked(const publication_t *pub,",
         "static bool enqueue_mqtt(void *context, uint16_t reference, skac_event_id_t event,",

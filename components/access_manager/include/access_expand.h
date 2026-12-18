@@ -13,10 +13,12 @@
 #define ACCESS_METHOD_TEXT_MAX 11u     // "Fingerprint" / "Manual test"
 #define ACCESS_CREDENTIAL_MAX (SKAC_CREDENTIAL_LABEL_SIZE - 1u)
 #define ACCESS_KEYPAD_MAX (ACCESS_KEYPAD_NAME_SIZE - 1u)
+#define ACCESS_PROFILE_MAX (SKAC_PROFILE_NAME_SIZE - 1u)
 
 typedef struct {
     skac_event_id_t event;
     const char *credential; // NULL or NUL-terminated label ("" if missing/manual)
+    const char *profile;    // NULL or planning profile name ("" if none/manual), ADR-045
     const char *keypad;     // NULL or NUL-terminated friendly name or MAC ("" if manual)
     const char *method;     // "PIN", "NFC", "Fingerprint", "Lock", "Manual test"
     int64_t wall_time_ms;

@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. ADR-033 is the current configuration-domain authority, superseding ADR-032 output ownership while retaining ADR-032 action/reconfiguration semantics and ADR-031 GPIO capability and active-ownership checks. ADR-040 governs the resource model; its 2026-12-05 closure records the residual issues. ADR-041 governs Phase B and the action engine contract. ADR-042 governs persistence compatibility until the first public release. ADR-043 governs installer delivery. ADR-044 limits when the setup AP opens. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control applicability. Existing tests do not prove product completion.
+Current authority: ADR-019 implements the maintainer scope correction and subsequent continuation authorization. ADR-033 is the current configuration-domain authority, superseding ADR-032 output ownership while retaining ADR-032 action/reconfiguration semantics and ADR-031 GPIO capability and active-ownership checks. ADR-040 governs the resource model; its 2026-12-05 closure records the residual issues. ADR-041 governs Phase B and the action engine contract. ADR-042 governs persistence compatibility until the first public release. ADR-043 governs installer delivery. ADR-044 limits when the setup AP opens. ADR-045 replaces per-credential rules with shared access profiles and adds per-keypad Default access. Prior ADR text below is preserved as historical reasoning/evidence; superseded status lines control applicability. Existing tests do not prove product completion.
 
 ## Index
 
@@ -38,7 +38,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 | [ADR-030](#adr-030--optional-hardware-roles-and-reviewed-nonsecret-restore) | Optional hardware roles and reviewed nonsecret restore | Partly superseded by ADR-031 (settings restore remains) |
 | [ADR-031](#adr-031--template-owned-board-roles-and-actual-gpio-ownership) | Template-owned board roles and actual GPIO ownership | Partly superseded by ADR-032 (GPIO capability checks remain) |
 | [ADR-032](#adr-032--template-owned-outputs-and-ordered-action-semantics) | Template-owned outputs and ordered action semantics | Partly superseded by ADR-033 (action semantics remain) |
-| [ADR-033](#adr-033--four-configuration-domains) | Four configuration domains | In force: configuration domains |
+| [ADR-033](#adr-033--four-configuration-domains) | Four configuration domains | In force: configuration domains; Profiles domain added by ADR-045 |
 | [ADR-034](#adr-034--physical-credential-management-stays-in-the-switchbot-app) | Physical credential management stays in the SwitchBot app | In force |
 | [ADR-035](#adr-035--retain-gpl-30-only-and-close-the-vendor-licensing-investigation) | Retain GPL-3.0-only and close the vendor licensing investigation | In force |
 | [ADR-036](#adr-036--qualify-esp32-s3-separately-from-the-beta-installer) | Qualify ESP32-S3 separately from the beta installer | In force |
@@ -46,10 +46,11 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 | [ADR-038](#adr-038--optional-http-request-actions) | Optional HTTP Request actions | In force |
 | [ADR-039](#adr-039--flash-is-the-access-history-archive) | Flash is the access history archive | In force |
 | [ADR-040](#adr-040--deterministic-resource-model-and-stabilization-before-phase-b) | Deterministic resource model and stabilization before Phase B | In force: resource model |
-| [ADR-041](#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract) | Phase B: access schedules, conditional actions and action engine contract | In force: Phase B |
+| [ADR-041](#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract) | Phase B: access schedules, conditional actions and action engine contract | In force: Phase B; rule record and credential schedule replaced by ADR-045 |
 | [ADR-042](#adr-042--no-backward-compatibility-before-the-first-public-release) | No backward compatibility before the first public release | In force until the first public release |
 | [ADR-043](#adr-043--the-web-installer-is-a-github-pages-site-built-from-each-release) | The web installer is a GitHub Pages site built from each release | In force: installer delivery |
 | [ADR-044](#adr-044--the-setup-ap-opens-only-on-deliberate-request) | The setup AP opens only on deliberate request | In force: setup AP exposure, API Host check, secrets bound to their destination |
+| [ADR-045](#adr-045--access-profiles-and-per-keypad-default-access) | Access profiles and per-keypad Default access | In force: credential-to-action model, Default access |
 
 ## ADR-001 — Native local appliance
 
@@ -659,3 +660,51 @@ ADR-029 integration follow-through: the native facade additionally validates rep
 - **Related hardening from the same review:**
   - Every `/api/` request must name the controller in its Host header: its station IP, `192.168.4.1`, its `skac-xxxxxx` hostname or one optional name set under **System → Wi-Fi & AP** (for example a local DNS record). A page that rebinds its own DNS name to the controller cannot use the API. Opening the controller by IP always works.
   - A saved MQTT password is reused only for the same host, port and TLS choice, and a saved Bearer token only for the same URL. Changing the destination requires entering the secret again, so a configuration change cannot send a stored secret elsewhere.
+
+## ADR-045 — Access profiles and per-keypad Default access
+
+- **Status:** Accepted by the maintainer on 2026-12-17. It replaces the per-credential rule record and the credential schedule of [ADR-041](#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract), and adds a domain to [ADR-033](#adr-033--four-configuration-domains). The other ADR-041 semantics stay in force: conditions, known-credential denials, single use, suspension, the per-event maximum of four actions, and the network deadlines.
+- **Context:**
+  - Every credential carries its own actions, conditions and schedule. Installations configure the same combination many times and maintain it credential by credential.
+  - A credential added in the SwitchBot app runs nothing until it has been used once and then configured in SKAC.
+  - The per-credential rule costs 32 bytes per slot of static RAM: 68 slots on the C3 (2,176 B) and 132 on the ESP32 (4,224 B), whether used or not.
+- **Decision:**
+  1. **Access profiles.**
+     - Up to 16 profiles, shared by all keypads.
+     - Each profile has a name, up to four actions with an OK, KO or ALWAYS condition each, and an optional schedule.
+     - Profiles replace the per-credential rule. The schedule moves from the credential to the profile.
+  2. **Credentials.** Each credential, Lock button included, keeps its name, enabled flag and single use. It references exactly one profile or none.
+  3. **Evaluation of a credential with its own entry.** The evaluator uses that entry's profile:
+     - a disabled credential is a known denial and runs the profile's KO and ALWAYS actions;
+     - outside the profile's schedule, or without a valid clock, it is a known denial as well;
+     - with no profile, or a profile without actions, the result is `no_rule` and nothing runs.
+  4. **Default access, per keypad.**
+     - **Settings.** One profile, or none, which means off. A type filter selects PIN, fingerprint and NFC; all three are selected when it is enabled.
+     - **When it applies.** Only to verified, fresh credential events of a bound, non-suspended keypad, when the credential has no entry of its own and its type is selected. It never applies to the Lock button.
+     - **Effect.** The default profile's schedule and conditions apply as they would to a credential of its own. Outside the schedule, or without a valid clock, the result is a known denial that runs its KO and ALWAYS actions. Single use does not exist for the default.
+     - **Nothing is written to the credential.** It still appears on its keypad page, ready to be named. Changing or turning off the default immediately changes what its unconfigured credentials do.
+     - **Off.** Exactly the former behavior: `unknown_credential`, nothing runs.
+     - **Own entries always win.** A credential with an entry of its own never falls back to the default, whether that entry is disabled, outside its schedule or has no profile.
+     - **Following Default access** (maintainer decision 2026-12-17). A saved credential, never the Lock button, may select "Default access" instead of a profile. It keeps its own name, enabled flag and single use, and otherwise behaves like an unconfigured credential of its keypad: it uses the current Default access profile when Default access is on and selects its type, and runs nothing otherwise. Changing the keypad's default changes it too. The editor preselects this choice when it opens a credential that Default access covers. It is stored as a reserved value of the existing profile byte, so it costs no memory.
+  5. **Referential integrity.**
+     - A profile referenced by a credential or by a Default access cannot be deleted. The error names its users.
+     - An action used by a profile cannot be deleted.
+     - When an output's wiring changes, the credentials whose profile uses it are disabled and Default access that points to such a profile is turned off. This keeps the existing explicit revalidation after wiring changes.
+  6. **Templates.** `${profile}` expands to the name of the profile that planned the action, and is empty for Manual Test. History marks events that ran through Default access.
+  7. **Interface.**
+     - **Navigation:** Keypads, Profiles, Actions, Outputs, History, System.
+     - **Profile page:** it lists the credentials that use the profile, grouped by keypad, and the keypads that use it as Default access.
+     - **Keypad page:** a Default access box above the credential list.
+     - **Credential editor:** name, enabled, single use and the profile.
+     - **Delete mapping:** while Default access is on, it warns that the credential falls back to the default.
+  8. **Persistence.** One new compact format and JSON schema are written and read. Earlier profiles fail closed under [ADR-042](#adr-042--no-backward-compatibility-before-the-first-public-release), with no migration. Wi-Fi, MQTT, authentication, the board template and keypad associations live in separate stores and are kept.
+  9. **Budget.**
+     - Estimate before measurement: 16 profiles of about 44 B replace the rule array, about -1.4 KB of static RAM on the C3 and about -3.4 KB on the ESP32. The same saving applies to the transient settings copy made during a save.
+     - The worst-case compact profile shrinks by about 1.2 KB on the C3 and 2.9 KB on the ESP32. Default access costs two bytes per keypad.
+     - Each increment measures the ELF against the v0.1.0-beta.4 baseline.
+- **Consequences:**
+  - The ADR-041 invariant "unknown credentials never run actions" gains one exception: Default access enabled for that keypad and credential type.
+  - With Default access on, anyone who can add credentials to the keypad grants the default profile: that is, whoever controls the SwitchBot account, its shared members included. The Default access box states this.
+  - Deleting a credential's own entry while Default access is on returns that credential to the default. To block someone, disable their entry or remove the credential in the SwitchBot app.
+  - Wrong PINs and unrecognized fingerprints never reach the controller, because the keypad rejects them itself. A default KO action therefore reports only accepted credentials that the profile denies, such as those outside its schedule.
+  - Existing controllers must be reconfigured after the update. Bench boards are rebuilt by hand. The production gate is rebuilt through the API from a configuration captured before the update, after the maintainer approves the proposed profiles.

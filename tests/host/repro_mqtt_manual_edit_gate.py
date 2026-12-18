@@ -59,6 +59,8 @@ typedef struct {
     uint32_t generation, credential_id;
     uint8_t method, decision;
     bool wall_time_available, manual_test;
+    uint8_t profile;
+    bool default_access;
 } dispatch_context_t;
 typedef struct {
     uint64_t id;
@@ -361,6 +363,7 @@ def main() -> None:
     assert publication
     functions = [extract_function(access, sig) for sig in (
         "static void count_up(", "static bool capture_wall_time(",
+        "static const char *method_text(unsigned method)\n{",
         "static skac_method_t core_method(",
         "static void resolve_event_metadata_locked(",
         "static bool enqueue_mqtt(", "static bool mqtt_publication_still_valid(",

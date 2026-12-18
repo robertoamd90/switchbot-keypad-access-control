@@ -250,19 +250,19 @@ static void test_aggregate_and_reserve_admission(void){
   assert(!memcmp(&app.settings,&expected,sizeof(expected)));
   access_settings_release(&app.settings);access_settings_release(&expected);
  }
- // Two large requests exceed the reserved worst-case profile capacity while
- // remaining below the aggregate HTTP content cap. This must also stop before
+ // Four requests (SKAP v9 leaves 6151 B of ESP32 headroom) exceed the reserved
+ // worst-case profile capacity while remaining below the aggregate HTTP content cap. This must also stop before
  // NVS or activation in both transaction paths.
  for(unsigned dense=0;dense<2;dense++){
   setup();app.storage_bytes=dense?sizeof(access_settings_t):0;
-  add_http(1,ACCESS_HTTP_BODY_MAX);
+  add_http(1,ACCESS_HTTP_BODY_MAX);add_http(2,ACCESS_HTTP_BODY_MAX);add_http(3,800);
   access_settings_clone(&expected,&app.settings);
   cJSON *value=http_command(ACCESS_HTTP_BODY_MAX);const char *error=NULL;
   const esp_err_t result=change_settings(value,&error,0);
   assert(result==ESP_ERR_INVALID_SIZE && strstr(error,"reserving"));
   cJSON_Delete(value);assert_released();
   assert(!persistence_calls && !apply_calls && !commit_calls && !dense_calls);
-  assert(app.settings.revision==1 && app.settings.core.policy.action_count==1);
+  assert(app.settings.revision==1 && app.settings.core.policy.action_count==3);
   assert(!memcmp(&app.settings,&expected,sizeof(expected)));
   access_settings_release(&app.settings);access_settings_release(&expected);
  }
@@ -323,18 +323,19 @@ static void test_nvs_space_and_failed_replacement(void){
  // allocation and committed state across both sparse and dense transaction paths.
  for(unsigned dense=0;dense<2;dense++){
   setup();app.storage_bytes=dense?sizeof(access_settings_t):0;
-  add_http(1,ACCESS_HTTP_BODY_MAX);add_http(2,1000u); // the replacement exceeds the SKAP v7 reserve
+  // The replacement of action 4 exceeds the SKAP v9 reserve.
+  add_http(1,ACCESS_HTTP_BODY_MAX);add_http(2,ACCESS_HTTP_BODY_MAX);add_http(3,800u);add_http(4,1000u);
   access_http_data_t *first=app.settings.actions[0].http.external;
-  access_http_data_t *second=app.settings.actions[1].http.external;
+  access_http_data_t *second=app.settings.actions[3].http.external;
   access_settings_clone(&expected,&app.settings);
   cJSON *replace=http_command(ACCESS_HTTP_BODY_MAX);
-  cJSON_ReplaceItemInObjectCaseSensitive(replace,"id",cJSON_CreateNumber(2));
+  cJSON_ReplaceItemInObjectCaseSensitive(replace,"id",cJSON_CreateNumber(4));
   const char *replace_error=NULL;
   assert(change_settings(replace,&replace_error,0)==ESP_ERR_INVALID_SIZE && strstr(replace_error,"reserving"));
   cJSON_Delete(replace);assert_released();
   assert(!persistence_calls && !apply_calls && !commit_calls && !dense_calls);
   assert(app.settings.revision==1 && app.settings.actions[0].http.external==first &&
-         app.settings.actions[1].http.external==second);
+         app.settings.actions[3].http.external==second);
   assert(!memcmp(&app.settings,&expected,sizeof(expected)));
   access_settings_release(&app.settings);access_settings_release(&expected);
  }

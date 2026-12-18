@@ -14,7 +14,7 @@ const chromeBinary=process.env.CHROME_BIN||(process.platform==='darwin'?'/Applic
 const fixture=spawn('python3',[path.join(directory,'fixture.py')],{stdio:['ignore','pipe','inherit']});
 let chrome,ws;
 const failures=[],exceptions=[],records=[];
-const routes=[['keypads','ble'],['associate','associate'],['keypad','keypad/C0%3A00%3A00%3A00%3A00%3A01'],['outputs','outputs'],['actions','actions'],['history','history'],['hardware','system/hardware'],['wifi','system/wifi'],['ap','system/wifi'],['mqtt','system/mqtt'],['auth','system/auth'],['backup','system/backup'],['firmware','system/firmware'],['diagnostics','system/diagnostics']];
+const routes=[['keypads','ble'],['associate','associate'],['keypad','keypad/C0%3A00%3A00%3A00%3A00%3A01'],['profiles','profiles'],['outputs','outputs'],['actions','actions'],['history','history'],['hardware','system/hardware'],['wifi','system/wifi'],['ap','system/wifi'],['mqtt','system/mqtt'],['auth','system/auth'],['backup','system/backup'],['firmware','system/firmware'],['diagnostics','system/diagnostics']];
 const systemCrops={hardware:'#sys-hardware',wifi:'#network',ap:'#sys-ap',mqtt:'#sys-mqtt',auth:'#sys-auth',backup:'#sys-backup',firmware:'#sys-firmware',diagnostics:'#sys-diagnostics'};
 const widths=[1440,1024,390,320],themes=['light','dark'];
 try{
@@ -107,6 +107,7 @@ try{
  const editors=[
   ['output-editor','outputs','openOutput(accessSnapshot.outputs[0])'],
   ['action-editor','actions','openAction(accessSnapshot.actions[0])'],
+  ['profile-editor','profiles','openProfile(accessSnapshot.profiles[0])'],
   ['credential-editor','keypad/C0%3A00%3A00%3A00%3A00%3A01',"openCredential(accessSnapshot.credentials.find(c=>c.keypad==='C0:00:00:00:00:01'))"],
  ];
  for(const [label,route,action] of editors){

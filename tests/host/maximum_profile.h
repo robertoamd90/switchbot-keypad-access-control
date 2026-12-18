@@ -74,16 +74,24 @@ static void maximum_profile(access_settings_t *settings, skac_target_t target)
              sizeof(settings->core.policy.credentials[i].label), 'C');
     }
 
-    settings->core.policy.rule_count = SKAC_MAX_RULES;
-    for (size_t i = 0; i < SKAC_MAX_CREDENTIALS; i++) {
-        skac_rule_t *rule = &settings->core.policy.rules[i];
-        rule->id = (uint32_t)i + 1u;
-        rule->priority = UINT16_MAX;
-        rule->enabled = true;
-        rule->credential_id = (uint32_t)i + 1u;
-        rule->action_count = SKAC_RULE_ACTIONS;
+    // Every profile slot, full actions and a schedule; every credential and
+    // every keypad's Default access reference one (ADR-045).
+    settings->core.policy.schedules[0] = (skac_schedule_t){.window_count = 1,
+        .windows = {{.days = 0x7f, .start = 0, .end = 1439}}};
+    fill(settings->core.policy.schedules[0].name, sizeof(settings->core.policy.schedules[0].name), 'S');
+    for (size_t i = 0; i < SKAC_PROFILES; i++) {
+        skac_profile_t *profile = &settings->core.policy.profiles[i];
+        fill(profile->name, sizeof(profile->name), 'P');
+        profile->name[SKAC_PROFILE_NAME_SIZE - 3u] = (char)('a' + i);
+        profile->schedule = 1;
+        profile->action_count = SKAC_RULE_ACTIONS;
+        profile->conditions = 0x24; // ok, ko, always, ok
         for (size_t j = 0; j < SKAC_RULE_ACTIONS; j++)
-            rule->action_ids[j] = (uint32_t)((i + j) % SKAC_MAX_ACTIONS) + 1u;
+            profile->action_ids[j] = (uint32_t)((i + j) % SKAC_MAX_ACTIONS) + 1u;
     }
-
+    for (size_t i = 0; i < SKAC_MAX_CREDENTIALS; i++)
+        settings->core.policy.credentials[i].profile = (uint8_t)(i % SKAC_PROFILES + 1u);
+    for (size_t i = 0; i < SKAC_MAX_KEYPADS; i++)
+        settings->core.policy.defaults[i] = (skac_default_access_t){
+            settings->devices[i].id, (uint8_t)(i + 1u), SKAC_DEFAULT_METHODS};
 }

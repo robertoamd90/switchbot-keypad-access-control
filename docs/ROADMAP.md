@@ -1,6 +1,6 @@
 # SKAC roadmap
 
-The single official roadmap. Status on 2026-12-13: [v0.1.0-beta.4](releases/v0.1.0-beta.4.md) is released for five chips, the [web installer](https://robertoamd90.github.io/switchbot-keypad-access-control/) runs on GitHub Pages and the repository is public. Stages 1, 2 and 5 are done; 3, 4 and 6 are open. What works today: [implementation status](IMPLEMENTATION_STATUS.md). Unresolved items: [open points](OPEN_QUESTIONS.md). ADR-019 governs V1 scope, ADR-033 configuration, ADR-040 resources, ADR-041 Phase B, ADR-042 persistence compatibility, ADR-043 installer delivery and ADR-044 setup AP exposure.
+The single official roadmap. Status on 2026-12-18: [v0.1.0-beta.5](releases/v0.1.0-beta.5.md) is released for five chips, the [web installer](https://robertoamd90.github.io/switchbot-keypad-access-control/) runs on GitHub Pages and the repository is public. Stages 1, 2 and 5 are done; 3, 4 and 6 are open. What works today: [implementation status](IMPLEMENTATION_STATUS.md). Unresolved items: [open points](OPEN_QUESTIONS.md). ADR-019 governs V1 scope, ADR-033 configuration, ADR-040 resources, ADR-041 Phase B, ADR-042 persistence compatibility, ADR-043 installer delivery, ADR-044 setup AP exposure and ADR-045 access profiles.
 
 ## 1. Produce a repeatable candidate package
 
@@ -33,6 +33,10 @@ The maintainer made the repository public on 2026-12-08, so the releases and the
 ## 5. Phase B — Access Schedules & Conditional Actions
 
 **Done.** Implemented under [ADR-041](DECISIONS.md#adr-041--phase-b-access-schedules-conditional-actions-and-action-engine-contract) ([design](PHASE_B_DESIGN.md)): access schedules, per-action OK/KO/ALWAYS conditions, the `${decision}` and `${reason}` variables, single-use credentials, the Lock button as a credential, keypad Suspend/Resume and the action-engine contract. Physical acceptance B6 passed on 2026-12-07 ([evidence](evidence/phase-b/README.md#physical-acceptance-b6-2026-12-07)); released in v0.1.0-beta.1. Net static RAM against `af36917` stayed within budget.
+
+## 5a. Access profiles and Default access
+
+**Done** under [ADR-045](DECISIONS.md#adr-045--access-profiles-and-per-keypad-default-access): shared profiles replace per-credential action lists, and each keypad gets an optional Default access profile for credentials without their own entry; saved credentials can follow it. Firmware, API, web UI and automated tests are done ([measurements](evidence/ACCESS_PROFILES_RESOURCES.md)); the bench and production controllers run it, reconfigured through the API. Released in [v0.1.0-beta.5](releases/v0.1.0-beta.5.md).
 
 ## 6. Qualify additional SoCs separately
 

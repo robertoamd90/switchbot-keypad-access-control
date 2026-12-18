@@ -54,8 +54,10 @@ static void fixture(void)
     settings.devices[1]=(access_device_t){.id=UINT64_C(0xc00000000002),.generation=1};
     assert(edit("{\"op\":\"action\",\"id\":0,\"name\":\"Gate pulse\",\"kind\":\"pulse\",\"output\":\"Gate\",\"pulse_ms\":725}",NULL)==SKAC_OK);
     assert(edit("{\"op\":\"action\",\"id\":0,\"name\":\"Lobby toggle\",\"kind\":\"toggle\",\"output\":\"Lobby\"}",NULL)==SKAC_OK);
-    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Fingerprint\",\"reference\":1,\"name\":\"Gate user\",\"enabled\":true,\"actions\":[1]}",NULL)==SKAC_OK);
-    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:02\",\"generation\":1,\"method\":\"Fingerprint\",\"reference\":2,\"name\":\"Lobby user\",\"enabled\":true,\"actions\":[2]}",NULL)==SKAC_OK);
+    assert(edit("{\"op\":\"profile\",\"slot\":0,\"name\":\"Gate\",\"actions\":[1],\"conditions\":[\"ok\"]}",NULL)==SKAC_OK);
+    assert(edit("{\"op\":\"profile\",\"slot\":0,\"name\":\"Lobby\",\"actions\":[2]}",NULL)==SKAC_OK);
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Fingerprint\",\"reference\":1,\"name\":\"Gate user\",\"enabled\":true,\"profile\":1}",NULL)==SKAC_OK);
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:02\",\"generation\":1,\"method\":\"Fingerprint\",\"reference\":2,\"name\":\"Lobby user\",\"enabled\":true,\"profile\":2}",NULL)==SKAC_OK);
 }
 static void rejected(const char *body,skac_result_t expected,const char *message)
 {
@@ -87,7 +89,6 @@ static void test_board_template_excludes_outputs(void)
     assert(settings.hardware.generation==generation+1 && settings.hardware.output_count==2);
     assert(!strcmp(settings.hardware.outputs[0].name,"Gate") && !strcmp(settings.hardware.outputs[1].name,"Lobby"));
     assert(settings.core.policy.credentials[0].enabled && settings.core.policy.credentials[1].enabled);
-    assert(settings.core.policy.rules[0].enabled && settings.core.policy.rules[1].enabled);
     rejected("{\"op\":\"delete_template\"}",SKAC_CONFLICT,"outputs");
     roundtrip();
 }
@@ -116,8 +117,7 @@ static void test_output_lifecycle(void)
     // Changing one output's polarity disables only the grant that uses it.
     assert(edit("{\"op\":\"output\",\"original\":\"Gate\",\"name\":\"Gate\",\"gpio\":3,\"active_low\":true,\"enabled\":true}",NULL)==SKAC_OK);
     assert(settings.hardware.outputs[0].active_low);
-    assert(!settings.core.policy.credentials[0].enabled && !settings.core.policy.rules[0].enabled);
-    assert(settings.core.policy.credentials[1].enabled && settings.core.policy.rules[1].enabled);
+    assert(!settings.core.policy.credentials[0].enabled && settings.core.policy.credentials[1].enabled);
     // Disabling is stored on the output and keeps its definition.
     assert(edit("{\"op\":\"output\",\"original\":\"Lobby door\",\"name\":\"Lobby door\",\"gpio\":4,\"active_low\":false,\"enabled\":false}",NULL)==SKAC_OK);
     assert(settings.hardware.outputs[1].disabled && settings.hardware.outputs[1].gpio==4);
@@ -151,8 +151,7 @@ static void test_restore_wiring_match(void)
     candidate.core.policy.actions[0].output_index=1;
     candidate.core.policy.actions[1].output_index=0;
     access_settings_revalidate_wiring(&candidate,&previous);
-    assert(!candidate.core.policy.credentials[0].enabled && !candidate.core.policy.rules[0].enabled);
-    assert(candidate.core.policy.credentials[1].enabled && candidate.core.policy.rules[1].enabled);
+    assert(!candidate.core.policy.credentials[0].enabled && candidate.core.policy.credentials[1].enabled);
 }
 static void test_profile_schema(void)
 {
@@ -162,7 +161,7 @@ static void test_profile_schema(void)
     assert(cJSON_GetObjectItemCaseSensitive(json,"schema")->valuedouble==ACCESS_PROFILE_SCHEMA);
     assert(access_settings_restore(json,SKAC_TARGET_ESP32C3,&restored)==SKAC_OK);
     access_settings_release(&restored);
-    for(int schema=1;schema<=7;schema++)if(schema!=ACCESS_PROFILE_SCHEMA){
+    for(int schema=1;schema<=8;schema++)if(schema!=ACCESS_PROFILE_SCHEMA){
         cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(json,"schema"),schema);
         assert(access_settings_restore(json,SKAC_TARGET_ESP32C3,&restored)!=SKAC_OK);
     }
@@ -191,7 +190,8 @@ static void test_s3_target_roundtrip(void)
 static void test_boot_pairing_generation(void)
 {
     fixture();
-    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0,\"name\":\"Old lock\",\"enabled\":true,\"actions\":[1]}",NULL)==SKAC_OK);
+    assert(edit("{\"op\":\"credential\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"method\":\"Lock\",\"reference\":0,\"name\":\"Old lock\",\"enabled\":true,\"profile\":1}",NULL)==SKAC_OK);
+    assert(edit("{\"op\":\"default_access\",\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1,\"profile\":1,\"methods\":[\"PIN\"]}",NULL)==SKAC_OK);
     settings.core.boot_id=42;
     settings.core.keypad_count=(uint8_t)settings.device_count;
     settings.core.revision=settings.revision;
@@ -212,7 +212,9 @@ static void test_boot_pairing_generation(void)
     const skac_credential_t *lock=&settings.core.policy.credentials[1];
     assert(lock->key.keypad==id && lock->key.pairing_generation==6 && lock->key.method==SKAC_METHOD_NONE &&
            lock->enabled && !strcmp(lock->label,"Lock button"));
-    assert(settings.core.policy.rule_count==1 && settings.core.policy.action_count==2);
+    // Profiles and actions stay; the keypad's old Default access does not.
+    assert(settings.core.policy.profiles[0].name[0] && settings.core.policy.action_count==2);
+    for(size_t i=0;i<SKAC_MAX_KEYPADS;i++)assert(settings.core.policy.defaults[i].keypad!=id);
     assert(settings.hardware.output_count==2 && access_settings_validate(&settings)==SKAC_OK);
     restored=settings;
     assert(access_settings_bind_keypad(&settings,id,6)==SKAC_OK);
@@ -220,6 +222,89 @@ static void test_boot_pairing_generation(void)
     assert(memcmp(&restored,&settings,sizeof(settings))==0);
 }
 
+// ADR-045: profile lifecycle, references and Default access through the API.
+static void test_profiles_and_default_access(void)
+{
+    fixture();
+    const char *K1="\"keypad\":\"C0:00:00:00:00:01\",\"generation\":1";
+    char body[512];
+    // Names are unique; slot 0 takes the first free slot; the limit is enforced.
+    rejected("{\"op\":\"profile\",\"slot\":0,\"name\":\"Gate\",\"actions\":[]}",SKAC_CONFLICT,"name");
+    rejected("{\"op\":\"profile\",\"slot\":0,\"name\":\"Bad\",\"actions\":[99]}",SKAC_INVALID,NULL);
+    rejected("{\"op\":\"profile\",\"slot\":0,\"name\":\"Bad\",\"actions\":[1,2],\"conditions\":[\"ok\"]}",SKAC_INVALID,NULL);
+    rejected("{\"op\":\"profile\",\"slot\":0,\"name\":\"Bad\",\"actions\":[1],\"conditions\":[\"maybe\"]}",SKAC_INVALID,NULL);
+    rejected("{\"op\":\"profile\",\"slot\":0,\"name\":\"Bad\",\"actions\":[1],\"schedule\":1}",SKAC_INVALID,"schedule");
+    rejected("{\"op\":\"profile\",\"slot\":0,\"name\":\"Bad\",\"actions\":[1],\"priority\":1}",SKAC_INVALID,NULL);
+    rejected("{\"op\":\"profile\",\"slot\":0,\"name\":\"012345678901234567890123\",\"actions\":[]}",SKAC_INVALID,NULL);
+    for(unsigned i=3;i<=SKAC_PROFILES;i++){
+        snprintf(body,sizeof(body),"{\"op\":\"profile\",\"slot\":0,\"name\":\"Profile %u\",\"actions\":[]}",i);
+        assert(edit(body,NULL)==SKAC_OK && settings.core.policy.profiles[i-1].name[0]);
+    }
+    rejected("{\"op\":\"profile\",\"slot\":0,\"name\":\"One more\",\"actions\":[]}",SKAC_CAPACITY,"limit");
+    // Editing a slot in place keeps every reference to it.
+    assert(edit("{\"op\":\"profile\",\"slot\":1,\"name\":\"Gate and lobby\",\"actions\":[1,2],\"conditions\":[\"ok\",\"always\"]}",NULL)==SKAC_OK);
+    assert(settings.core.policy.profiles[0].action_count==2 && settings.core.policy.profiles[0].conditions==(SKAC_CONDITION_ALWAYS<<2));
+    assert(settings.core.policy.credentials[0].profile==1);
+    // Unknown profile references are refused.
+    snprintf(body,sizeof(body),"{\"op\":\"credential\",%s,\"method\":\"PIN\",\"reference\":7,\"name\":\"New\",\"enabled\":true,\"profile\":17}",K1);
+    rejected(body,SKAC_INVALID,NULL);
+    assert(edit("{\"op\":\"delete_profile\",\"slot\":16}",NULL)==SKAC_OK);
+    snprintf(body,sizeof(body),"{\"op\":\"credential\",%s,\"method\":\"PIN\",\"reference\":7,\"name\":\"New\",\"enabled\":true,\"profile\":16}",K1);
+    rejected(body,SKAC_INVALID,"existing profile");
+    // Default access: needs a profile and at least one type; off keeps the filter.
+    snprintf(body,sizeof(body),"{\"op\":\"default_access\",%s,\"profile\":2,\"methods\":[]}",K1);
+    rejected(body,SKAC_INVALID,"type");
+    snprintf(body,sizeof(body),"{\"op\":\"default_access\",%s,\"profile\":2,\"methods\":[\"PIN\",\"PIN\"]}",K1);
+    rejected(body,SKAC_INVALID,NULL);
+    snprintf(body,sizeof(body),"{\"op\":\"default_access\",%s,\"profile\":2,\"methods\":[\"Lock\"]}",K1);
+    rejected(body,SKAC_INVALID,NULL);
+    rejected("{\"op\":\"default_access\",\"keypad\":\"C0:00:00:00:00:09\",\"generation\":1,\"profile\":2,\"methods\":[\"PIN\"]}",SKAC_INVALID,NULL);
+    snprintf(body,sizeof(body),"{\"op\":\"default_access\",%s,\"profile\":2,\"methods\":[\"Fingerprint\",\"NFC\"]}",K1);
+    assert(edit(body,NULL)==SKAC_OK);
+    const skac_default_access_t *d=&settings.core.policy.defaults[0];
+    assert(d->keypad==settings.devices[0].id && d->profile==2 &&
+           d->methods==(SKAC_METHOD_BIT(SKAC_METHOD_FINGERPRINT)|SKAC_METHOD_BIT(SKAC_METHOD_NFC)));
+    // A saved credential can follow the keypad's Default access; the Lock button cannot.
+    snprintf(body,sizeof(body),"{\"op\":\"credential\",%s,\"method\":\"NFC\",\"reference\":9,\"name\":\"Courier\",\"enabled\":true,\"profile\":\"default\"}",K1);
+    assert(edit(body,NULL)==SKAC_OK);
+    assert(settings.core.policy.credentials[settings.core.policy.credential_count-1].profile==SKAC_PROFILE_DEFAULT);
+    snprintf(body,sizeof(body),"{\"op\":\"credential\",%s,\"method\":\"Lock\",\"reference\":0,\"name\":\"Lock\",\"enabled\":true,\"profile\":\"default\"}",K1);
+    rejected(body,SKAC_INVALID,"Lock");
+    snprintf(body,sizeof(body),"{\"op\":\"credential\",%s,\"method\":\"NFC\",\"reference\":9,\"name\":\"Courier\",\"enabled\":true,\"profile\":\"other\"}",K1);
+    rejected(body,SKAC_INVALID,NULL);
+    // Referenced profiles and actions cannot be deleted.
+    rejected("{\"op\":\"delete_profile\",\"slot\":2}",SKAC_CONFLICT,"Default access");
+    rejected("{\"op\":\"delete_profile\",\"slot\":1}",SKAC_CONFLICT,"credentials");
+    rejected("{\"op\":\"delete_action\",\"id\":2}",SKAC_CONFLICT,"profile");
+    rejected("{\"op\":\"delete_profile\",\"slot\":16}",SKAC_NOT_FOUND,NULL);
+    // The backup keeps profiles, references and Default access.
+    roundtrip();
+    cJSON *json=access_settings_export(&settings);assert(json);
+    assert(access_settings_restore(json,SKAC_TARGET_ESP32C3,&restored)==SKAC_OK);
+    assert(!memcmp(restored.core.policy.profiles,settings.core.policy.profiles,sizeof(settings.core.policy.profiles)));
+    assert(!memcmp(restored.core.policy.defaults,settings.core.policy.defaults,sizeof(settings.core.policy.defaults)));
+    for(size_t i=0;i<settings.core.policy.credential_count;i++)
+        assert(restored.core.policy.credentials[i].profile==settings.core.policy.credentials[i].profile);
+    access_settings_release(&restored);
+    // A backup that repeats a profile slot is corrupt.
+    cJSON *profiles=cJSON_GetObjectItemCaseSensitive(json,"profiles");
+    cJSON_AddItemToArray(profiles,cJSON_Duplicate(cJSON_GetArrayItem(profiles,0),true));
+    assert(access_settings_restore(json,SKAC_TARGET_ESP32C3,&restored)==SKAC_CORRUPT);
+    cJSON_Delete(json);
+    // Off keeps the filter; changing wiring turns off a default that uses it.
+    snprintf(body,sizeof(body),"{\"op\":\"default_access\",%s,\"profile\":0,\"methods\":[\"NFC\"]}",K1);
+    assert(edit(body,NULL)==SKAC_OK && !d->profile && d->methods==SKAC_METHOD_BIT(SKAC_METHOD_NFC));
+    snprintf(body,sizeof(body),"{\"op\":\"default_access\",%s,\"profile\":2,\"methods\":[\"NFC\"]}",K1);
+    assert(edit(body,NULL)==SKAC_OK);
+    assert(edit("{\"op\":\"output\",\"original\":\"Lobby\",\"name\":\"Lobby\",\"gpio\":4,\"active_low\":true,\"enabled\":true}",NULL)==SKAC_OK);
+    assert(!d->profile && !settings.core.policy.credentials[0].enabled && !settings.core.policy.credentials[1].enabled);
+    // Forgetting a keypad removes its Default access.
+    snprintf(body,sizeof(body),"{\"op\":\"default_access\",%s,\"profile\":2,\"methods\":[\"NFC\"]}",K1);
+    assert(edit(body,NULL)==SKAC_OK);
+    assert(access_settings_forget(&settings,settings.devices[0].id)==SKAC_OK);
+    for(size_t i=0;i<SKAC_MAX_KEYPADS;i++)assert(!settings.core.policy.defaults[i].keypad || settings.core.policy.defaults[i].keypad==settings.devices[0].id);
+    for(size_t i=0;i<SKAC_MAX_KEYPADS;i++)assert(settings.core.policy.defaults[i].keypad!=UINT64_C(0xc00000000001));
+}
 int main(void)
 {
     test_boot_pairing_generation();
@@ -228,6 +313,7 @@ int main(void)
     test_restore_wiring_match();
     test_profile_schema();
     test_s3_target_roundtrip();
-    puts("PASS board/output domains, output lifecycle, suspension across reassociation, dependencies and schema 1-3 migration");
+    test_profiles_and_default_access();
+    puts("PASS board/output domains, output lifecycle, suspension across reassociation, dependencies and profiles and Default access");
     return 0;
 }

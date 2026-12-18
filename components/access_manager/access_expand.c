@@ -17,6 +17,7 @@ enum {
     VAR_TIMESTAMP,
     VAR_DECISION,
     VAR_REASON,
+    VAR_PROFILE,
 };
 #define DECISION_TEXT_MAX 7u  // "allowed"
 #define REASON_TEXT_MAX 16u   // "outside_schedule"
@@ -107,6 +108,7 @@ static int match_variable(const char *name, size_t length)
     if (length == 9u && !memcmp(name, "timestamp", 9u)) return VAR_TIMESTAMP;
     if (length == 8u && !memcmp(name, "decision", 8u)) return VAR_DECISION;
     if (length == 6u && !memcmp(name, "reason", 6u)) return VAR_REASON;
+    if (length == 7u && !memcmp(name, "profile", 7u)) return VAR_PROFILE;
     return -1;
 }
 
@@ -121,6 +123,8 @@ static size_t worst_case_var_length(int var_id, skac_escape_mode_t mode)
         return mode == SKAC_ESCAPE_JSON ? ACCESS_CREDENTIAL_MAX * 2u : ACCESS_CREDENTIAL_MAX;
     case VAR_KEYPAD:
         return mode == SKAC_ESCAPE_JSON ? ACCESS_KEYPAD_MAX * 2u : ACCESS_KEYPAD_MAX;
+    case VAR_PROFILE:
+        return mode == SKAC_ESCAPE_JSON ? ACCESS_PROFILE_MAX * 2u : ACCESS_PROFILE_MAX;
     case VAR_METHOD:
         return ACCESS_METHOD_TEXT_MAX;
     case VAR_TIMESTAMP:
@@ -195,6 +199,8 @@ static const char *resolve_variable(int var_id, const access_expand_context_t *c
         return ctx->credential ? ctx->credential : "";
     case VAR_KEYPAD:
         return ctx->keypad ? ctx->keypad : "";
+    case VAR_PROFILE:
+        return ctx->profile ? ctx->profile : "";
     case VAR_METHOD:
         return ctx->method ? ctx->method : "";
     case VAR_TIMESTAMP:
@@ -322,6 +328,7 @@ access_expand_status_t access_expand_validate_body(const char *input, skac_escap
     const access_expand_context_t populated = {
         .event = {.boot = UINT64_C(0x0123456789abcdef), .sequence = 42},
         .credential = "x\"\\",
+        .profile = "x\"\\",
         .keypad = "x\"\\",
         .method = "Fingerprint",
         .wall_time_ms = INT64_C(1776000000123),
@@ -331,6 +338,7 @@ access_expand_status_t access_expand_validate_body(const char *input, skac_escap
     const access_expand_context_t empty_optional = {
         .event = {.boot = UINT64_C(0x0123456789abcdef), .sequence = 42},
         .credential = "",
+        .profile = "",
         .keypad = "",
         .method = "Manual test",
         .wall_time_ms = 0,

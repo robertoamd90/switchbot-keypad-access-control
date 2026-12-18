@@ -4,26 +4,26 @@
 #include <string.h>
 
 // The only version written and read (ADR-042); any other fails closed.
-#define ACCESS_PERSIST_VERSION 8u
+#define ACCESS_PERSIST_VERSION 9u
 #define ACCESS_PERSIST_HEADER_SIZE 6u
 #define ACCESS_PERSIST_CRC_SIZE 4u
 
 // Worst-case SKAP wire sizes, independent of in-memory record alignment.
 enum {
     PROFILE_FIXED_MAX = ACCESS_PERSIST_HEADER_SIZE + ACCESS_PERSIST_CRC_SIZE +
-        4 + 1 + ACCESS_LABEL_SIZE + 8 + 8 + 8 + 4 + 6, // revision, board, roles, counts
+        4 + 1 + ACCESS_LABEL_SIZE + 8 + 8 + 8 + 4 + 6, // revision, board, roles, counts (profiles included)
     PROFILE_OUTPUT_MAX = 3 + SKAC_OUTPUT_NAME_SIZE,
-    PROFILE_DEVICE_MAX = 8 + 4 + 1,
+    PROFILE_DEVICE_MAX = 8 + 4 + 1 + 2, // id, generation, suspended, Default access
     PROFILE_ACTION_PREFIX_MAX = 4 + 1 + 1 + 4 + 1 + 2 + ACCESS_LABEL_SIZE,
     PROFILE_MQTT_FIELDS_MAX = ACCESS_TOPIC_SIZE + ACCESS_PAYLOAD_SIZE,
     PROFILE_HTTP_FIELDS_FIXED = 1 + 2 + 3 * 2, // method, timeout, v4 lengths
     PROFILE_CREDENTIAL_MAX = 4 + 8 + 4 + 1 + 4 + 4 + 1 + 1 + 1 + SKAC_CREDENTIAL_LABEL_SIZE,
-    PROFILE_RULE_MAX = 4 + 2 + 1 + 4 + 1 + SKAC_RULE_ACTIONS * 4 + 1,
+    PROFILE_ACCESS_PROFILE_MAX = 1 + SKAC_PROFILE_NAME_SIZE + 1 + 1 + SKAC_RULE_ACTIONS * 4 + 1,
     PROFILE_SCHEDULES_MAX = SKAC_SCHEDULES * (1 + SKAC_SCHEDULE_NAME_SIZE + SKAC_SCHEDULE_WINDOWS * 5),
     PROFILE_MAX = PROFILE_FIXED_MAX +
         SKAC_MAX_OUTPUTS * PROFILE_OUTPUT_MAX + SKAC_MAX_KEYPADS * PROFILE_DEVICE_MAX +
         SKAC_MAX_ACTIONS * (PROFILE_ACTION_PREFIX_MAX + PROFILE_MQTT_FIELDS_MAX) +
-        SKAC_MAX_CREDENTIALS * PROFILE_CREDENTIAL_MAX + SKAC_MAX_RULES * PROFILE_RULE_MAX +
+        SKAC_MAX_CREDENTIALS * PROFILE_CREDENTIAL_MAX + SKAC_PROFILES * PROFILE_ACCESS_PROFILE_MAX +
         PROFILE_SCHEDULES_MAX,
 };
 _Static_assert(PROFILE_MAX <= ACCESS_PERSIST_MAX, "SKAP must fit the configured capacities");
@@ -312,6 +312,12 @@ static bool encode_stream(const access_settings_t *settings, access_persist_writ
         write_u64(&w, device->id);
         write_u32(&w, device->generation);
         write_bool(&w, device->suspended);
+        const skac_default_access_t *d = NULL;
+        for (size_t j = 0; j < SKAC_MAX_KEYPADS; j++)
+            if (settings->core.policy.defaults[j].keypad == device->id)
+                d = &settings->core.policy.defaults[j];
+        write_u8(&w, d ? d->profile : 0);
+        write_u8(&w, d ? d->methods : 0);
     }
 
     write_u8(&w, settings->core.policy.action_count);
@@ -332,22 +338,26 @@ static bool encode_stream(const access_settings_t *settings, access_persist_writ
         write_u32(&w, credential->key.device_reference);
         write_u32(&w, credential->identity_id);
         write_bool(&w, credential->enabled);
-        write_u8(&w, credential->schedule);
+        write_u8(&w, credential->profile);
         write_bool(&w, credential->single_use);
         write_string(&w, credential->label, sizeof(credential->label));
     }
 
-    write_u8(&w, settings->core.policy.rule_count);
-    for (size_t i = 0; i < settings->core.policy.rule_count; i++) {
-        const skac_rule_t *rule = &settings->core.policy.rules[i];
-        write_u32(&w, rule->id);
-        write_u16(&w, rule->priority);
-        write_bool(&w, rule->enabled);
-        write_u32(&w, rule->credential_id);
-        write_u8(&w, rule->action_count);
-        for (size_t j = 0; j < rule->action_count; j++)
-            write_u32(&w, rule->action_ids[j]);
-        write_u8(&w, rule->conditions);
+    uint8_t profile_count = 0;
+    for (size_t i = 0; i < SKAC_PROFILES; i++)
+        profile_count += settings->core.policy.profiles[i].name[0] != 0;
+    write_u8(&w, profile_count);
+    for (size_t i = 0; i < SKAC_PROFILES; i++) {
+        const skac_profile_t *profile = &settings->core.policy.profiles[i];
+        if (!profile->name[0])
+            continue;
+        write_u8(&w, (uint8_t)(i + 1u));
+        write_string(&w, profile->name, sizeof(profile->name));
+        write_u8(&w, profile->schedule);
+        write_u8(&w, profile->action_count);
+        for (size_t j = 0; j < profile->action_count; j++)
+            write_u32(&w, profile->action_ids[j]);
+        write_u8(&w, profile->conditions);
     }
     for (size_t i = 0; i < SKAC_SCHEDULES; i++) {
         const skac_schedule_t *schedule = &settings->core.policy.schedules[i];
@@ -462,6 +472,9 @@ static bool decode_stream_internal(size_t size, skac_target_t target, access_per
         device->generation = read_u32(&r);
         if (!read_bool(&r, &device->suspended))
             return false;
+        const uint8_t profile = read_u8(&r), methods = read_u8(&r);
+        if (profile || methods)
+            settings->core.policy.defaults[i] = (skac_default_access_t){device->id, profile, methods};
     }
 
     settings->core.policy.action_count = read_u8(&r);
@@ -542,29 +555,32 @@ static bool decode_stream_internal(size_t size, skac_target_t target, access_per
         credential->identity_id = read_u32(&r);
         if (!read_bool(&r, &credential->enabled))
             return false;
-        credential->schedule = read_u8(&r);
+        credential->profile = read_u8(&r);
         if (!read_bool(&r, &credential->single_use))
             return false;
         if (!read_string(&r, credential->label, sizeof(credential->label)))
             return false;
     }
 
-    settings->core.policy.rule_count = read_u8(&r);
-    if (!r.ok || settings->core.policy.rule_count > SKAC_MAX_RULES)
+    const uint8_t profile_count = read_u8(&r);
+    if (!r.ok || profile_count > SKAC_PROFILES)
         return false;
-    for (size_t i = 0; i < settings->core.policy.rule_count; i++) {
-        skac_rule_t *rule = &settings->core.policy.rules[i];
-        rule->id = read_u32(&r);
-        rule->priority = read_u16(&r);
-        if (!read_bool(&r, &rule->enabled))
+    for (size_t i = 0, previous = 0; i < profile_count; i++) {
+        // Slots are strictly ascending: no repeated or reordered entries.
+        const uint8_t slot = read_u8(&r);
+        if (!r.ok || slot <= previous || slot > SKAC_PROFILES)
             return false;
-        rule->credential_id = read_u32(&r);
-        rule->action_count = read_u8(&r);
-        if (!r.ok || rule->action_count > SKAC_RULE_ACTIONS)
+        previous = slot;
+        skac_profile_t *profile = &settings->core.policy.profiles[slot - 1u];
+        if (!read_string(&r, profile->name, sizeof(profile->name)) || !profile->name[0])
             return false;
-        for (size_t j = 0; j < rule->action_count; j++)
-            rule->action_ids[j] = read_u32(&r);
-        rule->conditions = read_u8(&r);
+        profile->schedule = read_u8(&r);
+        profile->action_count = read_u8(&r);
+        if (!r.ok || profile->action_count > SKAC_RULE_ACTIONS)
+            return false;
+        for (size_t j = 0; j < profile->action_count; j++)
+            profile->action_ids[j] = read_u32(&r);
+        profile->conditions = read_u8(&r);
     }
     for (size_t i = 0; i < SKAC_SCHEDULES; i++) {
         skac_schedule_t *schedule = &settings->core.policy.schedules[i];
