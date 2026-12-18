@@ -36,7 +36,7 @@ The maintainer made the repository public on 2026-12-08, so the releases and the
 
 ## 5a. Access profiles and Default access
 
-**In progress** under [ADR-045](DECISIONS.md#adr-045--access-profiles-and-per-keypad-default-access): shared profiles replace per-credential action lists, and each keypad gets an optional Default access profile for credentials without their own entry. Firmware, API, web UI and automated tests are done ([measurements](evidence/ACCESS_PROFILES_RESOURCES.md)). Remaining: bench acceptance with synthetic events, then reconfiguration of the production controller and a beta release, each with separate maintainer approval.
+**In progress** under [ADR-045](DECISIONS.md#adr-045--access-profiles-and-per-keypad-default-access): shared profiles replace per-credential action lists, and each keypad gets an optional Default access profile for credentials without their own entry; saved credentials can follow it. Firmware, API, web UI and automated tests are done ([measurements](evidence/ACCESS_PROFILES_RESOURCES.md)); the bench and production controllers run it, reconfigured through the API. Remaining: a beta release, with separate maintainer approval.
 
 ## 6. Qualify additional SoCs separately
 

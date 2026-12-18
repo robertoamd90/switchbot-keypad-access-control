@@ -40,4 +40,8 @@ Heap readings are single idle samples, not a soak. The minimum-free-heap waterma
 
 On the device, the API refused: deleting a profile used by Default access, deleting an action used by a profile, turning Default access on with no credential type, and choosing a missing profile.
 
-Not yet covered: a physical credential event through Default access, which needs a person at the keypad, a populated full-capacity load on the device, and a long-duration soak.
+Following Default access (`0b6aa31`) reuses a reserved value of the existing credential profile byte: no static RAM change. Both controllers took an application-only OTA to it with their configuration preserved (same v9 format). Production C3 after the OTA: free heap 51,908 B, largest block 40,960 B, no storage error.
+
+The maintainer's first physical tests on the production keypad (2026-12-17/18) passed: an unconfigured credential ran Default access, and a learned credential followed it.
+
+Not yet covered: a populated full-capacity load on the device and a long-duration soak.

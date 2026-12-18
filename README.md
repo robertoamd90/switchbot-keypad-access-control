@@ -52,7 +52,7 @@ Once set up, every decision is made on the controller, which is designed to keep
 
 **Access profiles**
 - A **profile** groups up to four actions: one fingerprint can open the gate *and* send a notification. Give each credential one profile, and change it in one place for everyone who uses it.
-- **Default access** per keypad: credentials without their own settings use a chosen profile, so a PIN or fingerprint added in the SwitchBot app works right away. Off unless you turn it on.
+- **Default access** per keypad: credentials without their own settings use a chosen profile, so a PIN or fingerprint added in the SwitchBot app works right away. A credential you name can keep following it. Off unless you turn it on.
 - **Schedules**: weekly time windows per profile, in your time zone with automatic daylight saving.
 - **Single-use credentials** for guests and deliveries: the code works once, then disables itself.
 - **Conditions**: run an action when access is granted, when it is denied, or always. Get notified when a known credential is refused, for example outside its schedule.
