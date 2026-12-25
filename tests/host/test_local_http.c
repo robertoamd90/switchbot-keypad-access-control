@@ -151,7 +151,8 @@ esp_err_t httpd_req_get_hdr_value_str(httpd_req_t *r,const char *n,char *out,siz
 int httpd_req_recv(httpd_req_t *r,char *out,size_t n){size_t left=r->content_len-r->read;if(n>left)n=left;memcpy(out,r->body+r->read,n);r->read+=n;return (int)n;}
 esp_err_t httpd_resp_set_status(httpd_req_t *r,const char *s){r->status=atoi(s);return ESP_OK;}
 esp_err_t httpd_resp_set_type(httpd_req_t *r,const char *s){(void)r;(void)s;return ESP_OK;}
-esp_err_t httpd_resp_set_hdr(httpd_req_t *r,const char *n,const char *v){(void)r;(void)n;(void)v;return ESP_OK;}
+static unsigned frame_denials;
+esp_err_t httpd_resp_set_hdr(httpd_req_t *r,const char *n,const char *v){(void)r;if(!strcmp(n,"X-Frame-Options")){assert(!strcmp(v,"DENY"));++frame_denials;}return ESP_OK;}
 esp_err_t httpd_resp_sendstr(httpd_req_t *r,const char *s){if(client_gone)return ESP_FAIL;snprintf(r->response,sizeof(r->response),"%s",s);return ESP_OK;}
 esp_err_t httpd_resp_send(httpd_req_t *r,const char *s,ssize_t n){(void)r;(void)s;(void)n;return ESP_OK;}
 int mbedtls_base64_decode(unsigned char *out,size_t cap,size_t *n,const unsigned char *s,size_t len){const char *fixture="dXNlcjpwYXNzd29yZA==";if(len!=strlen(fixture)||memcmp(s,fixture,len)||cap<13)return -1;memcpy(out,"user:password",13);*n=13;return 0;}
@@ -210,6 +211,8 @@ int main(void)
     portal.uri="/api/missing";assert(not_found(&portal,HTTPD_404_NOT_FOUND)==ESP_OK&&portal.status==404);
     httpd_req_t r=request("/api/status",HTTP_GET,NULL,false,NULL,NULL);
     assert(r.status==200);
+    // No other site may show the UI in a frame.
+    frame_denials=0;r=request("/",HTTP_GET,NULL,false,NULL,NULL);assert(frame_denials==1);
     r=request("/api/keypad/progress",HTTP_GET,NULL,false,NULL,NULL);
     assert(r.status==200&&!strcmp(r.response,"{\"progress_only\":true}"));
     cJSON_Hooks hooks={fail_print_buffer,free};

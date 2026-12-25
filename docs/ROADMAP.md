@@ -1,6 +1,6 @@
 # SKAC roadmap
 
-The single official roadmap. Status on 2026-12-18: [v0.1.0-beta.5](releases/v0.1.0-beta.5.md) is released for five chips, the [web installer](https://robertoamd90.github.io/switchbot-keypad-access-control/) runs on GitHub Pages and the repository is public. Stages 1, 2 and 5 are done; 3, 4 and 6 are open. What works today: [implementation status](IMPLEMENTATION_STATUS.md). Unresolved items: [open points](OPEN_QUESTIONS.md). ADR-019 governs V1 scope, ADR-033 configuration, ADR-040 resources, ADR-041 Phase B, ADR-042 persistence compatibility, ADR-043 installer delivery, ADR-044 setup AP exposure and ADR-045 access profiles.
+The single official roadmap. Status on 2026-12-25: [v0.1.0-beta.6](releases/v0.1.0-beta.6.md) is released for five chips, the [web installer](https://robertoamd90.github.io/switchbot-keypad-access-control/) runs on GitHub Pages and the repository is public. Stages 1, 2 and 5 are done; 3, 4 and 6 are open. What works today: [implementation status](IMPLEMENTATION_STATUS.md). Unresolved items: [open points](OPEN_QUESTIONS.md). ADR-019 governs V1 scope, ADR-033 configuration, ADR-040 resources, ADR-041 Phase B, ADR-042 persistence compatibility, ADR-043 installer delivery, ADR-044 setup AP exposure and ADR-045 access profiles.
 
 ## 1. Produce a repeatable candidate package
 
@@ -28,7 +28,7 @@ Treat supported limits as software bounds until their populated hardware workloa
 
 **Partly done.** The [distribution review](DISTRIBUTION.md) inventories linked-image and browser dependencies, notices and source requirements. [ADR-035](DECISIONS.md#adr-035--retain-gpl-30-only-and-close-the-vendor-licensing-investigation) keeps GPL-3.0-only and closes the licensing investigation, deferring the vendor questions to distribution.
 
-The maintainer made the repository public on 2026-12-08, so the releases and the web installer are reachable by anyone. The [release gates](DISTRIBUTION.md#remaining-release-gates) were not formally closed before that and remain open: deferred vendor licensing items, the notice and source payload for the released images, hardware acceptance of the exact release and an active private reporting route ([security](SECURITY.md#private-vulnerability-reporting)).
+The maintainer made the repository public on 2026-12-08, so the releases and the web installer are reachable by anyone. The [release gates](DISTRIBUTION.md#remaining-release-gates) were not formally closed before that and remain open: deferred vendor licensing items, the notice and source payload for the released images and hardware acceptance of the exact release. The private reporting route is active since 2026-12-25 ([security](SECURITY.md#private-vulnerability-reporting)).
 
 ## 5. Phase B — Access Schedules & Conditional Actions
 
