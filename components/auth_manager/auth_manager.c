@@ -79,9 +79,12 @@ static esp_err_t auth_save_config_locked(const auth_config_t *cfg)
     nvs_handle_t nvs;
     if (nvs_open(AUTH_NS, NVS_READWRITE, &nvs) != ESP_OK) return ESP_FAIL;
 
-    esp_err_t err = nvs_set_str(nvs, "enabled", cfg->enabled ? "1" : "0");
+    // Each value is stored on its own. Turn login on last and off first, so an
+    // interrupted save never leaves it on without a password (nobody could log in).
+    esp_err_t err = cfg->enabled ? ESP_OK : nvs_set_str(nvs, "enabled", "0");
     if (err == ESP_OK) err = nvs_set_str(nvs, "user", cfg->username);
     if (err == ESP_OK) err = nvs_set_str(nvs, "pass_sha", cfg->password_sha256);
+    if (err == ESP_OK && cfg->enabled) err = nvs_set_str(nvs, "enabled", "1");
     if (err == ESP_OK) err = nvs_commit(nvs);
     nvs_close(nvs);
     return err;

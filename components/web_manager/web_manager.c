@@ -585,6 +585,7 @@ static esp_err_t handle(httpd_req_t *req)
 {
     httpd_resp_set_hdr(req,"Cache-Control","no-store");
     httpd_resp_set_hdr(req,"X-Content-Type-Options","nosniff");
+    httpd_resp_set_hdr(req,"X-Frame-Options","DENY"); // no other site may frame the UI and steer clicks
     if (!strncmp(req->uri,"/api/",5) && !host_allowed(req)) {
         httpd_resp_set_status(req,"403 Forbidden");
         return httpd_resp_sendstr(req,"Unknown host name. Open the controller by its IP address, or add this name under System → Wi-Fi & AP.");

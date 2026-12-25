@@ -93,7 +93,7 @@ add_executable(test_bbb_auth test_bbb_auth.c ../../components/auth_manager/auth_
 target_include_directories(test_bbb_auth PRIVATE web_shim ../../components/auth_manager/include)
 target_link_libraries(test_bbb_auth PRIVATE skac_json skac_crypto)
 target_compile_options(test_bbb_auth PRIVATE -Wall -Wextra -Werror -UNDEBUG)
-foreach(scenario roundtrip partial write-fail)
+foreach(scenario roundtrip partial write-fail interrupted)
     add_test(NAME bbb_auth_${scenario} COMMAND test_bbb_auth ${scenario})
 endforeach()
 if(SKAC_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
