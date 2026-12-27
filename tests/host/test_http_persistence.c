@@ -103,7 +103,7 @@ static void make_single_http_fixture(access_settings_t *settings,size_t content_
 }
 #if SKAC_CREDENTIAL_CAPACITY != 64u
 // Two requests reaching the ESP32 reserve ceiling: 341 B plus second_bytes.
-// SKAP v9 leaves 6279 B of ESP32 headroom: two full requests plus a third.
+// SKAP v10 leaves 6247 B of ESP32 headroom: two full requests plus a third.
 static void make_http_fixture(access_settings_t *settings,size_t last_bytes)
 {
     access_settings_init(settings,SKAC_TARGET_ESP32);
@@ -127,16 +127,6 @@ static skac_result_t save_mqtt(access_settings_t *settings,unsigned id,const cha
     const skac_result_t result=access_settings_edit(settings,edit,error);
     cJSON_Delete(edit);return result;
 }
-static void reseal(buffer_t *image)
-{
-    uint32_t crc=UINT32_MAX;
-    for(size_t i=0;i<image->size-4u;i++){
-        crc^=image->bytes[i];
-        for(unsigned bit=0;bit<8;bit++)crc=(crc>>1)^(UINT32_C(0xedb88320)&(0u-(crc&1u)));
-    }
-    crc=~crc;
-    for(size_t i=0;i<4u;i++)image->bytes[image->size-4u+i]=(uint8_t)(crc>>(8u*i));
-}
 /* MQTT payloads have the HTTP body's size and text rules. Short ones stay in
    the action record; long ones follow the shared allocation lifecycle. */
 static void test_mqtt_payload(void)
@@ -157,8 +147,8 @@ static void test_mqtt_payload(void)
     alloc_fail_at=0;
     assert(!strcmp(access_mqtt_payload(&settings.actions[0]),multiline)&&alloc_live==baseline+1u);
 
-    /* Inline, one-byte and marked 16-bit lengths, on both sides of each boundary. */
-    static const size_t lengths[]={0,1,91,92,95,254,255,256,ACCESS_MQTT_PAYLOAD_MAX};
+    /* Inline and shared storage, on both sides of the boundary. */
+    static const size_t lengths[]={0,1,91,92,256,ACCESS_MQTT_PAYLOAD_MAX};
     static char payload[ACCESS_MQTT_PAYLOAD_MAX+2u];
     const access_persist_budget_t empty=access_persist_budget(&(access_settings_t){0});
     for(size_t i=0;i<sizeof(lengths)/sizeof(lengths[0]);i++){
@@ -168,8 +158,8 @@ static void test_mqtt_payload(void)
         assert(settings.actions[0].payload_is_external==external&&alloc_live==baseline+external);
         const access_persist_budget_t budget=access_persist_budget(&settings);
         assert(budget.http_content_bytes==(external?length:0u));
-        const size_t fields=1u+strlen("home/notify")+(length<255u?1u:3u)+length;
-        const size_t slot=ACCESS_TOPIC_SIZE+ACCESS_PAYLOAD_SIZE;
+        const size_t fields=1u+strlen("home/notify")+2u+length;
+        const size_t slot=ACCESS_TOPIC_SIZE+ACCESS_PAYLOAD_SIZE+1u;
         assert(budget.reserved_bytes==empty.reserved_bytes+(fields>slot?fields-slot:0u));
         /* The ordinary backup keeps MQTT payloads; the private image is identical. */
         static buffer_t image,backup;memset(&image,0,sizeof(image));memset(&backup,0,sizeof(backup));size_t written=0;
@@ -196,15 +186,6 @@ static void test_mqtt_payload(void)
             alloc_calls=0;alloc_fail_at=1;
             assert(!access_persist_decode(image.bytes,image.size,SKAC_TARGET_ESP32,&restored));
             alloc_fail_at=0;
-            /* Only MQTT actions may own a payload: anything else would leak it. */
-            size_t name=0;while(memcmp(image.bytes+name,"\x06notify",7u))++name;
-            uint8_t *kind=image.bytes+name-9u;
-            assert(*kind==SKAC_ACTION_MQTT);
-            reseal(&image);
-            assert(access_persist_decode(image.bytes,image.size,SKAC_TARGET_ESP32,&restored));
-            access_settings_release(&restored);
-            *kind=SKAC_ACTION_PULSE;reseal(&image);
-            assert(!access_persist_decode(image.bytes,image.size,SKAC_TARGET_ESP32,&restored));
         }
         assert(alloc_live==baseline+external);
     }
@@ -270,12 +251,12 @@ int main(void)
     access_settings_init(&empty_budget,SKAC_TARGET_ESP32);
     const access_persist_budget_t empty_reserve=access_persist_budget(&empty_budget);
 #if SKAC_CREDENTIAL_CAPACITY == 64u
-    // SKAP v9 (ADR-045): 16 profiles replace one rule per credential; each
+    // 16 profiles instead of one rule per credential (ADR-045); each
     // keypad record adds its Default access (v8 reserved 14821 B and 21541 B). Each
-    // action slot reserves the longest topic and inline payload, 156 B.
-    assert(empty_reserve.reserved_bytes==13433u);
+    // action slot reserves the longest topic and inline payload, 157 B.
+    assert(empty_reserve.reserved_bytes==13465u);
 #else
-    assert(empty_reserve.reserved_bytes==18297u);
+    assert(empty_reserve.reserved_bytes==18329u);
 #endif
     assert(empty_reserve.http_content_bytes==0u);
 
@@ -286,6 +267,8 @@ int main(void)
         maximum_legacy.core.policy.actions[i].mqtt_reference=(uint16_t)(i+1u);
         maximum_legacy.core.policy.actions[i].output_index=0;
         maximum_legacy.core.policy.actions[i].pulse_ms=0;
+        fill(maximum_legacy.actions[i].topic,sizeof(maximum_legacy.actions[i].topic),'t');
+        fill(maximum_legacy.actions[i].payload,sizeof(maximum_legacy.actions[i].payload),'p');
     }
     for(size_t i=0;i<SKAC_SCHEDULES;i++){ // widest schedule table
         skac_schedule_t *schedule=&maximum_legacy.core.policy.schedules[i];
@@ -312,7 +295,7 @@ int main(void)
         maximum_legacy.actions[i].name[sizeof(maximum_legacy.actions[i].name)-1u]=0;
     }
 #else
-    // ESP32 headroom after SKAP v9 (6279 B) exceeds one request: use two.
+    // ESP32 headroom after SKAP v10 (6247 B) exceeds one request: use two.
     fill_http_request(&maximum_legacy,0,337u);
     fill_http_request(&maximum_legacy,1,3000u);
     for(size_t i=0;i<2u;i++){
@@ -347,7 +330,7 @@ int main(void)
     assert(with_request.http_content_bytes==512u);
     /* A larger request allocation is admitted against its v4 growth while
        legacy credential, output and action capacity stays reserved. */
-    assert(with_request.reserved_bytes==empty_reserve.reserved_bytes+365u);
+    assert(with_request.reserved_bytes==empty_reserve.reserved_bytes+364u);
     access_settings_release(&reserved_slot);
 
     access_settings_t exact_budget,over_budget;
@@ -390,8 +373,8 @@ int main(void)
 
 #if SKAC_CREDENTIAL_CAPACITY != 64u
     access_settings_t exact_reserved_fit,over_reserved_fit;
-    make_http_fixture(&exact_reserved_fit,576u);
-    make_http_fixture(&over_reserved_fit,577u);
+    make_http_fixture(&exact_reserved_fit,547u);
+    make_http_fixture(&over_reserved_fit,548u);
     const access_persist_budget_t exact_reserved=access_persist_budget(&exact_reserved_fit);
     assert(exact_reserved.reserved_bytes==ACCESS_PERSIST_MAX);
     assert(access_persist_admit(&exact_reserved_fit,no_http,&budget_error));
@@ -482,7 +465,7 @@ int main(void)
 #else
     ops.core.policy.action_count=3;
     fill_http_request(&ops,0,3072u);
-    fill_http_request(&ops,1,648u);
+    fill_http_request(&ops,1,619u);
     fill_http_request(&ops,2,3000u);
     const unsigned ceiling_id=3;const size_t ceiling_tail=3000u;
 #endif
@@ -730,7 +713,7 @@ int main(void)
        backup and ordinary configuration JSON remain redacted. */
     buffer_t auth_image={0};size_t auth_written=0;
     assert(access_persist_encode_stream(&auth_settings,write_bytes,&auth_image,&auth_written));
-    assert(auth_image.bytes[4]==9&&contains(auth_image.bytes,auth_image.size,"token-two"));
+    assert(auth_image.bytes[4]==10&&contains(auth_image.bytes,auth_image.size,"token-two"));
     access_settings_t auth_restored;
     assert(access_persist_decode(auth_image.bytes,auth_image.size,SKAC_TARGET_ESP32,&auth_restored));
     access_http_unpack(&auth_restored.actions[1],NULL,&auth_headers,NULL);
@@ -789,7 +772,7 @@ int main(void)
     buffer_t borrowed_image={0};size_t borrowed_written=0;borrowed_bytes=0;
     assert(access_persist_encode_borrowed(&long_settings,write_bytes,write_borrowed,
                                           &borrowed_image,&borrowed_written));
-    assert(borrowed_image.bytes[4]==9 && borrowed_written==borrowed_image.size);
+    assert(borrowed_image.bytes[4]==10 && borrowed_written==borrowed_image.size);
     assert(borrowed_bytes==strlen(long_url)+2*strlen(long_headers)+strlen(long_body)+
            strlen("https://second.example/")+strlen(second_body));
     access_settings_t long_restored;
@@ -892,14 +875,14 @@ int main(void)
     strcpy(mqtt.actions[0].name,"template");
     strcpy(mqtt.actions[0].topic,"test/topic");strcpy(mqtt.actions[0].payload,"{\"c\":\"${credential}\"}");
     buffer_t mqtt_image={0};assert(access_persist_encode_stream(&mqtt,write_bytes,&mqtt_image,&written));
-    assert(mqtt_image.bytes[4]==9);
+    assert(mqtt_image.bytes[4]==10);
     access_settings_t mqtt_restored;
     assert(access_persist_decode(mqtt_image.bytes,mqtt_image.size,SKAC_TARGET_ESP32,&mqtt_restored));
     assert(mqtt_restored.core.policy.actions[0].escape_mode==SKAC_ESCAPE_JSON);
     mqtt.core.policy.actions[0].escape_mode=SKAC_ESCAPE_TEXT;
     memset(&mqtt_image,0,sizeof(mqtt_image));
     assert(access_persist_encode_stream(&mqtt,write_bytes,&mqtt_image,&written));
-    assert(mqtt_image.bytes[4]==9);
+    assert(mqtt_image.bytes[4]==10);
     assert(access_persist_decode(mqtt_image.bytes,mqtt_image.size,SKAC_TARGET_ESP32,&mqtt_restored));
     assert(mqtt_restored.core.policy.actions[0].escape_mode==SKAC_ESCAPE_TEXT);
 

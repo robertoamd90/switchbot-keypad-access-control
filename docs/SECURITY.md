@@ -63,7 +63,7 @@ ADR-031: the template owns board exposure/reservations/roles while native checks
 - A suspended keypad keeps recognizing and recording credentials but runs nothing, KO/ALWAYS included, and consumes no single-use credential. Suspension is not a fix for reference reuse: check the mappings before resuming.
 - An invalid POSIX rule is refused; a saved rule that cannot be read or applied makes local time unknown (scheduled credentials denied), never UTC. Browser-derived rules are exact only for zones whose transition dates are the same every year; others are approximated and flagged in the clock card.
 - A wiring change that affects a profile's actions disables the credentials using that profile and turns off any Default access pointing to it; nothing is re-enabled automatically.
-- A backup containing profiles, schedules, conditions, single use, keypad suspension or Default access is JSON schema 8 / SKAP v9. Older firmware refuses it, and this firmware refuses older formats and missing members (ADR-042), so restrictions are never applied partially or ignored.
+- A backup containing profiles, schedules, conditions, single use, keypad suspension or Default access is JSON schema 8 / SKAP v10. Older firmware refuses it, and this firmware refuses older formats and missing members (ADR-042), so restrictions are never applied partially or ignored.
 
 ### Default access (ADR-045)
 

@@ -15,7 +15,7 @@ Current state of the firmware and its evidence. Update this page when a release 
 | State | Compact access backup/restore, redacted device settings backup, persistent paged history, live diagnostics (SSE) | Bench persistence across OTA and reboot |
 | Delivery | Application-only OTA with health confirmation and rollback, ten release images, [web installer on GitHub Pages](https://robertoamd90.github.io/switchbot-keypad-access-control/) | OTA on both bench boards; first browser USB install on a spare board still open |
 
-**Access profiles and Default access** ([ADR-045](DECISIONS.md#adr-045--access-profiles-and-per-keypad-default-access)), released in v0.1.0-beta.5. Host, browser and native build checks pass; [resource measurements](evidence/ACCESS_PROFILES_RESOURCES.md). Running on the bench and production controllers since 2026-12-17; first physical Default access tests by the maintainer passed. SKAP v9 / access JSON schema 8: earlier configurations fail closed (ADR-042).
+**Access profiles and Default access** ([ADR-045](DECISIONS.md#adr-045--access-profiles-and-per-keypad-default-access)), released in v0.1.0-beta.5. Host, browser and native build checks pass; [resource measurements](evidence/ACCESS_PROFILES_RESOURCES.md). Running on the bench and production controllers since 2026-12-17; first physical Default access tests by the maintainer passed. SKAP v9 / access JSON schema 8: earlier configurations fail closed (ADR-042). Unreleased: SKAP v10 (ADR-046).
 
 Automated checks at the release: 80 host tests with ASan/UBSan, the embedded UI lifecycle test in Chrome, the installer browser test, the packaging suite and native builds for all five chips (`scripts/local-ci.sh full`, and the GitHub validation run on `main`).
 

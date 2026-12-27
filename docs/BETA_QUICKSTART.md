@@ -45,3 +45,16 @@ SwitchBot HTTPS authentication requires a valid clock for certificate verificati
 - **Backup and restore.** Use the compact `.skac` file for access settings. Validate compatibility before applying it with the current revision. The device settings JSON is a reviewed reference for the individual Wi-Fi/AP/MQTT/admin forms. Enter excluded passwords again where required. Touch metadata carries no pairing keys. These exports do not clone a controller. [Backup and restore contracts](API_CONTRACTS.md#configuration-history-and-recovery)
 - **Suspend a keypad.** On its device page, **Suspend keypad** stops every action for that keypad (including When denied and Always) while credentials are still recognized and recorded in History; single-use credentials are not consumed. Credentials, schedules and assignments are unchanged. Before resuming after credential changes on the keypad itself, check every mapping. **Resume keypad** restores the configured behavior.
 - **Remove a keypad.** On its device page, confirm **Remove keypad**. This revokes local mappings, drops the local association and clears its local history. Shared actions and other device mappings remain. Active outputs stop during removal. A partial failure can leave revocation applied and require retry. The physical keypad credentials and SwitchBot account membership are managed separately.
+
+## Updating across incompatible versions
+
+Before the first stable release, a new version can refuse the saved access configuration and `.skac` backups of an older one. The release notes say when. Wi-Fi, MQTT, web login and keypad pairings are kept. The board template, outputs, actions, profiles and credentials must be restored from a readable copy, and an AI agent can translate that copy when its format changed too:
+
+1. **Before updating**, use **System → Backup → Export readable JSON**. It leaves out the URL, headers and body of HTTP actions, so copy those from the action editor.
+2. **Update** in **System → Firmware**. Until the configuration is restored, every credential is refused and outputs stay inactive, so keep another way in.
+3. Use **Reset access settings**, then **Restore from file…** with the JSON.
+4. **If the file is refused**, give it to your agent with the release notes and the [API contracts](API_CONTRACTS.md), and ask for a file in the new format. Review the result, then restore it: the firmware validates it like any other backup. The ESP32-C3 accepts JSON files under 7,936 bytes; for a larger one the agent can recreate the entries through the API.
+5. **Enter secrets yourself** on the web page instead of giving them to the agent, then enable the HTTP actions again.
+6. **Check and re-enable.** Restoring onto a reset controller turns off credentials and Default access whose profile drives an output. Compare each with the old configuration, enable it, and test every action with the load isolated.
+
+The JSON contains names, keypad addresses and MQTT messages. Share it only with an agent you trust.

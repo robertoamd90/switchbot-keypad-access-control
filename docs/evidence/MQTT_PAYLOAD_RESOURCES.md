@@ -8,9 +8,9 @@ Measurements for [ADR-046](../DECISIONS.md#adr-046--mqtt-payloads-match-the-http
 | --- | ---: | ---: | ---: | ---: |
 | `.bss` | 48,208 | 48,208 | 55,824 | 55,824 |
 | DRAM used | 152,385 | 152,385 | 79,871 | 79,871 |
-| Total image size | 1,478,637 | 1,480,025 (+1,388) | 1,391,670 | 1,392,886 (+1,216) |
+| Total image size | 1,478,637 | 1,479,957 (+1,320) | 1,391,670 | 1,392,834 (+1,164) |
 
-The action record stays at 208 bytes (static assertion). The ESP32-S3, C6 and C5 also build without warnings; the smallest margin in the 1,900,544-byte OTA slot is the C5's, at 189,168 bytes.
+The action record stays at 208 bytes (static assertion). The ESP32-S3, C6 and C5 also build without warnings; the smallest margin in the 1,900,544-byte OTA slot is the C5's, at 189,232 bytes.
 
 ## `mqtt-output` stack
 
@@ -31,17 +31,15 @@ The expansion buffer moved to the heap. The task stack stays at 4,096 bytes.
 
 These figures exclude allocator overhead.
 
-## Persisted profile (SKAP v9)
+## Persisted profile (SKAP v10)
 
 | | ESP32-C3 | ESP32 |
 | --- | ---: | ---: |
-| Worst-case reserve before | 13,561 | 18,425 |
-| Worst-case reserve after | 13,433 | 18,297 |
-| Headroom for HTTP content and long payloads | 11,143 | 6,279 |
+| Worst-case reserve, v9 | 13,561 | 18,425 |
+| Worst-case reserve, v10 | 13,465 | 18,329 |
+| Headroom for HTTP content and long payloads | 11,111 | 6,247 |
 
-The reserve falls by 128 bytes because the inline payload field is 4 bytes shorter in each of 32 slots. A 95-byte payload counts those 4 bytes as content instead.
-
-`test_rule_golden` checks compatibility with v0.1.0-beta.6: its four digests come from the beta.6 encoder run on profiles with 95-byte payloads, and the new encoder produces the same bytes.
+In each of the 32 action slots the inline payload field is 4 bytes shorter and its length one byte longer.
 
 ## Not yet measured
 

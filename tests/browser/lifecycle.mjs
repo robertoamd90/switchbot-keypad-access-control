@@ -367,14 +367,14 @@ const beforeReview=(await(await fetch(base+'/test/state')).json()).posts.length;
 await evaluate(`(async()=>{globalThis.restoreFixture=await api('/api/settings/export');reviewedSettings=validateSettingsFile(restoreFixture);renderSettingsReview();})()`);
 assert.equal((await(await fetch(base+'/test/state')).json()).posts.length,beforeReview);
 assert.equal(await evaluate(`document.querySelectorAll('[data-restore-scope]').length`),6);
-assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v9-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(9,2,0,0,0,0));return validateSettingsFile(value)===value;})()`),true);
-// Files from older firmware (compact v1-v8, JSON schema 7) are refused with a clear message.
-for(const version of [1,2,3,4,5,6,7,8])assert.match(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${version}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));try{validateSettingsFile(value);return '';}catch(error){return error.message;}})()`),/older firmware/);
+assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v10-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(10,2,0,0,0,0));return validateSettingsFile(value)===value;})()`),true);
+// Files from older firmware (compact v1-v9, JSON schema 7) are refused with a clear message.
+for(const version of [1,2,3,4,5,6,7,8,9])assert.match(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${version}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));try{validateSettingsFile(value);return '';}catch(error){return error.message;}})()`),/older firmware/);
 assert.match(await evaluate(`(()=>{const value=structuredClone(restoreFixture);value.sections.access={...value.sections.access,schema:7};try{validateSettingsFile(value);return '';}catch(error){return error.message;}})()`),/older firmware/);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,target:'esp32'});return false;}catch{return true;}})()`),true);
 // Unsupported SKAP versions, or a label that does not match the profile, are
 // refused before any write.
-for(const [label,version] of [[9,8],[9,10],[10,10]])assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${label}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));try{validateSettingsFile(value);return false;}catch{return true;}})()`),true);
+for(const [label,version] of [[10,9],[10,11],[11,11]])assert.equal(await evaluate(`(()=>{const value=structuredClone(restoreFixture);delete value.sections.access;value.access_encoding='skac-compact-v${label}-base64';value.sections.access_compact=btoa('SKAP'+String.fromCharCode(${version},2,0,0,0,0));try{validateSettingsFile(value);return false;}catch{return true;}})()`),true);
 assert.equal(await evaluate(`(()=>{try{validateSettingsFile({...restoreFixture,sections:{...restoreFixture.sections,auth:{...restoreFixture.sections.auth,password:'forbidden'}}});return false;}catch{return true;}})()`),true);
 await evaluate(`prepareSettingsScope('mqtt')`);
 assert.equal(await evaluate(`document.querySelector('#mqtt-form').elements.host.value`),'restored.example');

@@ -36,7 +36,7 @@ static size_t skip_string(const uint8_t *data, size_t offset)
 }
 
 // Offsets of the first credential's profile reference, the first profile's
-// first action ID and the first MQTT reference in a SKAP v9 image.
+// first action ID and the first MQTT reference in a SKAP v10 image.
 static void compact_selector_offsets(const uint8_t *data, size_t *credential_profile,
                                      size_t *profile_action, size_t *first_mqtt_reference)
 {
@@ -53,10 +53,12 @@ static void compact_selector_offsets(const uint8_t *data, size_t *credential_pro
     const size_t actions = data[offset++];
     *first_mqtt_reference = offset + 11u;
     for (size_t i = 0; i < actions; ++i) {
+        const uint8_t kind = data[offset + 4u];
         offset += 4u + 1u + 1u + 4u + 1u + 2u;
-        offset = skip_string(data, offset);
-        offset = skip_string(data, offset);
-        offset = skip_string(data, offset);
+        offset = skip_string(data, offset); // name
+        if (kind != SKAC_ACTION_MQTT) continue; // these fixtures hold no HTTP action
+        offset = skip_string(data, offset); // topic
+        offset += 2u + ((size_t)data[offset] | ((size_t)data[offset + 1u] << 8)); // payload
     }
     const size_t credentials = (size_t)data[offset] | ((size_t)data[offset + 1u] << 8);
     offset += 2u;
@@ -119,7 +121,7 @@ static void test_compact_v1_refused(void)
     // Older SKAP versions are not decoded (ADR-042): fail closed, no migration.
     uint8_t bytes[512];const size_t size=make_compact_v1(bytes);access_settings_t settings;
     assert(!access_persist_decode(bytes,size,SKAC_TARGET_ESP32C3,&settings));
-    for(uint8_t v=2;v<=6;v++){bytes[4]=v;refresh_compact_crc(bytes,size);
+    for(uint8_t v=2;v<=9;v++){bytes[4]=v;refresh_compact_crc(bytes,size);
         assert(!access_persist_decode(bytes,size,SKAC_TARGET_ESP32C3,&settings));}
 }
 static void test_event_age(void)

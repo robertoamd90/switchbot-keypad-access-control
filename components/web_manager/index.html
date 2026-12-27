@@ -1249,7 +1249,7 @@ $('#keypad-remove').onclick=async()=>{
 };
 function startConsole(){if(consoleSource||cloudQuiet||!window.EventSource)return;consoleSource=new EventSource('/api/console/stream');$('#console-status').textContent='Connecting…';consoleSource.onopen=()=>{$('#console-status').textContent='Live';};consoleSource.addEventListener('boot',event=>{if(consoleBoot!==event.data){consoleBoot=event.data;outputStatusSnapshot=null;invalidateOutputReport();consoleSeq=0;consoleRows.length=0;$('#console-lines').textContent='';}});consoleSource.addEventListener('outputs',event=>{try{renderOutputStatus(JSON.parse(event.data),true);}catch{invalidateOutputReport();}});consoleSource.addEventListener('log',event=>{try{const line=JSON.parse(event.data);if(line.seq<=consoleSeq)return;consoleSeq=line.seq;scheduleLiveRefresh();consoleRows.push(Math.floor(line.uptime_ms/1000)+'s · '+line.text);while(consoleRows.length>48)consoleRows.shift();$('#console-lines').textContent=consoleRows.join('\n');}catch{$('#console-status').textContent='Invalid diagnostic message';}});consoleSource.addEventListener('notice',event=>{$('#console-status').textContent=event.data;});consoleSource.addEventListener('replaced',()=>{consoleSource?.close();consoleSource=null;invalidateOutputReport();$('#console-status').textContent='Console opened by another viewer. Press Connect to resume.';});consoleSource.onerror=()=>{if(cloudQuiet){consoleSource?.close();consoleSource=null;return;}$('#console-status').textContent='Reconnecting…';invalidateOutputReport();scheduleLiveRefresh();};}
 $('#console-connect').onclick=startConsole;$('#console-pause').onclick=()=>{consoleSource?.close();consoleSource=null;invalidateOutputReport();$('#console-status').textContent='Paused';};
-$('#settings-export').onclick=async()=>{try{const data=await api('/api/settings/export'),bytes=new Uint8Array(await downloadCompact());if(bytes.length<10||bytes[4]!==9)throw Error('Unsupported compact access profile.');let binary='';for(let i=0;i<bytes.length;i+=1024)binary+=String.fromCharCode(...bytes.subarray(i,i+1024));data.sections.access_compact=btoa(binary);delete data.sections.access;data.access_encoding=`skac-compact-v${bytes[4]}-base64`;data.access_embedded=true;const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=node('a');a.href=url;a.download='device-settings-redacted.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){fail($('#settings-message'),error);}};
+$('#settings-export').onclick=async()=>{try{const data=await api('/api/settings/export'),bytes=new Uint8Array(await downloadCompact());if(bytes.length<10||bytes[4]!==10)throw Error('Unsupported compact access profile.');let binary='';for(let i=0;i<bytes.length;i+=1024)binary+=String.fromCharCode(...bytes.subarray(i,i+1024));data.sections.access_compact=btoa(binary);delete data.sections.access;data.access_encoding=`skac-compact-v${bytes[4]}-base64`;data.access_embedded=true;const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=node('a');a.href=url;a.download='device-settings-redacted.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){fail($('#settings-message'),error);}};
 const restoredSections=new Set();
 function finishRestoreScope(scope){settingsDirty.delete(scope);if(!restoreDrafts.delete(scope))return;restoredSections.add(scope);if(scope==='wifi')wifiFields();if(scope==='ap')apFields();if(scope==='auth')authFields();if(scope==='mqtt')mqttFields();renderSettingsReview();}
 function validateSettingsFile(data){
@@ -1270,12 +1270,12 @@ function validateSettingsFile(data){
  if(mqtt&&(!text(mqtt.host,127)||mqtt.host.includes('://')||!text(mqtt.username,63)||!Number.isInteger(mqtt.port)||mqtt.port<1||mqtt.port>65535||typeof mqtt.enabled!=='boolean'||typeof mqtt.tls!=='boolean'||typeof mqtt.password_set!=='boolean'||(mqtt.enabled&&!mqtt.host)))throw Error('Invalid MQTT settings in the file.');
  if(auth&&(!text(auth.username,32)||auth.username.includes(':')||typeof auth.enabled!=='boolean'||typeof auth.password_set!=='boolean'||(auth.enabled&&(!auth.username||!auth.password_set))))throw Error('Invalid administrator settings in the file.');
  if(!wifi||!ap||!mqtt||!auth)throw Error('Settings file is missing a declared section.');
- // Only the current access formats are accepted: compact SKAP v9 or JSON schema 8.
+ // Only the current access formats are accepted: compact SKAP v10 or JSON schema 8.
  if('access_encoding' in data){
-  if(data.access_encoding!=='skac-compact-v9-base64')throw Error('This settings file was made by an older firmware version and cannot be restored.');
+  if(data.access_encoding!=='skac-compact-v10-base64')throw Error('This settings file was made by an older firmware version and cannot be restored.');
   const value=data.sections.access_compact;if(typeof value!=='string'||value.length>32768)throw Error('Invalid compact access section.');
   const raw=atob(value);
-  if(raw.length<10||raw.length>24576||raw.slice(0,4)!=='SKAP'||raw.charCodeAt(4)!==9)throw Error('Invalid compact access section.');
+  if(raw.length<10||raw.length>24576||raw.slice(0,4)!=='SKAP'||raw.charCodeAt(4)!==10)throw Error('Invalid compact access section.');
  }else if(!data.sections.access||data.sections.access.target!==data.target)throw Error('Missing or incompatible access configuration.');
  else if(data.sections.access.schema!==8)throw Error('This settings file was made by an older firmware version and cannot be restored.');
  return data;
@@ -1293,7 +1293,7 @@ async function prepareSettingsScope(scope){
  if(!reviewedSettings)return;
  try{
   if(scope==='access'){
-   if(reviewedSettings.access_encoding==='skac-compact-v9-base64'){const raw=atob(reviewedSettings.sections.access_compact);if(!await restoreCompact(Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer))return;}
+   if(reviewedSettings.access_encoding==='skac-compact-v10-base64'){const raw=atob(reviewedSettings.sections.access_compact);if(!await restoreCompact(Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer))return;}
    else{if(!confirm('Restore the access section only? Review wiring and credential assignments afterwards. Other sections remain unchanged.'))return;await api('/api/settings/restore',{...reviewedSettings,restore_scope:'access'});await refreshAccess();}
    restoredSections.add(scope);renderSettingsReview();$('#settings-message').textContent='Access configuration restored; other sections were not changed.';return;
   }
