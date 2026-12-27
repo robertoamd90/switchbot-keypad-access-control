@@ -373,11 +373,19 @@ static int mqtt_publish_under_edit_lock(void *context)
         .wall_time_available = publication->wall_time_available,
         .decision = (skac_decision_t)publication->decision,
     };
-    char payload[ACCESS_MQTT_EXPANDED_MAX + 1u];
-    if (access_expand_body(info->payload, (skac_escape_mode_t)action->escape_mode,
-                           payload, sizeof(payload), &ctx, NULL) != ACCESS_EXPAND_OK)
+    // The edit gate also keeps the saved payload allocated until this returns.
+    const char *saved = access_mqtt_payload(info);
+    const skac_escape_mode_t mode = (skac_escape_mode_t)action->escape_mode;
+    size_t size = 0;
+    if (access_expand_body(saved, mode, NULL, ACCESS_MQTT_EXPANDED_MAX + 1u, &ctx, &size) != ACCESS_EXPAND_OK)
         return -1;
-    return mqtt_publish(info->topic, payload, mqtt_publication_still_valid, context);
+    char *payload = malloc(size + 1u);
+    if (!payload)
+        return -1;
+    const int message = access_expand_body(saved, mode, payload, size + 1u, &ctx, NULL) == ACCESS_EXPAND_OK
+        ? mqtt_publish(info->topic, payload, mqtt_publication_still_valid, context) : -1;
+    free(payload);
+    return message;
 }
 static void mqtt_release_edit_lock(void *context)
 {

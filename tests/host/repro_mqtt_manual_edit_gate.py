@@ -322,9 +322,32 @@ static void scenario_mqtt_substitution(void)
     assert(!pthread_join(thread,NULL));
     assert(sdk_calls==1 && app.mqtt_submitted==1 && !app.mqtt_dropped);
 
+    /* A maximum multi-line payload is published whole, with every variable. */
+    char *longest=access_mqtt_payload_init(&app.settings.actions[0],2000u);
+    assert(longest);
+    memset(longest,'x',2000u);
+    static const char head[]="${credential}\n${keypad}\n${method} ${decision}[${reason}][${profile}]\n${event_id} ${timestamp}\n";
+    memcpy(longest,head,sizeof(head)-1u);
+    app.settings.core.policy.actions[0].escape_mode=SKAC_ESCAPE_TEXT;
+    plan.event_id.sequence=3;
+    app.dispatch.decision=SKAC_DECISION_ALLOW;
+    enqueued=dequeued=reached_reporting=false; sdk_calls=0;
+    expected_payload=NULL;
+    assert(!pthread_create(&thread,NULL,run_worker,NULL));
+    assert(xSemaphoreTake(app.mutex,portMAX_DELAY)==pdTRUE);
+    assert(skac_executor_submit(&app.executor,&plan,1000,&report)==SKAC_OK);
+    xSemaphoreGive(app.mutex);
+    assert(!pthread_join(thread,NULL));
+    static const char published[]="Alice \"K\" \\\nSide \"Gate\"\nNFC allowed[][]\n0000000000000002-3 2026-04-12T13:20:00.321Z\nxxx";
+    assert(sdk_calls==1 && app.mqtt_submitted==2 && !app.mqtt_dropped);
+    assert(!strncmp(last_published_payload,published,sizeof(published)-1u) &&
+           strlen(last_published_payload)==sizeof(published)-1u-3u+2000u-(sizeof(head)-1u));
+    access_action_release(SKAC_ACTION_MQTT,&app.settings.actions[0]);
+    strcpy(app.settings.actions[0].topic,"skac/${literal}");
+
     /* Obsolete saved template drops safely without publishing. */
     strcpy(app.settings.actions[0].payload,"legacy ${action_id}");
-    plan.event_id.sequence=2;
+    plan.event_id.sequence=4;
     enqueued=dequeued=reached_reporting=false; sdk_calls=drops_logged=0;
     expected_topic=NULL; expected_payload=NULL;
     assert(!pthread_create(&thread,NULL,run_worker,NULL));

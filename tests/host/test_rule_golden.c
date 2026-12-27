@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Current-format golden (SKAP v9, ADR-042/ADR-045): in-memory records may
 // change, the written bytes may not. The digests were recorded from the SKAP v9
-// encoder and are replaced only on purpose, together with the format.
+// encoder and are replaced only on purpose, together with the format. The
+// current ones come from the v0.1.0-beta.6 encoder run on these fixtures.
 #include "maximum_profile.h"
 #include "access_persist.h"
 #include <stdio.h>
@@ -42,10 +43,24 @@ static void varied_profile(access_settings_t *s)
         s->core.policy.actions[i].escape_mode = SKAC_ESCAPE_JSON;
 }
 
+// The longest payload written before payloads could leave the action record
+// (v0.1.0-beta.6): these profiles must keep their exact bytes.
+static void legacy_payloads(access_settings_t *s)
+{
+    for (size_t i = 0; i < s->core.policy.action_count; i++) {
+        const bool mqtt = s->core.policy.actions[i].kind == SKAC_ACTION_MQTT;
+        char *payload = access_mqtt_payload_init(&s->actions[i], mqtt ? 95u : 0u);
+        assert(payload && s->actions[i].payload_is_external == mqtt);
+        if (mqtt) memset(payload, 'p', 95u);
+    }
+}
+
 // Text HTTP details.
 static void http_profile(access_settings_t *s)
 {
     maximum_profile(s, SKAC_TARGET_ESP32);
+    legacy_payloads(s);
+    access_action_release(SKAC_ACTION_MQTT, &s->actions[3]);
     s->core.policy.actions[3].kind = SKAC_ACTION_HTTP;
     s->core.policy.actions[3].escape_mode = SKAC_ESCAPE_TEXT;
     assert(access_http_pack(&s->actions[3], ACCESS_HTTP_POST, 3000,
@@ -121,15 +136,19 @@ static void check(const char *name, uint64_t expected)
 int main(void)
 {
     maximum_profile(&source, SKAC_TARGET_ESP32);
-    check("maximum", UINT64_C(0x5897ea52c7f95cc8));
+    legacy_payloads(&source);
+    check("maximum", UINT64_C(0xb09369d249318b9e));
+    access_settings_release(&source);
     varied_profile(&source);
-    check("varied", UINT64_C(0x3b9ff232bb1805ef));
+    legacy_payloads(&source);
+    check("varied", UINT64_C(0xc087b1130c8e97c2));
     access_settings_release(&source);
     http_profile(&source);
-    check("http", UINT64_C(0x384a05063e5f3938));
+    check("http", UINT64_C(0x4ed0b3a66a0b43e7));
     access_settings_release(&source);
     schedule_profile(&source);
-    check("schedules", UINT64_C(0x6a51fd198e5c0688));
+    legacy_payloads(&source);
+    check("schedules", UINT64_C(0xaac0cf31c5f94d96));
     // The widest profile still fits the unchanged 24 KiB cap.
     size_t size = 0;
     assert(access_persist_encode(&source, first, sizeof(first), &size) && size <= ACCESS_PERSIST_MAX);

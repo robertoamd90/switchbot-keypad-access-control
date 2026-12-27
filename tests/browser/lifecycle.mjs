@@ -337,6 +337,13 @@ await evaluate(`openAction(accessSnapshot.actions.find(action=>action.kind==='mq
 await until(`accessSnapshot.actions.find(action=>action.kind==='mqtt').escape_mode==='text'`);
 mqttActionPost=(await posts()).findLast(post=>post.path==='/api/access'&&post.data.op==='action');
 assert.equal(mqttActionPost.data.escape_mode,'text');assert.equal('expand' in mqttActionPost.data,false);
+// MQTT payloads are multi-line text with the HTTP body's 2048-byte limit.
+const multiline='Credenziale: ${credential}\nEsito: ${decision}\nMotivo: ${reason}';
+assert.deepEqual(await evaluate(`(()=>{openAction(accessSnapshot.actions.find(action=>action.kind==='mqtt'));const f=document.querySelector('#action-form').elements;f.payload.value=${JSON.stringify(multiline)};f.payload.dispatchEvent(new Event('input',{bubbles:true}));const seen=[f.payload.tagName,f.payload.maxLength,f.payload.value===${JSON.stringify(multiline)},document.querySelector('#action-payload-bytes').textContent];document.querySelector('#action-form').requestSubmit();return seen})()`),['TEXTAREA',2048,true,multiline.length+' / 2048 bytes']);
+await until(`accessSnapshot.actions.find(action=>action.kind==='mqtt').payload.includes('\\n')`);
+assert.equal((await posts()).findLast(post=>post.path==='/api/access'&&post.data.op==='action').data.payload,multiline);
+// Multi-byte text over the limit is refused before sending; an untouched CRLF payload is saved as stored.
+assert.deepEqual(await evaluate(`(()=>{const action=accessSnapshot.actions.find(action=>action.kind==='mqtt'),f=document.querySelector('#action-form').elements;openAction(action);f.payload.value='è'.repeat(1025);document.querySelector('#action-form').requestSubmit();const refused=[document.querySelector('#action-save').textContent,document.querySelector('#action-payload-bytes').className];openAction({...action,payload:'a\\r\\nb'});const kept=payloadToSave();f.payload.value='a\\nc';const edited=payloadToSave();closeAction();return [...refused,kept,edited]})()`),['Payload exceeds the 2048-byte limit.','err','a\r\nb','a\nc']);
 // Live commanded state reaches the Outputs table through SSE without polling the profile.
 await evaluate(`showTab('outputs')`);
 await until(`document.querySelector('#output-rows [data-live-state]').textContent==='OFF'`);

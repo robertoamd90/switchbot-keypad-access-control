@@ -179,13 +179,12 @@ static void test_json_mode(void)
 
     // Worst-case JSON expansion overflow check:
     // credential worst-case JSON = 94, keypad worst-case JSON = 126.
-    // 5 * 126 = 630 > 512 (MQTT expanded limit).
+    // 5 * 126 = 630 > 512, within the 2048-byte MQTT expanded limit.
     assert(access_expand_validate_body("[\"${keypad}\",\"${keypad}\",\"${keypad}\",\"${keypad}\",\"${keypad}\"]",
-                                       SKAC_ESCAPE_JSON, ACCESS_MQTT_EXPANDED_MAX) == ACCESS_EXPAND_OVERFLOW);
-    // All 5 variables in one MQTT JSON payload fit comfortably within 512 bytes (worst-case 328 bytes).
+                                       SKAC_ESCAPE_JSON, 512) == ACCESS_EXPAND_OVERFLOW);
+    // All 5 variables in one MQTT JSON payload fit within 512 bytes.
     const char *all5 = "{\"id\":\"${event_id}\",\"c\":\"${credential}\",\"k\":\"${keypad}\",\"m\":\"${method}\",\"t\":\"${timestamp}\"}";
-    assert(strlen(all5) <= 95);
-    assert(access_expand_validate_body(all5, SKAC_ESCAPE_JSON, ACCESS_MQTT_EXPANDED_MAX) == ACCESS_EXPAND_OK);
+    assert(access_expand_validate_body(all5, SKAC_ESCAPE_JSON, 512) == ACCESS_EXPAND_OK);
 }
 
 static void test_http_headers(void)

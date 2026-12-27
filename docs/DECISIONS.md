@@ -51,6 +51,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 | [ADR-043](#adr-043--the-web-installer-is-a-github-pages-site-built-from-each-release) | The web installer is a GitHub Pages site built from each release | In force: installer delivery |
 | [ADR-044](#adr-044--the-setup-ap-opens-only-on-deliberate-request) | The setup AP opens only on deliberate request | In force: setup AP exposure, API Host check, secrets bound to their destination |
 | [ADR-045](#adr-045--access-profiles-and-per-keypad-default-access) | Access profiles and per-keypad Default access | In force: credential-to-action model, Default access |
+| [ADR-046](#adr-046--mqtt-payloads-match-the-http-body) | MQTT payloads match the HTTP body | In force |
 
 ## ADR-001 — Native local appliance
 
@@ -708,3 +709,16 @@ ADR-029 integration follow-through: the native facade additionally validates rep
   - Deleting a credential's own entry while Default access is on returns that credential to the default. To block someone, disable their entry or remove the credential in the SwitchBot app.
   - Wrong PINs and unrecognized fingerprints never reach the controller, because the keypad rejects them itself. A default KO action therefore reports only accepted credentials that the profile denies, such as those outside its schedule.
   - Existing controllers must be reconfigured after the update. Bench boards are rebuilt by hand. The production gate is rebuilt through the API from a configuration captured before the update, after the maintainer approves the proposed profiles.
+
+## ADR-046 — MQTT payloads match the HTTP body
+
+- **Status:** Accepted (maintainer decision 2026-12-27) and implemented. Hardware measurements are pending.
+- **Context:** MQTT payloads used the same `${...}` engine as HTTP bodies, but were limited to 95 bytes on a single line, with 512 bytes after expansion. A readable multi-line notification did not fit.
+- **Decision:**
+  - **Limits.** An MQTT payload allows 2048 UTF-8 bytes before and after expansion, with line breaks and tabs, like the HTTP body. The topic stays literal and at most 63 bytes.
+  - **Storage.** Payloads up to 91 bytes stay in the 208-byte action record. Longer ones use the immutable, reference-counted allocation of HTTP requests, shared by the committed profile, edit candidates and snapshots.
+  - **Admission.** Long payloads count toward the existing 8192-byte content limit, so the worst-case resident allocation does not grow. They also use the same 24 KiB profile reservation.
+  - **Persistence.** SKAP v9 is unchanged for payloads up to 254 bytes, whose length takes one byte. Longer ones write the marker 255 and a 16-bit length. Existing profiles and backups load as they are. Firmware up to v0.1.0-beta.6 rejects a profile with a payload over 95 bytes.
+  - **Publishing.** `mqtt-output` expands the payload into a temporary allocation of its exact size while it holds the edit gate, which also keeps the saved payload alive. If that allocation fails, the message is dropped and counted.
+- **Alternatives:** Enlarging the inline buffer costs 32 times the added size in every settings copy (62 KB for 2048 bytes) and does not fit the ESP32-C3.
+- **Consequences:** Unlike HTTP requests, MQTT payloads are not private: they stay in action lists and ordinary backups. On 128-credential targets the profile reservation leaves about 6 KB for HTTP content and long payloads together. Evidence: [MQTT payload resources](evidence/MQTT_PAYLOAD_RESOURCES.md).

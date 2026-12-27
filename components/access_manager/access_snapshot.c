@@ -106,11 +106,8 @@ bool access_snapshot_capture(access_snapshot_t *snapshot, const access_settings_
         !settings || settings->core.policy.action_count > SKAC_MAX_ACTIONS)
         return false;
     for (size_t i = 0; i < settings->core.policy.action_count; i++) {
-        const access_action_info_t *info = &settings->actions[i];
-        if (settings->core.policy.actions[i].kind == SKAC_ACTION_HTTP && info->http.is_external) {
-            snapshot->pins[i] = info->http.external;
-            access_http_data_retain(snapshot->pins[i]);
-        }
+        snapshot->pins[i] = access_action_external(settings->core.policy.actions[i].kind, &settings->actions[i]);
+        access_http_data_retain(snapshot->pins[i]);
     }
     size_t written = 0;
     snapshot_writer_t writer = {.snapshot = snapshot};

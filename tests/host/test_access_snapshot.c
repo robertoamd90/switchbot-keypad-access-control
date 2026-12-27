@@ -192,6 +192,32 @@ static void test_pinned_http_preimage(void)
     access_settings_release(&settings);
 }
 
+// Rollback of an edited long MQTT payload shares the saved allocation.
+static void test_pinned_mqtt_preimage(void)
+{
+    access_settings_init(&settings, SKAC_TARGET_ESP32);
+    settings.core.policy.actions[0] = (skac_action_t){.id = 1, .kind = SKAC_ACTION_MQTT, .mqtt_reference = 1};
+    settings.core.policy.action_count = 1;
+    strcpy(settings.actions[0].name, "Synthetic message");
+    strcpy(settings.actions[0].topic, "public/test");
+    char *payload = access_mqtt_payload_init(&settings.actions[0], ACCESS_MQTT_PAYLOAD_MAX);
+    assert(payload);
+    memset(payload, 'm', ACCESS_MQTT_PAYLOAD_MAX);
+    access_http_data_t *saved = settings.actions[0].payload_external;
+    access_snapshot_t before = {0};
+    assert(access_snapshot_capture(&before, &settings) && saved->refs == 2);
+    const char *error = NULL;
+    cJSON *edit = cJSON_Parse("{\"op\":\"action\",\"id\":1,\"name\":\"Short\",\"kind\":\"mqtt\",\"topic\":\"public/test\",\"payload\":\"x\"}");
+    assert(edit && access_settings_edit(&settings, edit, &error) == SKAC_OK && saved->refs == 1);
+    cJSON_Delete(edit);
+    const size_t count = allocations;
+    assert(access_snapshot_restore(&before, SKAC_TARGET_ESP32, &settings));
+    assert(allocations == count && settings.actions[0].payload_external == saved && saved->refs == 2);
+    access_snapshot_free(&before);
+    assert(!live && saved->refs == 1 && strlen(access_mqtt_payload(&settings.actions[0])) == ACCESS_MQTT_PAYLOAD_MAX);
+    access_settings_release(&settings);
+}
+
 static void benchmark_maximum_preview(void)
 {
     maximum_profile(&settings, SKAC_TARGET_ESP32);
@@ -220,6 +246,7 @@ int main(void)
     test_allocation_failures();
     test_accepted_noncanonical_padding();
     test_pinned_http_preimage();
+    test_pinned_mqtt_preimage();
     benchmark_maximum_preview();
     puts("PASS compact snapshots: small allocations, full capacity, replay/readback, all allocation faults and allocation-free rollback");
     return 0;

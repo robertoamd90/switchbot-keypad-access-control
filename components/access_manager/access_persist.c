@@ -26,6 +26,9 @@ enum {
         SKAC_MAX_CREDENTIALS * PROFILE_CREDENTIAL_MAX + SKAC_PROFILES * PROFILE_ACCESS_PROFILE_MAX +
         PROFILE_SCHEDULES_MAX,
 };
+// MQTT payload length: one byte below PAYLOAD_LONG, otherwise this marker and a
+// 16-bit length. Firmware limited to 95-byte payloads rejects both longer forms.
+#define PAYLOAD_LONG UINT8_MAX
 _Static_assert(PROFILE_MAX <= ACCESS_PERSIST_MAX, "SKAP must fit the configured capacities");
 
 access_persist_budget_t access_persist_budget(const access_settings_t *settings)
@@ -34,13 +37,22 @@ access_persist_budget_t access_persist_budget(const access_settings_t *settings)
     if (!settings)
         return budget;
     for (size_t i = 0; i < settings->core.policy.action_count && i < SKAC_MAX_ACTIONS; i++) {
-        if (settings->core.policy.actions[i].kind != SKAC_ACTION_HTTP)
+        const access_action_info_t *info = &settings->actions[i];
+        size_t fields;
+        if (settings->core.policy.actions[i].kind == SKAC_ACTION_HTTP) {
+            const char *url, *headers, *body;
+            access_http_unpack(info, &url, &headers, &body);
+            const size_t content = strlen(url) + strlen(headers) + strlen(body);
+            budget.http_content_bytes += content;
+            fields = PROFILE_HTTP_FIELDS_FIXED + content;
+        } else if (access_action_external(settings->core.policy.actions[i].kind, info)) {
+            const size_t content = info->payload_external->lengths[2];
+            budget.http_content_bytes += content;
+            fields = 1u + strnlen(info->topic, sizeof(info->topic)) +
+                     (content < PAYLOAD_LONG ? 1u : 3u) + content;
+        } else {
             continue;
-        const char *url, *headers, *body;
-        access_http_unpack(&settings->actions[i], &url, &headers, &body);
-        const size_t content = strlen(url) + strlen(headers) + strlen(body);
-        budget.http_content_bytes += content;
-        const size_t fields = PROFILE_HTTP_FIELDS_FIXED + content;
+        }
         if (fields > PROFILE_MQTT_FIELDS_MAX)
             budget.reserved_bytes += fields - PROFILE_MQTT_FIELDS_MAX;
     }
@@ -56,11 +68,11 @@ bool access_persist_admit(const access_settings_t *settings, access_persist_budg
     const access_persist_budget_t next = access_persist_budget(settings);
     if (next.http_content_bytes > ACCESS_HTTP_PROFILE_CONTENT_MAX &&
         next.http_content_bytes > previous.http_content_bytes) {
-        *error = "HTTP actions exceed the 8192-byte combined content limit. Shorten or remove saved request details, including those on disabled actions.";
+        *error = "HTTP requests and long MQTT payloads exceed the 8192-byte combined content limit. Shorten or remove some, including those on disabled actions.";
         return false;
     }
     if (next.reserved_bytes > ACCESS_PERSIST_MAX && next.reserved_bytes > previous.reserved_bytes) {
-        *error = "This change exceeds the 24 KiB profile budget after reserving space for credentials, outputs and actions. Shorten or remove saved HTTP request details.";
+        *error = "This change exceeds the 24 KiB profile budget after reserving space for credentials, outputs and actions. Shorten or remove saved HTTP request details or MQTT payloads.";
         return false;
     }
     return true;
@@ -227,6 +239,39 @@ static bool read_pin(reader_t *r, int8_t *out)
     *out = value == UINT8_MAX ? SKAC_GPIO_UNUSED : (int8_t)value;
     return true;
 }
+static bool read_matches(reader_t *r, const char *expected, size_t size)
+{
+    uint8_t scratch[64];
+    while (size) {
+        const size_t chunk = size < sizeof(scratch) ? size : sizeof(scratch);
+        if (!read_bytes(r, scratch, chunk) || memcmp(scratch, expected, chunk)) return false;
+        expected += chunk;
+        size -= chunk;
+    }
+    return true;
+}
+// Only MQTT actions own a payload allocation; other kinds store an empty field.
+static bool read_payload(reader_t *r, skac_action_kind_t kind, access_action_info_t *info,
+                         bool pinned, access_http_data_t *pin)
+{
+    size_t length = read_u8(r);
+    if (length == PAYLOAD_LONG) {
+        length = read_u16(r);
+        if (length < PAYLOAD_LONG) return false;
+    }
+    if (!r->ok || length > ACCESS_MQTT_PAYLOAD_MAX) return false;
+    const bool external = length >= sizeof(info->payload);
+    if ((external && kind != SKAC_ACTION_MQTT) || (pinned && (pin != NULL) != external)) return false;
+    if (pin) {
+        info->payload_external = pin;
+        info->payload_is_external = true;
+        access_http_data_retain(pin);
+        const char *payload = access_mqtt_payload(info);
+        return payload && pin->lengths[2] == length && read_matches(r, payload, length);
+    }
+    char *payload = access_mqtt_payload_init(info, length);
+    return payload && read_bytes(r, payload, length) && !memchr(payload, 0, length);
+}
 static void write_action(writer_t *w, const skac_action_t *action,
                          const access_action_info_t *info, bool redact)
 {
@@ -262,7 +307,17 @@ static void write_action(writer_t *w, const skac_action_t *action,
         }
     } else {
         write_string(w, info->topic, sizeof(info->topic));
-        write_string(w, info->payload, sizeof(info->payload));
+        const char *payload = access_mqtt_payload(info);
+        if (!payload) { w->ok = false; return; }
+        const size_t length = strlen(payload);
+        if (length < PAYLOAD_LONG) {
+            write_u8(w, (uint8_t)length);
+        } else {
+            write_u8(w, PAYLOAD_LONG);
+            write_u16(w, (uint16_t)length);
+        }
+        (void)(info->payload_is_external ? write_borrowed_bytes(w, payload, length)
+                                         : write_bytes(w, payload, length));
     }
 }
 
@@ -510,16 +565,9 @@ static bool decode_stream_internal(size_t size, skac_target_t target, access_per
                 access_http_data_t *pin = pins[i];
                 if (memcmp(pin->lengths, lengths, sizeof(lengths))) return false;
                 const char *strings = pin->strings;
-                uint8_t scratch[64];
                 for (size_t field = 0; field < 3; field++) {
-                    size_t remaining = lengths[field];
-                    while (remaining) {
-                        size_t chunk = remaining < sizeof(scratch) ? remaining : sizeof(scratch);
-                        if (!read_bytes(&r, scratch, chunk) || memcmp(scratch, strings, chunk)) return false;
-                        strings += chunk;
-                        remaining -= chunk;
-                    }
-                    strings++;
+                    if (!read_matches(&r, strings, lengths[field])) return false;
+                    strings += lengths[field] + 1u;
                 }
                 info->http.is_external = true;
                 info->http.external = pin;
@@ -539,7 +587,7 @@ static bool decode_stream_internal(size_t size, skac_target_t target, access_per
             }
             if (!lengths[0] && !lengths[1] && !lengths[2]) action->disabled = true;
         } else if(!read_string(&r, info->topic, sizeof(info->topic)) ||
-                  !read_string(&r, info->payload, sizeof(info->payload)))return false;
+                  !read_payload(&r, action->kind, info, pins != NULL, pins ? pins[i] : NULL))return false;
     }
 
     settings->core.policy.credential_count = read_u16(&r);
