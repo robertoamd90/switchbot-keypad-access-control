@@ -55,6 +55,10 @@ static void maximum_profile(access_settings_t *settings, skac_target_t target)
     settings->core.policy.actions[1].kind=SKAC_ACTION_TOGGLE;
     settings->core.policy.actions[1].output_index=1;
     settings->core.policy.actions[1].mqtt_reference=0;
+    for (size_t i = 0; i < 2u; i++) { // GPIO actions carry no MQTT fields
+        memset(settings->actions[i].topic, 0, sizeof(settings->actions[i].topic));
+        memset(settings->actions[i].payload, 0, sizeof(settings->actions[i].payload));
+    }
     settings->core.policy.actions[SKAC_MAX_ACTIONS - 1u].disabled = true;
 
     // Full personal capacity, then one Lock button credential per keypad.

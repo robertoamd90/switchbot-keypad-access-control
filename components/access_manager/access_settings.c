@@ -7,7 +7,10 @@
 #include <math.h>
 #include <stdlib.h>
 #include <ctype.h>
+#include <stddef.h>
 
+_Static_assert(offsetof(access_action_info_t, http) + sizeof(((access_action_info_t *)0)->http) ==
+               sizeof(access_action_info_t), "Clearing the HTTP view must clear the whole union");
 #ifdef ESP_PLATFORM
 _Static_assert(sizeof(access_action_info_t) == 208u, "Keep the target action record within its storage budget");
 #endif
@@ -87,6 +90,9 @@ static bool schedule_edit(skac_schedule_t *out, const cJSON *o)
     *out = parsed;
     return true;
 }
+#define TEMPLATE_VARIABLES_HELP \
+    "Supported variables: ${event_id}, ${credential}, ${keypad}, ${method}, ${profile}, " \
+    "${timestamp}, ${decision}, ${reason}. Escape literal expressions with \\${...}."
 static bool http_lengths_valid(const uint16_t lengths[3])
 {
     return lengths[0] <= ACCESS_HTTP_URL_MAX && lengths[1] <= ACCESS_HTTP_HEADERS_MAX &&
@@ -174,6 +180,16 @@ bool access_http_split_bearer(const char *headers, access_http_bearer_t *bearer)
     return true;
 }
 
+static access_http_data_t *data_new(const uint16_t lengths[3])
+{
+    access_http_data_t *data = malloc(sizeof(*data) + http_content_size(lengths) + 3u);
+    if (data) {
+        data->refs = 1;
+        memcpy(data->lengths, lengths, sizeof(data->lengths));
+    }
+    return data;
+}
+
 bool access_http_storage_init(access_action_info_t *info, const uint16_t lengths[3])
 {
     if (!http_lengths_valid(lengths))
@@ -184,11 +200,9 @@ bool access_http_storage_init(access_action_info_t *info, const uint16_t lengths
         info->http.is_external = false;
         return true;
     }
-    access_http_data_t *data = malloc(sizeof(*data) + content + 3u);
+    access_http_data_t *data = data_new(lengths);
     if (!data)
         return false;
-    data->refs = 1;
-    memcpy(data->lengths, lengths, sizeof(data->lengths));
     info->http.external = data;
     info->http.is_external = true;
     return true;
@@ -224,6 +238,64 @@ void access_http_release(access_action_info_t *info)
     memset(&info->http, 0, sizeof(info->http));
 }
 
+access_http_data_t *access_action_external(skac_action_kind_t kind, const access_action_info_t *info)
+{
+    if (kind == SKAC_ACTION_HTTP)
+        return info->http.is_external ? info->http.external : NULL;
+    if (kind == SKAC_ACTION_MQTT)
+        return info->payload_is_external ? info->payload_external : NULL;
+    return NULL;
+}
+
+void access_action_retain(skac_action_kind_t kind, const access_action_info_t *info)
+{
+    access_http_data_retain(access_action_external(kind, info));
+}
+
+void access_action_release(skac_action_kind_t kind, access_action_info_t *info)
+{
+    access_http_data_release(access_action_external(kind, info));
+    memset(&info->http, 0, sizeof(info->http)); // spans the whole MQTT/HTTP union
+}
+
+char *access_mqtt_payload_init(access_action_info_t *info, size_t length)
+{
+    if (length > ACCESS_MQTT_PAYLOAD_MAX)
+        return NULL;
+    info->payload_is_external = false;
+    memset(info->payload, 0, sizeof(info->payload));
+    if (length < sizeof(info->payload))
+        return info->payload;
+    const uint16_t lengths[3] = {0, 0, (uint16_t)length};
+    access_http_data_t *data = data_new(lengths);
+    if (!data)
+        return NULL;
+    data->strings[0] = data->strings[1] = data->strings[2u + length] = 0;
+    info->payload_external = data;
+    info->payload_is_external = true;
+    return data->strings + 2u;
+}
+
+const char *access_mqtt_payload(const access_action_info_t *info)
+{
+    if (!info->payload_is_external)
+        return memchr(info->payload, 0, sizeof(info->payload)) ? info->payload : NULL;
+    const access_http_data_t *data = info->payload_external;
+    if (!data || data->lengths[0] || data->lengths[1] || data->lengths[2] < sizeof(info->payload) ||
+        data->lengths[2] > ACCESS_MQTT_PAYLOAD_MAX)
+        return NULL;
+    const char *payload = data->strings + 2u;
+    return payload[data->lengths[2]] || memchr(payload, 0, data->lengths[2]) ? NULL : payload;
+}
+
+// Multi-line text: line breaks and tabs, no other control characters.
+static bool body_text_valid(const char *text)
+{
+    for (const unsigned char *p=(const unsigned char *)text;*p;p++)
+        if ((*p<32 && *p!='\n' && *p!='\r' && *p!='\t') || *p==127) return false;
+    return true;
+}
+
 static bool http_content_valid(const char *url, const char *headers, const char *body)
 {
     if (strncmp(url,"http://",7) && strncmp(url,"https://",8)) return false;
@@ -254,9 +326,7 @@ static bool http_content_valid(const char *url, const char *headers, const char 
         if(!end)break;
         line=end+1;
     }
-    for (const unsigned char *p=(const unsigned char *)body;*p;p++)
-        if ((*p<32 && *p!='\n' && *p!='\r' && *p!='\t') || *p==127) return false;
-    return true;
+    return body_text_valid(body);
 }
 
 static skac_result_t pack_http(access_action_info_t *info, access_http_method_t method,
@@ -479,8 +549,7 @@ static bool access_action_template_check(const skac_action_t *action,
                     : hst == ACCESS_EXPAND_INVALID_HEADER
                     ? "Invalid HTTP header format or forbidden header."
                     : "HTTP custom header values use an unknown or malformed ${...} variable. "
-                      "Supported variables: ${event_id}, ${credential}, ${keypad}, ${method}, ${timestamp}. "
-                      "Escape literal expressions with \\${...}.";
+                      TEMPLATE_VARIABLES_HELP;
             }
             return false;
         }
@@ -493,8 +562,7 @@ static bool access_action_template_check(const skac_action_t *action,
                     : bst == ACCESS_EXPAND_INVALID_JSON
                     ? "HTTP body is not valid JSON in JSON escape mode."
                     : "HTTP body uses an unknown or malformed ${...} variable. "
-                      "Supported variables: ${event_id}, ${credential}, ${keypad}, ${method}, ${timestamp}. "
-                      "Escape literal expressions with \\${...}.";
+                      TEMPLATE_VARIABLES_HELP;
             }
             return false;
         }
@@ -502,16 +570,15 @@ static bool access_action_template_check(const skac_action_t *action,
     }
     if (action->kind == SKAC_ACTION_MQTT) {
         const access_expand_status_t mst = access_expand_validate_body(
-            info->payload, (skac_escape_mode_t)action->escape_mode, ACCESS_MQTT_EXPANDED_MAX);
+            access_mqtt_payload(info), (skac_escape_mode_t)action->escape_mode, ACCESS_MQTT_EXPANDED_MAX);
         if (mst != ACCESS_EXPAND_OK) {
             if (error) {
                 *error = mst == ACCESS_EXPAND_OVERFLOW
-                    ? "Expanded MQTT payload can exceed 512 bytes."
+                    ? "Expanded MQTT payload can exceed 2048 bytes."
                     : mst == ACCESS_EXPAND_INVALID_JSON
                     ? "MQTT payload is not valid JSON in JSON escape mode."
                     : "MQTT payload uses an unknown or malformed ${...} variable. "
-                      "Supported variables: ${event_id}, ${credential}, ${keypad}, ${method}, ${timestamp}. "
-                      "Escape literal expressions with \\${...}.";
+                      TEMPLATE_VARIABLES_HELP;
             }
             return false;
         }
@@ -576,8 +643,7 @@ void access_settings_clone(access_settings_t *dest, const access_settings_t *sou
 {
     *dest = *source;
     for (size_t i = 0; i < dest->core.policy.action_count; i++)
-        if (dest->core.policy.actions[i].kind == SKAC_ACTION_HTTP)
-            access_http_retain(&dest->actions[i]);
+        access_action_retain(dest->core.policy.actions[i].kind, &dest->actions[i]);
 }
 
 void access_settings_release(access_settings_t *settings)
@@ -585,8 +651,7 @@ void access_settings_release(access_settings_t *settings)
     if (!settings)
         return;
     for (size_t i = 0; i < settings->core.policy.action_count && i < SKAC_MAX_ACTIONS; i++)
-        if (settings->core.policy.actions[i].kind == SKAC_ACTION_HTTP)
-            access_http_release(&settings->actions[i]);
+        access_action_release(settings->core.policy.actions[i].kind, &settings->actions[i]);
     memset(settings, 0, sizeof(*settings));
 }
 
@@ -786,7 +851,7 @@ skac_result_t access_settings_validate(const access_settings_t *s)
         if (!skac_label_valid(a->name, sizeof(a->name)))
             return SKAC_INVALID;
         if (action->kind==SKAC_ACTION_MQTT &&
-            (!memchr(a->topic,0,sizeof(a->topic)) || !memchr(a->payload,0,sizeof(a->payload))))
+            (!memchr(a->topic,0,sizeof(a->topic)) || !access_mqtt_payload(a)))
             return SKAC_INVALID;
         if (action->kind == SKAC_ACTION_HTTP) {
             if (!access_http_storage_valid(a))
@@ -1236,8 +1301,7 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
             }
         if (index == s->core.policy.action_count)
             return SKAC_NOT_FOUND;
-        if (s->core.policy.actions[index].kind == SKAC_ACTION_HTTP)
-            access_http_release(&s->actions[index]);
+        access_action_release(s->core.policy.actions[index].kind, &s->actions[index]);
         memmove(&s->core.policy.actions[index], &s->core.policy.actions[index + 1],
                 (s->core.policy.action_count - index - 1) * sizeof(skac_action_t));
         memmove(&s->actions[index], &s->actions[index + 1],
@@ -1400,14 +1464,29 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
             } else {
                 action.escape_mode = SKAC_ESCAPE_TEXT;
             }
-            if (!text(o, "topic", info.topic, sizeof(info.topic), true) ||
-                !text(o, "payload", info.payload, sizeof(info.payload), false))
+            const cJSON *payload = field(o, "payload");
+            if (!text(o, "topic", info.topic, sizeof(info.topic), true) || !cJSON_IsString(payload))
                 return SKAC_INVALID;
             // Validate before the profile is touched so a rejected edit leaves it intact.
             if (strchr(info.topic, '#') || strchr(info.topic, '+')) {
                 *error = "MQTT topics cannot contain wildcards (# or +).";
                 return SKAC_INVALID;
             }
+            const size_t payload_length = strlen(payload->valuestring);
+            if (payload_length > ACCESS_MQTT_PAYLOAD_MAX) {
+                *error = "MQTT payload exceeds 2048 UTF-8 bytes.";
+                return SKAC_INVALID;
+            }
+            if (!body_text_valid(payload->valuestring)) {
+                *error = "MQTT payload cannot contain control characters other than line breaks and tabs.";
+                return SKAC_INVALID;
+            }
+            char *stored = access_mqtt_payload_init(&info, payload_length);
+            if (!stored) {
+                *error = "Not enough memory to save this MQTT payload. Close other clients and retry.";
+                return SKAC_CAPACITY;
+            }
+            memcpy(stored, payload->valuestring, payload_length);
         } else {
             if (field(o, "escape_mode")) return SKAC_INVALID;
             uint32_t pulse_ms=0;
@@ -1427,12 +1506,11 @@ skac_result_t access_settings_edit(access_settings_t *s, const cJSON *o, const c
             } else if(duration)return SKAC_INVALID;
         }
         if (!access_action_template_check(&action, &info, error)) {
-            if (action.kind == SKAC_ACTION_HTTP)
-                access_http_release(&info);
+            access_action_release(action.kind, &info);
             return SKAC_INVALID;
         }
-        if (index < s->core.policy.action_count && s->core.policy.actions[index].kind == SKAC_ACTION_HTTP)
-            access_http_release(&s->actions[index]);
+        if (index < s->core.policy.action_count)
+            access_action_release(s->core.policy.actions[index].kind, &s->actions[index]);
         s->core.policy.actions[index] = action;
         s->actions[index] = info;
         if (index == s->core.policy.action_count)
@@ -1779,7 +1857,7 @@ cJSON *access_settings_export(const access_settings_t *s)
         if(v->kind==SKAC_ACTION_MQTT) {
             if (!cJSON_AddStringToObject(o, "escape_mode", v->escape_mode == SKAC_ESCAPE_JSON ? "json" : "text") ||
                 !cJSON_AddStringToObject(o, "topic", info->topic) ||
-                !cJSON_AddStringToObject(o, "payload", info->payload))goto failed;
+                !cJSON_AddStringToObject(o, "payload", access_mqtt_payload(info)))goto failed;
         } else if(v->kind==SKAC_ACTION_HTTP) {
             if(!cJSON_AddStringToObject(o,"escape_mode",v->escape_mode==SKAC_ESCAPE_JSON?"json":"text") ||
                !cJSON_AddStringToObject(o,"method",access_http_method(info)) ||

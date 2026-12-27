@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define ACCESS_MQTT_EXPANDED_MAX 512u
+#define ACCESS_MQTT_EXPANDED_MAX 2048u
 #define ACCESS_TIMESTAMP_SIZE 25u      // "YYYY-MM-DDTHH:MM:SS.mmmZ" + NUL
 #define ACCESS_KEYPAD_NAME_SIZE 64u    // matches TOUCH_NAME_SIZE
 #define ACCESS_WALL_TIME_MIN_SEC INT64_C(1704067200) // 2024-01-01T00:00:00Z

@@ -250,7 +250,7 @@ static void test_aggregate_and_reserve_admission(void){
   assert(!memcmp(&app.settings,&expected,sizeof(expected)));
   access_settings_release(&app.settings);access_settings_release(&expected);
  }
- // Four requests (SKAP v9 leaves 6151 B of ESP32 headroom) exceed the reserved
+ // Four requests (SKAP v10 leaves 6247 B of ESP32 headroom) exceed the reserved
  // worst-case profile capacity while remaining below the aggregate HTTP content cap. This must also stop before
  // NVS or activation in both transaction paths.
  for(unsigned dense=0;dense<2;dense++){
@@ -323,7 +323,7 @@ static void test_nvs_space_and_failed_replacement(void){
  // allocation and committed state across both sparse and dense transaction paths.
  for(unsigned dense=0;dense<2;dense++){
   setup();app.storage_bytes=dense?sizeof(access_settings_t):0;
-  // The replacement of action 4 exceeds the SKAP v9 reserve.
+  // The replacement of action 4 exceeds the SKAP v10 reserve.
   add_http(1,ACCESS_HTTP_BODY_MAX);add_http(2,ACCESS_HTTP_BODY_MAX);add_http(3,800u);add_http(4,1000u);
   access_http_data_t *first=app.settings.actions[0].http.external;
   access_http_data_t *second=app.settings.actions[3].http.external;

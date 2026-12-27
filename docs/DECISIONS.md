@@ -51,6 +51,7 @@ Current authority: ADR-019 implements the maintainer scope correction and subseq
 | [ADR-043](#adr-043--the-web-installer-is-a-github-pages-site-built-from-each-release) | The web installer is a GitHub Pages site built from each release | In force: installer delivery |
 | [ADR-044](#adr-044--the-setup-ap-opens-only-on-deliberate-request) | The setup AP opens only on deliberate request | In force: setup AP exposure, API Host check, secrets bound to their destination |
 | [ADR-045](#adr-045--access-profiles-and-per-keypad-default-access) | Access profiles and per-keypad Default access | In force: credential-to-action model, Default access |
+| [ADR-046](#adr-046--mqtt-payloads-match-the-http-body) | MQTT payloads match the HTTP body | In force |
 
 ## ADR-001 — Native local appliance
 
@@ -697,7 +698,7 @@ ADR-029 integration follow-through: the native facade additionally validates rep
      - **Keypad page:** a Default access box above the credential list.
      - **Credential editor:** name, enabled, single use and the profile.
      - **Delete mapping:** while Default access is on, it warns that the credential falls back to the default.
-  8. **Persistence.** One new compact format and JSON schema are written and read. Earlier profiles fail closed under [ADR-042](#adr-042--no-backward-compatibility-before-the-first-public-release), with no migration. Wi-Fi, MQTT, authentication, the board template and keypad associations live in separate stores and are kept.
+  8. **Persistence.** One new compact format and JSON schema are written and read. Earlier profiles fail closed under [ADR-042](#adr-042--no-backward-compatibility-before-the-first-public-release), with no migration. Wi-Fi, MQTT, authentication and keypad associations live in separate stores and are kept. The board template is part of the access profile and must be restored too (corrected 2026-12-27).
   9. **Budget.**
      - Estimate before measurement: 16 profiles of about 44 B replace the rule array, about -1.4 KB of static RAM on the C3 and about -3.4 KB on the ESP32. The same saving applies to the transient settings copy made during a save.
      - The worst-case compact profile shrinks by about 1.2 KB on the C3 and 2.9 KB on the ESP32. Default access costs two bytes per keypad.
@@ -708,3 +709,16 @@ ADR-029 integration follow-through: the native facade additionally validates rep
   - Deleting a credential's own entry while Default access is on returns that credential to the default. To block someone, disable their entry or remove the credential in the SwitchBot app.
   - Wrong PINs and unrecognized fingerprints never reach the controller, because the keypad rejects them itself. A default KO action therefore reports only accepted credentials that the profile denies, such as those outside its schedule.
   - Existing controllers must be reconfigured after the update. Bench boards are rebuilt by hand. The production gate is rebuilt through the API from a configuration captured before the update, after the maintainer approves the proposed profiles.
+
+## ADR-046 — MQTT payloads match the HTTP body
+
+- **Status:** Accepted (maintainer decision 2026-12-27) and implemented. Hardware measurements are pending.
+- **Context:** MQTT payloads used the same `${...}` engine as HTTP bodies, but were limited to 95 bytes on a single line, with 512 bytes after expansion. A readable multi-line notification did not fit.
+- **Decision:**
+  - **Limits.** An MQTT payload allows 2048 UTF-8 bytes before and after expansion, with line breaks and tabs, like the HTTP body. The topic stays literal and at most 63 bytes.
+  - **Storage.** Payloads up to 91 bytes stay in the 208-byte action record. Longer ones use the immutable, reference-counted allocation of HTTP requests, shared by the committed profile, edit candidates and snapshots.
+  - **Admission.** Long payloads count toward the existing 8192-byte content limit, so the worst-case resident allocation does not grow. They also use the same 24 KiB profile reservation.
+  - **Persistence.** SKAP v10 writes the payload with a 16-bit length, like the HTTP fields, and GPIO actions no longer carry empty topic and payload fields. SKAP v9 profiles and `.skac` backups are refused (ADR-042). JSON schema 8 is unchanged.
+  - **Publishing.** `mqtt-output` expands the payload into a temporary allocation of its exact size while it holds the edit gate, which also keeps the saved payload alive. If that allocation fails, the message is dropped and counted.
+- **Alternatives:** Keeping v9 with a second length form for long payloads would have spared reconfiguration. The maintainer rejected it on 2026-12-27: before the first stable release a linear format matters more. Enlarging the inline buffer costs 32 times the added size in every settings copy (62 KB for 2048 bytes) and does not fit the ESP32-C3.
+- **Consequences:** After the update the access configuration must be restored from a readable JSON export made before it; a v0.1.0-beta.6 export restores unchanged (host check). HTTP request details, and credentials and Default access that drive outputs, need review and re-enabling ([procedure](BETA_QUICKSTART.md#updating-across-incompatible-versions)). Unlike HTTP requests, MQTT payloads are not private: they stay in action lists and ordinary backups. On 128-credential targets the profile reservation leaves about 6 KB for HTTP content and long payloads together. Evidence: [MQTT payload resources](evidence/MQTT_PAYLOAD_RESOURCES.md).

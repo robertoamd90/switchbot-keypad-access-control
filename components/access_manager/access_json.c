@@ -157,6 +157,8 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
         const char *kind=kind_text(v->kind);
         const char *url="",*headers="",*body="";
         if(v->kind==SKAC_ACTION_HTTP)access_http_unpack(info,&url,&headers,&body);
+        const char *payload=v->kind==SKAC_ACTION_MQTT?access_mqtt_payload(info):NULL;
+        if(v->kind==SKAC_ACTION_MQTT && !payload)return false;
         const char *http_method=v->kind==SKAC_ACTION_HTTP?access_http_method(info):NULL;
         if(v->kind==SKAC_ACTION_HTTP && !http_method)return false;
         if((i && !literal(&w,",")) || !literal(&w,"{\"id\":") || !number(&w,v->id) ||
@@ -170,7 +172,7 @@ bool access_json_write(const access_settings_t *s,access_json_callback_t callbac
            (v->kind==SKAC_ACTION_MQTT &&
             (!literal(&w,v->escape_mode==SKAC_ESCAPE_JSON?",\"escape_mode\":\"json\"":",\"escape_mode\":\"text\"") ||
              !literal(&w,",\"topic\":") || !string(&w,info->topic,sizeof(info->topic)) ||
-             !literal(&w,",\"payload\":") || !string(&w,info->payload,sizeof(info->payload)))) ||
+             !literal(&w,",\"payload\":") || !string(&w,payload,strlen(payload)+1u))) ||
            (v->kind==SKAC_ACTION_HTTP &&
             (!literal(&w,v->escape_mode==SKAC_ESCAPE_JSON?",\"escape_mode\":\"json\"":",\"escape_mode\":\"text\"") ||
              !literal(&w,",\"method\":") || !string(&w,http_method,strlen(http_method)+1) ||

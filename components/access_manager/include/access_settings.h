@@ -4,7 +4,10 @@
 #include "cJSON.h"
 #define ACCESS_LABEL_SIZE 48
 #define ACCESS_TOPIC_SIZE 64
-#define ACCESS_PAYLOAD_SIZE 96
+// MQTT payloads up to ACCESS_PAYLOAD_SIZE - 1 bytes stay in the action record;
+// longer ones use the same shared allocation as HTTP requests.
+#define ACCESS_PAYLOAD_SIZE 92
+#define ACCESS_MQTT_PAYLOAD_MAX 2048u
 #define ACCESS_JSON_MAX (40u * 1024u)
 #define ACCESS_STATE_MAX ACCESS_JSON_MAX
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
@@ -30,7 +33,12 @@ typedef struct {
     char name[ACCESS_LABEL_SIZE];
     union {
         struct {
-            char topic[ACCESS_TOPIC_SIZE], payload[ACCESS_PAYLOAD_SIZE];
+            char topic[ACCESS_TOPIC_SIZE];
+            union {
+                char payload[ACCESS_PAYLOAD_SIZE];
+                access_http_data_t *payload_external; // {0, 0, payload} lengths
+            };
+            bool payload_is_external;
         };
         struct {
             uint8_t method;
@@ -58,6 +66,15 @@ void access_http_retain(const access_action_info_t *);
 void access_http_release(access_action_info_t *);
 void access_http_data_retain(access_http_data_t *);
 void access_http_data_release(access_http_data_t *);
+// Shared allocation of an HTTP or MQTT action, NULL when its content is inline.
+access_http_data_t *access_action_external(skac_action_kind_t, const access_action_info_t *);
+void access_action_retain(skac_action_kind_t, const access_action_info_t *);
+void access_action_release(skac_action_kind_t, access_action_info_t *);
+// Initialize fresh payload storage. The caller fills exactly length bytes;
+// the terminator is already set. NULL when too long or out of memory.
+char *access_mqtt_payload_init(access_action_info_t *, size_t length);
+// NULL when the stored payload is malformed.
+const char *access_mqtt_payload(const access_action_info_t *);
 void access_http_unpack(const access_action_info_t *, const char **, const char **, const char **);
 typedef struct {
     const char *line;

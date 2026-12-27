@@ -34,7 +34,7 @@ A compact table shows name (and the actions using it), GPIO, polarity, logical O
 
 ## Actions
 
-A compact table shows name, type, target, parameters (pulse duration or MQTT payload) and the target output's live state, with Test, Edit and Delete in each saved row. Test uses inline two-step confirmation (Test → Run now) without a modal, runs the saved action, and shows the outcome under the row with a note that it is recorded in history as a manual test.
+A compact table shows name, type, target, parameters (pulse duration or the first 80 characters of the MQTT payload) and the target output's live state, with Test, Edit and Delete in each saved row. Test uses inline two-step confirmation (Test → Run now) without a modal, runs the saved action, and shows the outcome under the row with a note that it is recorded in history as a manual test.
 
 ## Hardware template
 
